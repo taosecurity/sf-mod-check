@@ -22,9 +22,16 @@ public static class GapCheck
 
     /// <summary>A master the plugin (or one of its masters) names isn't in any of the folders searched.</summary>
     public sealed class MasterNotFoundException(string master, IReadOnlyList<string> dirs)
-        : Exception($"master {master} not found in {string.Join(" or ", dirs)}")
+        : Exception(MessageFor(master, dirs))
     {
-        public string Master { get; } = master;
+        /// <summary>The master's name as the plugin wrote it, made safe to print (one line, no bidi or zero-width characters).</summary>
+        public string Master { get; } = SafeText.OneLine(master);
+        /// <summary>The name holds a path (..\, a drive, a \\host\share or a folder), so it was never looked up.</summary>
+        public bool HoldsPath { get; } = !BuildKit.GameData.IsPlainPluginName(master);
+
+        static string MessageFor(string master, IReadOnlyList<string> dirs) => BuildKit.GameData.IsPlainPluginName(master)
+            ? $"master {SafeText.OneLine(master)} not found in {string.Join(" or ", dirs)}"
+            : $"master {SafeText.OneLine(master)} is a path, not a plugin name, so it was not looked up";
     }
 
     public sealed class Result
@@ -67,7 +74,9 @@ public static class GapCheck
             catch (MasterNotFoundException e)
             {
                 Log.Write($"gap check {name}: {e.Message}");
-                findings.Add(new(Level.Warning, Rule, $"gap check could not run on {name}: master {e.Master} not found " +
+                findings.Add(new(Level.Warning, Rule, e.HoldsPath
+                    ? $"gap check could not run on {name}: master {e.Master} is a path, not a plugin name, so it was not looked up (the plugin's master list is damaged or hand-edited)"
+                    : $"gap check could not run on {name}: master {e.Master} not found " +
                     "(put the master in the zip, or give its folder with --masters-dir)"));
                 continue;
             }
@@ -222,8 +231,11 @@ public static class GapCheck
         catch (MasterNotFoundException e)
         {
             Console.WriteLine(e.Message);   // the same line as --gap-check prints (tools\gap_parity.py looks for it)
-            return CantCheck($"master {e.Master} not found",
-                $"Put {e.Master} in the plugin's folder, or give its folder with --masters-dir, or the game's Data folder with --data.");
+            return e.HoldsPath
+                ? CantCheck($"master {e.Master} is a path, not a plugin name",
+                    "A master name in the plugin's header holds a folder or drive part, which the game never accepts. The plugin's master list is damaged or hand-edited: make the plugin again.")
+                : CantCheck($"master {e.Master} not found",
+                    $"Put {e.Master} in the plugin's folder, or give its folder with --masters-dir, or the game's Data folder with --data.");
         }
         catch (InvalidDataException e)
         {

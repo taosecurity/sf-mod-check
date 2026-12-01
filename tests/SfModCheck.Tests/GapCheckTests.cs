@@ -178,6 +178,35 @@ public class GapCheckTests
     }
 
     [Fact]
+    public void A_master_name_holding_a_path_gets_its_own_message_and_is_made_safe()
+    {
+        using var s = new Sandbox();
+        var dir = s.Sub("zip");
+        // a network name, and a plain name with a bidi override and a line break inside
+        foreach (var (name, shown) in new[] { ("\\\\host\\share\\X.esm", "\\\\host\\share\\X.esm"), ("sub/X.esm", "sub/X.esm") })
+        {
+            var p = Write(dir, "GapP.esm", Flags.Master, [name], null, Top("MISC", Misc(M800, 0)));
+            var e = Assert.Throws<GapCheck.MasterNotFoundException>(() => GapCheck.Check(p, [dir]));
+            Assert.True(e.HoldsPath);
+            Assert.Contains($"master {shown} is a path, not a plugin name", e.Message);
+            Assert.DoesNotContain("not found", e.Message);
+            var ctx = new ReleaseContext
+            {
+                Options = new ReleaseOptions { DataDir = s.Sub("gamedata") },
+                Packages = [new ReleasePackage { ZipPath = Path.Combine(s.Dir, "GapP-0.1.0.zip"), Root = dir, Files = ["gapp.esm"], Plugins = [p], Archives = [] }],
+                Work = s.Sub("work"),
+            };
+            var f = Assert.Single(GapCheck.Run(ctx));
+            Assert.Contains("is a path, not a plugin name", f.Text);
+            Assert.DoesNotContain("not found", f.Text);
+        }
+        var q = Write(dir, "GapP.esm", Flags.Master, ["Evil\u0001gnp.esm"], null, Top("MISC", Misc(M800, 0)));
+        var bidi = Assert.Throws<GapCheck.MasterNotFoundException>(() => GapCheck.Check(q, [dir]));
+        Assert.Equal("Evil\\u0001gnp.esm", bidi.Master);
+        Assert.DoesNotContain('\u0001', bidi.Message);
+    }
+
+    [Fact]
     public void Missing_master_throws_and_the_release_step_warns()
     {
         using var s = new Sandbox();

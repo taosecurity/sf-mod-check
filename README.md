@@ -702,8 +702,8 @@ What it reports (each line names the plugin and what to do):
 
 The last line is `RESULT: UP TO DATE`, `RESULT: REBUILD (n reasons)` (the PROBLEM and REVIEW lines),
 `RESULT: NOT CHECKED (...)` (the patch isn't in the load order, so nothing was checked) or
-`RESULT: CANNOT CHECK (...)`. **Exit codes:** 0 = up to date (NOTE lines only) or not checked (the patch isn't active), 1 =
-something to rebuild or review, 2 = couldn't check (no `patch-sources.json`, a schema this version doesn't know, a
+`RESULT: CANNOT CHECK (...)`. **Exit codes:** 0 = up to date (NOTE lines only), 1 =
+something to rebuild or review, 2 = nothing was checked (the patch isn't active; before 0.29.0 this was exit 0) or couldn't check (no `patch-sources.json`, a schema this version doesn't know, a
 patch or load order that can't be read, a bad argument). `--help` prints the usage and exits 0.
 
 **For your own game only:** the patch holds other authors' data, so don't publish it.

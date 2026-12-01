@@ -4,7 +4,7 @@
 //                            [--extra-data <folder>] [--json <file>] [--quiet] [--verbose] [--log <file>]
 // Findings (LEVEL [rule] text): PROBLEM [removed], REVIEW [moved], [updated], [new-editor], [duplicate], [patch-changed],
 // NOTE [updated] and [patch-off]. Ends with RESULT: UP TO DATE, RESULT: NOT CHECKED (the patch isn't active), RESULT: REBUILD (n reasons) or RESULT: CANNOT CHECK (why).
-// Exit 0 = up to date (NOTEs only) or not checked, 1 = something to rebuild or review, 2 = can't check.
+// Exit 0 = up to date (NOTEs only), 1 = something to rebuild or review, 2 = nothing checked (the patch isn't active) or can't check.
 // Ports the private patch_sources.py check; the record hashes in the manifest replace its old-copy archive search.
 using System.Diagnostics;
 using System.Text.Encodings.Web;
@@ -19,7 +19,8 @@ public static class PatchCheck
     public const string Usage =
         "usage: sf-mod-check patch check <patch.esm> [--manifest <patch-sources.json>] [--plugins <Plugins.txt>] [--data <Data folder>]\n" +
         "                                [--extra-data <folder>] [--json <file>] [--quiet] [--verbose] [--log <file>]\n" +
-        "  --json <file> writes the findings as JSON; a mod file's name, a file stream or a folder is refused (exit 2)";
+        "  --json <file> writes the findings as JSON; a mod file's name, a file stream or a folder is refused (exit 2)\n" +
+        "  exit 0 = up to date, 1 = something to rebuild or review, 2 = nothing checked (the patch isn't active) or can't check";
 
     /// <summary>How many FormKeys a finding's text shows; the JSON lists them all.</summary>
     public const int Shown = 5;
@@ -215,7 +216,7 @@ public static class PatchCheck
             Console.WriteLine(report.Result);
             WriteJson(json, report);
             Fatal.AfterResult(() => Log.Write($"result: {report.State}, {report.Findings.Count} findings, {sw.Elapsed.TotalSeconds:F1} s"));
-            return report.State == "rebuild" ? 1 : 0;
+            return report.State == "rebuild" ? 1 : report.State == "not active" ? 2 : 0;   // 2: nothing was checked (0.29.0)
         }
         finally { foreach (var p in lo.Plugins) p.Mod.Dispose(); }
     }

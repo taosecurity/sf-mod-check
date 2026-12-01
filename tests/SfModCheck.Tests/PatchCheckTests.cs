@@ -247,7 +247,7 @@ public class PatchCheckTests
         using var game = Ready();
         game.Mod("ModA.esm", m => m.Value = 11);   // would be [updated], but nothing is checked
         var (code, stdout, stderr) = game.Check(Built);
-        Assert.True(code == 0, stdout + stderr);
+        Assert.True(code == 2, stdout + stderr);   // 0.29.0: nothing was checked, so exit 2, not 0
         Assert.StartsWith("NOTE [patch-off] ConflictPatch.esm isn't in the load order (it isn't active in Plugins.txt)", Assert.Single(Lines(stdout, "patch-off")));
         Assert.Empty(Lines(stdout, "updated"));
         Assert.StartsWith("RESULT: NOT CHECKED (the patch isn't in the load order", ExeTests.ResultLine(stdout));

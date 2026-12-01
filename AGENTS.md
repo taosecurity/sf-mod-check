@@ -374,7 +374,7 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
         sf-mod-check patch check sf-mod-check-patch\ConflictPatch.esm --plugins sf-mod-check-patch\Plugins-with-patch.txt --extra-data sf-mod-check-patch --json check.json
 
     Use the second form before the patch is installed. Read the exit code and the last stdout line: exit 0 and
-    `RESULT: UP TO DATE` (`RESULT: NOT CHECKED (the patch isn't in the load order; nothing was checked)` when the patch isn't active, also exit 0: don't read it as up to date),
+    `RESULT: UP TO DATE` (`RESULT: NOT CHECKED (the patch isn't in the load order; nothing was checked)` with exit 2 when the patch isn't active; before 0.29.0 that was exit 0),
     exit 1 and `RESULT: REBUILD (n reasons)` (run the same `patch` command again, or follow the `[moved]` or
     `[duplicate]` advice), exit 2 and `RESULT: CANNOT CHECK (...)` (the message above it names the file and the fix;
     no `patch-sources.json` beside the patch means it was made before 0.15.0, so make it again). The lines before
@@ -888,8 +888,8 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
   Then `RESULT: UP TO DATE`, `RESULT: NOT CHECKED (...)` (the patch isn't active), `RESULT: REBUILD (n reasons)` (n = PROBLEM and REVIEW lines) or
   `RESULT: CANNOT CHECK (...)`. Texts show up to 5 FormKeys. `--json` writes {`patch`, `state` (`up to date`,
   `rebuild`, `not active`, `cannot check`), `result`, `findings` [{`level`, `rule`, `plugin`, `text`, `records`
-  (all FormKeys)}], and `why` for `cannot check`}. Exit codes: 0 = up to date or not active; 1 = rebuild or review;
-  2 = can't check (no or unknown manifest, an unreadable patch or load order, a bad argument). `--help` exits 0.
+  (all FormKeys)}], and `why` for `cannot check`}. Exit codes: 0 = up to date; 1 = rebuild or review;
+  2 = nothing checked (the patch isn't active; `state` `not active`) or can't check (no or unknown manifest, an unreadable patch or load order, a bad argument). `--help` exits 0.
 - **Caches:** `%LOCALAPPDATA%\sfmodcheck\` on Windows, `~/.local/share/sfmodcheck/` on Linux (the folder kept its old
   name; the masters' EditorIDs, the learned list of official scenes and triage's index of the game's archive file
   names; rebuilt by themselves after a game update). The environment variable
