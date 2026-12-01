@@ -1728,9 +1728,16 @@ The new file has its own name. The game finds a plugin's archives (`MyMod - Main
 masters by the plugin's file name, so before you test or ship the new file, keep a copy of the original and give the
 new file the original's name.
 
+Since 0.29.0 `edit` warns when the new name loses something the game finds by the plugin's name: a `WARNING:` line
+before the RESULT line (and an entry in `warnings` with `--json`) when the plugin is localized (its text is in
+`Strings\MyMod_<language>.STRINGS`, `.DLSTRINGS` and `.ILSTRINGS`) or has `MyMod - *.ba2` archives beside it. It is a
+warning, not a refusal, and the exit code doesn't change: the new file itself is right. Copy or rename those files
+to the new name, or give the new file the original's name. An `--out` with the same file name in another folder (or
+only another extension) gives no warning.
+
 Exit codes: 0 the new file was kept, 1 a proof failed (nothing kept), 2 refused or couldn't run. `--json` prints one
 object: `tool`, `version`, `input`, `out`, `edits` (`edit`, `record`, `changed`), `proof` (`diff`, `gap` and `check`, each
-with `passed` and `reason`), `kept`, `result` (`kept`, `not kept`, `refused` or `cannot run`) and, when not kept, `error`.
+with `passed` and `reason`), `warnings` (0.29.0), `kept`, `result` (`kept`, `not kept`, `refused` or `cannot run`) and, when not kept, `error`.
 The last line of the text report is `RESULT: KEPT`, `RESULT: NOT KEPT`, `RESULT: REFUSED` or `RESULT: CANNOT EDIT`.
 The three proofs load the masters, so a run takes seconds to about 20 seconds, mostly for the `check` proof.
 

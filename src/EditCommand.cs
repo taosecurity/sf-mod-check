@@ -23,6 +23,9 @@ public sealed class EditOutcome
     public required EditResult Edit { get; init; }
     public List<ProofResult> Proof { get; } = [];
     public bool Kept { get; set; }
+    /// <summary>0.29.0: what the new file's name loses (the input's string tables or archives), one line each; empty
+    /// when --out keeps the input's name or the plugin has neither.</summary>
+    public List<string> Warnings { get; init; } = [];
     /// <summary>The first proof that failed, or null.</summary>
     public ProofResult? Failed => Proof.FirstOrDefault(p => !p.Passed);
 }
@@ -154,7 +157,8 @@ public static class EditProof
         var checkIn = CheckErrors(inFull, dataDir, masterOnly);
 
         var written = CorruptForTest?.Invoke((byte[])result.Output.Clone()) ?? result.Output;
-        var outcome = new EditOutcome { Input = inFull, Out = outFull, Edit = result };
+        var outcome = new EditOutcome { Input = inFull, Out = outFull, Edit = result, Warnings = NameWarnings(inFull, outName) };
+        foreach (var nw in outcome.Warnings) Log.Write($"edit: WARNING: {nw}");
         // 0.28.0: the temporary file has --out's name, so gap and check prove the file under the name it is kept as
         var tmp = PluginEdit.WriteTemp(outFull, outName, written);
         try
@@ -371,6 +375,41 @@ public static class EditProof
         string[] names = [name, outName];
         var known = before.Select(e => Normal(e, names, null)).Concat(before.Select(e => Normal(e, names, remap))).ToHashSet(StringComparer.Ordinal);
         return after => known.Contains(Normal(after, names, null));
+    }
+
+    /// <summary>0.29.0 (PMTW6 row 17): what --out's new name loses. The game finds a localized plugin's text in
+    /// Strings\&lt;name&gt;_&lt;language&gt;.STRINGS (and .DLSTRINGS, .ILSTRINGS) and loads a plugin's "&lt;name&gt; - *.ba2"
+    /// archives by the plugin's name, so a new name without the same files shows no text or loses the archives. A
+    /// warning, not a refusal: the new file is right, and the modder can rename it back or copy the files under the new
+    /// name. No warning when --out keeps the input's name (another folder, or only another extension).</summary>
+    public static List<string> NameWarnings(string inFull, string outName)
+    {
+        var warnings = new List<string>();
+        var stem = Path.GetFileNameWithoutExtension(inFull);
+        var outStem = Path.GetFileNameWithoutExtension(outName);
+        if (stem.Equals(outStem, PathCase)) return warnings;
+        string s = SafeText.OneLine(stem), o = SafeText.OneLine(outStem), oName = SafeText.OneLine(outName);
+        if (RawHeader.Read(inFull) is { } head && (head.Flags & Flags.Localized) != 0)
+            warnings.Add($"{SafeText.OneLine(Path.GetFileName(inFull))} is localized: the game finds its text in Strings\\{s}_<language>.STRINGS, .DLSTRINGS and .ILSTRINGS by the plugin's name, so {oName} shows no names or lines until you copy those files as Strings\\{o}_<language>.* (or give the new file the original's name).");
+        var archives = new List<string>();
+        try
+        {
+            if (Path.GetDirectoryName(inFull) is { } dir)
+                archives = Directory.EnumerateFiles(dir, "*.ba2")
+                    .Select(Path.GetFileName).OfType<string>()
+                    .Where(f => f.StartsWith(stem + " - ", PathCase))
+                    .Order(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log.Write($"edit: the archives beside the input can't be listed ({e.GetType().Name}: {e.Message})");
+        }
+        if (archives.Count > 0)
+        {
+            var shown = string.Join(", ", archives.Take(3).Select(SafeText.OneLine)) + (archives.Count > 3 ? $" and {archives.Count - 3} more" : "");
+            warnings.Add($"{shown} beside the plugin load{(archives.Count == 1 ? "s" : "")} only with a plugin named {SafeText.OneLine(Path.GetFileName(inFull))}, so {oName} loads without {(archives.Count == 1 ? "it" : "them")} until you rename {(archives.Count == 1 ? "it" : "them")} to \"{o} - ...\" (or give the new file the original's name).");
+        }
+        return warnings;
     }
 
     /// <summary>The 0.28.0 refusals of --out's file name, before anything is written: a name that is one of the

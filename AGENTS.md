@@ -541,8 +541,11 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     light or medium plugin or one with own records outside `000800` to `000FFF`; `--set-text` on a localized plugin,
     on a record not found, with a response number out of range, or twice on one record in a run. Proofs, always run before the file is kept: `diff`
     (only the intended changes), `gap` (no new loss) and `check` (no new ERROR); a failed proof deletes the new file
-    (exit 1). Exit 0 = kept. `--json` has `edits`, `proof` (`diff`, `gap`, `check`, each `passed` and `reason`), `kept` and
-    `result` (`kept`, `not kept`, `refused` or `cannot run`). A run takes seconds to about 20 seconds. Tell the user the
+    (exit 1). Exit 0 = kept. `--json` has `edits`, `proof` (`diff`, `gap`, `check`, each `passed` and `reason`),
+    `warnings`, `kept` and `result` (`kept`, `not kept`, `refused` or `cannot run`). Since 0.29.0 an `--out` with a
+    new name gives a `WARNING:` line (and a `warnings` entry; not a refusal, the exit code is unchanged) when the plugin
+    is localized (its `Strings\<name>_<language>.STRINGS` files) or has `<name> - *.ba2` archives beside it, because
+    the game finds both by the plugin's name. A run takes seconds to about 20 seconds. Tell the user the
     original is unchanged and the new file is theirs to test, under the original's name (keep a copy of the original):
     the game finds the plugin's archives, and other plugins find their masters, by file name. After `--set-light`, a
     plugin that has this one as a master must be re-saved against the light copy, since Starfield stores links to

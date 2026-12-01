@@ -35,7 +35,9 @@ public static class EditCommand
         "  check (no new ERROR). Otherwise it is deleted, and the proof that failed says why.\n" +
         "  --out          the new plugin file; it must not exist yet, and it can't be the input or named like one of its\n" +
         "                 masters. An .esl name needs a light plugin (the game loads every .esl as light), and an .esl\n" +
-        "                 input without the light flag needs an .esl --out or --set-light.\n" +
+        "                 input without the light flag needs an .esl --out or --set-light. A new name gives a WARNING when\n" +
+        "                 the plugin is localized or has \"<name> - *.ba2\" archives beside it: the game finds both by the\n" +
+        "                 plugin's name, so copy or rename them to match, or give the new file the original's name.\n" +
         "  --drop-master  remove a master the plugin doesn't use (the FormIDs after it are renumbered); refused if anything uses it.\n" +
         "                 Only values Mutagen reads as links are renumbered; a number that only looks like one is left alone\n" +
         "                 (and the report counts it), and one that names a real record is refused.\n" +
@@ -47,7 +49,7 @@ public static class EditCommand
         "                 refused (its text is in .STRINGS files).\n" +
         "  --data         the game's Data folder, for the masters (default: Steam's usual folder)\n" +
         "  --masters-dir  look for masters here first (default: the plugin's own folder), then in the Data folder\n" +
-        "  --json         print one JSON object: the edits, each proof's result and whether the new file was kept\n" +
+        "  --json         print one JSON object: the edits, each proof's result, the warnings and whether the new file was kept\n" +
         "  --quiet        leave out the tool's name and version line\n" +
         "  --verbose      also print the log (each step and proof in detail) to stderr\n" +
         "  --log <file>   write that log to a file, for a bug report\n" +
@@ -331,10 +333,12 @@ public static class EditCommand
             sb.AppendLine($"edit {c.Edit}{(c.Record != null ? " " + SafeText.OneLine(c.Record) : "")}: {SafeText.OneLine(c.What)}");
         foreach (var p in o.Proof)
             sb.AppendLine($"proof {p.Name}: {(p.Passed ? "passed" : "FAILED")}: {SafeText.OneLine(p.Reason)}");
+        foreach (var w in o.Warnings) sb.AppendLine($"WARNING: {SafeText.OneLine(w)}");
+        var warned = o.Warnings.Count == 0 ? "" : $"{o.Warnings.Count} warning{(o.Warnings.Count == 1 ? "" : "s")} about the new name; ";
         if (o.Kept)
         {
             sb.AppendLine($"kept {SafeText.OneLine(o.Out)}");
-            sb.Append($"RESULT: KEPT ({o.Proof.Count} proofs passed; {SafeText.OneLine(Path.GetFileName(o.Out))}; {seconds:F1} s)");
+            sb.Append($"RESULT: KEPT ({o.Proof.Count} proofs passed; {SafeText.OneLine(Path.GetFileName(o.Out))}; {warned}{seconds:F1} s)");
         }
         else
         {
@@ -348,7 +352,7 @@ public static class EditCommand
     static string FailedText(ProofResult? f) => f == null ? "a proof didn't run" : $"the {f.Name} proof failed: {SafeText.OneLine(f.Reason)}";
 
     /// <summary>The --json report: tool, version, input, out, edits (each with what it changed), proof (diff, gap and
-    /// check, each with passed and reason), kept, and result ("kept" or "not kept", with error naming the failed proof).</summary>
+    /// check, each with passed and reason), warnings (0.29.0: what the new name loses), kept, and result ("kept" or "not kept", with error naming the failed proof).</summary>
     public static string Json(string version, EditOutcome o)
     {
         var proof = new JsonObject();
@@ -364,6 +368,7 @@ public static class EditCommand
                 ["edit"] = c.Edit, ["record"] = c.Record, ["changed"] = c.What,
             }).ToArray()),
             ["proof"] = proof,
+            ["warnings"] = new JsonArray(o.Warnings.Select(w => (JsonNode?)JsonValue.Create(w)).ToArray()),
             ["kept"] = o.Kept,
             ["result"] = o.Kept ? "kept" : "not kept",
         };
