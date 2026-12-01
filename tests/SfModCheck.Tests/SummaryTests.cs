@@ -389,6 +389,43 @@ public class SummaryTests
         Assert.Equal(0, pn.GetProperty("interiors").GetProperty("placed").GetProperty("new").GetInt32());
     }
 
+    /// <summary>0.29.0 code-review round 1: records whose FormID names a master index past the end of the master list
+    /// count as the plugin's own in the cells and placed references too, as they do in the counts per type (row 19).
+    /// Places.esm (one master) gets its own cell M_Int and its own placed references rewritten from index 01 to 05.</summary>
+    [Fact]
+    public void Cells_and_placed_references_past_the_master_list_count_as_new()
+    {
+        using var s = new PlaceSet();
+        var mod = Path.Combine(s.ModDir, "Places.esm");
+        var b = File.ReadAllBytes(mod);
+        var items = Bytes.Items(b);
+        uint cellId = 0;
+        foreach (var i in items.Where(i => !i.Group && i.Sig == "CELL" && Bytes.U32(b, i.Off + 12) >> 24 == 0x01))
+        {
+            cellId = Bytes.U32(b, i.Off + 12);
+            Bytes.SetU32(b, i.Off + 12, 0x05000000u | (cellId & 0xFFFFFF));
+        }
+        Assert.NotEqual(0u, cellId);
+        foreach (var g in items.Where(i => i.Group && Bytes.U32(b, i.Off + 8) == cellId)) Bytes.SetU32(b, g.Off + 8, 0x05000000u | (cellId & 0xFFFFFF));
+        int refs = 0;
+        foreach (var i in items.Where(i => !i.Group && i.Sig == "REFR" && Bytes.U32(b, i.Off + 12) >> 24 == 0x01))
+        {
+            Bytes.SetU32(b, i.Off + 12, 0x05000000u | (Bytes.U32(b, i.Off + 12) & 0xFFFFFF));
+            refs++;
+        }
+        Assert.Equal(3, refs);
+        File.WriteAllBytes(mod, b);
+
+        var (code, stdout, stderr) = s.Summary();
+        Assert.True(code == 0, stdout + stderr);
+        var lines = Lines(stdout);
+        Assert.Contains(lines, l => l.StartsWith("  WARNING: 4 records have a FormID whose master index is past the end"));
+        Assert.True(lines.Contains($"      {s.MInt} M_Int (new): 2 records"), stdout);
+        Assert.DoesNotContain("no full master", stdout);
+        Assert.True(lines.Contains("      Placed references: 1 new, 2 overrides (1 deleted); by base type: MISC 2, STAT 1"), stdout);
+        Assert.True(lines.Contains("      Placed references: 2 new, 0 overrides; by base type: (base not found) 1, STAT 1"), stdout);
+    }
+
     /// <summary>Plan step 5: every key of C.8's JSON (with the step 4 additions) is there, with no others, each with the
     /// right kind, on a plugin with ITMs and changed fields, on one with cells and placed references, and from an archive.</summary>
     [Fact]

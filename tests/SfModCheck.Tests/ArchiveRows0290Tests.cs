@@ -72,6 +72,44 @@ public class ArchiveRows0290Tests
         Assert.Equal(["Lib.esm", "Mod.esm"], doc.RootElement.GetProperty("plugins").EnumerateArray().Select(e => e.GetString()).ToArray());
     }
 
+    /// <summary>0.29.0 code-review round 1: a plugin that holds the same FormID twice (M_Two given M_One's) shows that
+    /// record once, held by the plugin once, as 0.28.1 did; and a plugin whose name has ", " in it stays one entry of
+    /// the JSON `plugins` array.</summary>
+    [Fact]
+    public void Find_with_no_record_names_a_plugin_once_for_a_duplicate_record_and_keeps_a_name_with_a_comma_whole()
+    {
+        using var s = new Set();
+        // Mutagen refuses a FormID twice in one group, so the second copy is in another group: a keyword and a misc item
+        var dupDir = s.Sub("dup");
+        var d = Plugin.New("Dup.esm", PluginStyle.Full, "test", "made-up damaged mod");
+        d.Keywords.AddNew("D_Kw");
+        d.MiscItems.AddNew("D_Misc");
+        using (var g = new GameData(dupDir)) PluginWriter.Write(d, dupDir, g, NoGap);
+        var dup = Path.Combine(dupDir, "Dup.esm");
+        var b = File.ReadAllBytes(dup);
+        var items = Bytes.Items(b);
+        var dupId = Bytes.U32(b, items.Single(i => !i.Group && i.Sig == "KYWD").Off + 12);
+        Bytes.SetU32(b, items.Single(i => !i.Group && i.Sig == "MISC").Off + 12, dupId);
+        File.WriteAllBytes(dup, b);
+        var (code, json, err) = ExeTests.RunSplit("find", "--plugin", dup, "--data", s.Data, "--json");
+        Assert.True(code == 0, json + err);
+        using (var doc = JsonDocument.Parse(json))
+        {
+            var holders = doc.RootElement.GetProperty("matches").EnumerateArray()
+                .Where(m => m.GetProperty("formKey").GetString()!.StartsWith($"{dupId & 0xFFFFFF:X6}:"))
+                .Select(m => m.GetProperty("plugins").EnumerateArray().Select(e => e.GetString()).ToArray()).ToList();
+            Assert.True(holders.Count == 1, json);
+            Assert.Equal(["Dup.esm"], holders[0]);
+        }
+
+        File.Copy(Path.Combine(s.ModDir, "Lib.esm"), Path.Combine(s.ModDir, "Lib, Two.esm"));
+        var zip = s.Zip("Comma.zip", "Lib, Two.esm", "Mod.esm");
+        var (jc, j2, je) = ExeTests.RunSplit("find", "--plugin", zip, "--data", s.Data, "--json");
+        Assert.True(jc == 0, j2 + je);
+        using var d2 = JsonDocument.Parse(j2);
+        Assert.Equal(["Lib, Two.esm", "Mod.esm"], d2.RootElement.GetProperty("plugins").EnumerateArray().Select(e => e.GetString()).ToArray());
+    }
+
     [Fact]
     public void Find_with_no_record_on_one_plugin_still_names_just_that_plugin()
     {

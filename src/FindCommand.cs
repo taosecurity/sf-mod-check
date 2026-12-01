@@ -575,16 +575,17 @@ public static class FindCommand
         var seen = new HashSet<FormKey>();
         foreach (var target in targets)
         {
-            Analyzer.Where = $"listing the records in {name}";
+            Analyzer.Where = $"listing the records in {target.FileName}";
             try
             {
                 foreach (var r in target.Mod.EnumerateMajorRecords())
                 {
                     if (seen.Add(r.FormKey)) { all.Add(r); holder[r.FormKey] = new() { (target, r) }; }
-                    else holder[r.FormKey].Add((target, r));
+                    // code-review round 1: a plugin holding a FormID twice is still one holder (0.28.1 kept the first)
+                    else if (!holder[r.FormKey].Any(h => ReferenceEquals(h.Item1, target))) holder[r.FormKey].Add((target, r));
                 }
             }
-            catch (Exception e) when (Fatal.Recoverable(e)) { unread.Add($"{name} couldn't be read in full ({e.GetType().Name}: {SafeText.OneLine(e.Message.Split('\n')[0])}); its later records aren't listed"); }
+            catch (Exception e) when (Fatal.Recoverable(e)) { unread.Add($"{target.FileName} couldn't be read in full ({e.GetType().Name}: {SafeText.OneLine(e.Message.Split('\n')[0])}); its later records aren't listed"); }
         }
         if (all.Count == 0 && unread.Count > 0)
         {
@@ -616,7 +617,7 @@ public static class FindCommand
         if (kept.Count == 0)
         {
             var what = $"no records{(type != null ? $" of type {type}" : "")} in {name}";
-            if (json) Console.WriteLine(Json(version, null, type, source, lo.Plugins.Count, matches, "not found", null, root => ListJson(root, name, kept.Count, byType)));
+            if (json) Console.WriteLine(Json(version, null, type, source, lo.Plugins.Count, matches, "not found", null, root => ListJson(root, name, targets, kept.Count, byType)));
             else
             {
                 Console.WriteLine(summary);
@@ -625,7 +626,7 @@ public static class FindCommand
             Log.Write($"result: not found ({what}), exit code 1, {sw.Elapsed.TotalSeconds:F1} s");
             return 1;
         }
-        if (json) Console.WriteLine(Json(version, null, type, source, lo.Plugins.Count, matches, "found", null, root => ListJson(root, name, kept.Count, byType)));
+        if (json) Console.WriteLine(Json(version, null, type, source, lo.Plugins.Count, matches, "found", null, root => ListJson(root, name, targets, kept.Count, byType)));
         else
         {
             if (!quiet) Console.WriteLine($"sf-mod-check {version} find: every record{(type != null ? $" of type {type}" : "")} in {name} (load order: {source})");
@@ -641,10 +642,10 @@ public static class FindCommand
         return 0;
     }
 
-    static void ListJson(JsonObject root, string plugin, int total, List<(string Type, int Count)> byType)
+    static void ListJson(JsonObject root, string plugin, List<PluginInfo> targets, int total, List<(string Type, int Count)> byType)
     {
         root["plugin"] = plugin;
-        root["plugins"] = new JsonArray(plugin.Split(", ").Select(p => (JsonNode)p).ToArray());
+        root["plugins"] = new JsonArray(targets.Select(t => (JsonNode)t.FileName).ToArray());
         root["total"] = total;
         root["listed"] = root["matches"]!.AsArray().Count;
         var bt = new JsonObject();

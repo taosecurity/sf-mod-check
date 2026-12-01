@@ -469,7 +469,13 @@ public static class SummaryCommand
         var sw = Stopwatch.StartNew();
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var m in ix.Header.Masters) names.TryAdd(m, m);
-        string Show(RecKey k) => $"{k.Local:X6}:{(k.Own ? t.FileName : names.TryGetValue(k.File, out var n) ? n : k.File)}";
+        // 0.29.0 code-review round 1: a record past the master list is the plugin's own here too, as in the counts per
+        // type (row 19); its key keeps the stored FormID, so it shows masked like an own one
+        var past = ix.PastEndRecords.Select(p => p.Key).ToHashSet();
+        bool Mine(RecKey k) => k.Own || past.Contains(k);
+        string Show(RecKey k) => k.Own ? $"{k.Local:X6}:{t.FileName}"
+            : past.Contains(k) ? $"{IdMap.Mask(k.Local, ix.Header.Style):X6}:{t.FileName}"
+            : $"{k.Local:X6}:{(names.TryGetValue(k.File, out var n) ? n : k.File)}";
 
         var cells = new Dictionary<RecKey, (RecKey? World, int Records)>();
         var placed = new List<(RecKey Key, RecInfo Info)>();
@@ -490,7 +496,7 @@ public static class SummaryCommand
         var wanted = new Dictionary<string, Dictionary<uint, RecordIndex.Want>>(StringComparer.OrdinalIgnoreCase);
         void Want(RecKey k, RecordIndex.Want what)
         {
-            if (k.Own) return;
+            if (Mine(k)) return;
             if (!wanted.TryGetValue(k.File, out var d)) wanted[k.File] = d = new();
             d[k.Local] = d.GetValueOrDefault(k.Local) | what;
         }
@@ -516,13 +522,13 @@ public static class SummaryCommand
             wanted.Clear();
         }
         // first, a deleted override usually keeps no NAME (Mutagen writes none): its base is the master version's
-        foreach (var b in bases) if (b.Base == null && !b.Ref.Own) Want(b.Ref, RecordIndex.Want.Base);
+        foreach (var b in bases) if (b.Base == null && !Mine(b.Ref)) Want(b.Ref, RecordIndex.Want.Base);
         if (wanted.Count > 0)
         {
             LookUp();
             var selfName = t.FileName.ToLowerInvariant();
             for (int i = 0; i < bases.Count; i++)
-                if (bases[i].Base == null && !bases[i].Ref.Own && found.TryGetValue(bases[i].Ref.File, out var d) && d.TryGetValue(bases[i].Ref.Local, out var x)
+                if (bases[i].Base == null && !Mine(bases[i].Ref) && found.TryGetValue(bases[i].Ref.File, out var d) && d.TryGetValue(bases[i].Ref.Local, out var x)
                     && x.Base is { } mb)
                     bases[i] = bases[i] with { Base = mb.File == selfName ? new RecKey("", mb.Local) : mb };
         }
@@ -535,7 +541,7 @@ public static class SummaryCommand
         }
         LookUp();
         (string Sig, string? EditorId)? Lookup(RecKey k) =>
-            k.Own ? (ix.Records.TryGetValue(k, out var i) ? (i.Sig, i.EditorId) : null)
+            Mine(k) ? (ix.Records.TryGetValue(k, out var i) ? (i.Sig, i.EditorId) : null)
             : found.TryGetValue(k.File, out var d) && d.TryGetValue(k.Local, out var x) ? (x.Sig, x.EditorId) : null;
         string? EdidOf(RecKey k) => ix.Records.TryGetValue(k, out var i) && i.EditorId != null ? i.EditorId : Lookup(k)?.EditorId;
 
@@ -543,15 +549,15 @@ public static class SummaryCommand
         Place PlaceOf(RecKey? w)
         {
             if (w is not { } wk) return s.Interiors;
-            if (!worlds.TryGetValue(wk, out var p)) worlds[wk] = p = new Place { FormKey = Show(wk), EditorId = EdidOf(wk), Own = wk.Own };
+            if (!worlds.TryGetValue(wk, out var p)) worlds[wk] = p = new Place { FormKey = Show(wk), EditorId = EdidOf(wk), Own = Mine(wk) };
             return p;
         }
         foreach (var (ck, c) in cells)
-            PlaceOf(c.World).Cells.Add(new CellTouch { FormKey = Show(ck), EditorId = EdidOf(ck), Own = ck.Own, Records = c.Records });
+            PlaceOf(c.World).Cells.Add(new CellTouch { FormKey = Show(ck), EditorId = EdidOf(ck), Own = Mine(ck), Records = c.Records });
         foreach (var (rk, info, bk) in bases)
         {
             var pc = PlaceOf(info.Cell is { } ck && cells.TryGetValue(ck, out var c) ? c.World : info.World).Placed;
-            if (rk.Own) pc.New++;
+            if (Mine(rk)) pc.New++;
             else
             {
                 pc.Override++;
