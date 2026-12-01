@@ -1,0 +1,33 @@
+{
+  "about": "sf-mod-check's adoption of the PMT shared test sets (0.29.0). Every other file in this folder is a byte-for-byte copy of the house set and is never edited here. tests/SfModCheck.Tests/SharedSetsTests.cs reads the cases: set 1 through patch check --json (its --manifest is the input), set 2 through patch check --manifest (JSON) and conflict --plugins (text), set 3 through check, set 4 through SafeText.OneLine and set 5's path spellings through OutGuard.SameFile.",
+  "tool": "sf-mod-check",
+  "shared_version": 1,
+  "sets": ["out-paths", "damaged-inputs", "damaged-plugins", "terminal-text", "paths-and-programs"],
+  "skipped_sets": {},
+  "exit_codes": {"ok": [0], "finding": [1], "refuse": [2]},
+  "not_applicable": {
+    "out-inside-cleaned-folder": "sf-mod-check empties no folder the user names; it deletes only its own temporary work folders.",
+    "p-normal": "sf-mod-check never searches PATH: it runs only programs the user names by path (release --papyrus and --dmmdeps, triage --manalyze).",
+    "p-cwd-planted-path-has-real": "sf-mod-check never searches PATH or the current folder for a program; every program it runs is a path the user gives.",
+    "p-cwd-planted-only": "sf-mod-check never searches PATH or the current folder for a program; every program it runs is a path the user gives.",
+    "p-dot-entry": "sf-mod-check never reads PATH; every program it runs is a path the user gives.",
+    "p-empty-entry": "sf-mod-check never reads PATH; every program it runs is a path the user gives.",
+    "p-relative-entry": "sf-mod-check never reads PATH; every program it runs is a path the user gives.",
+    "p-quoted-entry": "sf-mod-check never reads PATH; every program it runs is a path the user gives.",
+    "p-path-order": "sf-mod-check never reads PATH; every program it runs is a path the user gives.",
+    "p-name-with-extension": "sf-mod-check never looks a program up by name; every program it runs is a path the user gives.",
+    "p-given-path": "Every program sf-mod-check runs is a path the user gives, used as given (release --papyrus and --dmmdeps, triage --manalyze); the test only checks that the source never reads PATH.",
+    "p-system-tool": "sf-mod-check starts no Windows system program.",
+    "s-unc-trailing": "The test has no network share to compare folders on.",
+    "s-inside-true": "sf-mod-check empties no folder the user names, so it never asks whether one folder is inside another.",
+    "s-inside-other-case": "sf-mod-check empties no folder the user names, so it never asks whether one folder is inside another.",
+    "s-inside-prefix-trap": "sf-mod-check empties no folder the user names, so it never asks whether one folder is inside another.",
+    "s-inside-itself": "sf-mod-check empties no folder the user names, so it never asks whether one folder is inside another.",
+    "u-unc-typed": "A typed path is handed to the file system as given; the test has no network share to try it on.",
+    "u-unc-from-file": "sf-mod-check opens no path read from a file: names from Plugins.txt, patch-sources.json and plugin headers are matched against the files in the Data folder, and a master name with a folder part is refused (set 3, MasterOutside)."
+  },
+  "known_limits": {
+    "s-case-posix": "C: the output guard compares paths without letter case on every system, so on Linux it can refuse an output named like an input in other case (too careful, never unsafe).",
+    "c-case-twin-folders": "C: two folders whose names differ only in letter case exist only on a case-sensitive file system, where the game doesn't run; sf-mod-check doesn't look for them."
+  }
+}

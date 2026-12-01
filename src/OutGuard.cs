@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace SfModCheck;
 
 /// <summary>0.28.1 (Round 3, C2 and A4): the one refusal for a file the user names with --out (text, scenes, voice-lines),
@@ -94,16 +96,70 @@ static class OutGuard
     }
 
     /// <summary>True when two paths name the same file, with links followed (the typed full paths are compared when
-    /// either can't be resolved). Letter case is ignored, so a refusal can only be too careful.</summary>
+    /// either can't be resolved). Letter case is ignored, so a refusal can only be too careful. 0.29.0 (PMTW6 shared
+    /// test set 1): two existing files are also compared by their file ID, which catches a hard link (a second name of
+    /// the same file) on Windows and Linux.</summary>
     public static bool SameFile(string a, string b)
     {
         try
         {
             var ra = DiffCommand.RealPath(a) ?? Path.GetFullPath(a);
             var rb = DiffCommand.RealPath(b) ?? Path.GetFullPath(b);
-            return string.Equals(ra, rb, PathCase);
+            if (string.Equals(ra, rb, PathCase)) return true;
+            return FileId(ra) is { } ia && FileId(rb) is { } ib && ia == ib;
         }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
+    }
+
+    /// <summary>An existing file's identity (volume and file index on Windows, device and inode on Linux), or null for a
+    /// folder, a file that doesn't exist or can't be opened, or another system.</summary>
+    internal static (ulong Volume, ulong Index)? FileId(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            if (OperatingSystem.IsWindows())
+            {
+                using var h = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (!GetFileInformationByHandle(h, out var info)) return null;
+                return (info.VolumeSerialNumber, ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow);
+            }
+            return UnixFileId(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return null; }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct ByHandleFileInformation
+    {
+        public uint FileAttributes;
+        public uint CreationLow, CreationHigh, LastAccessLow, LastAccessHigh, LastWriteLow, LastWriteHigh;
+        public uint VolumeSerialNumber;
+        public uint FileSizeHigh, FileSizeLow;
+        public uint NumberOfLinks;
+        public uint FileIndexHigh, FileIndexLow;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, out ByHandleFileInformation info);
+
+    /// <summary>glibc's stat(), looked up at run time so a system without it (an old glibc, musl, macOS) gets null instead
+    /// of a load error. On 64-bit Linux (x64 and arm64) struct stat starts with the 8-byte st_dev and the 8-byte st_ino.</summary>
+    static readonly Lazy<IntPtr> LibcStat = new(() =>
+        OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture is Architecture.X64 or Architecture.Arm64
+        && NativeLibrary.TryLoad("libc.so.6", out var lib) && NativeLibrary.TryGetExport(lib, "stat", out var fn) ? fn : IntPtr.Zero);
+
+    static unsafe (ulong, ulong)? UnixFileId(string path)
+    {
+        var fn = LibcStat.Value;
+        if (fn == IntPtr.Zero) return null;
+        var name = System.Text.Encoding.UTF8.GetBytes(path + "\0");
+        var buf = new byte[256];   // struct stat is 144 bytes on x64 and 128 on arm64
+        fixed (byte* n = name)
+        fixed (byte* b = buf)
+            if (((delegate* unmanaged<byte*, byte*, int>)fn)(n, b) != 0) return null;
+        return (BitConverter.ToUInt64(buf, 0), BitConverter.ToUInt64(buf, 8));
     }
 
     /// <summary>The refusal for an output file that is the same file as another file of the run (--out and --log, or

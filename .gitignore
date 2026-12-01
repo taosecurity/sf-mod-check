@@ -10,3 +10,4 @@ out/
 *.ba2
 Plugins.txt
 plugins.txt
+!tests/shared/damaged-plugins/*.esm

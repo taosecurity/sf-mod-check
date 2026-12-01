@@ -3,3 +3,4 @@
 *.zip binary
 *.exe binary
 *.cmd text eol=crlf
+tests/shared/** -text

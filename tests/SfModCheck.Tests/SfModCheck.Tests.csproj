@@ -28,6 +28,11 @@
     <ProjectReference Include="..\..\src\sfmodcheck.csproj" />
   </ItemGroup>
 
+  <!-- 0.29.0: the PMT shared test sets (tests\shared, a copy of the house set; SharedSetsTests.cs reads them) -->
+  <ItemGroup>
+    <None Include="..\shared\**" CopyToOutputDirectory="PreserveNewest" LinkBase="shared" />
+  </ItemGroup>
+
   <!-- official Mutagen.Bethesda.Starfield 0.54.4 comes through BuildKit -->
   <ItemGroup Condition="'$(UseBuildKitPackage)' != 'true'">
     <ProjectReference Include="$(BuildKitProject)" />
