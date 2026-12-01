@@ -346,6 +346,20 @@ public class ReleaseRulesTests
     }
 
     [Fact]
+    public void PlayStation_twins_pass_like_the_Xbox_ones_0290()
+    {
+        // 0.29.0 (PMTW6 plan step 7c): the Creation Kit 1.16.244.0 builds "_xbox" and "_ps" archives side by side
+        using var s = new Sandbox();
+        None(Rules(s, MakeZip(s, "MyMod-0.1.0.zip", ("MyMod.esm", Plugin()), ("MyMod - Main.ba2", MainBa2()), ("MyMod - Main_xbox.ba2", MainBa2()),
+            ("MyMod - Main_ps.ba2", MainBa2()), ("MyMod - Textures.ba2", MainBa2()), ("MyMod - Textures_ps.ba2", MainBa2()),
+            ("MyMod - Textures01_PS.ba2", MainBa2()))), "archive-name");
+        // a misnamed PlayStation archive keeps its suffix in the rename advice
+        var f = One(Rules(s, MakeZip(s, "B-0.1.0.zip", ("MyMod.esm", Plugin()), ("MyMod - Main.ba2", MainBa2()), ("MyMod - Main_ps.ba2", MainBa2()),
+            ("MyMod - Sounds_ps.ba2", MainBa2()))), "archive-name");
+        Assert.Contains("rename it, for example to MyMod - Main01_ps.ba2", f.Text);
+    }
+
+    [Fact]
     public void Misnamed_archive_is_a_problem_with_a_plugin_and_a_warning_without()
     {
         using var s = new Sandbox();

@@ -385,4 +385,33 @@ public class TriagePluginsTests
         Assert.Contains(Table(c, "Official changes undone").Rows, r => r[2] == "SFBGS003.esm" && r[3] == "XSCL (scale)" && r[5] == "(none)");
         Assert.Contains(Table(c, "Changes to official records").Rows, r => r[0] == "TrCell.esm" && r[1].Contains("REFR") && r[3].StartsWith("XRDS"));
     }
+
+    // ---- 0.29.0 (PMTW6 plan step 7b): an official partial form with a repeated field ----
+
+    static TriagePlugins.RawVersion V(string plugin, bool official, bool partial, params (string Type, int Hash)[] fields) =>
+        new(plugin, official, false, partial, "S_World", fields.Select(f => (f.Type, f.Hash, 4)).ToList());
+
+    [Fact]
+    public void A_partial_official_copy_holding_one_of_two_repeated_fields_is_laid_over_the_base_0290()
+    {
+        // a worldspace with two BNAM fields (one inside a component, one its own); the official update keeps both, the
+        // official add-on's partial copy holds only the first (unchanged); the mod keeps both: nothing is undone
+        var masters = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Starfield.esm", "SFBGS003.esm" };
+        var vs = new List<TriagePlugins.RawVersion>
+        {
+            V("Starfield.esm", true, false, ("EDID", 1), ("BNAM", 10), ("FULL", 2), ("BNAM", 20)),
+            V("SFBGS003.esm", true, false, ("EDID", 1), ("BNAM", 10), ("FULL", 2), ("BNAM", 20)),
+            V("SFBGS050.esm", true, true, ("EDID", 1), ("BNAM", 10)),
+            V("TrWorld.esm", false, false, ("EDID", 1), ("BNAM", 10), ("FULL", 3), ("BNAM", 20)),
+        };
+        Assert.Empty(TriagePlugins.UndoneIn(vs, 3, 1, "WRLD", masters));
+        // the partial copy changes the first BNAM: the mod, which keeps the old one, undoes it (once, on BNAM)
+        vs[2] = V("SFBGS050.esm", true, true, ("EDID", 1), ("BNAM", 11));
+        var hit = Assert.Single(TriagePlugins.UndoneIn(vs, 3, 1, "WRLD", masters));
+        Assert.Equal(("SFBGS050.esm", "BNAM"), (hit.Official.Plugin, hit.Type));
+        // laid over the base: the first BNAM from the partial copy, the second and every other field from the base
+        var layered = TriagePlugins.Layered(vs[1], vs[2]);
+        Assert.Equal(new[] { ("EDID", 1), ("BNAM", 11), ("FULL", 2), ("BNAM", 20) }, layered.Fields.Select(f => (f.Type, f.Hash)));
+        Assert.False(layered.Partial);
+    }
 }

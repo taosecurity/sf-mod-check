@@ -50,6 +50,20 @@ public class KnownGaps6bTests
     }
 
     [Fact]
+    public void Condition_functions_961_965_and_966_are_known_0290()
+    {
+        // 0.29.0 (PMTW6 plan step 7a): GetGamePlayOptionCurrentValue, IsInVehicle and AreVehiclesUnlocked (xEdit's
+        // names) are real functions Mutagen 0.54.4 lacks; mods use them, so check gives no "isn't one sf-mod-check knows"
+        using var w = new World();
+        var p = w.Build("pkgknown", m => AddPackage(m,
+            new ConditionFloat { Data = new UnknownConditionData { Function = (Condition.Function)961 }, ComparisonValue = 1 },
+            new ConditionFloat { Data = new UnknownConditionData { Function = (Condition.Function)965 }, ComparisonValue = 1 },
+            new ConditionFloat { Data = new UnknownConditionData { Function = (Condition.Function)966 }, ComparisonValue = 1 }));
+        var r = w.Check(p);
+        Assert.DoesNotContain(r.Findings, f => f.Check == "conditions" && f.Text.Contains("isn't one sf-mod-check knows"));
+    }
+
+    [Fact]
     public void A_package_target_condition_with_an_empty_form_parameter_is_found()
     {
         using var w = new World();

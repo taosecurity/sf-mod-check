@@ -303,7 +303,7 @@ public static class ReleaseRules
             if (!m.Success)
             {
                 Log.Write($"archive-name: {rel(a)}: part \"{part}\" isn't Main, Textures or Voices_<language>: WARNING");
-                o.Add(new(Level.Warning, "archive-name", $"{p.Name}: archive {rel(a)}: the game loads a plugin's archives by itself only when the part after \" - \" is Main or Textures (optionally numbered 01 to 99) or a voice archive such as Voices_en, so it doesn't load this one by itself. {IniNote} Otherwise rename it, for example to {FreeMainName(c, dir, Path.GetFileName(a)[..plugin.Length], part.EndsWith("_xbox", StringComparison.Ordinal) ? Path.GetFileNameWithoutExtension(a)[^5..] : "", suggested, inZips)}."));
+                o.Add(new(Level.Warning, "archive-name", $"{p.Name}: archive {rel(a)}: the game loads a plugin's archives by itself only when the part after \" - \" is Main or Textures (optionally numbered 01 to 99) or a voice archive such as Voices_en, so it doesn't load this one by itself. {IniNote} Otherwise rename it, for example to {FreeMainName(c, dir, Path.GetFileName(a)[..plugin.Length], ConsoleSuffix(part, a), suggested, inZips)}."));
                 return;
             }
             Log.Write($"archive-name: {rel(a)} loads with {loadsWith}");
@@ -317,10 +317,20 @@ public static class ReleaseRules
     }
 
     /// <summary>The archive parts the game's plugin loader opens by itself (names are lower case here): Main or Textures,
-    /// optionally numbered 01 to 99, and the Xbox twin of each; and the voice archive of a language, Voices_&lt;language&gt;
+    /// optionally numbered 01 to 99, and the Xbox and PlayStation twin of each ("_xbox", and "_ps" since 0.29.0: the
+    /// Creation Kit 1.16.244.0 lists them side by side); and the voice archive of a language, Voices_&lt;language&gt;
     /// (the official add-ons ship "&lt;plugin&gt; - Voices_en.ba2", "- Voices_de" and so on, listed in no INI, and the game
     /// holds the part string " - Voices_"; not numbered).</summary>
-    static readonly Regex LoadedPart = new(@"^(?:(main|textures)(0[1-9]|[1-9][0-9])?(_xbox)?|voices_[a-z][a-z0-9_]*)$", RegexOptions.CultureInvariant);
+    static readonly Regex LoadedPart = new(@"^(?:(main|textures)(0[1-9]|[1-9][0-9])?(_xbox|_ps)?|voices_[a-z][a-z0-9_]*)$", RegexOptions.CultureInvariant);
+
+    /// <summary>The console suffix of an archive's part ("_xbox" or "_ps"), in the archive's own spelling, or "".
+    /// <paramref name="part"/> is lower case.</summary>
+    static string ConsoleSuffix(string part, string archive)
+    {
+        var stem = Path.GetFileNameWithoutExtension(archive);
+        return part.EndsWith("_xbox", StringComparison.Ordinal) ? stem[^5..]
+             : part.EndsWith("_ps", StringComparison.Ordinal) ? stem[^3..] : "";
+    }
 
     const string IniNote = "An INI archive list (for example sResourceIndexFileList in the [Archive] section) can still load it on purpose; if that is the plan, ignore this warning.";
 
@@ -328,8 +338,8 @@ public static class ReleaseRules
     /// "&lt;plugin&gt; - Main.ba2" when it is free, else the first free "&lt;plugin&gt; - MainNN.ba2". Taken names are the
     /// archives beside it in the zips and, at the top level for a plugin outside the zips, the files in the Data folder
     /// and the --masters-dir folders, so the advice never overwrites the mod's own Main archive or the patched mod's. For
-    /// a plugin in the zips, those folders hold at most an older install that this release replaces (review round 5). An Xbox archive keeps its "_xbox"
-    /// suffix (in its own spelling), and a name already suggested for another archive of the zip counts as taken
+    /// a plugin in the zips, those folders hold at most an older install that this release replaces (review round 5). An Xbox or PlayStation archive keeps its "_xbox"
+    /// or "_ps" suffix (in its own spelling), and a name already suggested for another archive of the zip counts as taken
     /// (review round 3).</summary>
     static string FreeMainName(ReleaseContext c, string dir, string plugin, string xbox, HashSet<string> suggested, bool inZips)
     {

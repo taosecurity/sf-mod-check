@@ -250,7 +250,7 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
         sf-mod-check release MyMod-1.0.0.zip --profile creations
 
     It fails on INI, DLL, EXE, ASI or SFSE files, scripts that call SFSE plugins, masters not known to be on Creations,
-    texture archives with no `_xbox.ba2` twin, and a zip over 2 GB (each zip is checked on its own). It warns about other archives with no twin, PC-format sound, and
+    texture archives with no `_xbox.ba2` twin, and a zip over 2 GB (each zip is checked on its own). A PlayStation archive (`_ps.ba2`, 0.29.0) is a console copy like the Xbox one and needs no twin. It warns about other archives with no twin, PC-format sound, and
     `Debug.Notification` or `Debug.MessageBox` calls players would see (they show nothing on consoles). A script that
     calls an SFSE plugin and also calls `Game.IsPluginInstalled` is a WARNING, not a failure: confirm the guard. If that
     script tests only official plugins (Starfield, the DLC, `BlueprintShips-Starfield.esm`, `SFBGS###`, `sftaNN` and their `BlueprintShips-` files), it stays a failure (0.10.1). A master by

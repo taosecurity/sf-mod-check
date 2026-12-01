@@ -213,8 +213,20 @@ public static class Rules
         return d;
     });
 
-    /// <summary>True when a function number is neither in Mutagen's list nor used by the official masters.</summary>
-    public static bool UnknownFunction(IConditionDataGetter d) => d is IUnknownConditionDataGetter && !FunctionsSeen.Value.Contains((int)d.Function);
+    /// <summary>0.29.0: condition functions the game has that Mutagen 0.54.4's list lacks, with the names xEdit's public
+    /// Starfield definitions (wbDefinitionsSF1.pas) give them. Real mods use 961 and 965 (a mod's Gameplay Option switch,
+    /// a vehicle check); 966 is also in the official masters' dialogue.</summary>
+    public static readonly IReadOnlyDictionary<int, string> FunctionsNamedOutsideMutagen = new Dictionary<int, string>
+    {
+        [961] = "GetGamePlayOptionCurrentValue",
+        [965] = "IsInVehicle",
+        [966] = "AreVehiclesUnlocked",
+    };
+
+    /// <summary>True when a function number is neither in Mutagen's list, nor used by the official masters, nor one of
+    /// <see cref="FunctionsNamedOutsideMutagen"/>.</summary>
+    public static bool UnknownFunction(IConditionDataGetter d) => d is IUnknownConditionDataGetter
+        && !FunctionsSeen.Value.Contains((int)d.Function) && !FunctionsNamedOutsideMutagen.ContainsKey((int)d.Function);
 
     public static int FunctionsSeenCount => FunctionsSeen.Value.Count;
 
@@ -231,7 +243,7 @@ public static class Rules
             // 0.10.0: a function number the game may not have. Mutagen 0.54.4 reads every function in its list
             // (Condition.Function, 607) into its own class and any other number into UnknownConditionData. The official
             // masters use a few numbers Mutagen lacks (966 in Starfield.esm, found 2026-11-20), so those learned numbers
-            // count as known too.
+            // count as known too, and so do 961 and 965 (0.29.0, named by xEdit's definitions).
             if (d is IUnknownConditionDataGetter)
             {
                 if (!UnknownFunction(d)) return;

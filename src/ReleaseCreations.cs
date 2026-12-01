@@ -9,7 +9,9 @@
 //                                 unless every name it tests is an official plugin's, given as a string (0.10.1)
 //   creations-master     PROBLEM  a master that isn't Bethesda's and isn't known to be on Creations
 //   creations-xbox       PROBLEM  a PC archive with textures and no "<name>_xbox.ba2" twin (the Creation Kit's Xbox
-//                                 pack refuses PC textures); WARNING for any other archive with no twin
+//                                 pack refuses PC textures); WARNING for any other archive with no twin. A
+//                                 PlayStation archive ("<name>_ps.ba2", 0.29.0; the Creation Kit lists _xbox and _ps
+//                                 side by side) is a console copy like the Xbox one: it needs no twin of its own
 //   creations-audio      WARNING  .wem or .bnk sound, in an archive or loose: PC-format audio is silent on consoles
 //                                 until the Creation Kit makes their versions from WAV sources
 //   creations-size       PROBLEM  a zip's plugins and archives over 2 GB (each zip is its own Creation); with
@@ -146,11 +148,12 @@ public static class ReleaseCreations
     /// <summary>The Xbox twin's file name of a PC archive: "MyMod - Main.ba2" gives "MyMod - Main_xbox.ba2".</summary>
     public static string XboxTwin(string archive) => Path.GetFileNameWithoutExtension(archive) + "_xbox.ba2";
 
-    /// <summary>The PC archive's file name of an Xbox twin: "MyMod - Main_xbox.ba2" gives "MyMod - Main.ba2".</summary>
-    public static string PcTwin(string xboxArchive)
+    /// <summary>The PC archive's file name of a console twin: "MyMod - Main_xbox.ba2" and "MyMod - Main_ps.ba2" give
+    /// "MyMod - Main.ba2".</summary>
+    public static string PcTwin(string consoleArchive)
     {
-        var stem = Path.GetFileNameWithoutExtension(xboxArchive);
-        return stem[..^"_xbox".Length] + ".ba2";
+        var stem = Path.GetFileNameWithoutExtension(consoleArchive);
+        return stem[..^(IsPlayStation(consoleArchive) ? "_ps" : "_xbox").Length] + ".ba2";
     }
 
     /// <summary>The full path of a PC archive's Xbox twin: the same folder (code review round 3: two folders of a zip
@@ -165,6 +168,13 @@ public static class ReleaseCreations
     static string ArchiveLabel(ReleasePackage p, string archive) => Path.GetRelativePath(p.Root, archive);
 
     public static bool IsXbox(string archive) => Path.GetFileNameWithoutExtension(archive).EndsWith("_xbox", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>0.29.0: a PlayStation archive, "MyMod - Main_ps.ba2" (the Creation Kit 1.16.244.0 builds "_xbox" and
+    /// "_ps" archives side by side).</summary>
+    public static bool IsPlayStation(string archive) => Path.GetFileNameWithoutExtension(archive).EndsWith("_ps", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>An Xbox or PlayStation archive: a console copy of a PC archive, which needs no Xbox twin of its own.</summary>
+    public static bool IsConsole(string archive) => IsXbox(archive) || IsPlayStation(archive);
 
     public static IEnumerable<ReleaseFinding> Run(ReleaseContext c)
     {
@@ -233,10 +243,10 @@ public static class ReleaseCreations
                     // an unreadable PC archive still needs its Xbox twin (round 4); its textures can't be counted, and the
                     // message says so (round 5). ba2-unreadable already reports every unreadable archive as a PROBLEM,
                     // an Xbox one too, so an unreadable Xbox archive gets only a log line here.
-                    if (!IsXbox(name) && !paths.Contains(XboxTwinPath(a)))
+                    if (!IsConsole(name) && !paths.Contains(XboxTwinPath(a)))
                         Add(Level.Warning, "creations-xbox", $"{p.Name}:{an}: no {XboxTwin(name)}, so Xbox gets no archive (the Creation Kit warns \"Creation for XBox that has no archives\"), and this archive can't be read, so its textures weren't checked; rebuild it, then build the Xbox archive with Archive2's Xbox settings.");
-                    else if (IsXbox(name))
-                        Log.Write($"creations: {p.Name}:{an}: Xbox archive not read, so its sound wasn't checked (ba2-unreadable reports it)");
+                    else if (IsConsole(name))
+                        Log.Write($"creations: {p.Name}:{an}: {(IsXbox(name) ? "Xbox" : "PlayStation")} archive not read, so its sound wasn't checked (ba2-unreadable reports it)");
                     continue;
                 }
                 // sound is counted in every archive, the Xbox one too (code review: copied PC sound there is the case
@@ -249,10 +259,11 @@ public static class ReleaseCreations
                     Add(Level.Warning, "creations-audio", $"{p.Name}:{an} ({Files(sound, "sound file")}) and {ArchiveLabel(p, XboxTwinPath(a))} ({Files(SoundIn(XboxTwinPath(a)), "sound file")}). PC-format audio is silent on Xbox and PlayStation; let the Creation Kit make their versions from WAV sources, or use the game's own sounds.");
                 else if (sound > 0)
                     Add(Level.Warning, "creations-audio", $"{p.Name}:{an}: {Files(sound, "sound file")}. PC-format audio is silent on Xbox and PlayStation; let the Creation Kit make their versions from WAV sources, or use the game's own sounds.");
-                if (IsXbox(name))
+                if (IsConsole(name))
                 {
-                    Add(Level.Note, "creations-xbox", $"{p.Name}: Xbox archive present: {an}.");
-                    Log.Write($"creations: {p.Name}:{an}: {inside.Count} files, {sound} sounds (Xbox archive)");
+                    var console = IsXbox(name) ? "Xbox" : "PlayStation";   // 0.29.0: a _ps archive is a console copy too
+                    Add(Level.Note, "creations-xbox", $"{p.Name}: {console} archive present: {an}.");
+                    Log.Write($"creations: {p.Name}:{an}: {inside.Count} files, {sound} sounds ({console} archive)");
                     continue;
                 }
                 var twin = XboxTwin(name);
@@ -332,19 +343,19 @@ public static class ReleaseCreations
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { err = e.Message; }
             yield return ($"{p.Name}:{rel}", data, err);
         }
-        // An Xbox archive's script that its PC twin also holds, with the same bytes, is skipped so each finding is
+        // An Xbox or PlayStation archive's script that its PC twin also holds, with the same bytes, is skipped so each finding is
         // reported once (code review). Anything else in the twin is read: a script only it holds, a different copy,
         // or every script when the PC archive can't be read (round 2).
         var read = new Dictionary<string, Dictionary<string, byte[]>>(StringComparer.OrdinalIgnoreCase);   // PC archive's full path -> entry -> bytes
-        foreach (var a in p.Archives.OrderBy(x => IsXbox(Path.GetFileName(x)) ? 1 : 0))   // PC archives first
+        foreach (var a in p.Archives.OrderBy(x => IsConsole(Path.GetFileName(x)) ? 1 : 0))   // PC archives first
         {
             var name = Path.GetFileName(a);
             var an = ArchiveLabel(p, a);   // the path in the zip (round 4)
             List<(string Entry, byte[]? Data, string? Error)> s;
             try { s = TriageScripts.ArchiveScripts(a); }
             catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException) { Log.Write($"creations: {p.Name}:{an}: scripts not listed ({e.Message})"); continue; }
-            var twin = IsXbox(name) ? read.GetValueOrDefault(PcTwinPath(a)) : null;   // the same folder's PC archive (round 3)
-            if (!IsXbox(name)) read[a] = s.Where(x => x.Data != null).GroupBy(x => x.Entry, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First().Data!, StringComparer.OrdinalIgnoreCase);
+            var twin = IsConsole(name) ? read.GetValueOrDefault(PcTwinPath(a)) : null;   // the same folder's PC archive (round 3)
+            if (!IsConsole(name)) read[a] = s.Where(x => x.Data != null).GroupBy(x => x.Entry, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First().Data!, StringComparer.OrdinalIgnoreCase);
             int skipped = 0;
             foreach (var (entry, data, err) in s)
             {

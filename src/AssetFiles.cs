@@ -25,7 +25,9 @@ public static class AssetFiles
         return p.StartsWith(baseDir + "\\", StringComparison.Ordinal) ? p : baseDir + "\\" + p;
     }
 
-    /// <summary>The material paths a .nif names (strings in its header's string table ending in ".mat"), data-relative.
+    /// <summary>The material paths a .nif names (strings in its header's string table ending in ".mat" that a shader
+    /// property block's name points at, since 0.29.0; every such string when the file has no shader property block, when
+    /// the blocks can't be walked, or when the file is older than Starfield's stream 172), data-relative.
     /// The header layout is the Gamebryo one nifxml describes: the version line, version, endian, user version, block
     /// count, the Bethesda stream header, the block types, the block indexes and sizes, then the strings. Throws
     /// InvalidDataException when the header doesn't add up.</summary>
@@ -69,16 +71,22 @@ public static class AssetFiles
         for (uint i = 0; i < blocks; i++) sizes[i] = r.U32();
         var strings = r.U32();
         r.U32();                                       // longest string
-        var list = new List<string>();
+        var list = new List<(uint Index, string Path)>();
         for (uint i = 0; i < strings; i++)
         {
             var n = r.U32();
             var s = System.Text.Encoding.UTF8.GetString(r.Take(n));
-            if (s.EndsWith(".mat", StringComparison.OrdinalIgnoreCase) && s.Trim().Length > 4) list.Add(DataRel(s, "materials"));
+            if (s.EndsWith(".mat", StringComparison.OrdinalIgnoreCase) && s.Trim().Length > 4) list.Add((i, DataRel(s, "materials")));
         }
-        var materials = list.Distinct().ToList();
+        List<string> All() => list.Select(x => x.Path).Distinct().ToList();
         var meshes = new List<string>();
-        if (bs < 172) return (materials, meshes, null);   // before Starfield's stream there is no BSGeometry
+        if (bs < 172) return (All(), meshes, null);   // before Starfield's stream there is no BSGeometry
+        // 0.29.0 (PMTW6 plan step 7d): a .mat string counts only when a shader property block's name points at it.
+        // The header's string table can keep material paths nothing uses any more (a mod that renamed a material);
+        // in 8,648 of the game's .nif files every one of 27,539 .mat strings is a BSLightingShaderProperty's name.
+        // A file with no shader property block at all keeps every .mat string, as before (nothing to tell used from unused).
+        var named = new HashSet<uint>();
+        bool shaders = false;
         try
         {
             r.Skip(4L * r.U32());                      // groups
@@ -87,10 +95,14 @@ public static class AssetFiles
                 var start = r.Pos;
                 r.Skip(sizes[i]);
                 if (typeOf[i] >= typeNames.Count) throw new InvalidDataException($"block {i} has type number {typeOf[i]}, but the file lists only {typeNames.Count} types");
-                if (typeNames[typeOf[i]] == "BSGeometry") GeometryNames(d, start, sizes[i], i, meshes);
+                var type = typeNames[typeOf[i]];
+                if (type == "BSGeometry") GeometryNames(d, start, sizes[i], i, meshes);
+                else if (type.EndsWith("ShaderProperty", StringComparison.Ordinal) && sizes[i] >= 4) { shaders = true; named.Add(BitConverter.ToUInt32(d, (int)start)); }
             }
         }
-        catch (InvalidDataException e) { return (materials, meshes.Distinct().ToList(), e.Message); }
+        // the blocks couldn't all be walked: every .mat string counts, as before 0.29.0
+        catch (InvalidDataException e) { return (All(), meshes.Distinct().ToList(), e.Message); }
+        var materials = shaders ? list.Where(x => named.Contains(x.Index)).Select(x => x.Path).Distinct().ToList() : All();
         return (materials, meshes.Distinct().ToList(), null);
     }
 

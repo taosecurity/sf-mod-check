@@ -723,7 +723,7 @@ public static class TriagePlugins
 
     /// <summary>One version of a record, read raw: its plugin, deleted flag, EditorID, and each field's type, size and a
     /// hash of its bytes (no bytes kept).</summary>
-    sealed record RawVersion(string Plugin, bool Official, bool Deleted, bool Partial, string? EditorId, List<(string Type, int Hash, int Size)> Fields);
+    public sealed record RawVersion(string Plugin, bool Official, bool Deleted, bool Partial, string? EditorId, List<(string Type, int Hash, int Size)> Fields);
 
     /// <summary>Starfield's partial form flag: the record holds only the fields it changes (FieldCompare.PartialFormFlag).</summary>
     const uint PartialForm = 0x4000;
@@ -816,14 +816,57 @@ public static class TriagePlugins
                                            $"{(later.Count > 3 ? " and more" : "")}). The game merges its entries, so this isn't listed as an undone change");
                     continue;
                 }
-                foreach (var v in later)
-                    foreach (var t in Differ(bv, v, sig))
-                    {
-                        if (mine.Partial && !mine.Fields.Any(x => x.Type == t)) continue;   // a partial form keeps the value it leaves out
-                        if (!Same(v, mine, t)) undone.Add(new(p.Name, name, sig, key, v.Plugin, FieldName(t), Describe(v, t), Describe(mine, t)));
-                    }
+                foreach (var (v, t) in UndoneIn(vs, at, baseIdx, sig, masters))
+                    undone.Add(new(p.Name, name, sig, key, v.Plugin, FieldName(t), Describe(v, t), Describe(mine, t)));
             }
         }
+    }
+
+    /// <summary>The later official versions (between the base, vs[baseIdx], and the mod's copy, vs[at]; official, not
+    /// deleted, not one of the mod's masters) and the field types where the mod's copy keeps a value that version changed.
+    /// 0.29.0 (PMTW6 plan step 7b): a partial-form copy (flag 0x4000) is first laid over the mod's base copy
+    /// (<see cref="Layered"/>), so an official partial copy that holds one of a field's repeated occurrences (an
+    /// overlay component's BNAM, not the worldspace's own BNAM after it) isn't compared as if it had dropped the
+    /// others. Laying it over the base, not over whatever loads before it, keeps another mod's change from being
+    /// counted as the official copy's. A partial copy of the mod is laid over the base the same way. The version
+    /// returned is the layered one.</summary>
+    public static IEnumerable<(RawVersion Official, string Type)> UndoneIn(List<RawVersion> vs, int at, int baseIdx, string sig, ISet<string> masters)
+    {
+        var mine = vs[at];
+        var bv = vs[baseIdx];
+        RawVersion Over(RawVersion v) => v.Partial && !bv.Partial ? Layered(bv, v) : v;
+        var myEff = Over(mine);
+        for (int i = baseIdx + 1; i < at; i++)
+        {
+            var v = vs[i];
+            if (!v.Official || v.Deleted || masters.Contains(v.Plugin)) continue;
+            var eff = Over(v);
+            foreach (var t in Differ(bv, eff, sig))
+            {
+                if (mine.Partial && !mine.Fields.Any(x => x.Type == t)) continue;   // a partial form keeps the value it leaves out
+                if (!Same(eff, myEff, t)) yield return (eff, t);
+            }
+        }
+    }
+
+    /// <summary>A partial-form copy laid over the copy under it, field type by field type and occurrence by occurrence:
+    /// the partial copy's n-th field of a type replaces the n-th field of that type under it, and every field it leaves
+    /// out keeps the value under it (0.29.0). The result is a full copy (not partial) under the partial copy's plugin.</summary>
+    public static RawVersion Layered(RawVersion under, RawVersion partial)
+    {
+        var top = partial.Fields.GroupBy(x => x.Type).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+        var used = new Dictionary<string, int>(StringComparer.Ordinal);
+        var fields = new List<(string Type, int Hash, int Size)>();
+        foreach (var f in under.Fields)
+        {
+            var n = used.GetValueOrDefault(f.Type);
+            used[f.Type] = n + 1;
+            fields.Add(top.TryGetValue(f.Type, out var mine) && n < mine.Count ? mine[n] : f);
+        }
+        // occurrences the copy under it doesn't have, in the partial copy's order
+        foreach (var (type, list) in top)
+            for (int n = used.GetValueOrDefault(type); n < list.Count; n++) fields.Add(list[n]);
+        return new RawVersion(partial.Plugin, partial.Official, false, false, partial.EditorId ?? under.EditorId, fields);
     }
 
     static RawVersion ReadVersion(RawFile f, RawRecord rec, PluginInfo info)

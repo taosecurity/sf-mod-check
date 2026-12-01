@@ -176,6 +176,21 @@ public class ReleaseCreationsTests
         Assert.Contains(g, x => x.Rule == "creations-xbox" && x.Text.Contains("Good - Main_xbox.ba2"));
     }
 
+    [Fact]
+    public void A_PlayStation_archive_is_a_console_copy_and_needs_no_twin_0290()
+    {
+        // 0.29.0 (PMTW6 plan step 7c): "_ps" is the PlayStation copy, as "_xbox" is the Xbox one
+        using var s = new Sandbox();
+        var zip = MakeZip(s, "Ps-0.1.0.zip", ("Ps.esm", ReleaseRulesTests.Plugin("Starfield.esm")),
+            ("Ps - Textures.ba2", Ba2("DX10", "textures/a.dds")), ("Ps - Textures_xbox.ba2", Ba2("DX10", "textures/a.dds")),
+            ("Ps - Textures_ps.ba2", Ba2("DX10", "textures/a.dds")));
+        var f = Run(s, zip);
+        Assert.True(f.All(x => x.Level == Level.Note), List(f));
+        Assert.DoesNotContain(f, x => x.Text.Contains("_ps_xbox"));
+        Assert.Contains(f, x => x.Rule == "creations-xbox" && x.Text.Contains("PlayStation archive present: Ps - Textures_ps.ba2"));
+        Assert.Equal("Ps - Textures.ba2", ReleaseCreations.PcTwin("Ps - Textures_ps.ba2"));
+    }
+
     static PIns Notify(string text) => PIns.CallStatic("Debug", "Notification", "::NoneVar", PV.Str(text));
     static PIns Jmpf(string v, int ofs) => new(0x16, [PV.Id(v), PV.Int(ofs)]);
     static PIns Jmpt(string v, int ofs) => new(0x15, [PV.Id(v), PV.Int(ofs)]);

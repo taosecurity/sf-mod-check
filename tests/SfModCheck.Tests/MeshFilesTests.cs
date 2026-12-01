@@ -89,6 +89,20 @@ public class MeshFilesTests
     }
 
     [Fact]
+    public void Only_mat_strings_a_shader_property_names_count_0290()
+    {
+        // 0.29.0 (PMTW6 plan step 7d): a mod that renamed a material can leave the old path in the header's string table;
+        // only the string a BSLightingShaderProperty's name points at (here string 2) is a material the .nif uses
+        static byte[] Shader(uint name) => [.. BitConverter.GetBytes(name), .. new byte[8]];
+        var nif = Nif([("NiNode", new byte[30]), ("BSLightingShaderProperty", Shader(2))],
+            "Root", @"materials\sfmtest\old_test.mat", @"materials\sfmtest\wafer.mat", "materials/sfmtest/leftover.mat");
+        var (mats, _, problem) = AssetFiles.NifLinks(nif);
+        Assert.Null(problem);
+        Assert.Equal(new[] { @"materials\sfmtest\wafer.mat" }, mats);
+        Assert.Equal(mats, AssetFiles.NifMaterials(nif));
+    }
+
+    [Fact]
     public void Geometry_inside_the_nif_names_no_file()
     {
         var (_, meshes, problem) = AssetFiles.NifLinks(Nif([("BSGeometry", Geometry(0x200, 0, @"ab\cd"))]));
