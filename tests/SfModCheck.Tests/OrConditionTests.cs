@@ -130,7 +130,7 @@ public class OrConditionTests
         using var s = new Game();
         var (c2, _, e2) = ExeTests.RunSplit("voice-lines", s.Plugin_, "--data", s.Data, "--out");
         Assert.Equal(2, c2);
-        Assert.Contains("for example: --out voice-lines.txt", e2);
+        Assert.Contains("for example: --out voice-lines.tsv", e2);   // 0.29.0: one example name for voice-lines
         var (c3, _, e3) = ExeTests.RunSplit("scenes", "OrNpc", "--data", s.Data, "--out");
         Assert.Equal(2, c3);
         Assert.Contains("for example: --out scenes.md", e3);

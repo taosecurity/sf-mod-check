@@ -21,8 +21,8 @@ public static class Log
     public static void ToStderr() => toStderr = true;
 
     /// <summary>Opens the log file (overwrites it). Returns an error text naming the file and the fix, or null.
-    /// Refuses a plugin or archive name (.esm .esp .esl .ba2) and an existing file that starts like a plugin, so a
-    /// mistyped --log can't overwrite a mod.</summary>
+    /// Refuses what <see cref="OutGuard.Problem"/> refuses (0.29.0; it refused only .esm .esp .esl .ba2 and a file that
+    /// starts like a plugin before), so a mistyped --log can't overwrite a mod.</summary>
     public static string? ToFile(string path)
     {
         try
@@ -31,10 +31,10 @@ public static class Log
             var dir = Path.GetDirectoryName(full);
             if (dir != null && !Directory.Exists(dir))
                 return $"can't write the log file {full}: the folder {dir} doesn't exist. Make the folder, or give --log a path in a folder that exists.";
-            var ext = Path.GetExtension(full).ToLowerInvariant();
-            if (ext is ".esm" or ".esp" or ".esl" or ".ba2" || LooksLikePlugin(full))
-                return $"won't write the log to {full}: that is a plugin or archive, and the log would overwrite it. " +
-                       "Give --log a .txt file, for example --log sf-mod-check-log.txt";
+            // 0.29.0 (Round 3 leftovers): the same guard as --out (a mod file by name, by its real path through links or
+            // by its first bytes, a file stream, a folder), so a mistyped --log can't overwrite a .zip, .strings, .pex or .dll
+            if (OutGuard.Problem(path, "--log", "the log", "sf-mod-check-log.txt") is { } og)
+                return $"won't write the log to {SafeText.OneLine(full)}: {og.Message}";
             file = new StreamWriter(full, append: false, new UTF8Encoding(false)) { AutoFlush = true };
             filePath = full;
             return null;
@@ -43,18 +43,6 @@ public static class Log
         {
             return $"can't write the log file {path}: {e.Message} Give --log a path you can write to, such as a file in your Documents folder.";
         }
-    }
-
-    static bool LooksLikePlugin(string full)
-    {
-        try
-        {
-            if (!File.Exists(full)) return false;
-            using var fs = File.OpenRead(full);
-            var b = new byte[4];
-            return fs.Read(b, 0, 4) == 4 && b[0] == 'T' && b[1] == 'E' && b[2] == 'S' && b[3] == '4';
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
     /// <summary>Writes a log line. A log file that stops working (disk full, network share gone) is closed with one

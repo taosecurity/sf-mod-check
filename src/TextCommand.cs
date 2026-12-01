@@ -40,7 +40,7 @@ public static class TextCommand
         "  --type       only these record types, comma-separated (--type BOOK,MESG)\n" +
         "  --json       print one JSON object instead of the text\n" +
         "  --out        write the text (or the JSON) to this file, replacing it, and print only the counts\n" +
-        "               (a plugin, BA2, archive, string file, script or DLL name is refused)\n" +
+        "               (a mod file, a program, an .ini, a loose asset, a link to one, the --log file or a folder is refused)\n" +
         "Exit 0 = listed (also when nothing is found), 2 = could not run.";
 
     /// <summary>One string of a record: its path (Name, MenuButtons[2].Text), its text, and for a changed override the
@@ -182,7 +182,8 @@ public static class TextCommand
                 return 2;
             }
         }
-        if (outFile != null && OutGuard.Problem(outFile, "--out", "a text or JSON file", "text.txt") is { } og)
+        if (outFile != null && (OutGuard.Problem(outFile, "--out", "a text or JSON file", json ? "text.json" : "text.txt")
+                                ?? (logFile != null ? OutGuard.Same(outFile, "--out", logFile, "the --log file", json ? "text.json" : "text.txt") : null)) is { } og)
         {
             Console.Error.WriteLine(og.Message);
             cantWhy = og.Why;

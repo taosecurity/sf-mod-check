@@ -228,6 +228,10 @@ The log goes only where you ask: `--log <file>` writes it to that file (a new fi
 unless you give a full path), and `--verbose` prints the same lines on stderr instead. Nothing is logged without one
 of them. The findings and the RESULT line are the same with or without the log.
 
+`--log` never writes over a mod file (since 0.29.0, for every command): a plugin, archive, string file, script, DLL,
+program, `.ini` or loose asset name, a link to one, an existing file whose first bytes are one of those, a file stream
+(a colon in the name) and a folder are refused with exit 2. Give it a `.txt` name such as `sf-mod-check-log.txt`.
+
 What it records, with the time of each line: the sf-mod-check, Windows (or Linux) and .NET versions; the arguments; the
 plugin's path, size and date and its header (light, medium or full; its masters); which Data folder was used and why
 (`--data`, Steam's usual folder, or the plugin's own folder); for each master, where it was found (or every place
@@ -680,7 +684,9 @@ is now. It reads files only and changes nothing.
 - `--json <file>`: also writes the findings as JSON: `patch`, `state` (`up to date`, `rebuild`, `not active` or
   `cannot check`), `result` (the RESULT line), and `findings`, each with `level`, `rule`, `plugin`, `text` and
   `records` (every FormKey, where the text shows up to 5). Since 0.28.1 it refuses a mod file's name (such as `.esm` or `.ba2`), a file
-  stream and a folder (exit 2), so a typo can't overwrite a mod.
+  stream and a folder (exit 2), so a typo can't overwrite a mod. Since 0.29.0 it also refuses the patch's own
+  `patch-sources.json` (or the `--manifest` file), the load order's `Plugins.txt` and the `--log` file, follows links and
+  checks an existing file's first bytes; a refusal's RESULT line gives the reason.
 
 What it reports (each line names the plugin and what to do):
 
@@ -1138,6 +1144,9 @@ scene windows (0.24.0). It reads your load order and changes nothing.
   every scene picked, not only the ones shown.
 - `--out <file.md>`: write the tree to a Markdown file and print only a "Wrote ..." line with the counts, then the RESULT line. It can't be
   combined with `--json` (exit 2). Since 0.28.1 it refuses a mod file's name (such as `.esm` or `.ba2`), a file stream and a folder (exit 2).
+  Since 0.29.0 it also follows links to the real file, refuses a program (`.exe`), an `.ini`, a loose asset (such as
+  `.nif`, `.dds`, `.mat` or `.wem`) and an existing file whose first bytes are a plugin, archive, script, program or
+  texture whatever its name, and refuses the file `--log` names (exit 2).
 - `--json`: one object on stdout: `tool`, `version`, `query`, `kind` (`npc` or `quest`), `formKey`, `editorId`, `hub`
   (a list: one talk menu per quest, as found), `scenes` (each with `formKey`, `editorId`, `quest`, `conditions`, `words`
   and `parts`; each part has `index`, `name`, `conditions`, `words` and `steps`; each step has `type` (`says`,
@@ -1397,7 +1406,10 @@ changes nothing (0.28.0).
   and prints only the counts; it refuses a plugin, BA2, archive, string-file, script or DLL extension (`.esm`, `.esp`,
   `.esl`, `.ba2`, `.zip`, `.7z`, `.rar`, `.strings`, `.dlstrings`, `.ilstrings`, `.pex`, `.psc`, `.dll`), also with the trailing dots or
   spaces Windows drops from a name (`MyMod.esm.`), a name with a colon (a file stream) and an existing folder, so a typo can't
-  overwrite a mod. Control characters in a string are shown as visible escapes.
+  overwrite a mod (exit 2). Since 0.29.0 it also follows links to the real file, refuses a program (`.exe`), an
+  `.ini`, a loose asset (such as `.nif`, `.dds`, `.mat` or `.wem`) and an existing file whose first bytes are a
+  plugin, archive, script, program or texture whatever its name, and refuses the file `--log` names. Control
+  characters in a string are shown as visible escapes.
 - `triage` doesn't list text: it reads plugins without their masters, so it can't tell new text from unchanged text.
   Run `text` for that.
 
@@ -1593,7 +1605,9 @@ changes nothing.
 - `--out <file>`: write the list there (default: the screen, stdout). Messages and the RESULT line go to stderr.
   An `--out` path that is the plugin or one of its masters stops with exit 2 and leaves the file alone. Since 0.28.1 it also
   refuses a mod file's name (`.esm`, `.esp`, `.esl`, `.ba2`, an archive, a string file, a script or a DLL), a file stream and a folder, as `text --out`,
-  `scenes --out` and `patch check --json` do.
+  `scenes --out` and `patch check --json` do. Since 0.29.0 it also follows links to the real file, refuses a program
+  (`.exe`), an `.ini`, a loose asset (such as `.nif`, `.dds`, `.mat` or `.wem`) and an existing file whose first bytes
+  are a plugin, archive, script, program or texture whatever its name, and refuses the file `--log` names (exit 2).
 
 Exit codes: 0 written (even with no rows), 2 couldn't run (this includes a plugin whose dialogue can't be read in
 full, a master whose quests, form lists or placed actors can't be read in full, or a master whose scenes can't be
@@ -2028,7 +2042,8 @@ Each finding names its check in brackets.
 - **structure**: the raw file layout: groups where the official masters put them, sizes that add up, and compressed
   records that really are zlib data of the stored size.
 - **header**: the file header (TES4). HEDR is there and 12 bytes; not both the Light and the Medium flag; an .esm
-  without the Master flag (WARNING); masters missing, listed twice, or the plugin listing itself (ERROR); a master
+  without the Master flag (WARNING); masters missing, listed twice, or the plugin listing itself (ERROR); masters that form a loop (two plugins
+  that list each other, a master that lists itself, or a longer ring), named in one ERROR (since 0.29.0); a master
   listed before its own master (WARNING); a Next Object ID lower than the IDs in use (WARNING; the Creation Kit's
   800/0 placeholder is fine).
 - **ids**: FormIDs. The plugin's own IDs past the light (FFF) or medium (FFFF) range, and duplicate records (ERROR).

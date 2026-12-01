@@ -37,7 +37,7 @@ public static class VoiceLinesCommand
         "  fills its alias or scene alias), its dialogue group's conditions, its quest's. --voice covers lines with none.\n" +
         "  Player lines and lines that link a SharedDialog line are left out.\n" +
         "  <plugin>        the plugin file; its masters are found in its folder, then each --masters-dir, then --data\n" +
-        "  --out           write the list to this file (default: the screen, stdout); a mod file's name, a file stream or a folder is refused\n" +
+        "  --out           write the list to this file (default: the screen, stdout); a mod file, a link to one, the --log file, a file stream or a folder is refused\n" +
         "  --voice         a voice type (EditorID) for the lines that name none; may be given more than once\n" +
         "  --utf8          write UTF-8 (default: Windows-1252, what the Creation Kit writes and Voice Cloner reads;\n" +
         "                  a UTF-8 file needs SVC_EXPORT_ENCODING=utf-8 set on the Voice Cloner side)\n" +
@@ -88,7 +88,7 @@ public static class VoiceLinesCommand
                     if (input.TryOption(a, ref i, Usage) == false) return 2;
                     continue;
                 case "--out":
-                    if (Cli.Value(a, ref i, "a file to write the list to", Usage, "voice-lines.txt") is not { } o) return 2;
+                    if (Cli.Value(a, ref i, "a file to write the list to", Usage, "voice-lines.tsv") is not { } o) return 2;
                     outFile = o; break;
                 case "--voice":
                     if (Cli.Value(a, ref i, "a voice type's EditorID", Usage) is not { } v) return 2;
@@ -122,7 +122,7 @@ public static class VoiceLinesCommand
         }
         if (string.IsNullOrWhiteSpace(plugin))
         {
-            Console.Error.WriteLine("voice-lines needs the plugin file to read, for example: sf-mod-check voice-lines MyMod.esm --out MyMod-lines.tsv");
+            Console.Error.WriteLine("voice-lines needs the plugin file to read, for example: sf-mod-check voice-lines MyMod.esm --out voice-lines.tsv");
             Console.Error.WriteLine(Usage);
             cantWhy = "no plugin given";
             return 2;
@@ -134,7 +134,8 @@ public static class VoiceLinesCommand
             return 2;
         }
         int zero = 0;
-        if (outFile != null && OutGuard.Problem(outFile, "--out", "a voice-line list", "voice-lines.tsv") is { } og)
+        if (outFile != null && (OutGuard.Problem(outFile, "--out", "a voice-line list", "voice-lines.tsv")
+                                ?? (logFile != null ? OutGuard.Same(outFile, "--out", logFile, "the --log file", "voice-lines.tsv") : null)) is { } og)
         {
             Console.Error.WriteLine(og.Message);
             cantWhy = og.Why;
@@ -223,13 +224,8 @@ public static class VoiceLinesCommand
                 try
                 {
                     var full = Path.GetFullPath(outFile);
-                    // never write the TSV over the plugin or one of its masters (code-review round 5)
-                    if (OutIsPlugin(full, lo, input.Plugin!))
-                    {
-                        Console.Error.WriteLine($"--out {SafeText.OneLine(outFile)} is the plugin or one of its masters; give a .tsv file name instead, for example --out {SafeText.OneLine(Path.GetFileNameWithoutExtension(full))}-lines.tsv");
-                        cantWhy = "the --out file is the plugin or a master";
-                        return 2;
-                    }
+                    // the plugin and its masters are refused before the run by OutGuard (their names, their real paths
+                    // through links and their first bytes), so the round-5 check that stood here could never be reached
                     if (Path.GetDirectoryName(full) is { } d) Directory.CreateDirectory(d);
                     File.WriteAllBytes(full, bytes);
                     Log.Write($"wrote {full}: {bytes.Length} bytes");
@@ -460,15 +456,6 @@ public static class VoiceLinesCommand
         var sorted = rows.Values.OrderBy(r => r.VoiceType, StringComparer.Ordinal).ThenBy(r => r.FileName, StringComparer.Ordinal).ToList();
         warnings.InsertRange(0, badNames);
         return (sorted, voiced, noVoice, warnings);
-    }
-
-    /// <summary>True when the --out path is the input plugin or a loaded plugin's file (code-review round 5).</summary>
-    internal static bool OutIsPlugin(string fullOut, LoadOrderSetup lo, string plugin)
-    {
-        static string Full(string p) { try { return Path.GetFullPath(p); } catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return ""; } }
-        return lo.Plugins.Select(p => p.Path).Append(plugin)
-            .Where(p => !string.IsNullOrEmpty(p))
-            .Any(p => string.Equals(Full(p), fullOut, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Tabs, line breaks and other control characters become spaces (one row a line, one field a column).</summary>

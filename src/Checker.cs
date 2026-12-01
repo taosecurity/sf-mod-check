@@ -128,8 +128,29 @@ public static class Checker
         var missing = new List<string>();
         var seenMissing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var walked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // 0.28.1: a master that masters itself or a loop must not recurse forever
+        // 0.29.0 (Round 3 leftover): the chain being walked, so a loop gets its own ERROR naming the plugins in it (two
+        // plugins that list each other only had Mutagen's "is its own master" read error before)
+        var chain = new List<string> { self };
+        var loops = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         void Need(string name, string? by)
         {
+            var at = chain.FindIndex(x => x.Equals(name, StringComparison.OrdinalIgnoreCase));
+            // by == null: one of the plugin's own masters; the plugin naming itself has its own ERROR below
+            if (at >= 0 && by != null && !(at == 0 && by.Equals(self, StringComparison.OrdinalIgnoreCase)))
+            {
+                var members = chain.Skip(at).ToList();
+                if (loops.Add(string.Join("|", members.Order(StringComparer.OrdinalIgnoreCase))))
+                {
+                    string N(string x) => SafeText.OneLine(GameData.Printable(x));
+                    Add("ERROR", "header", members.Count switch
+                    {
+                        1 => $"master {N(name)} lists itself as a master, so the game can't load it",
+                        2 => $"{N(members[0])} and {N(members[1])} list each other as masters (a master loop), so the game can't load them",
+                        _ => $"the masters form a loop: {string.Join(" needs ", members.Append(name).Select(N))}, so the game can't load them",
+                    });
+                }
+                return;
+            }
             if (!walked.Add(name)) return;
             var mh = HeaderOf(name);
             if (mh == null)
@@ -143,7 +164,9 @@ public static class Checker
                 if (seenMissing.Add(name)) missing.Add(by == null ? $"master {name} is not installed (looked in {string.Join(", ", game.ExtraDirs.Append(game.DataDir))})" : $"{by} needs {name}, which is not installed");
                 return;
             }
+            chain.Add(name);
             foreach (var m in mh.Masters) Need(m, name);
+            chain.RemoveAt(chain.Count - 1);
         }
         var listed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var m in h.Masters)

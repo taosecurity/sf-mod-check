@@ -19,7 +19,7 @@ public static class PatchCheck
     public const string Usage =
         "usage: sf-mod-check patch check <patch.esm> [--manifest <patch-sources.json>] [--plugins <Plugins.txt>] [--data <Data folder>]\n" +
         "                                [--extra-data <folder>] [--json <file>] [--quiet] [--verbose] [--log <file>]\n" +
-        "  --json <file> writes the findings as JSON; a mod file's name, a file stream or a folder is refused (exit 2)\n" +
+        "  --json <file> writes the findings as JSON; a mod file, a link to one, the patch's patch-sources.json, Plugins.txt, the --log file, a file stream or a folder is refused (exit 2)\n" +
         "  exit 0 = up to date, 1 = something to rebuild or review, 2 = nothing checked (the patch isn't active) or can't check";
 
     /// <summary>How many FormKeys a finding's text shows; the JSON lists them all.</summary>
@@ -117,7 +117,26 @@ public static class PatchCheck
             }
         }
         if (patch == null) return BadArgs("give the patch to check, for example: sf-mod-check patch check sf-mod-check-patch\\ConflictPatch.esm");
-        if (json != null && OutGuard.Problem(json, "--json", "a JSON file", "patch-check.json") is { } og) return BadArgs(og.Message);
+        if (json != null)
+        {
+            // 0.29.0 (Round 3 leftovers): --json must not be the patch's own patch-sources.json (the one beside the patch or
+            // --manifest), the Plugins.txt or the --log file; a refusal names its real reason on the RESULT line, not
+            // "bad arguments", and prints no usage text
+            string? besidePatch = null;
+            try { besidePatch = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(patch)) ?? "", PatchSources.FileName); }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { /* the patch check below reports it */ }
+            var og = OutGuard.Problem(json, "--json", "a JSON file", "patch-check.json")
+                     ?? (manifestPath != null ? OutGuard.Same(json, "--json", manifestPath, "the --manifest file", "patch-check.json") : null)
+                     ?? (besidePatch != null ? OutGuard.Same(json, "--json", besidePatch, "the patch's own patch-sources.json", "patch-check.json") : null)
+                     ?? OutGuard.Same(json, "--json", pluginsTxt ?? PatchCommand.GamePluginsTxt(), "the load order's Plugins.txt", "patch-check.json")
+                     ?? (logFile != null ? OutGuard.Same(json, "--json", logFile, "the --log file", "patch-check.json") : null);
+            if (og is { } refused)
+            {
+                Console.Error.WriteLine(refused.Message);
+                Console.WriteLine($"RESULT: CANNOT CHECK ({refused.Why})");
+                return 2;
+            }
+        }
         jsonPath = json;
         patchName = Path.GetFileName(patch);
         if (!quiet) Console.Error.WriteLine(byline);
@@ -212,7 +231,7 @@ public static class PatchCheck
             if (!quiet) Console.Error.WriteLine($"Loaded {lo.Plugins.Count} plugins ({lo.Problems.Count} load-order problems) in {sw.Elapsed.TotalSeconds:F0} s");
             foreach (var p in lo.Problems) Log.Write($"load-order problem: {p}");
             var report = Check(man, keys, Path.GetFileName(patch), lo, listed, dataDir, extraDir);
-            foreach (var f in report.Findings) Console.WriteLine($"{f.Level} [{f.Rule}] {f.Text}");
+            foreach (var f in report.Findings) Console.WriteLine($"{f.Level} [{f.Rule}] {SafeText.OneLine(f.Text)}");   // 0.29.0: plugin names and EditorIDs from the load order
             Console.WriteLine(report.Result);
             WriteJson(json, report);
             Fatal.AfterResult(() => Log.Write($"result: {report.State}, {report.Findings.Count} findings, {sw.Elapsed.TotalSeconds:F1} s"));

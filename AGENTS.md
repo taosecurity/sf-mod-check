@@ -677,6 +677,12 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     (plugin, archive, string file, script, DLL), a file stream and a folder with exit 2. A `--plugin` given twice to a command that
     reads one plugin is exit 2. `check` and `release` on a plugin that masters itself, or two that master each other, end with an
     ERROR and a FAILED RESULT, not a crash (for the pair, the ERROR is the read error naming one of them as "its own master").
+30c. (0.29.0) The same refusal also covers `--log` of every command; it follows links to the real file and refuses `.exe`,
+    `.ini`, loose assets (`.nif`, `.dds`, `.mat`, `.wem` and the like) and an existing file whose first bytes are a plugin,
+    archive, script, program or texture. `--out` equal to `--log` is refused, and `patch check --json` refuses the patch's
+    `patch-sources.json`, the `--manifest` file, the load order's `Plugins.txt` and the `--log` file, with the reason on the
+    RESULT line. `check` names a master loop in one ERROR: `A.esm and B.esm list each other as masters (a master loop)`,
+    `master X.esm lists itself as a master` or `the masters form a loop: A.esm needs B.esm needs C.esm needs A.esm`.
 31. Read the text a player will see in a mod (0.28.0), for example in an audit or evaluation, without the mod's download
     page. Read only:
 
@@ -809,7 +815,7 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
 - **Exit codes (`check`):** 0 = no errors (warnings allowed); 1 = errors; 2 = couldn't check (bad arguments, a missing file or
   folder, a file it couldn't open, or it ran out of memory: then no result is shown for an unfinished check).
 - **Help (every command):** `--help`, `-h` and `<command> --help` print the help on stdout and exit 0 with no RESULT line (since 0.13.0; 0.12.0 and earlier exited 2). A bad argument still exits 2 with its RESULT line.
-- **Log:** only when asked: `--log <file>` writes it to that file (a relative name is in the current folder; overwritten each run; a plugin or archive name is refused), `--verbose` to stderr. It
+- **Log:** only when asked: `--log <file>` writes it to that file (a relative name is in the current folder; overwritten each run; a mod file, a link to one, a file stream or a folder is refused, since 0.29.0 as for `text --out`), `--verbose` to stderr. It
   holds the version, the arguments, the plugin, the Data folder and why it was chosen, where each master was found (or
   every place looked), the caches used or rebuilt, the time per stage, a count of findings per check, and on a crash
   the full error. It names folders on your PC: read it before posting it anywhere.

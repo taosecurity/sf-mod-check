@@ -513,10 +513,10 @@ public static class TriageCommand
             int looks = report.Findings.Count(f => f.Level == TriageLevel.Look), notes = report.Findings.Count - looks;
             if (!quiet)
             {
-                Console.WriteLine(Header(version, report.InputName, files.Count));
+                Console.WriteLine(Header(version, SafeText.OneLine(report.InputName), files.Count));
                 foreach (var f in report.Findings.Where(f => f.Level == TriageLevel.Look))
-                    Console.WriteLine($"LOOK [{f.Section}] {(f.File != "" ? f.File + ": " : "")}{f.Text}");
-                foreach (var i in report.Incomplete) Console.WriteLine($"INCOMPLETE {i}");
+                    Console.WriteLine($"LOOK [{f.Section}] {(f.File != "" ? SafeText.OneLine(f.File) + ": " : "")}{SafeText.OneLine(f.Text)}");   // 0.29.0: names from the mod, one line each
+                foreach (var i in report.Incomplete) Console.WriteLine($"INCOMPLETE {SafeText.OneLine(i)}");
             }
             Console.WriteLine($"RESULT: REPORT WRITTEN ({looks} to look at, {notes} notes{(report.Incomplete.Count > 0 ? $", {report.Incomplete.Count} sections incomplete" : "")}) {written[0]}");
             Log.Write("result: report written, exit code 0");

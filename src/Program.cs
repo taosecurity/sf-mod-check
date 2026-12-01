@@ -368,7 +368,7 @@ int CheckLogged(string[] a, out bool resultPrinted, out string cantWhy)
         return 2;
     }
 
-    if (!quiet) Console.WriteLine($"sf-mod-check {Version} check: {Path.GetFileName(plugin)} ({r.Summary})");
+    if (!quiet) Console.WriteLine($"sf-mod-check {Version} check: {SafeText.OneLine(Path.GetFileName(plugin))} ({r.Summary})");   // 0.29.0
     if (dataNote != "") Console.WriteLine(dataNote);
     var groups = r.Findings.GroupBy(f => (f.Severity, f.Check)).OrderBy(g => g.Key.Severity == "ERROR" ? 0 : 1).ToList();
     for (int gi = 0; gi < groups.Count; gi++)
