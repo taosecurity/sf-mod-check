@@ -2300,6 +2300,25 @@ filter.
   when `Foo - Patch.esm` isn't active), so the archive count and the archives searched for assets can be a little
   wider than what the game opens.
 
+## Known limits
+
+Things found and left alone, because they need an unusual file or setup and no wrong answer has been seen in normal use.
+
+- **By design:** `ba2 find` marks the loose file as the winner, with a note when the INI files it read don't set `bInvalidateOlderFiles=1` and `sResourceDataDirsFinal=`. It will let the INI pick the winner only if an in-game test with those settings unset shows the archived copy winning.
+- A sound-bank manifest that lists two banks makes events of the second bank read as misses. Wwise writes one manifest per bank, so only a hand-made manifest does this.
+- A mod-archive input folder that is fully left out stays in the internal override and asset folder lists. No wrong output has been seen.
+- In `ba2 find`, a link loop inside a linked folder can list a name twice, and a glob with about ten `*` can hit the 2-second regex limit and end with CANNOT CHECK. A junction folder might be dropped by a glob on a PC without the tool's redirection guard; this is unproven.
+- `ba2 extract --force` over an existing file deletes that file when the new entry fails to unpack, and two entry names that differ only in case go to one file. Archives written by the Creation Kit or Archive2 don't hold such pairs.
+- `edit --drop-master` refuses a plugin whose weapons hold effect-sequence data (REFL), because the FormIDs inside it are raw bytes whose layout isn't known. The refusal is clear, and such plugins are rare.
+- The `edit` proofs compare messages as a set, so a faulty edit that duplicates an existing message would pass. No case is known.
+- A partial-form DIAL copy would replace the full topic in `lines`, `scenes` and `voice-lines`. None exists in the 152 real plugins checked on 2026-11-27.
+- The localized-master warning in `text` counts a string under its origin plugin, so the warning can be missed when one localized master's strings can't be read and another's can. The listed changes stay right.
+- Name lookups on a mod archive also unpack its voice and mesh archives, which costs time and temp space but doesn't change the answers. The vanilla index, scene-quirk and EditorID caches each keep one game install, so switching installs rebuilds them.
+- The output guard of `--out`, `--json` and `--log` compares paths without letter case on every system, so on Linux it can refuse an output named like an input in other case. It is too careful, never unsafe. Two folders whose names differ only in letter case exist only on a case-sensitive file system, where the game doesn't run; the guard doesn't look for them.
+- A FormID past the master list is read as the plugin's own record, as xEdit and Mutagen read it. How the game handles it is not proven, so `check` gives a WARNING. `diff`, `edit`'s proof, NAVI traversals, `conflict`, `find` and `cell` don't treat such a record specially.
+- How the game merges the repeated fields of a partial form (flag 0x4000) is not proven. `triage` lays the n-th field of a type in the partial copy over the n-th of that type in the mod's base copy.
+- The `.rar` test uses a zip with a `.rar` name; no real `.rar` file is tested.
+
 ## Build from source
 
 Needs the [.NET SDK](https://dotnet.microsoft.com/download) 9 or later.

@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.29.0 (unreleased)
+
+### Changes you may notice
+
+- **`patch check` exits 2 when it checked nothing.** When the patch isn't in the load order (`RESULT: NOT CHECKED`), it used to exit 0, the same as "up to date". It now exits 2, the code for "could not check". A script that relied on the old 0 will see a change: test for exit 0 (up to date) or 1 (rebuild or review) and treat 2 as "not checked". README, AGENTS.md and `--help` say so.
+- **A FormID past the master list is one WARNING per plugin, not an ERROR per record.** A record whose FormID points at a master the plugin doesn't list is read as the plugin's own, as xEdit and Mutagen read it. `check` says plainly that the game's handling is not proven. `check` can therefore exit 0 on such a plugin. `summary` counts the records as new, and `summary --json` has a new `pastMasterList` key.
+
+### What's new
+
+- **Plugins with layouts the Creation Kit never writes are read, with a warning.** A stored-traversals component with no STRD data, and interior cells straight in the CELL group (not in a block group), made Mutagen stop, so `check`, `summary` and `triage` ended with CANNOT CHECK. They now read a repaired copy in memory and print one WARNING (or LOOK) line for each kind. Nothing on disk changes. `summary --json` has a new `readWarnings` key.
+- **`edit --out` warns when the new name loses files.** A localized plugin's string tables and the `<name> - *.ba2` archives beside it are found by the plugin's name. `edit --out` with a new name gives a WARNING when either exists. `edit --json` has a new `warnings` key, and the RESULT KEPT line says "N warning(s) about the new name". The exit code is unchanged.
+- **Archives with several plugins.** `find --plugin <archive>` with no record and `scenes --plugin <archive>` now cover every plugin of the archive that loaded (they used the last one only). `find --json`'s listing has a new `plugins` array. `summary <archive>` names a plugin it left out in a `left out:` line, in the RESULT line and in a new `leftOut` JSON key.
+- **Condition functions 961 GetGamePlayOptionCurrentValue, 965 IsInVehicle and 966 AreVehiclesUnlocked** are known to `check` and `triage`, so a condition that uses them no longer gets the "isn't one sf-mod-check knows" warning.
+- **`release` knows `_ps` archives.** `<plugin> - <part>_ps.ba2` is treated like the `_xbox` copy: the archive-name checks pass, and the creations-xbox note says "PlayStation archive present" and asks for no twin.
+- **The shared PMT test sets** (`tests/shared`) are now part of the repo and run with the tests.
+
+### Fixes
+
+- **One `--out`, `--json` and `--log` guard everywhere.** `--log` (every command) now has the guard: before, it refused only `.esm`, `.esp`, `.esl` and `.ba2`, so a mistyped `--log` could overwrite a `.zip`, `.strings`, `.pex` or `.dll`. The guard follows links to the real file and also refuses `.exe`, `.ini`, loose assets, a second name (hard link) for another file of the run, and an existing file whose first bytes are a plugin, archive, script, program or texture. `--out` equal to `--log` is refused in `text`, `scenes` and `voice-lines`. `patch check --json` also refuses the patch's `patch-sources.json`, the `--manifest` file, Plugins.txt and the `--log` file. A refusal's RESULT line now names the reason.
+- **`check` names a master loop in one ERROR** ("A.esm and B.esm list each other as masters (a master loop)").
+- **Names print on one line.** Triage LOOK lines, the `check:` header and `patch check` findings clean control characters out of names. `gap`, `--gap-check` and the `release` gap step do the same for a master name, and a master name that holds a path says "is a path, not a plugin name, so it was not looked up" instead of "not found".
+- **A repeated `--plugin`** says the command "takes one --plugin (one plugin or one mod archive)".
+- **`triage` "Official changes undone"** lays an official partial-form copy over the mod's base copy before comparing. A mod is no longer said to undo a repeated field the partial copy left alone.
+- **The asset check** counts a `.nif`'s material path only when a shader property block uses it, so old paths left in the string table are not reported missing.
+- **`overrides`** help and README say the winner is "among the mods" (wording only).
+
+### Known limits
+
+The README's "Known limits" section lists what was found and left alone, with the reason.
+
+### Example
+
+A made-up patch `ConflictPatch.esm` that is in the build folder but not in `Plugins.txt`. `patch check` has nothing to check, and says so with exit 2 (it was 0 before 0.29.0):
+
+    sf-mod-check patch check sf-mod-check-patch\ConflictPatch.esm --plugins Plugins.txt
+    NOTE [patch-off] ConflictPatch.esm isn't in the load order (it isn't active in Plugins.txt), so nothing else was checked.
+    RESULT: NOT CHECKED (the patch isn't in the load order; nothing was checked)
+    (exit code 2)
+
 ## 0.28.1 (2026-11-28)
 
 ### Fixes

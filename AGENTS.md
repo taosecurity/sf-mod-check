@@ -959,7 +959,7 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
 6. `check` isn't meant for Bethesda's own masters (Starfield.esm needs over 30 GB of memory and about 4 minutes).
    `conflict` loads them but only compares the records mods change: about 2 minutes and about 9 GB at its peak for
    148 plugins.
-7. Known gaps are in the README ("Known gaps" and "Traps").
+7. Known gaps and limits are in the README ("Known gaps", "Known limits" and "Traps").
 8. `triage` is a first pass, not a review: it can't see what a DLL looks up while it runs, what a script does with
    values it computes, or whether a record nothing uses is dead weight. Don't report a "bug" or "malware" to a mod's
    author from a triage report alone. Files behind a link (symlink or junction) in a mod folder or beside a plugin
