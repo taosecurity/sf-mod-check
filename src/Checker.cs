@@ -201,11 +201,14 @@ public static class Checker
         bool anyOwn = false;
         var seen = new Dictionary<(string, uint), RawRecord>();
         var deleted = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
+        var pastEnd = new List<string>();
         foreach (var rec in recs)
         {
-            var (file, local, written) = ids.Decode(rec.FormId);
+            // 0.29.0 (PMTW6 row 19): an index past the end of its master list is read as the plugin itself, as xEdit and
+            // Mutagen read it (one WARNING below says the game's handling is not proven); it used to be an ERROR per record
+            var (file, local, written, past) = ids.DecodeAsRead(rec.FormId);
             var what = $"{rec.Sig} {rec.FormId:X8}";
-            if (file == null) { Add("ERROR", "ids", $"{what}: master index past the end of the {written.ToString().ToLower()} master list ({ids.List(written).Count} {written.ToString().ToLower()} masters)"); continue; }
+            if (past) pastEnd.Add(what);
             // 0.3.0 (idea from SFSearch's Check): deleted records, summed up per record type below.
             if ((rec.Flags & Flags.Deleted) != 0)
             {
@@ -219,6 +222,11 @@ public static class Checker
             if (written != Style.Full && written != h.Style) Add("WARNING", "ids", $"{what}: own record written {written.ToString().ToLower()}-style in a {h.Style.ToString().ToLower()} plugin");
             // (Own IDs below 0x800 are not flagged: Creation Kit light plugins use them and work in game.)
             if (local > last) Add("ERROR", "ids", $"{what}: own FormID {local:X6} is outside the {h.Style.ToString().ToLower()} range 000-{last:X}");
+        }
+        if (pastEnd.Count > 0)
+        {
+            Add("WARNING", "ids", IdMap.PastEndText(pastEnd.Count, pastEnd));
+            Log.Write($"ids: {pastEnd.Count} record(s) past the master list: {string.Join(", ", pastEnd)}");
         }
         // Deleted records: one WARNING per record type. Calibration 2026-11-08: Bethesda's own masters delete records
         // routinely (SFBGS050 5,721 placed references, sfta01 169 navmeshes, SFBGS003 129 navmeshes), so it isn't an
@@ -436,8 +444,8 @@ public static class Checker
             {
                 OnRecord = rec =>
                 {
-                    var (file, local, _) = map.Decode(rec.FormId);
-                    if (file == null) return;
+                    // 0.29.0: an index past the master list is the file itself, as Mutagen reads the links to it
+                    var (file, local, _, _) = map.DecodeAsRead(rec.FormId);
                     var key = (file.ToLowerInvariant(), IdMap.Mask(local, styleOf.GetValueOrDefault(file, Style.Full)));
                     if (!targets.Contains(key)) return;
                     if (!found.TryGetValue(key, out var t)) found[key] = t = new Target { Sig = rec.Sig, DefinedIn = name };

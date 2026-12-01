@@ -45,6 +45,9 @@ public sealed class RecordIndex
     public List<string> UnknownMasters { get; } = [];
     /// <summary>Records whose FormID names a master index past the end of its list (keyed by the stored FormID).</summary>
     public int PastEnd;
+    /// <summary>(0.29.0) Those records' keys, in file order, with their type, stored FormID and EditorID (summary counts
+    /// them as the plugin's own, as xEdit and Mutagen read them; diff keeps them apart by stored FormID).</summary>
+    public List<(RecKey Key, string Sig, uint FormId, string? EditorId)> PastEndRecords { get; } = [];
     /// <summary>Records with the same key as an earlier one in this plugin (only the first is kept).</summary>
     public int Duplicates;
     /// <summary>Compressed records that don't unpack: compared by their stored bytes instead.</summary>
@@ -87,6 +90,7 @@ public sealed class RecordIndex
             var key = ix.KeyOf(rec.FormId, out var pastEnd);
             if (pastEnd) ix.PastEnd++;
             var info = Read(f, rec, ref ix.Unpackable);
+            if (pastEnd) ix.PastEndRecords.Add((key, rec.Sig, rec.FormId, info.EditorId));
             if (w.CurrentCell is { } cell) info = info with { Cell = ix.KeyOf(cell, out _) };
             if (w.CurrentWorld is { } world) info = info with { World = ix.KeyOf(world, out _) };
             if (!ix.Records.TryAdd(key, info)) ix.Duplicates++;

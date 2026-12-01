@@ -1325,8 +1325,12 @@ archive) and its masters and changes nothing.
 - `--max <n>`: the examples listed per type and per field (default 5) and the cells listed per worldspace (default 20 in
   the text); 0 lists them all. `--json` always lists every cell.
 - `--json`: one object with `tool`, `version`, `plugins` (each: `name`, `style`, `fromArchive`, `masters`, `records`, `types`,
-  `itms`, `changedOverrides`, `fields`, `worldspaces`, `interiors`, `unread`), `loadOrderProblems` and `result`
-  (`done` or `cannot run`, with `error`).
+  `itms`, `changedOverrides`, `fields`, `worldspaces`, `interiors`, `unread`, `pastMasterList`), `loadOrderProblems` and
+  `result` (`done` or `cannot run`, with `error`). `pastMasterList` (0.29.0) has `count` and `examples` (`formId` as
+  stored, `type`, `editorId`) for records whose master index is past the end of the master list.
+- A record whose master index is past the end of the master list (for example index 03 in a plugin with two masters)
+  is counted as new, as xEdit (which calls it a HITME) and Mutagen read it, and a `WARNING:` line after the record
+  types says so and that how the game reads it is not proven; the RESULT line adds `1 record past the master list`.
 
 A made-up run on a small plugin:
 
@@ -2015,8 +2019,11 @@ Each finding names its check in brackets.
   without the Master flag (WARNING); masters missing, listed twice, or the plugin listing itself (ERROR); a master
   listed before its own master (WARNING); a Next Object ID lower than the IDs in use (WARNING; the Creation Kit's
   800/0 placeholder is fine).
-- **ids**: FormIDs. A master index past the end of the master list, the plugin's own IDs past the light (FFF) or
-  medium (FFFF) range, and duplicate records.
+- **ids**: FormIDs. The plugin's own IDs past the light (FFF) or medium (FFFF) range, and duplicate records (ERROR).
+  A record whose master index is past the end of the master list is one WARNING for the plugin: sf-mod-check reads
+  such a record as the plugin's own, as xEdit (which calls it a HITME) and Mutagen do, and says that how the game
+  reads it is not proven. `summary` counts such records as new and gives the same WARNING (`pastMasterList` in its
+  JSON).
 - **read**: records Mutagen can't read.
 - **links**: every link points to a record that exists in the plugin or its masters, of a type that field can hold.
   A link to a deleted record is a WARNING; an override of a record no master has is a WARNING ("injected"); an
@@ -2154,7 +2161,7 @@ What each check's findings mean and how to fix them. These are the same lines sf
 
 - **structure**: The file itself is damaged (or a tool wrote it wrongly). Open it in xEdit: if it loads, save it again from xEdit or the Creation Kit; if it doesn't, rebuild it from your CK project, a backup or your builder.
 - **header**: xEdit: select the File Header record. Missing master: install it, or remove it with Clean Masters (only when nothing uses it). Master order: right-click > Sort Masters. Flags: an .esm needs the ESM (Master) flag, and only one of Light (ESL) or Medium. Next Object ID: edit HEDR > Next Object ID in the File Header so it is above the plugin's highest own FormID.
-- **ids**: Own FormIDs must fit the plugin type (light 000-FFF, medium 0000-FFFF). xEdit: Compact FormIDs for ESL / for Medium, or take the Light or Medium flag off. A master index past the master list is a broken FormID: add the missing master in xEdit, or rebuild the record.
+- **ids**: Own FormIDs must fit the plugin type (light 000-FFF, medium 0000-FFFF). xEdit: Compact FormIDs for ESL / for Medium, or take the Light or Medium flag off. A record whose master index is past the master list is read as the plugin's own (xEdit calls it a HITME): give it an ID in the plugin's own range (xEdit: right-click > Change FormID), or add the master it was meant to name.
 - **read**: Mutagen (the library sf-mod-check reads plugins with) can't read this record, so the game may not either. Look at the named record in xEdit for errors in red, fields from another game or a wrong field size, then fix the field or make the record again in the CK.
 - **links**: A field points at a record that doesn't exist (often a missing master), is the wrong type or is deleted. xEdit: point the named record's field at an existing record of the right type, or clear it. CK: re-pick it in the form's drop-down and save. 'Injected record': the plugin adds a record in a master's FormID range, fine only if you meant it. 'Overrides ..., which is a <type>': the record has a master record's FormID but another type. The game keeps whichever record loads first and silently drops the other (armor and armor addon may replace each other). Give it its own FormID (xEdit: right-click > Change FormID) or remove it.
 - **navi**: The navmesh info map (NAVI) points at a navmesh that doesn't exist, isn't a navmesh or is deleted. CK: load the cell, select its navmesh and Finalize it, then save. If the plugin deletes a navmesh that others link to, restore it instead. xEdit can't safely fix navmesh data by hand.

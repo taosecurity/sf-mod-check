@@ -120,7 +120,10 @@ public class RuleTests
         using var w = new World();
         var kw = Kw(w);
         var p = w.Patch("badindex", b => { SetU32(b, kw.Off + 12, 0x05000800); return b; });
-        Expect.Finding(w.Check(p), "ERROR", "ids", "master index past the end");
+        // 0.29.0 (PMTW6 row 19): one WARNING (read as the plugin's own, as xEdit and Mutagen do), not an ERROR per record
+        var r = w.Check(p);
+        Expect.Finding(r, "WARNING", "ids", "1 record has a FormID whose master index is past the end of the plugin's master list (KYWD 05000800)");
+        Assert.DoesNotContain(r.Findings, f => f.Severity == "ERROR" && f.Text.Contains("past the end"));
     }
 
     [Fact]

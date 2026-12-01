@@ -17,8 +17,9 @@ public static class Hints
             "it is above the plugin's highest own FormID.",
         ["ids"] =
             "Own FormIDs must fit the plugin type (light 000-FFF, medium 0000-FFFF). xEdit: Compact FormIDs for ESL / " +
-            "for Medium, or take the Light or Medium flag off. A master index past the master list is a broken " +
-            "FormID: add the missing master in xEdit, or rebuild the record.",
+            "for Medium, or take the Light or Medium flag off. A record whose master index is past the master list " +
+            "is read as the plugin's own (xEdit calls it a HITME): give it an ID in the plugin's own range (xEdit: " +
+            "right-click > Change FormID), or add the master it was meant to name.",
         ["read"] =
             "Mutagen (the library sf-mod-check reads plugins with) can't read this record, so the game may not either. " +
             "Look at the named record in xEdit for errors in red, fields from another game or a wrong field size, " +

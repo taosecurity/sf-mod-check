@@ -27,7 +27,8 @@ public static class SummaryCommand
         "  Says what one plugin adds and changes: its masters, its records by type (new, override, deleted), the overrides\n" +
         "  identical to their master version (ITM), and the fields its overrides change, with the master's value and the\n" +
         "  plugin's; then the cells it touches in each worldspace and in the interiors, and its placed references there\n" +
-        "  (new, override, deleted) by the record type of their base.\n" +
+        "  (new, override, deleted) by the record type of their base. A record whose master index is past the end of\n" +
+        "  the master list counts as new, as xEdit and Mutagen read it, with a WARNING line.\n" +
         "  <plugin or archive>  a plugin (.esm, .esp or .esl) or a mod archive (.zip, .7z or .rar). An archive with several\n" +
         "               plugins gets one summary per plugin, in load order. The masters are looked up in the plugin's own\n" +
         "               folder, then each --masters-dir, then the game's Data folder.\n" +
@@ -63,6 +64,8 @@ public static class SummaryCommand
         /// <summary>(type, field) to the overrides that change it.</summary>
         public Dictionary<(string Type, string Field), List<FieldExample>> Fields = new();
         public List<string> Unread = new();
+        /// <summary>(0.29.0) Records whose FormID names a master index past the end of the master list (counted as new).</summary>
+        public List<(string Type, uint FormId, string? EditorId)> PastEnd = new();
         public int New => Types.Values.Sum(t => t.New);
         public int Override => Types.Values.Sum(t => t.Override);
         public int Deleted => Types.Values.Sum(t => t.Deleted);
@@ -278,7 +281,8 @@ public static class SummaryCommand
     static string ResultPart(PluginSummary s) =>
         $"{SafeText.OneLine(s.Name)}: {Plural(s.Records, "record", "records")} ({s.New} new, {Plural(s.Override, "override", "overrides")}, {s.Deleted} deleted), " +
         $"{s.Itms.Count} ITM, {Plural(s.Fields.Count, "field", "fields")} changed in {Plural(s.ChangedOverrides, "override", "overrides")}" +
-        (s.CellCount > 0 ? $", {Plural(s.CellCount, "cell", "cells")} touched" : "");
+        (s.CellCount > 0 ? $", {Plural(s.CellCount, "cell", "cells")} touched" : "") +
+        (s.PastEnd.Count > 0 ? $", {Plural(s.PastEnd.Count, "record", "records")} past the master list" : "");
 
     static string StyleName(Style s) => s switch { Style.Light => "light", Style.Medium => "medium", _ => "full" };
 
@@ -343,10 +347,14 @@ public static class SummaryCommand
             var where = archiveName != null && fromArchive.Contains(m) ? $"in {archiveName}" : $"in {Path.GetDirectoryName(mp.Path)}";
             s.Masters.Add((m, ix.MasterStyles.TryGetValue(m, out var st) ? st : null, where));
         }
+        // 0.29.0 (PMTW6 row 19): a record whose master index is past the end of the master list is counted as new, as
+        // xEdit and Mutagen read it (it used to count as an override); the WARNING line says the game's handling is not proven
+        var pastKeys = ix.PastEndRecords.Select(p => p.Key).ToHashSet();
+        foreach (var p in ix.PastEndRecords) s.PastEnd.Add((p.Sig, p.FormId, p.EditorId));
         foreach (var (key, rec) in ix.Records)
         {
             if (!s.Types.TryGetValue(rec.Sig, out var c)) s.Types[rec.Sig] = c = new TypeCounts();
-            if (key.Own) c.New++;
+            if (key.Own || pastKeys.Contains(key)) c.New++;
             else
             {
                 c.Override++;
@@ -583,6 +591,8 @@ public static class SummaryCommand
         foreach (var (sig, c) in s.Types.OrderByDescending(t => t.Value.Total).ThenBy(t => t.Key, StringComparer.Ordinal))
             Console.WriteLine($"    {sig}: {c.New} new, {Plural(c.Override, "override", "overrides")}" +
                               (c.Deleted > 0 ? $" ({c.Deleted} deleted)" : "") + (c.Itm > 0 ? $", {c.Itm} ITM" : ""));
+        if (s.PastEnd.Count > 0)
+            Console.WriteLine("  WARNING: " + IdMap.PastEndText(s.PastEnd.Count, s.PastEnd.Select(p => $"{p.Type} {p.FormId:X8}").ToList()));
         Console.WriteLine($"  ITMs (overrides identical to their master version): {s.Itms.Count}");
         foreach (var g in s.Itms.GroupBy(i => i.Type).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal))
         {
@@ -647,6 +657,14 @@ public static class SummaryCommand
             }).ToArray()),
             ["interiors"] = new JsonObject { ["cells"] = Cells(s.Interiors), ["placed"] = Placed(s.Interiors.Placed) },
             ["unread"] = new JsonArray(s.Unread.Select(u => (JsonNode)u).ToArray()),
+            ["pastMasterList"] = new JsonObject
+            {
+                ["count"] = s.PastEnd.Count,
+                ["examples"] = new JsonArray(Cap(s.PastEnd, max).Select(p => (JsonNode)new JsonObject
+                {
+                    ["formId"] = p.FormId.ToString("X8"), ["type"] = p.Type, ["editorId"] = p.EditorId,
+                }).ToArray()),
+            },
         };
         static JsonArray Cells(Place p) => new(p.Cells.Select(c => (JsonNode)new JsonObject
         {

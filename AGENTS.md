@@ -588,7 +588,9 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     the text; 0 = all; `--json` lists every cell). It refuses `--plugin`, `--plugins`, `--mo2`, `--profile` and
     `--extra-data` (exit 2, with what to give instead). Exit 0 = made, 2 = couldn't run; last line
     `RESULT: Mod.esm: 5 records (1 new, 4 overrides, 1 deleted), 1 ITM, 1 field changed in 2 overrides`. It describes what
-    a plugin holds; it is not a verdict. A mod such as one that moves thousands of references takes about 5 to 10 seconds.
+    a plugin holds; it is not a verdict. A record whose master index is past the end of the master list counts as new
+    (as xEdit and Mutagen read it) with one `WARNING:` line, `, N records past the master list` on the RESULT line and
+    `pastMasterList` in `--json`; `check` gives the same text as one `WARNING [ids]` (0.29.0; it was an ERROR per record). A mod such as one that moves thousands of references takes about 5 to 10 seconds.
 
 27. Give a downloaded mod to a command without unpacking it (0.26.0). `find`, `conflict`, `lines`, `scenes`,
     `overrides` and `summary` take a `.zip`, `.7z` or `.rar` in `--plugin` and `--extra-data`:
