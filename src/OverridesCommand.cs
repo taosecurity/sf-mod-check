@@ -25,7 +25,8 @@ public static class OverridesCommand
         "                              [--type <SIG>[,<SIG>...]] [--min <n>] [--records <file>] [--max <n>]\n" +
         "                              [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "  Lists the records that two or more non-official plugins hold: a mod's override of a record, or a mod's own new\n" +
-        "  record that another mod overrides. Each record names its plugins in load order; the last one wins in game.\n" +
+        "  record that another mod overrides. Each record names its plugins in load order; the last one wins among the\n" +
+        "  mods (an official plugin that loads later isn't counted, so it could still hold the record in game).\n" +
         "  Official plugins (Starfield.esm, the DLCs, Creations by Bethesda) are never counted.\n" +
         "  --plugin   a plugin (.esm, .esp or .esl) or a mod archive (.zip, .7z or .rar) read with its masters and no\n" +
         "             Plugins.txt. Give it more than once to compare mods that aren't installed: each input's masters,\n" +

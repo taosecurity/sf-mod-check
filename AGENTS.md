@@ -560,7 +560,7 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
 
     It lists the records that two or more **non-official** plugins hold (one overriding the other's, or a mod's own new
     record that another overrides), by record type, each as `<FormKey> <EditorID>: A.esm (adds), B.esm, C.esm (wins)`
-    with the plugins in load order; the last wins. Official plugins are never counted. The load order comes from
+    with the plugins in load order; the last wins among the mods. Official plugins are never counted, so one that loads later could still hold the record in game. The load order comes from
     `--plugins`, `--mo2` (with `--profile`), `--data` and `--extra-data`, as for `conflict`, or from `--plugin`, given
     **more than once** to compare mods that aren't installed (each a plugin or a `.zip`, `.7z` or `.rar`; no Plugins.txt;
     the later input wins when two hold a plugin of the same name, and an input whose master isn't found or that can't be
@@ -612,7 +612,7 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     `Data\` or `<ModName>\`); no plugin, or plugins in several folders (a FOMOD installer), is refused: tell the user
     to unpack it and give the folder, or the plugin. `--extra-data <archive>` reads a plugin that Plugins.txt doesn't
     list as the last plugin of the load order (a note on stderr says so). `--plugin <archive>` with several plugins
-    loads them all and treats the last in load order as "the plugin" (`find --where` lists what any of them holds); one of them whose master isn't found (an
+    loads them all and treats the last in load order as "the plugin" (`find --where`, `find` with no record and `scenes` cover every plugin that loaded; `summary` names a plugin it left out in a `left out:` line and `leftOut` in `--json`); one of them whose master isn't found (an
     optional patch) is left out with a note on stderr, and the run stops only if all are. `patch` and `voice-lines`
     refuse an archive: give the folder (`voice-lines`: the unpacked plugin file).
 

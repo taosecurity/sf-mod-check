@@ -431,7 +431,7 @@ public class SummaryTests
         JsonElement Root(string stdout)
         {
             var root = JsonShape.Exactly(JsonDocument.Parse(stdout).RootElement, "root",
-                "tool:string", "version:string", "plugins:array", "loadOrderProblems:array", "result:string");
+                "tool:string", "version:string", "plugins:array", "loadOrderProblems:array", "leftOut:array", "result:string");
             JsonShape.AllOf(root.GetProperty("loadOrderProblems"), "string", "loadOrderProblems");
             foreach (var p in root.GetProperty("plugins").EnumerateArray()) Plugin(p);
             return root;

@@ -86,6 +86,7 @@ public static class ScenesCommand
         int max = DefaultMax;
         // every file: the quest scripts (loose or in the archive's .ba2 files) and .strings are read from the archive too
         using var input = new LoadOrderInput(allowPlugin: true, ArchiveInput.Use.Everything, "scenes");
+        input.WholeArchive = true;   // 0.29.0 (PMTW6 row 5): every plugin of an archive, not only the last
         for (int i = 0; i < a.Length; i++)
         {
             if (input.TryOption(a, ref i, Usage) is { } taken) { if (!taken) return 2; continue; }
@@ -243,11 +244,15 @@ public static class ScenesCommand
             }
             Log.Write($"scenes: dialogue read in {readSw.Elapsed.TotalSeconds:F1} s: {index.Scenes.Count} scenes, {index.Topics.Count} topics, {index.Infos.Count} lines");
             foreach (var u in index.Unread) Console.Error.WriteLine($"note: {u}");
-            string? targetFile = input.Plugin != null ? Path.GetFileName(input.Plugin) : null;
-            if (targetFile != null && (index.UnreadPlugins.Contains(targetFile) || index.UnreadScenePlugins.Contains(targetFile)))
+            // 0.29.0 (PMTW6 row 5): --plugin <archive> covers every plugin of the archive that loaded, not only the last
+            HashSet<string>? targetFile = input.Plugin == null ? null
+                : new HashSet<string>(input.ArchivePlugins.Count > 0
+                    ? lo.Plugins.Select(p => p.FileName).Where(n => input.ArchivePlugins.Contains(n, StringComparer.OrdinalIgnoreCase))
+                    : [Path.GetFileName(input.Plugin)], StringComparer.OrdinalIgnoreCase);
+            if (targetFile != null && targetFile.FirstOrDefault(f => index.UnreadPlugins.Contains(f) || index.UnreadScenePlugins.Contains(f)) is { } unreadFile)
             {
-                Console.Error.WriteLine($"can't read all of {SafeText.OneLine(targetFile)}'s dialogue or scenes, so the tree would miss parts. Check the plugin in xEdit or the Creation Kit, save it again, and retry.");
-                cantWhy = $"{SafeText.OneLine(targetFile)}'s dialogue can't be read in full";
+                Console.Error.WriteLine($"can't read all of {SafeText.OneLine(unreadFile)}'s dialogue or scenes, so the tree would miss parts. Check the plugin in xEdit or the Creation Kit, save it again, and retry.");
+                cantWhy = $"{SafeText.OneLine(unreadFile)}'s dialogue can't be read in full";
                 return 2;
             }
 
@@ -275,11 +280,11 @@ public static class ScenesCommand
             }
             if (targetFile != null)
             {
-                var own = lo.Plugins.First(p => p.FileName.Equals(targetFile, StringComparison.OrdinalIgnoreCase)).Mod;
-                var ownScenes = own.EnumerateMajorRecords<ISceneGetter>().Select(s => s.FormKey).ToHashSet();
+                var ownScenes = lo.Plugins.Where(p => targetFile.Contains(p.FileName))
+                    .SelectMany(p => p.Mod.EnumerateMajorRecords<ISceneGetter>().Select(s => s.FormKey)).ToHashSet();
                 int before = picked.Count;
                 picked = picked.Where(s => ownScenes.Contains(s.Key)).ToList();
-                Log.Write($"scenes: --plugin: {picked.Count} of {before} scenes are {targetFile}'s own or changed by it");
+                Log.Write($"scenes: --plugin: {picked.Count} of {before} scenes are {string.Join(", ", targetFile)}'s own or changed by it");
             }
             Log.Write($"scenes: {picked.Count} scenes picked in {pickSw.Elapsed.TotalSeconds:F1} s");
 
@@ -341,7 +346,7 @@ public static class ScenesCommand
     /// <summary>pluginOf for SceneTree.Check: a plugin's setter table when its quests and topics are checked (not an
     /// official plugin; with --plugin, only that one), else null. Each table is built once; the script index is built
     /// on the first one.</summary>
-    static Func<ModKey, StagePlugin?> PluginsOf(LoadOrderSetup lo, LoadOrderInput input, string? targetFile)
+    static Func<ModKey, StagePlugin?> PluginsOf(LoadOrderSetup lo, LoadOrderInput input, HashSet<string>? targetFile)
     {
         var cache = new Dictionary<ModKey, StagePlugin?>();
         AssetIndex? assets = null;
@@ -352,7 +357,7 @@ public static class ScenesCommand
             StagePlugin? r = null;
             var p = lo.Plugins.FirstOrDefault(x => x.FileName.Equals(m.FileName.String, StringComparison.OrdinalIgnoreCase));
             if (p != null && !p.Official && !Checker.IsOfficial(p.FileName) &&
-                (targetFile == null || p.FileName.Equals(targetFile, StringComparison.OrdinalIgnoreCase)))
+                (targetFile == null || targetFile.Contains(p.FileName)))
             {
                 if (assets == null && assetsFailed == null)
                 {

@@ -32,7 +32,8 @@ public static class SummaryCommand
         "  never writes and Mutagen can't read (a stored-traversals component with no STRD, interior cells outside a\n" +
         "  block group) is read anyway, with a WARNING line naming the records.\n" +
         "  <plugin or archive>  a plugin (.esm, .esp or .esl) or a mod archive (.zip, .7z or .rar). An archive with several\n" +
-        "               plugins gets one summary per plugin, in load order. The masters are looked up in the plugin's own\n" +
+        "               plugins gets one summary per plugin, in load order; a plugin left out (its master isn't found) is named\n" +
+        "               in a \"left out:\" line, the RESULT line and --json's leftOut. The masters are looked up in the plugin's own\n" +
         "               folder, then each --masters-dir, then the game's Data folder.\n" +
         "  --max        examples listed per type and per field (default 5), and cells listed per worldspace (default 20);\n" +
         "               0 lists them all. --json always lists every cell.\n" +
@@ -267,12 +268,16 @@ public static class SummaryCommand
             }
             foreach (var p in lo.Problems) if (!quiet && !json) Console.Error.WriteLine($"note: load-order problem: {SafeText.OneLine(p)}");
             resultPrinted = true;
-            if (json) Console.WriteLine(Json(version, summaries, max, lo.Problems));
+            if (json) Console.WriteLine(Json(version, summaries, max, lo.Problems, input.LeftOut));
             else
             {
                 if (!quiet) Console.WriteLine($"sf-mod-check {version} summary of {SafeText.OneLine(lo.OrderSource)}");
                 foreach (var s in summaries) PrintText(s, max, maxGiven ? max : DefaultCellMax);
-                Console.WriteLine("RESULT: " + string.Join("; ", summaries.Select(ResultPart)));
+                // 0.29.0 (PMTW6 row 6): an archive's plugin that was left out (a master not found) is named, as overrides does
+                if (input.LeftOut.Count > 0) Console.WriteLine();
+                foreach (var l in input.LeftOut) Console.WriteLine($"left out: {l.Input}: {l.Why}");
+                Console.WriteLine("RESULT: " + string.Join("; ", summaries.Select(ResultPart)) +
+                                  (input.LeftOut.Count > 0 ? $"; {Plural(input.LeftOut.Count, "plugin", "plugins")} left out ({string.Join(", ", input.LeftOut.Select(l => l.Input))})" : ""));
             }
             Log.Write($"result: {summaries.Count} plugin(s) summarized, exit code 0, {sw.Elapsed.TotalSeconds:F1} s");
             return 0;
@@ -624,7 +629,7 @@ public static class SummaryCommand
         foreach (var u in s.Unread) Console.WriteLine($"  not read: {SafeText.OneLine(u)}");
     }
 
-    static string Json(string version, List<PluginSummary> summaries, int max, IReadOnlyList<string> problems)
+    static string Json(string version, List<PluginSummary> summaries, int max, IReadOnlyList<string> problems, List<LoadOrderInput.LeftOutInput> leftOut)
     {
         JsonNode Plugin(PluginSummary s) => new JsonObject
         {
@@ -689,6 +694,7 @@ public static class SummaryCommand
             ["version"] = version,
             ["plugins"] = new JsonArray(summaries.Select(Plugin).ToArray()),
             ["loadOrderProblems"] = new JsonArray(problems.Select(p => (JsonNode)p).ToArray()),
+            ["leftOut"] = new JsonArray(leftOut.Select(l => (JsonNode)new JsonObject { ["input"] = l.Input, ["why"] = l.Why }).ToArray()),
             ["result"] = "done",
         };
         return root.ToJsonString(Indented);

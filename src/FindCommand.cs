@@ -277,6 +277,7 @@ public static class FindCommand
             input.WholeArchive = true;   // --where with an archive lists what any of its plugins holds, not only the last
         }
         bool listing = !search && string.IsNullOrEmpty(q) && input.Plugin != null;
+        if (listing) input.WholeArchive = true;   // 0.29.0: the listing covers every plugin of an archive too
         if (string.IsNullOrEmpty(q) && !listing && !search)
         {
             Console.Error.WriteLine("find needs the record to look up: an EditorID, a FormKey (01295A:Starfield.esm) or a console FormID (0001295A). " +
@@ -373,7 +374,13 @@ public static class FindCommand
                         : [Path.GetFileName(input.Plugin)];
                 return FindWhere.Run(lo, held != null ? where with { PluginNames = held } : where, version, sw, out resultPrinted, out cantWhy);
             }
-            if (listing) return ListPlugin(lo, input.Plugin!, type, max ?? DefaultMax, json, quiet, full, layout, version, sw, out resultPrinted, out cantWhy);
+            if (listing)
+            {
+                var listTargets = input.ArchivePlugins.Count > 0
+                    ? lo.Plugins.Where(p => input.ArchivePlugins.Contains(p.FileName, StringComparer.OrdinalIgnoreCase)).ToList()
+                    : lo.Plugins.Where(p => p.FileName.Equals(Path.GetFileName(input.Plugin!), StringComparison.OrdinalIgnoreCase)).Take(1).ToList();
+                return ListPlugin(lo, listTargets, type, max ?? DefaultMax, json, quiet, full, layout, version, sw, out resultPrinted, out cantWhy);
+            }
 
             var unread = new List<string>();
             string? notFoundWhy = null;
@@ -553,50 +560,63 @@ public static class FindCommand
 
     /// <summary>find --plugin with no record (0.16.1): every record the plugin holds, group by group as Mutagen reads
     /// them, at most max (0 = all), each through the same printer, then a summary of all of them.</summary>
-    static int ListPlugin(LoadOrderSetup lo, string pluginPath, string? type, int max, bool json, bool quiet, bool full, bool layout, string version,
+    static int ListPlugin(LoadOrderSetup lo, List<PluginInfo> targets, string? type, int max, bool json, bool quiet, bool full, bool layout, string version,
                           Stopwatch sw, out bool resultPrinted, out string cantWhy)
     {
         resultPrinted = false;
         cantWhy = "";
-        var name = Path.GetFileName(pluginPath);
         var source = lo.OrderSource;
-        var target = lo.Plugins.First(p => p.FileName.Equals(name, StringComparison.OrdinalIgnoreCase));
+        // 0.29.0 (PMTW6 row 5): a mod archive's plugins are all listed, each record once (a record one plugin overrides from
+        // another is listed under the first); the name is the plugin's, or the plugins' names joined
+        var name = string.Join(", ", targets.Select(t => t.FileName));
         var unread = new List<string>();
         var all = new List<IMajorRecordGetter>();
+        var holder = new Dictionary<FormKey, List<(PluginInfo, IMajorRecordGetter)>>();
         var seen = new HashSet<FormKey>();
-        Analyzer.Where = $"listing the records in {target.FileName}";
-        try { foreach (var r in target.Mod.EnumerateMajorRecords()) if (seen.Add(r.FormKey)) all.Add(r); }
-        catch (Exception e) when (Fatal.Recoverable(e)) { unread.Add($"{target.FileName} couldn't be read in full ({e.GetType().Name}: {SafeText.OneLine(e.Message.Split('\n')[0])}); its later records aren't listed"); }
+        foreach (var target in targets)
+        {
+            Analyzer.Where = $"listing the records in {name}";
+            try
+            {
+                foreach (var r in target.Mod.EnumerateMajorRecords())
+                {
+                    if (seen.Add(r.FormKey)) { all.Add(r); holder[r.FormKey] = new() { (target, r) }; }
+                    else holder[r.FormKey].Add((target, r));
+                }
+            }
+            catch (Exception e) when (Fatal.Recoverable(e)) { unread.Add($"{name} couldn't be read in full ({e.GetType().Name}: {SafeText.OneLine(e.Message.Split('\n')[0])}); its later records aren't listed"); }
+        }
         if (all.Count == 0 && unread.Count > 0)
         {
             // Not an empty plugin: its records couldn't be read at all, so the run failed (exit 2), not "not found".
             foreach (var u in unread) Console.Error.WriteLine($"note: {u}");
-            cantWhy = $"{SafeText.OneLine(target.FileName)}'s records can't be read; check the file or download it again";
-            Log.Write($"stopped: no record of {target.FileName} could be read");
+            cantWhy = $"{SafeText.OneLine(name)}'s records can't be read; check the file or download it again";
+            Log.Write($"stopped: no record of {name} could be read");
             return 2;
         }
         string Sig(IMajorRecordGetter r) => Checker.SigsOf(r.GetType())?.FirstOrDefault() ?? Analyzer.TypeShort(r.GetType());
         var byType = all.GroupBy(Sig).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal)
             .Select(g => (Type: g.Key, Count: g.Count())).ToList();
-        int newCount = all.Count(r => r.FormKey.ModKey == target.Mod.ModKey);
+        var ownKeys = targets.Select(t => t.Mod.ModKey).ToHashSet();
+        int newCount = all.Count(r => ownKeys.Contains(r.FormKey.ModKey));
         var kept = all.Where(r => type == null || Checker.SigsOf(r.GetType())?.Contains(type) == true).ToList();
         var listed = max == 0 ? kept : kept.Take(max).ToList();
-        Log.Write($"{target.FileName}: {all.Count} records ({newCount} new), {kept.Count} kept{(type != null ? $" of type {type}" : "")}, {listed.Count} listed");
+        Log.Write($"{name}: {all.Count} records ({newCount} new), {kept.Count} kept{(type != null ? $" of type {type}" : "")}, {listed.Count} listed");
 
-        var known = listed.ToDictionary(r => r.FormKey, r => new List<(PluginInfo, IMajorRecordGetter)> { (target, r) });
+        var known = listed.ToDictionary(r => r.FormKey, r => holder[r.FormKey]);
         var byKey = Copies(known.Keys.ToHashSet(), known, lo.Plugins, unread).ToDictionary(m => m.Key);
         var matches = listed.Select(r => byKey[r.FormKey]).ToList();
         foreach (var u in unread) Console.Error.WriteLine($"note: {u}");
         FillFields(matches, lo, full, name);
         if (layout) FillLayout(matches, lo);
 
-        var summary = $"{target.FileName} holds {all.Count} record{(all.Count == 1 ? "" : "s")}: {newCount} new, {all.Count - newCount} override{(all.Count - newCount == 1 ? "" : "s")}" +
+        var summary = $"{name} holds {all.Count} record{(all.Count == 1 ? "" : "s")}: {newCount} new, {all.Count - newCount} override{(all.Count - newCount == 1 ? "" : "s")}" +
                       (byType.Count > 0 ? $"; by type: {string.Join(", ", byType.Select(t => $"{t.Type} {t.Count}"))}" : "");
         resultPrinted = true;
         if (kept.Count == 0)
         {
-            var what = $"no records{(type != null ? $" of type {type}" : "")} in {target.FileName}";
-            if (json) Console.WriteLine(Json(version, null, type, source, lo.Plugins.Count, matches, "not found", null, root => ListJson(root, target.FileName, kept.Count, byType)));
+            var what = $"no records{(type != null ? $" of type {type}" : "")} in {name}";
+            if (json) Console.WriteLine(Json(version, null, type, source, lo.Plugins.Count, matches, "not found", null, root => ListJson(root, name, kept.Count, byType)));
             else
             {
                 Console.WriteLine(summary);
@@ -605,16 +625,16 @@ public static class FindCommand
             Log.Write($"result: not found ({what}), exit code 1, {sw.Elapsed.TotalSeconds:F1} s");
             return 1;
         }
-        if (json) Console.WriteLine(Json(version, null, type, source, lo.Plugins.Count, matches, "found", null, root => ListJson(root, target.FileName, kept.Count, byType)));
+        if (json) Console.WriteLine(Json(version, null, type, source, lo.Plugins.Count, matches, "found", null, root => ListJson(root, name, kept.Count, byType)));
         else
         {
-            if (!quiet) Console.WriteLine($"sf-mod-check {version} find: every record{(type != null ? $" of type {type}" : "")} in {target.FileName} (load order: {source})");
+            if (!quiet) Console.WriteLine($"sf-mod-check {version} find: every record{(type != null ? $" of type {type}" : "")} in {name} (load order: {source})");
             foreach (var m in matches) Print(m);
             Console.WriteLine();
             if (kept.Count > listed.Count)
                 Console.WriteLine($"... and {kept.Count - listed.Count} more record{(kept.Count - listed.Count == 1 ? "" : "s")} (--max 0 lists them all, or --type narrows the list)");
             Console.WriteLine(summary);
-            Console.WriteLine($"RESULT: FOUND {kept.Count} record{(kept.Count == 1 ? "" : "s")}{(type != null ? $" of type {type}" : "")} in {target.FileName}" +
+            Console.WriteLine($"RESULT: FOUND {kept.Count} record{(kept.Count == 1 ? "" : "s")}{(type != null ? $" of type {type}" : "")} in {name}" +
                               $"{(listed.Count < kept.Count ? $", {listed.Count} listed" : "")} ({sw.Elapsed.TotalSeconds:F0} s)");
         }
         Log.Write($"result: found {kept.Count}, listed {listed.Count}, exit code 0, {sw.Elapsed.TotalSeconds:F1} s");
@@ -624,6 +644,7 @@ public static class FindCommand
     static void ListJson(JsonObject root, string plugin, int total, List<(string Type, int Count)> byType)
     {
         root["plugin"] = plugin;
+        root["plugins"] = new JsonArray(plugin.Split(", ").Select(p => (JsonNode)p).ToArray());
         root["total"] = total;
         root["listed"] = root["matches"]!.AsArray().Count;
         var bt = new JsonObject();

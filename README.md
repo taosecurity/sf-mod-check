@@ -1219,8 +1219,8 @@ installed or unpacked by hand:
   the plugin itself.
 - **`--plugin <archive>`:** the archive's plugins and their masters are the load order. Masters are looked for in the
   archive's folder, then in each `--masters-dir`, then in `--data`. An archive with several plugins loads them all, a
-  plugin that is another's master first, and the one that comes last is treated as "the plugin" (the one `find` lists,
-  the one whose scenes `scenes` shows, or the one a FormKey is read from); a note on stderr says so. A plugin of such an
+  plugin that is another's master first, and the one that comes last is treated as "the plugin" (the one a FormKey is read from; `find` with no record
+  and `scenes` cover every plugin of the archive that loaded, as `find --where` does); a note on stderr says so. A plugin of such an
   archive whose master isn't found (an optional patch for a mod you don't have) is left out with a note on stderr, and
   the rest run; if every plugin is left out, the run stops (exit 2).
 - **`--extra-data <archive>`:** the archive's files win over the Data folder's, as a folder's do. A plugin in the
@@ -1289,7 +1289,7 @@ A made-up run on three downloaded zips, each overriding records of the base game
     RESULT: 3 records held by 2 or more non-official plugins (KYWD 2, MISC 1)
 
 Each line is one record: its FormKey and EditorID, then the plugins that hold it in load order. `(adds)` marks the plugin
-that created the record, and `(wins)` the last holder, the copy the game uses. A record is found by its FormKey, so a mod
+that created the record, and `(wins)` the last holder among the mods, the copy the game uses unless an official plugin that loads later also holds the record (official plugins are not counted). A record is found by its FormKey, so a mod
 that gives a record a new FormKey isn't a collision. Exit codes: 0 records listed, 1 none matched, 2 couldn't run.
 
 ## What one plugin adds and changes: `sf-mod-check summary`
@@ -1307,7 +1307,7 @@ archive) and its masters and changes nothing.
 - **The input** is one plugin (`.esm`, `.esp`, `.esl`) or one archive (`.zip`, `.7z`, `.rar`). Masters are looked for in
   the plugin's own folder, then in each `--masters-dir`, then in `--data` (default: Steam's usual Data folder); a missing
   master stops the run. An archive with several plugins gets one summary per plugin, in load order; one of them whose
-  master isn't found is left out with a note on stderr, as for `--plugin <archive>` above. `--plugin`,
+  master isn't found is left out with a note on stderr and named in a `left out:` line, the RESULT line and `--json`'s `leftOut`, as for `--plugin <archive>` above. `--plugin`,
   `--plugins`, `--mo2`, `--profile` and `--extra-data` are refused with what to give instead.
 - **What it says** for each plugin:
   - its name and style (full, medium or light) and its masters in the order the header lists them, each with its style and
