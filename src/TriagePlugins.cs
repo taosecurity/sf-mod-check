@@ -544,6 +544,10 @@ public static class TriagePlugins
                     note("", $"the game's Starfield.esm couldn't be opened ({pr}), so nothing was compared with the game");
             }
             var ours = lo.Plugins.Where(p => modNames.Contains(p.FileName)).ToList();
+            // 0.29.0 (PMTW6 step 2): a layout Mutagen can't read was read from a repaired copy (ReadRepair)
+            foreach (var p in ours)
+                foreach (var w in p.ReadWarnings)
+                    look(plugins.FirstOrDefault(x => x.Name.Equals(p.FileName, StringComparison.OrdinalIgnoreCase))?.Rel ?? p.FileName, w);
             if (ours.Count == 0 || !lo.Plugins.Any(p => p.FileName.Equals("Starfield.esm", StringComparison.OrdinalIgnoreCase))) return;
 
             // each its own guard: one that stops doesn't skip the comparison below (0.8.0 code review)

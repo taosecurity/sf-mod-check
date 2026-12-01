@@ -277,7 +277,13 @@ public static class Checker
         List<(string Rec, string What, uint Fid, (string, uint)? Key)> navKeys, Stopwatch sw)
     {
         IModGetter mod;
-        try { mod = game.OpenPlugin(o.Plugin); }
+        // 0.29.0 (PMTW6 step 2): a layout Mutagen can't read (ReadRepair) is read from a repaired copy, with a WARNING,
+        // so one such record no longer ends the check as CANNOT CHECK
+        try
+        {
+            mod = ReadRepair.Open(o.Plugin, game.ReadParams(), out var readWarnings);
+            foreach (var w in readWarnings) add("WARNING", "read", w);
+        }
         catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"Mutagen can't open the plugin: {e}"); add("ERROR", "read", $"Mutagen can't open the plugin: {e.GetType().Name}: {e.Message}"); r.CannotCheckLinks = true; return; }
         void Stage(string what) => Log.Write($"stage {what} ({sw.Elapsed.TotalSeconds:F1} s so far)");
         using var _ = mod as IDisposable;

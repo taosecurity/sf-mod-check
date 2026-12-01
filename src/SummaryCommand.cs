@@ -28,7 +28,9 @@ public static class SummaryCommand
         "  identical to their master version (ITM), and the fields its overrides change, with the master's value and the\n" +
         "  plugin's; then the cells it touches in each worldspace and in the interiors, and its placed references there\n" +
         "  (new, override, deleted) by the record type of their base. A record whose master index is past the end of\n" +
-        "  the master list counts as new, as xEdit and Mutagen read it, with a WARNING line.\n" +
+        "  the master list counts as new, as xEdit and Mutagen read it, with a WARNING line. A layout the Creation Kit\n" +
+        "  never writes and Mutagen can't read (a stored-traversals component with no STRD, interior cells outside a\n" +
+        "  block group) is read anyway, with a WARNING line naming the records.\n" +
         "  <plugin or archive>  a plugin (.esm, .esp or .esl) or a mod archive (.zip, .7z or .rar). An archive with several\n" +
         "               plugins gets one summary per plugin, in load order. The masters are looked up in the plugin's own\n" +
         "               folder, then each --masters-dir, then the game's Data folder.\n" +
@@ -66,6 +68,8 @@ public static class SummaryCommand
         public List<string> Unread = new();
         /// <summary>(0.29.0) Records whose FormID names a master index past the end of the master list (counted as new).</summary>
         public List<(string Type, uint FormId, string? EditorId)> PastEnd = new();
+        /// <summary>(0.29.0) What Mutagen read from a repaired copy because the file has a layout it can't read (ReadRepair).</summary>
+        public List<string> ReadWarnings = new();
         public int New => Types.Values.Sum(t => t.New);
         public int Override => Types.Values.Sum(t => t.Override);
         public int Deleted => Types.Values.Sum(t => t.Deleted);
@@ -339,6 +343,7 @@ public static class SummaryCommand
         {
             Name = t.FileName, Style = ix.Header.Style, Records = ix.Records.Count, Duplicates = ix.Duplicates,
             FromArchive = archiveName != null && fromArchive.Contains(t.FileName) ? archiveName : null,
+            ReadWarnings = t.ReadWarnings.ToList(),
         };
         // C.1: the masters in MAST order, each with its style and where it was found
         foreach (var m in ix.Header.Masters)
@@ -593,6 +598,7 @@ public static class SummaryCommand
                               (c.Deleted > 0 ? $" ({c.Deleted} deleted)" : "") + (c.Itm > 0 ? $", {c.Itm} ITM" : ""));
         if (s.PastEnd.Count > 0)
             Console.WriteLine("  WARNING: " + IdMap.PastEndText(s.PastEnd.Count, s.PastEnd.Select(p => $"{p.Type} {p.FormId:X8}").ToList()));
+        foreach (var w in s.ReadWarnings) Console.WriteLine("  WARNING: " + SafeText.OneLine(w));
         Console.WriteLine($"  ITMs (overrides identical to their master version): {s.Itms.Count}");
         foreach (var g in s.Itms.GroupBy(i => i.Type).OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal))
         {
@@ -665,6 +671,7 @@ public static class SummaryCommand
                     ["formId"] = p.FormId.ToString("X8"), ["type"] = p.Type, ["editorId"] = p.EditorId,
                 }).ToArray()),
             },
+            ["readWarnings"] = new JsonArray(s.ReadWarnings.Select(w => (JsonNode)SafeText.OneLine(w)).ToArray()),
         };
         static JsonArray Cells(Place p) => new(p.Cells.Select(c => (JsonNode)new JsonObject
         {

@@ -398,7 +398,7 @@ public class SummaryTests
         {
             JsonShape.Exactly(p, "plugins[]", "name:string", "style:string", "fromArchive:string?", "masters:array", "records:number", "types:array",
                 "itms:object", "changedOverrides:number", "fields:array", "worldspaces:array", "interiors:object", "unread:array",
-                "pastMasterList:object");
+                "pastMasterList:object", "readWarnings:array");
             var past = JsonShape.Exactly(p.GetProperty("pastMasterList"), "pastMasterList", "count:number", "examples:array");
             foreach (var e in past.GetProperty("examples").EnumerateArray())
                 JsonShape.Exactly(e, "pastMasterList.examples[]", "formId:string", "type:string", "editorId:string?");

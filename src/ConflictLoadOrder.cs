@@ -15,6 +15,9 @@ namespace SfModCheck.Conflict;
 public record PluginInfo(int Index, string FileName, bool Official, List<string> Masters, IStarfieldModDisposableGetter Mod)
 {
     public string Path { get; init; } = "";
+    /// <summary>0.29.0: what Mutagen read differently from the file because of a layout it can't read (ReadRepair);
+    /// one WARNING text each, empty for almost every plugin.</summary>
+    public IReadOnlyList<string> ReadWarnings { get; init; } = [];
 }
 
 public class LoadOrderSetup
@@ -268,10 +271,14 @@ public class LoadOrderSetup
             }
             chain.Pop();
             IStarfieldModDisposableGetter mod;
+            var readWarnings = new List<string>();
             try
             {
-                mod = StarfieldMod.CreateFromBinaryOverlay(path, StarfieldRelease.Starfield,
-                    new BinaryReadParameters { MasterFlagsLookup = new LoadOrder<IModMasterStyledGetter>(opened.Values.Select(p => (IModMasterStyledGetter)p.Mod)) });
+                var param = new BinaryReadParameters { MasterFlagsLookup = new LoadOrder<IModMasterStyledGetter>(opened.Values.Select(p => (IModMasterStyledGetter)p.Mod)) };
+                // 0.29.0: a mod with a layout Mutagen can't read is read from a repaired copy (ReadRepair); Bethesda's
+                // own files are read as they are (they don't have those layouts, and Starfield.esm is too big to scan)
+                mod = IsOfficial(name) ? StarfieldMod.CreateFromBinaryOverlay(path, StarfieldRelease.Starfield, param)
+                    : SfModCheck.ReadRepair.Open(path, param, out readWarnings);
             }
             catch (Exception e) when (Fatal.Recoverable(e))   // a damaged plugin is skipped, not the whole run (0.5.0)
             {
@@ -279,7 +286,7 @@ public class LoadOrderSetup
                 skipped.Add(name);
                 return false;
             }
-            var info = new PluginInfo(opened.Count, name, IsOfficial(name), masters, mod) { Path = path };
+            var info = new PluginInfo(opened.Count, name, IsOfficial(name), masters, mod) { Path = path, ReadWarnings = readWarnings };
             opened[name] = info;
             setup.Plugins.Add(info);
             foreach (var pr in ifLoaded) setup.AddProblem(pr);

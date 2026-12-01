@@ -1325,12 +1325,17 @@ archive) and its masters and changes nothing.
 - `--max <n>`: the examples listed per type and per field (default 5) and the cells listed per worldspace (default 20 in
   the text); 0 lists them all. `--json` always lists every cell.
 - `--json`: one object with `tool`, `version`, `plugins` (each: `name`, `style`, `fromArchive`, `masters`, `records`, `types`,
-  `itms`, `changedOverrides`, `fields`, `worldspaces`, `interiors`, `unread`, `pastMasterList`), `loadOrderProblems` and
-  `result` (`done` or `cannot run`, with `error`). `pastMasterList` (0.29.0) has `count` and `examples` (`formId` as
-  stored, `type`, `editorId`) for records whose master index is past the end of the master list.
+  `itms`, `changedOverrides`, `fields`, `worldspaces`, `interiors`, `unread`, `pastMasterList`, `readWarnings`),
+  `loadOrderProblems` and `result` (`done` or `cannot run`, with `error`). `pastMasterList` (0.29.0) has `count` and
+  `examples` (`formId` as stored, `type`, `editorId`) for records whose master index is past the end of the master list.
+  `readWarnings` (0.29.0) lists the WARNING texts for a layout Mutagen can't read that was read anyway (see **read**
+  under the checks); it is empty for almost every plugin.
 - A record whose master index is past the end of the master list (for example index 03 in a plugin with two masters)
   is counted as new, as xEdit (which calls it a HITME) and Mutagen read it, and a `WARNING:` line after the record
   types says so and that how the game reads it is not proven; the RESULT line adds `1 record past the master list`.
+- A plugin with a stored-traversals component that has no `STRD` field, or with interior cells outside a block group,
+  is read anyway, with a `WARNING:` line for each (0.29.0; see **read** under the checks). Before 0.29.0 the summary
+  stopped part way and listed those record groups under `not read`.
 
 A made-up run on a small plugin:
 
@@ -2024,7 +2029,11 @@ Each finding names its check in brackets.
   such a record as the plugin's own, as xEdit (which calls it a HITME) and Mutagen do, and says that how the game
   reads it is not proven. `summary` counts such records as new and gives the same WARNING (`pastMasterList` in its
   JSON).
-- **read**: records Mutagen can't read.
+- **read**: records Mutagen can't read. Two layouts the Creation Kit never writes are read anyway (0.29.0), with one
+  WARNING each that names the records and says the game's handling is not proven: a `BGSStoredTraversals_Component`
+  with no `STRD` field after it (read as an empty list, which the Creation Kit writes as an 8-byte `STRD`), and
+  interior cells placed straight in the CELL group instead of in a block group (read as if they were in one). The
+  file itself is not changed. `summary` gives the same WARNING lines and `triage` a LOOK line.
 - **links**: every link points to a record that exists in the plugin or its masters, of a type that field can hold.
   A link to a deleted record is a WARNING; an override of a record no master has is a WARNING ("injected"); an
   override that changes the record's type is an ERROR (the game keeps whichever record loads first and silently drops
