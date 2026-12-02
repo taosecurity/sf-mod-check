@@ -1335,7 +1335,8 @@ archive) and its masters and changes nothing.
   the text); 0 lists them all. `--json` always lists every cell.
 - `--json`: one object with `tool`, `version`, `plugins` (each: `name`, `style`, `fromArchive`, `masters`, `records`, `types`,
   `itms`, `changedOverrides`, `fields`, `worldspaces`, `interiors`, `unread`, `pastMasterList`, `readWarnings`),
-  `loadOrderProblems` and `result` (`done` or `cannot run`, with `error`). `pastMasterList` (0.29.0) has `count` and
+  `loadOrderProblems`, `leftOut` (0.29.0; each: `input`, `why`; empty unless a plugin of an archive was left out) and
+  `result` (`done` or `cannot run`, with `error`). `pastMasterList` (0.29.0) has `count` and
   `examples` (`formId` as stored, `type`, `editorId`) for records whose master index is past the end of the master list.
   `readWarnings` (0.29.0) lists the WARNING texts for a layout Mutagen can't read that was read anyway (see **read**
   under the checks); it is empty for almost every plugin.
