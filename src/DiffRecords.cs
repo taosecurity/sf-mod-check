@@ -66,6 +66,11 @@ public sealed class RecordIndex
         return new(file.ToLowerInvariant(), IdMap.Mask(local, MasterStyles[file]));
     }
 
+    /// <summary>(0.29.0 code-review round 2) The local ID of a stored FormID past the end of its master list as xEdit and
+    /// Mutagen read it (the plugin's own, IdMap.DecodeAsRead), masked as this plugin's own keys are: an FE or FD ID keeps
+    /// only its local bits, as check shows it.</summary>
+    public uint OwnLocal(uint storedFormId) => IdMap.Mask(ids.DecodeAsRead(storedFormId).Local, Header.Style);
+
     /// <summary>Indexes one plugin. masterHeader finds a master's header by name (null = not found). Returns null and
     /// the reason when the file can't be read as a plugin.</summary>
     public static RecordIndex? Build(string path, Func<string, RawHeader?> masterHeader, out string? error)

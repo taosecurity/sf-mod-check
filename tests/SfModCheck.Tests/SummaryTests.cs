@@ -426,6 +426,50 @@ public class SummaryTests
         Assert.True(lines.Contains("      Placed references: 2 new, 0 overrides; by base type: (base not found) 1, STAT 1"), stdout);
     }
 
+    /// <summary>0.29.0 code-review round 2: a cell stored with a light-style FormID past the light master list (FE, index
+    /// FFF) shows as xEdit and Mutagen read it, the plugin's own local ID (it showed as FFF801), as check reads it.</summary>
+    [Fact]
+    public void A_light_style_cell_past_the_master_list_shows_its_own_local_id()
+    {
+        using var s = new PlaceSet();
+        var mod = Path.Combine(s.ModDir, "Places.esm");
+        var b = File.ReadAllBytes(mod);
+        var items = Bytes.Items(b);
+        var own = 0x01000000u | s.MInt.ID;
+        Assert.True(s.MInt.ID < 0x1000, $"{s.MInt.ID:X}");
+        var past = 0xFEFFF000u | s.MInt.ID;
+        foreach (var i in items.Where(i => !i.Group && i.Sig == "CELL" && Bytes.U32(b, i.Off + 12) == own)) Bytes.SetU32(b, i.Off + 12, past);
+        foreach (var g in items.Where(i => i.Group && Bytes.U32(b, i.Off + 8) == own)) Bytes.SetU32(b, g.Off + 8, past);
+        File.WriteAllBytes(mod, b);
+
+        var (code, stdout, stderr) = s.Summary();
+        Assert.True(code == 0, stdout + stderr);
+        var lines = Lines(stdout);
+        Assert.Contains(lines, l => l.StartsWith("  WARNING: 1 record has a FormID whose master index is past the end"));
+        Assert.True(lines.Contains($"      {s.MInt} M_Int (new): 2 records"), stdout);
+    }
+
+    /// <summary>0.29.0 code-review round 2: a worldspace group whose label is past the master list, with no WRLD record
+    /// of that FormID, is the plugin's own too (as the records past the list are), not an override from "(no full master)".</summary>
+    [Fact]
+    public void A_worldspace_group_label_past_the_master_list_with_no_record_is_the_plugins_own()
+    {
+        using var s = new PlaceSet();
+        var mod = Path.Combine(s.ModDir, "Places.esm");
+        var b = File.ReadAllBytes(mod);
+        var world = s.World.ID;   // Starfield.esm is master 0, so the label is the local ID
+        var groups = Bytes.Items(b).Where(i => i.Group && Bytes.U32(b, i.Off + 12) == 1 && Bytes.U32(b, i.Off + 8) == world).ToList();
+        Assert.Single(groups);
+        Bytes.SetU32(b, groups[0].Off + 8, 0x05000000u | world);
+        File.WriteAllBytes(mod, b);
+
+        var (code, stdout, stderr) = s.Summary();
+        Assert.True(code == 0, stdout + stderr);
+        var lines = Lines(stdout);
+        Assert.DoesNotContain("no full master", stdout);
+        Assert.True(lines.Contains($"    Worldspace {world:X6}:Places.esm (new): 1 cell, 4 records"), stdout);
+    }
+
     /// <summary>Plan step 5: every key of C.8's JSON (with the step 4 additions) is there, with no others, each with the
     /// right kind, on a plugin with ITMs and changed fields, on one with cells and placed references, and from an archive.</summary>
     [Fact]

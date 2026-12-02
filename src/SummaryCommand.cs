@@ -469,12 +469,13 @@ public static class SummaryCommand
         var sw = Stopwatch.StartNew();
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var m in ix.Header.Masters) names.TryAdd(m, m);
-        // 0.29.0 code-review round 1: a record past the master list is the plugin's own here too, as in the counts per
-        // type (row 19); its key keeps the stored FormID, so it shows masked like an own one
-        var past = ix.PastEndRecords.Select(p => p.Key).ToHashSet();
-        bool Mine(RecKey k) => k.Own || past.Contains(k);
+        // 0.29.0 code-review rounds 1 and 2: a key past the master list (a record's, a cell group label's or a base's) is
+        // the plugin's own here too, as in the counts per type (row 19); its key keeps the stored FormID, so it shows
+        // with the local ID xEdit and Mutagen read from it (RecordIndex.OwnLocal)
+        static bool Past(RecKey k) => k.File.StartsWith("(no ", StringComparison.Ordinal);
+        bool Mine(RecKey k) => k.Own || Past(k);
         string Show(RecKey k) => k.Own ? $"{k.Local:X6}:{t.FileName}"
-            : past.Contains(k) ? $"{IdMap.Mask(k.Local, ix.Header.Style):X6}:{t.FileName}"
+            : Past(k) ? $"{ix.OwnLocal(k.Local):X6}:{t.FileName}"
             : $"{k.Local:X6}:{(names.TryGetValue(k.File, out var n) ? n : k.File)}";
 
         var cells = new Dictionary<RecKey, (RecKey? World, int Records)>();
