@@ -1,10 +1,10 @@
 # Changelog
 
-## 0.29.0 (unreleased)
+## 0.29.0 (2026-12-01)
 
 ### Changes you may notice
 
-- **`patch check` exits 2 when it checked nothing.** When the patch isn't in the load order (`RESULT: NOT CHECKED`), it used to exit 0, the same as "up to date". It now exits 2, the code for "could not check". A script that relied on the old 0 will see a change: test for exit 0 (up to date) or 1 (rebuild or review) and treat 2 as "not checked". README, AGENTS.md and `--help` say so.
+- **`patch check` exits 2 when it checked nothing.** When the patch isn't in the load order (`RESULT: NOT CHECKED`), it used to exit 0, the same as "up to date". It now exits 2, the code for "could not check". A script that relied on the old 0 will see a change: test for exit 0 (up to date) or 1 (rebuild or review) and treat 2 as "not checked". README, AGENTS.md and `--help` say so. sf-load-order 0.4.0 and earlier report a turned-off merged patch as "couldn't check" when run with this version; its next release reads exit 2 with a `patch-off` finding as "not enabled".
 - **A FormID past the master list is one WARNING per plugin, not an ERROR per record.** A record whose FormID points at a master the plugin doesn't list is read as the plugin's own, as xEdit and Mutagen read it. `check` says plainly that the game's handling is not proven. `check` can therefore exit 0 on such a plugin. `summary` counts the records as new, and `summary --json` has a new `pastMasterList` key.
 
 ### What's new
