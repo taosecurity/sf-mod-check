@@ -550,22 +550,23 @@ public class PatchTests
         Assert.StartsWith("RESULT: CANNOT BUILD (--name mymod.esm is another mod in the load order)", ExeTests.ResultLine(stdout));
     }
 
+    // code review 0.30.0 round 5: a patch-sources.json left beside the file from an older patch no longer vouches for
+    // another author's plugin of that name (before, the mod was left out of the analysis and lost its name)
     [Fact]
-    public void An_older_patch_named_by_the_patch_sources_file_beside_it_is_still_replaced()
+    public void A_left_over_patch_sources_file_does_not_make_another_mod_an_older_patch()
     {
         using var game = new Game();
         game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
         game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
-        game.Mod("OldPatch.esm", (m, b) => Misc(m, b).Weight = 99);   // author "test", but the manifest installed with it names it
+        game.Mod("OldPatch.esm", (m, b) => Misc(m, b).Weight = 99);   // author "test": another mod of that name
         var manifest = new PatchSources.Manifest(PatchSources.Schema, "sf-mod-check 0.29.0", "2026-12-01T00:00:00Z",
             new PatchSources.PatchFacts("OldPatch.esm", 1, "00"), new PatchSources.LoadOrderFacts([]), [], []);
         PatchSources.Write(Path.Combine(game.Data, PatchSources.FileName), manifest);
         var (code, stdout, stderr) = ExeTests.RunSplit("patch", "--data", game.Data, "--plugins", game.Txt("Base.esm", "ModA.esm", "ModB.esm", "OldPatch.esm"),
             "--out", game.Out, "--name", "OldPatch.esm");
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Contains("already has OldPatch.esm", stderr);
-        var patch = game.Open(Path.Combine(game.Out, "OldPatch.esm"));
-        Assert.Equal((10, 2f), (Assert.Single(patch.MiscItems).Value, patch.MiscItems.First().Weight));
+        Assert.True(code == 2, stdout + stderr);
+        Assert.StartsWith("RESULT: CANNOT BUILD (--name OldPatch.esm is another mod in the load order)", ExeTests.ResultLine(stdout));
+        Assert.False(Directory.Exists(game.Out), "a refused run made the output folder");
     }
 
     [Fact]

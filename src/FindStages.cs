@@ -209,6 +209,12 @@ public static class FindStages
                 case IScriptIntPropertyGetter ip: filled[p.Name] = new(VKind.Int, ip.Data); break;
                 case IScriptBoolPropertyGetter bp: filled[p.Name] = new(VKind.Bool, bp.Data ? 1 : 0); break;
             }
+        // (property, object, value): code review 0.30.0 rounds 4 and 5: a property the fragment writes anywhere (propset,
+        // on self or on an object that may be self, such as kmyQuest) never reads as its filled value in this function,
+        // before or after the write, in a loop too (propget and ::X_var both fall back to "can't read")
+        var setAnywhere = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var w in func.Code)
+            if (w.Name == "propset" && w.Args.Count > 0 && setAnywhere.Add(w.Args[0].Text)) filled.Remove(w.Args[0].Text);
         var origin = new Dictionary<string, Val>(StringComparer.OrdinalIgnoreCase);
         Val Of(PexValue v)
         {
@@ -216,6 +222,7 @@ public static class FindStages
             if (v.Kind == PexValueKind.Bool) return new(VKind.Bool, v.Int);
             if (!v.IsIdent) return default;
             if (v.Text.Equals("self", NoCase)) return new(VKind.Self);
+            if (v.Text.StartsWith("::", StringComparison.Ordinal) && v.Text.EndsWith("_var", NoCase) && setAnywhere.Contains(v.Text[2..^4])) return default;
             if (origin.TryGetValue(v.Text, out var o)) return o;
             if (v.Text.StartsWith("::", StringComparison.Ordinal) && v.Text.EndsWith("_var", NoCase) && filled.TryGetValue(v.Text[2..^4], out var pv)) return pv;
             return default;
@@ -238,12 +245,6 @@ public static class FindStages
                     // (property, object, result): a property of the fragment script itself (on the literal self) reads as
                     // its filled value; on a cast of self (kmyQuest) the property is the quest script's, so it isn't read
                     origin[i.Args[2].Text] = i.Args[1].IsIdent && i.Args[1].Text.Equals("self", NoCase) && filled.TryGetValue(i.Args[0].Text, out var pv) ? pv : default;
-                    break;
-                case "propset":
-                    // (property, object, value): code review 0.30.0 round 4: once the fragment writes a property, on self
-                    // or on an object that may be self (kmyQuest), its filled value is no longer the one read later, so it
-                    // stays unknown for the rest of the function (propget and ::X_var both fall back to "can't read")
-                    if (i.Args.Count > 0) { filled.Remove(i.Args[0].Text); origin[$"::{i.Args[0].Text}_var"] = default; }
                     break;
                 case "callmethod":
                 {

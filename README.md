@@ -564,7 +564,7 @@ report's Notes say so: the game still loads that master after the patch, as it d
   as `-ShatteredSpace.esm`) or starts with `BlueprintShips-` is refused, because the game drops such names from
   Plugins.txt. If your load order already has a plugin of that name (last time's patch), it is left out while the new
   one is built, and the new one replaces it. Since 0.30.0 that happens only when the plugin is an older patch: its
-  author field is `sf-mod-check patch`, or a `patch-sources.json` beside it names it. Any other mod of that name is
+  author field is `sf-mod-check patch` (every patch has it). Any other mod of that name is
   refused with exit 2 and `RESULT: CANNOT BUILD (--name <name> is another mod in the load order)` (with no `--name`:
   `the patch's default name ConflictPatch.esm is another mod ...`), and nothing is written: pick another `--name`. A
   plugin of that name whose header can't be read (another program has it open, or the file is damaged) stops the run with exit 2 and
@@ -1624,7 +1624,8 @@ every misc item whose EditorID starts with your mod's prefix (0.27.0). It is a s
   field with no flag set count as empty.
 - **An unknown field is refused** (exit 2) with that record type's field list. Since 0.30.0 the list holds every field
   `find` prints for the type: 0.29.0 refused a few that only some kinds of the type have, such as an OMOD's
-  `DataName`, `MaxRank` and `LevelTierScaledOffset`. A record that lacks the field doesn't match.
+  `DataName`, `MaxRank` and `LevelTierScaledOffset`. A record that lacks the field doesn't match, with any operator
+  (0.29.0 listed it for `!=`).
 - **Flags with no name:** a flag field shows the named flags that are set, and any bit the library has no name for in
   hex, for example `Female, Unique, 0x2000010`. A number stored in a flags field is therefore not the count of named
   flags: use `has` with the name.

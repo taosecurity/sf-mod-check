@@ -332,7 +332,7 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     `--extra-data` folder or an MO2 mod or Overwrite folder; with `--mo2` the user adds the patch in MO2 with Create
     empty mod, as the patch report says); `--name
     <Patch.esm>` (default `ConflictPatch.esm`); since 0.30.0 a `--name` that is another mod in the load order (not an
-    older patch: its author isn't `sf-mod-check patch` and no `patch-sources.json` beside it names it) is refused with
+    older patch: its author isn't `sf-mod-check patch`) is refused with
     exit 2 and `RESULT: CANNOT BUILD (--name <name> is another mod in the load order)` (with no `--name`: `the
     patch's default name ConflictPatch.esm is another mod ...`), so ask the user for another name; one whose header
     can't be read stops with exit 2 and `RESULT: CANNOT BUILD (the plugin <name> in the load order can't be read)`,

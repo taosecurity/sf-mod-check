@@ -14,7 +14,7 @@ public static class ArchiveInput
     {
         /// <summary>Refused with "needs the mod installed or unpacked" (patch, voice-lines).</summary>
         Refuse,
-        /// <summary>Unpacked, plugins, their strings and loose compiled scripts only (find, overrides, summary).</summary>
+        /// <summary>Unpacked, plugins, their strings and loose compiled scripts only (find, overrides, summary, cell, text).</summary>
         PluginsOnly,
         /// <summary>Unpacked in full (conflict, lines and scenes: they read the archive's BA2s and loose files too).</summary>
         Everything,

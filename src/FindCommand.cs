@@ -520,8 +520,6 @@ public static class FindCommand
         : $"memory passed {RecordRefs.MemoryLimit / 1e9:F1} GB while reading links in {SafeText.OneLine(pluginMode)} and its masters, " +
           "which is already the smallest set --refs reads; close other programs and try again, or look the links up with sf-mod-check conflict on the plugin";
 
-    /// <summary>The winning copies' fields and list entries, links named from the load order. --full also builds the
-    /// tree, and for a dialogue topic its lines (0.22.0); pluginMode is the --plugin file or null.</summary>
     /// <summary>--stages (0.30.0): finds a quest's fragment scripts as the game does: loose files, then every general
     /// archive of the load order, last-loaded first (code review 0.30.0: another mod's archive that replaces the script
     /// wins, as in the game, even when it is no master of the quest's plugin). The script index is built only when a
@@ -552,6 +550,8 @@ public static class FindCommand
         };
     }
 
+    /// <summary>The winning copies' fields and list entries, links named from the load order. --full also builds the
+    /// tree, and for a dialogue topic its lines (0.22.0); pluginMode is the --plugin file or null.</summary>
     static void FillFields(List<Match> matches, LoadOrderSetup lo, bool full, string? pluginMode,
         Func<string, (PexFile? Pex, string? Problem)>? stageScripts = null)
     {
