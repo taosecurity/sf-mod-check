@@ -9,6 +9,7 @@
 // 0.20.0: --versions lists every copy and what each changes against the copy it was built on (FindVersions.cs).
 // 0.20.0: --refs lists the records whose winning copy points at the record (FindRefs.cs).
 // 0.22.0: --layout lists the winning copy's raw subrecords in file order (FindLayout.cs).
+// 0.30.0: --stages lists a quest's stages, log entries and objectives (FindStages.cs).
 // Exit 0 = found, 1 = not found, 2 = could not run. The text output ends with one RESULT line; --json prints one object.
 using System.Collections;
 using System.Diagnostics;
@@ -33,9 +34,9 @@ public static class FindCommand
     public const string Usage =
         "usage: sf-mod-check find <EditorID | FormKey | FormID> [--type <SIG>] [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]]\n" +
         "                         [--data <Data folder>] [--extra-data <folder or archive>] [--full] [--versions] [--refs [--max <n>]]\n" +
-        "                         [--layout] [--json] [--quiet] [--verbose] [--log <file>]\n" +
+        "                         [--layout] [--stages] [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "       sf-mod-check find [<record>] --plugin <plugin file or archive> [--masters-dir <folder>]... [--max <n>] [--type <SIG>]\n" +
-        "                         [--data <Data folder>] [--full] [--versions] [--refs] [--layout] [--json] [--quiet] [--verbose] [--log <file>]\n" +
+        "                         [--data <Data folder>] [--full] [--versions] [--refs] [--layout] [--stages] [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "  EditorID  exact, letter case ignored: CityNewAtlantisLocation\n" +
         "  FormKey   <6 hex digits>:<plugin>: 01295A:Starfield.esm\n" +
         "  FormID    8 hex digits as the console shows them: 0001295A (the first digits pick the plugin by load order)\n" +
@@ -60,6 +61,9 @@ public static class FindCommand
         "  --layout  list the winning copy's subrecords as the file stores them, in order: offset, signature, size and a\n" +
         "            short preview of the value (text, a number, or the first 16 bytes in hex); --json adds it as\n" +
         "            \"layout\". A damaged record lists the subrecords before the bad spot and says what is wrong.\n" +
+        "  --stages  for a quest (QUST): its stages from the winning copy, each with its flags and log entries (text, note and\n" +
+        "            conditions), then its objectives (display text, flags, targets); --json adds it as \"stages\". It\n" +
+        "            replaces the fields block. Any other record type is refused (exit 2).\n" +
         "       sf-mod-check find --type <SIG> --where \"<field> <op> [<value>]\" [--where ...] [--editorid-match <regex>]\n" +
         "                         [load-order options as above, or --plugin] [--max <n>] [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "       sf-mod-check find --editorid-match <regex> [--type <SIG>] [load-order options as above, or --plugin] [--max <n>] [...]\n" +
@@ -158,7 +162,7 @@ public static class FindCommand
         resultPrinted = false;
         cantWhy = "bad arguments; see the message above";
         string? q = null, type = null, logFile = null;
-        bool quiet = false, verbose = false, json = false, full = false, versions = false, refs = false, layout = false;
+        bool quiet = false, verbose = false, json = false, full = false, versions = false, refs = false, layout = false, stages = false;
         int? max = null;
         var wheres = new List<string>();   // 0.27.0: --where, --editorid-match (FindWhere.cs)
         string? eidMatch = null;
@@ -194,6 +198,7 @@ public static class FindCommand
                 case "--versions": versions = true; break;
                 case "--refs": refs = true; break;
                 case "--layout": layout = true; break;
+                case "--stages": stages = true; break;
                 case "--verbose": verbose = true; break;
                 case "--quiet": quiet = true; break;
                 case "-h": case "--help": Console.WriteLine(Usage); return 0;
@@ -226,7 +231,7 @@ public static class FindCommand
                 cantWhy = $"a record and {opt} together";
                 return 2;
             }
-            var other = full ? "--full" : versions ? "--versions" : refs ? "--refs" : layout ? "--layout" : null;
+            var other = full ? "--full" : versions ? "--versions" : refs ? "--refs" : layout ? "--layout" : stages ? "--stages" : null;
             if (other != null)
             {
                 Console.Error.WriteLine($"{other} doesn't go with {opt} in this version: list the records first, then look one up with find <EditorID> {other}.");
@@ -298,6 +303,19 @@ public static class FindCommand
             // 0.20.0: --refs scans for one record; per listed record it would be one scan each
             Console.Error.WriteLine("--refs looks at one record: give its EditorID or FormKey with --plugin \"<plugin file>\", or leave out --plugin.");
             cantWhy = "--refs needs a record to look up";
+            return 2;
+        }
+        if (stages && listing)
+        {
+            // 0.30.0: --stages looks at one quest
+            Console.Error.WriteLine("--stages looks at one quest: give its EditorID or FormKey with --plugin \"<plugin file>\", or leave out --plugin.");
+            cantWhy = "--stages needs a quest to look up";
+            return 2;
+        }
+        if (stages && type != null && type != "QUST")
+        {
+            Console.Error.WriteLine($"--stages reads a quest (QUST), so it doesn't go with --type {SafeText.OneLine(type)}: leave out --type, or give --type QUST.");
+            cantWhy = $"--stages with --type {SafeText.OneLine(type)}";
             return 2;
         }
         if (max != null && !listing && !refs && !search)
@@ -430,7 +448,24 @@ public static class FindCommand
                 return 1;
             }
 
-            FillFields(matches, lo, full, input.Plugin != null ? Path.GetFileName(input.Plugin) : null);
+            if (stages)
+            {
+                // 0.30.0: --stages reads quests only; a record of another type sharing the EditorID is left out, and a
+                // lookup that found no quest at all is refused (exit 2), not answered with an empty view
+                var quests = matches.Where(m => m.Winner.Rec is IQuestGetter).ToList();
+                if (quests.Count == 0)
+                {
+                    var types = string.Join(", ", matches.Select(m => m.Type).Distinct());
+                    Console.Error.WriteLine($"{SafeText.OneLine(q)} is a {types} record, and --stages reads only a quest (QUST). " +
+                                            "Leave out --stages (or use --full) to see this record.");
+                    cantWhy = $"--stages needs a quest, and {SafeText.OneLine(q)} is a {types} record";
+                    Log.Write($"stopped: --stages on a {types} record");
+                    return 2;
+                }
+                if (quests.Count < matches.Count) Log.Write($"--stages: {matches.Count - quests.Count} record(s) that aren't quests left out");
+                matches = quests;
+            }
+            FillFields(matches, lo, full, input.Plugin != null ? Path.GetFileName(input.Plugin) : null, stages);
             if (layout) FillLayout(matches, lo);
             if (versions) FillVersions(matches, lo);
             if (refs)
@@ -482,13 +517,21 @@ public static class FindCommand
 
     /// <summary>The winning copies' fields and list entries, links named from the load order. --full also builds the
     /// tree, and for a dialogue topic its lines (0.22.0); pluginMode is the --plugin file or null.</summary>
-    static void FillFields(List<Match> matches, LoadOrderSetup lo, bool full, string? pluginMode)
+    static void FillFields(List<Match> matches, LoadOrderSetup lo, bool full, string? pluginMode, bool stages = false)
     {
         var idCache = lo.Plugins.Select(p => (IStarfieldModGetter)p.Mod).ToImmutableLinkCache<IStarfieldMod, IStarfieldModGetter>(LinkCachePreferences.OnlyIdentifiers());
         string Link(IFormLinkGetter link) => LinkText(link, idCache);
         foreach (var m in matches)
         {
             (m.Fields, m.Entries) = FieldsOf(m.Winner.Rec, Link);
+            if (stages && m.Winner.Rec is IQuestGetter)
+            {
+                // 0.30.0: --stages (FindStages.cs)
+                Analyzer.Where = $"reading the stages of {m.Key} from {m.Winner.Plugin.FileName}";
+                m.Stages = FindStages.Build(m.Copies, Link);
+                Log.Write($"stages: {m.Key}: {m.Stages.Stages.Count} stage(s), {m.Stages.Stages.Sum(s => s.LogEntries.Count)} log entries, " +
+                          $"{m.Stages.Objectives.Count} objective(s), from {m.Stages.Source}");
+            }
             if (!full) continue;
             // 0.20.0: --full, every nested value as a tree (FindTree.cs)
             var sw = Stopwatch.StartNew();
@@ -675,6 +718,8 @@ public static class FindCommand
         public TopicLines? Lines;
         /// <summary>--layout (0.22.0): the winning copy's raw subrecords, or null without --layout.</summary>
         public RecordLayout? Layout;
+        /// <summary>--stages (0.30.0): the quest's stages and objectives, or null without --stages.</summary>
+        public QuestStagesInfo? Stages;
     }
 
     /// <summary>The plugin a console FormID points at, by the load order's runtime index: full plugins 00 to FC, medium
@@ -927,6 +972,7 @@ public static class FindCommand
     static void Print(Match m, View? view = null)
     {
         PrintFields(m);
+        if (m.Stages != null) foreach (var l in FindStages.Lines(m.Stages)) Console.WriteLine(l);   // --stages (0.30.0)
         if (m.Layout != null) foreach (var l in RecordLayouts.Lines(m.Layout)) Console.WriteLine(l);   // --layout (0.22.0)
         if (m.Lines != null) foreach (var l in TopicInfos.Lines(m.Lines)) Console.WriteLine(l);   // --full on a topic (0.22.0)
         if (m.Versions != null)
@@ -956,7 +1002,7 @@ public static class FindCommand
             foreach (var l in FindTree.Lines(m.Tree, m.TreeNotShown, "    ")) Console.WriteLine(l);
             return;
         }
-        if (m.Fields.Count == 0) return;
+        if (m.Fields.Count == 0 || m.Stages != null) return;   // --stages (0.30.0) replaces the fields block
         Console.WriteLine("  fields:");
         foreach (var (f, v) in m.Fields.Take(MaxFieldLines))
         {
@@ -1003,6 +1049,7 @@ public static class FindCommand
                     if (m.TreeNotShown > 0) o["treeNotShown"] = m.TreeNotShown;
                 }
                 if (m.Lines != null) o["infos"] = TopicInfos.Json(m.Lines);   // --full on a topic (0.22.0)
+                if (m.Stages != null) o["stages"] = FindStages.Json(m.Stages);   // --stages (0.30.0)
                 if (m.Layout != null) o["layout"] = RecordLayouts.Json(m.Layout);   // --layout (0.22.0)
                 if (m.Versions != null) o["versions"] = RecordVersions.Json(m.Versions, m.TypesDiffer);   // --versions (0.20.0)
                 if (m.Refs != null) o["refs"] = RecordRefs.Json(m.Refs, view?.MaxRefs ?? DefaultMax);   // --refs (0.20.0)
