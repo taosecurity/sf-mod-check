@@ -362,7 +362,10 @@ public class FindTests
             FindTree.MaxLines = 5;
             var text = FindTree.Lines(all, 0, "  ");
             Assert.Equal(6, text.Count);
-            Assert.Equal($"  ... and {total - 5} more lines not shown (--json --full has up to 20,000 nodes)", text[^1]);
+            Assert.Equal($"  ... and {total - 5} more lines not shown: use --json --full for the whole record (up to 20,000 nodes)", text[^1]);
+            // 0.30.0: for a quest the cut-off line also names --stages
+            Assert.Equal($"  ... and {total - 5} more lines not shown: use --json --full for the whole record (up to 20,000 nodes), " +
+                         "or --stages for its stages, log entries and objectives", FindTree.Lines(all, 0, "  ", quest: true)[^1]);
 
             FindTree.MaxLines = lines;
             FindTree.MaxDepth = 1;   // Entries is at level 0, each entry at level 1

@@ -1,8 +1,12 @@
 // sf-mod-check find --stages (0.30.0): a quest's (QUST) stages as the game reads them from the winning copy. For each
 // stage: its index and flags, and its log entries in order (the entry's number in the stage, its flags, its text, its
 // note and its conditions through find's condition printer). Then the quest's objectives: index, flags, display text and
-// targets (alias and conditions). Everything comes from the record; no decompiler. The fragment part (what each log
-// entry's compiled fragment sets) is added in a later step of 0.30.0. Design: NOTES "## 0.30.0 (Spend-2026-12-04)".
+// targets (alias and conditions). Everything comes from the record and, for a log entry with a stage fragment, from the
+// compiled fragment function's call list (no decompiler): the stages it sets (SetStage, SetStageNoWait) and the
+// objectives it shows, completes or fails (SetObjectiveDisplayed, SetObjectiveCompleted, SetObjectiveFailed) when the
+// arguments are constants or properties the record fills; any other such call is listed as one whose value
+// sf-mod-check can't read, never guessed. Each objective then lists the stages whose fragment changes it. Design:
+// NOTES "## 0.30.0 (Spend-2026-12-04)".
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Mutagen.Bethesda.Plugins;
@@ -13,17 +17,50 @@ using SfModCheck.Conflict;
 namespace SfModCheck;
 
 /// <summary>One log entry of a stage: its number in the stage (0 up, the order in the record; the fragment's StageIndex
-/// names it), flags, text, note and conditions as text.</summary>
-public sealed record StageLogEntry(int Number, List<string> Flags, string? Text, string? Note, List<string> Conditions);
+/// names it), flags, text, note, conditions as text, and its stage fragment (null when it has none).</summary>
+public sealed record StageLogEntry(int Number, List<string> Flags, string? Text, string? Note, List<string> Conditions)
+{
+    public FragmentInfo? Fragment;
+}
 
-/// <summary>One stage: index, flags and log entries.</summary>
-public sealed record StageInfo(int Index, List<string> Flags, List<StageLogEntry> LogEntries);
+/// <summary>A SetStage or SetStageNoWait call of a fragment: the quest (null: this quest) and the stage.</summary>
+public sealed record StageCall(string? Quest, int Stage);
+
+/// <summary>A SetObjective* call of a fragment: the call's name, the quest (null: this quest), the objective and the
+/// value (abDisplayed, abCompleted or abFailed; true when the call leaves it out).</summary>
+public sealed record ObjectiveCall(string Call, string? Quest, int Objective, bool Value);
+
+/// <summary>What a stage fragment does: its script and function, a problem when it couldn't be read (said plainly),
+/// the stages it sets, the objective calls, and the calls whose quest or value sf-mod-check can't read.
+/// LogEntry: the fragment's StageIndex (the log entry it belongs to).</summary>
+public sealed class FragmentInfo
+{
+    public required string Script, Function;
+    public int LogEntry;
+    public string? Problem;
+    public List<StageCall> SetsStages = new();
+    public List<ObjectiveCall> ObjectiveCalls = new();
+    public List<string> Unread = new();
+}
+
+/// <summary>One stage: index, flags and log entries; OtherFragments: fragments whose StageIndex names no log entry of
+/// the stage (shown so none is lost).</summary>
+public sealed record StageInfo(int Index, List<string> Flags, List<StageLogEntry> LogEntries)
+{
+    public List<FragmentInfo> OtherFragments = new();
+}
 
 /// <summary>One objective target: the alias it points at, its flags and its conditions.</summary>
 public sealed record ObjectiveTarget(int AliasId, List<string> Flags, string? Keyword, List<string> Conditions);
 
-/// <summary>One objective: index, flags, display text and targets.</summary>
-public sealed record ObjectiveInfo(int Index, List<string> Flags, string? Text, List<ObjectiveTarget> Targets);
+/// <summary>A stage whose fragment changes an objective: the stage, the log entry, the call and its value.</summary>
+public sealed record ObjectiveSetter(int Stage, int LogEntry, string Call, bool Value);
+
+/// <summary>One objective: index, flags, display text, targets, and the stages whose fragment changes it.</summary>
+public sealed record ObjectiveInfo(int Index, List<string> Flags, string? Text, List<ObjectiveTarget> Targets)
+{
+    public List<ObjectiveSetter> SetBy = new();
+}
 
 /// <summary>What --stages shows for one quest. Source: the plugin whose copy is shown (the winner); Overrides: the
 /// earlier plugins with a copy, in load order (empty when only one plugin has the quest).</summary>
@@ -37,8 +74,10 @@ public sealed class QuestStagesInfo
 
 public static class FindStages
 {
-    /// <summary>The view of the winning copy of a quest. copies: every copy in load order (the last one wins).</summary>
-    public static QuestStagesInfo Build(IReadOnlyList<(PluginInfo Plugin, IMajorRecordGetter Rec)> copies, Func<IFormLinkGetter, string> link)
+    /// <summary>The view of the winning copy of a quest. copies: every copy in load order (the last one wins). scripts:
+    /// finds a compiled script by name (QuestStages.ScriptSource.Get), or null when scripts can't be looked up.</summary>
+    public static QuestStagesInfo Build(IReadOnlyList<(PluginInfo Plugin, IMajorRecordGetter Rec)> copies, Func<IFormLinkGetter, string> link,
+        Func<string, (PexFile? Pex, string? Problem)>? scripts = null)
     {
         var (winner, rec) = copies[^1];
         var q = (IQuestGetter)rec;
@@ -78,7 +117,168 @@ public static class FindStages
             }
             info.Objectives.Add(new ObjectiveInfo(o.Index, FlagNames(o.Flags), Text(() => o.DisplayText?.String), targets));
         }
+        if (q.VirtualMachineAdapter is { Fragments.Count: > 0 } qa)
+            ReadFragments(info, q, qa, scripts ?? (_ => (null, "scripts weren't looked up")), link);
         return info;
+    }
+
+    const StringComparison NoCase = StringComparison.OrdinalIgnoreCase;
+
+    /// <summary>Hangs each stage fragment on its log entry (the fragment's StageIndex is the entry's number) and reads
+    /// what it does; a fragment of a stage the quest doesn't have never runs and is left out (logged).</summary>
+    static void ReadFragments(QuestStagesInfo info, IQuestGetter q, IQuestAdapterGetter qa, Func<string, (PexFile? Pex, string? Problem)> scripts,
+        Func<IFormLinkGetter, string> link)
+    {
+        var mainName = qa.Script?.Name?.Trim() ?? "";
+        foreach (var f in qa.Fragments)
+        {
+            var stage = info.Stages.FirstOrDefault(s => s.Index == f.Stage);
+            var fn = f.FragmentName?.Trim() ?? "";
+            if (stage == null)
+            {
+                Log.Write($"stages: fragment {SafeText.OneLine(fn)} belongs to stage {f.Stage}, which the quest doesn't have, so it never runs: left out");
+                continue;
+            }
+            var script = !string.IsNullOrWhiteSpace(f.ScriptName) ? f.ScriptName.Trim() : mainName;
+            var frag = new FragmentInfo { Script = SafeText.OneLine(script), Function = SafeText.OneLine(fn), LogEntry = f.StageIndex };
+            if (script == "") frag.Problem = "the quest names no fragment script";
+            else if (fn == "") frag.Problem = "the fragment names no function";
+            else
+            {
+                var (pex, problem) = scripts(script);
+                if (pex == null)
+                    frag.Problem = problem == null || problem.StartsWith("not found", StringComparison.Ordinal)
+                        ? $"the script {frag.Script} was {problem ?? "not found"}"
+                        : $"the script {frag.Script} couldn't be read ({SafeText.OneLine(problem)})";
+                else if (pex.Objects.SelectMany(o => o.Functions()).FirstOrDefault(x => !x.IsPropertyAccessor && x.Name.Equals(fn, NoCase)) is not { } func)
+                    frag.Problem = $"the script {frag.Script} has no function {frag.Function}";
+                else
+                {
+                    // the record's property values belong to the quest's fragment script; another script named by a
+                    // fragment gets none
+                    var props = script.Equals(mainName, NoCase) && qa.Script != null ? qa.Script.Properties : (IReadOnlyList<IScriptPropertyGetter>)[];
+                    ReadCalls(func, frag, props, q.FormKey, link);
+                }
+            }
+            Log.Write($"stages: stage {stage.Index} log entry {frag.LogEntry}: fragment {frag.Script}.{frag.Function}: " +
+                      (frag.Problem ?? $"{frag.SetsStages.Count} stage call(s), {frag.ObjectiveCalls.Count} objective call(s), {frag.Unread.Count} unread"));
+            var entry = stage.LogEntries.FirstOrDefault(e => e.Number == f.StageIndex);
+            if (entry is { Fragment: null }) entry.Fragment = frag;
+            else stage.OtherFragments.Add(frag);
+            foreach (var c in frag.ObjectiveCalls.Where(c => c.Quest == null))
+                info.Objectives.FirstOrDefault(o => o.Index == c.Objective)?.SetBy.Add(new ObjectiveSetter(stage.Index, frag.LogEntry, c.Call, c.Value));
+        }
+    }
+
+    // What a variable holds, as far as one pass over the fragment's code can tell (as QuestStages reads stage calls).
+    enum VKind { Unknown, Self, Quest, Int, Bool }
+    readonly record struct Val(VKind Kind, int Int = 0, FormKey Quest = default);
+
+    static readonly string[] ObjectiveCallNames = ["SetObjectiveDisplayed", "SetObjectiveCompleted", "SetObjectiveFailed"];
+
+    /// <summary>A name from the code as a reader sees it: a property's hidden variable "::X_var" as X.</summary>
+    static string Shown(PexValue v) =>
+        v.IsIdent && v.Text.StartsWith("::", StringComparison.Ordinal) && v.Text.EndsWith("_var", NoCase) ? v.Text[2..^4] : SafeText.OneLine(v.ToString());
+
+    /// <summary>Lists the fragment function's stage and objective calls. Arguments are read when they are constants or
+    /// properties the record fills (an int, a bool, or a quest for the call's target); every other such call goes to
+    /// Unread with the reason.</summary>
+    static void ReadCalls(PexFunction func, FragmentInfo frag, IReadOnlyList<IScriptPropertyGetter> props, FormKey self, Func<IFormLinkGetter, string> link)
+    {
+        var filled = new Dictionary<string, Val>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in props)
+            switch (p)
+            {
+                case IScriptObjectPropertyGetter op when !op.Object.IsNull: filled[p.Name] = new(VKind.Quest, Quest: op.Object.FormKey); break;
+                case IScriptIntPropertyGetter ip: filled[p.Name] = new(VKind.Int, ip.Data); break;
+                case IScriptBoolPropertyGetter bp: filled[p.Name] = new(VKind.Bool, bp.Data ? 1 : 0); break;
+            }
+        var origin = new Dictionary<string, Val>(StringComparer.OrdinalIgnoreCase);
+        Val Of(PexValue v)
+        {
+            if (v.Kind == PexValueKind.Int) return new(VKind.Int, v.Int);
+            if (v.Kind == PexValueKind.Bool) return new(VKind.Bool, v.Int);
+            if (!v.IsIdent) return default;
+            if (v.Text.Equals("self", NoCase)) return new(VKind.Self);
+            if (origin.TryGetValue(v.Text, out var o)) return o;
+            if (v.Text.StartsWith("::", StringComparison.Ordinal) && v.Text.EndsWith("_var", NoCase) && filled.TryGetValue(v.Text[2..^4], out var pv)) return pv;
+            return default;
+        }
+        foreach (var i in func.Code)
+        {
+            switch (i.Name)
+            {
+                case "assign" or "cast":
+                    origin[i.Args[0].Text] = Of(i.Args[1]);
+                    break;
+                case "propget":
+                    // (property, object, result): a property of the script itself reads as its filled value
+                    origin[i.Args[2].Text] = Of(i.Args[1]).Kind == VKind.Self && filled.TryGetValue(i.Args[0].Text, out var pv) ? pv : default;
+                    break;
+                case "callmethod":
+                {
+                    var fn = i.Args[0].Text;
+                    var on = Of(i.Args[1]);
+                    if (i.Args[2].IsIdent) origin[i.Args[2].Text] = fn.Equals("GetOwningQuest", NoCase) && on.Kind == VKind.Self ? on : default;
+                    var isStage = fn.Equals("SetStage", NoCase) || fn.Equals("SetStageNoWait", NoCase);
+                    var objCall = ObjectiveCallNames.FirstOrDefault(n => n.Equals(fn, NoCase));
+                    if (!isStage && objCall == null || i.Extra.Count == 0) break;
+                    var callText = $"{(objCall ?? fn)}({string.Join(", ", i.Extra.Select(Shown))}) on {Shown(i.Args[1])}";
+                    string? quest = null;
+                    if (on.Kind == VKind.Quest && on.Quest != self) quest = link(new FormLink<IQuestGetter>(on.Quest));
+                    else if (on.Kind is not (VKind.Self or VKind.Quest)) { frag.Unread.Add($"{callText} (the quest it runs on can't be told)"); break; }
+                    var n = Of(i.Extra[0]);
+                    if (n.Kind != VKind.Int)
+                    {
+                        frag.Unread.Add($"{callText} (the {(isStage ? "stage" : "objective")} number is worked out while the game runs)");
+                        break;
+                    }
+                    if (isStage) { frag.SetsStages.Add(new StageCall(quest, n.Int)); break; }
+                    var value = i.Extra.Count > 1 ? Of(i.Extra[1]) : new Val(VKind.Bool, 1);
+                    if (value.Kind != VKind.Bool) { frag.Unread.Add($"{callText} (the true or false value is worked out while the game runs)"); break; }
+                    frag.ObjectiveCalls.Add(new ObjectiveCall(objCall!, quest, n.Int, value.Int != 0));
+                    break;
+                }
+                case "callstatic":
+                    if (i.Args.Count > 2 && i.Args[2].IsIdent) origin.Remove(i.Args[2].Text);
+                    break;
+                case "callparent":
+                    if (i.Args.Count > 1 && i.Args[1].IsIdent) origin.Remove(i.Args[1].Text);
+                    break;
+                default:
+                    // any other instruction that writes its first argument leaves it unknown
+                    if (i.Args.Count > 0 && i.Args[0].IsIdent && i.Name is not ("jmp" or "jmpt" or "jmpf" or "return" or "propset" or "array_setelement" or "struct_set"))
+                        origin.Remove(i.Args[0].Text);
+                    break;
+            }
+        }
+    }
+
+    /// <summary>What an objective call does, in words.</summary>
+    static string Verb(string call, bool value) => (call, value) switch
+    {
+        ("SetObjectiveDisplayed", true) => "shows",
+        ("SetObjectiveDisplayed", false) => "hides",
+        ("SetObjectiveCompleted", true) => "completes",
+        ("SetObjectiveCompleted", false) => "sets back to not completed",
+        ("SetObjectiveFailed", true) => "fails",
+        _ => "clears the failure of",
+    };
+
+    static string FragmentText(FragmentInfo f, IReadOnlyCollection<int> objectives)
+    {
+        if (f.Problem != null) return $"can't be read: {f.Problem}";
+        var parts = f.SetsStages.Select(s => $"sets stage {s.Stage}{(s.Quest != null ? $" of {s.Quest}" : "")}")
+            .Concat(f.ObjectiveCalls.Select(c => $"{Verb(c.Call, c.Value)} objective {c.Objective}" +
+                (c.Quest != null ? $" of {c.Quest}" : objectives.Contains(c.Objective) ? "" : " (the quest has no such objective)")))
+            .ToList();
+        return parts.Count > 0 ? string.Join("; ", parts) : f.Unread.Count > 0 ? "no call sf-mod-check can read" : "no stage or objective calls";
+    }
+
+    static void FragmentLines(List<string> lines, string head, FragmentInfo f, IReadOnlyCollection<int> objectives, string indent)
+    {
+        lines.Add($"{indent}{head}: {FragmentText(f, objectives)}");
+        foreach (var u in f.Unread) lines.Add($"{indent}  a call sf-mod-check can't read the value of: {u}");
     }
 
     /// <summary>A text value on one line, or null when it is empty or can't be read (a missing strings file).</summary>
@@ -117,6 +317,7 @@ public static class FindStages
             $"  stages: {info.Stages.Count} (from the winning copy in {info.Source}" +
             (info.Overrides.Count > 0 ? $", which overrides {string.Join(", ", info.Overrides)})" : ")"),
         };
+        var objectives = info.Objectives.Select(o => o.Index).ToHashSet();
         foreach (var s in info.Stages)
         {
             lines.Add($"    stage {s.Index}{Flags(s.Flags)}");
@@ -126,7 +327,10 @@ public static class FindStages
                 lines.Add($"      log entry {e.Number}{Flags(e.Flags)}: {(e.Text != null ? Quote(e.Text) : "(no text)")}");
                 if (e.Note != null) lines.Add($"        note: {Quote(e.Note)}");
                 foreach (var c in e.Conditions) lines.Add($"        condition: {c}");
+                if (e.Fragment is { } f) FragmentLines(lines, $"fragment {f.Script}.{f.Function}", f, objectives, "        ");
             }
+            foreach (var f in s.OtherFragments)
+                FragmentLines(lines, $"fragment {f.Script}.{f.Function} (for log entry {f.LogEntry}, which stage {s.Index} doesn't have)", f, objectives, "      ");
         }
         lines.Add($"  objectives: {info.Objectives.Count}");
         foreach (var o in info.Objectives)
@@ -137,11 +341,26 @@ public static class FindStages
                 lines.Add($"      target: alias {t.AliasId}{Flags(t.Flags)}{(t.Keyword != null ? $", keyword {t.Keyword}" : "")}");
                 foreach (var c in t.Conditions) lines.Add($"        condition: {c}");
             }
+            foreach (var b in o.SetBy) lines.Add($"      changed by stage {b.Stage} (log entry {b.LogEntry}): {Verb(b.Call, b.Value)} it");
         }
         return lines;
     }
 
     static JsonArray Strings(IEnumerable<string> s) => new(s.Select(x => (JsonNode)x).ToArray());
+
+    static JsonObject FragmentJson(FragmentInfo f) => new()
+    {
+        ["script"] = f.Script,
+        ["function"] = f.Function,
+        ["logEntry"] = f.LogEntry,
+        ["problem"] = f.Problem,
+        ["setsStages"] = new JsonArray(f.SetsStages.Select(s => (JsonNode)new JsonObject { ["quest"] = s.Quest, ["stage"] = s.Stage }).ToArray()),
+        ["objectiveCalls"] = new JsonArray(f.ObjectiveCalls.Select(c => (JsonNode)new JsonObject
+        {
+            ["call"] = c.Call, ["quest"] = c.Quest, ["objective"] = c.Objective, ["value"] = c.Value,
+        }).ToArray()),
+        ["unread"] = Strings(f.Unread),
+    };
 
     /// <summary>The JSON view ("stages" key of the match).</summary>
     public static JsonObject Json(QuestStagesInfo info) => new()
@@ -159,7 +378,9 @@ public static class FindStages
                 ["text"] = e.Text,
                 ["note"] = e.Note,
                 ["conditions"] = Strings(e.Conditions),
+                ["fragment"] = e.Fragment != null ? FragmentJson(e.Fragment) : null,
             }).ToArray()),
+            ["otherFragments"] = new JsonArray(s.OtherFragments.Select(f => (JsonNode)FragmentJson(f)).ToArray()),
         }).ToArray()),
         ["objectives"] = new JsonArray(info.Objectives.Select(o => (JsonNode)new JsonObject
         {
@@ -172,6 +393,10 @@ public static class FindStages
                 ["flags"] = Strings(t.Flags),
                 ["keyword"] = t.Keyword,
                 ["conditions"] = Strings(t.Conditions),
+            }).ToArray()),
+            ["setBy"] = new JsonArray(o.SetBy.Select(b => (JsonNode)new JsonObject
+            {
+                ["stage"] = b.Stage, ["logEntry"] = b.LogEntry, ["call"] = b.Call, ["value"] = b.Value,
             }).ToArray()),
         }).ToArray()),
     };

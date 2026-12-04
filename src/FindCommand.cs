@@ -63,7 +63,11 @@ public static class FindCommand
         "            \"layout\". A damaged record lists the subrecords before the bad spot and says what is wrong.\n" +
         "  --stages  for a quest (QUST): its stages from the winning copy, each with its flags and log entries (text, note and\n" +
         "            conditions), then its objectives (display text, flags, targets); --json adds it as \"stages\". It\n" +
-        "            replaces the fields block. Any other record type is refused (exit 2).\n" +
+        "            replaces the fields block. A log entry's stage fragment is read from its compiled script (loose\n" +
+        "            files, then the archives): the stages it sets and the objectives it shows, completes or fails, when\n" +
+        "            the values are constants or properties the quest fills; any other such call is listed as one\n" +
+        "            sf-mod-check can't read, and a script that isn't found is said plainly. Each objective lists the\n" +
+        "            stages that change it. Any other record type is refused (exit 2).\n" +
         "       sf-mod-check find --type <SIG> --where \"<field> <op> [<value>]\" [--where ...] [--editorid-match <regex>]\n" +
         "                         [load-order options as above, or --plugin] [--max <n>] [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "       sf-mod-check find --editorid-match <regex> [--type <SIG>] [load-order options as above, or --plugin] [--max <n>] [...]\n" +
@@ -465,7 +469,7 @@ public static class FindCommand
                 if (quests.Count < matches.Count) Log.Write($"--stages: {matches.Count - quests.Count} record(s) that aren't quests left out");
                 matches = quests;
             }
-            FillFields(matches, lo, full, input.Plugin != null ? Path.GetFileName(input.Plugin) : null, stages);
+            FillFields(matches, lo, full, input.Plugin != null ? Path.GetFileName(input.Plugin) : null, stages ? FragmentScripts(lo, input) : null);
             if (layout) FillLayout(matches, lo);
             if (versions) FillVersions(matches, lo);
             if (refs)
@@ -517,8 +521,40 @@ public static class FindCommand
 
     /// <summary>The winning copies' fields and list entries, links named from the load order. --full also builds the
     /// tree, and for a dialogue topic its lines (0.22.0); pluginMode is the --plugin file or null.</summary>
-    static void FillFields(List<Match> matches, LoadOrderSetup lo, bool full, string? pluginMode, bool stages = false)
+    /// <summary>--stages (0.30.0): finds a quest's fragment scripts as check and scenes do (loose files, then the winning
+    /// plugin's archives, then its masters', then "Starfield - Misc.ba2"). The script index is built only when a quest has
+    /// fragments, once per run; if it can't be built, each fragment says why.</summary>
+    static Func<PluginInfo, Func<string, (PexFile? Pex, string? Problem)>> FragmentScripts(LoadOrderSetup lo, LoadOrderInput input)
     {
+        AssetIndex? assets = null;
+        string? failed = null;
+        var sources = new Dictionary<string, QuestStages.ScriptSource>(StringComparer.OrdinalIgnoreCase);
+        return winner => script =>
+        {
+            if (assets == null && failed == null)
+            {
+                try
+                {
+                    assets = AssetIndex.Build(lo.Plugins.Select(x => x.FileName), input.AssetDirs, AssetIndex.DefaultInis(input.DataDir, []), "en");
+                    Log.Write($"stages: script index built ({assets.Loaded.Count} archives)");
+                }
+                catch (Exception e) when (Fatal.Recoverable(e))
+                {
+                    failed = $"the script index couldn't be built ({e.GetType().Name})";
+                    Log.Write($"stages: {failed}: {SafeText.OneLine(e.Message)}");
+                }
+            }
+            if (assets == null) return (null, failed);
+            if (!sources.TryGetValue(winner.FileName, out var src))
+                sources[winner.FileName] = src = new QuestStages.ScriptSource(assets, QuestStages.ArchivesFor(assets, winner.FileName, winner.Masters, input.DataDir));
+            return src.Get(script);
+        };
+    }
+
+    static void FillFields(List<Match> matches, LoadOrderSetup lo, bool full, string? pluginMode,
+        Func<PluginInfo, Func<string, (PexFile? Pex, string? Problem)>>? stageScripts = null)
+    {
+        var stages = stageScripts != null;
         var idCache = lo.Plugins.Select(p => (IStarfieldModGetter)p.Mod).ToImmutableLinkCache<IStarfieldMod, IStarfieldModGetter>(LinkCachePreferences.OnlyIdentifiers());
         string Link(IFormLinkGetter link) => LinkText(link, idCache);
         foreach (var m in matches)
@@ -528,7 +564,7 @@ public static class FindCommand
             {
                 // 0.30.0: --stages (FindStages.cs)
                 Analyzer.Where = $"reading the stages of {m.Key} from {m.Winner.Plugin.FileName}";
-                m.Stages = FindStages.Build(m.Copies, Link);
+                m.Stages = FindStages.Build(m.Copies, Link, stageScripts!(m.Winner.Plugin));
                 Log.Write($"stages: {m.Key}: {m.Stages.Stages.Count} stage(s), {m.Stages.Stages.Sum(s => s.LogEntries.Count)} log entries, " +
                           $"{m.Stages.Objectives.Count} objective(s), from {m.Stages.Source}");
             }
@@ -999,7 +1035,7 @@ public static class FindCommand
             // --full (0.20.0) replaces the fields block
             if (m.Tree.Count == 0 && m.TreeNotShown == 0) return;
             Console.WriteLine("  tree:");
-            foreach (var l in FindTree.Lines(m.Tree, m.TreeNotShown, "    ")) Console.WriteLine(l);
+            foreach (var l in FindTree.Lines(m.Tree, m.TreeNotShown, "    ", m.Winner.Rec is IQuestGetter)) Console.WriteLine(l);
             return;
         }
         if (m.Fields.Count == 0 || m.Stages != null) return;   // --stages (0.30.0) replaces the fields block

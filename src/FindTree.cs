@@ -170,8 +170,9 @@ internal static class FindTree
         n.Children == null && Guid.TryParseExact(n.Text, "D", out var g) && g != Guid.Empty
             ? $" (manifest form {AssetFiles.SoundGuidText(AssetFiles.SoundGuid(g))})" : "";
 
-    /// <summary>The text view: two spaces per level from indent, at most MaxLines lines, then one line with how many more.</summary>
-    public static List<string> Lines(List<TreeNode> nodes, int notShown, string indent)
+    /// <summary>The text view: two spaces per level from indent, at most MaxLines lines, then one line with how many more
+    /// and where to see them (0.30.0: --json for the whole record, and --stages when the record is a quest).</summary>
+    public static List<string> Lines(List<TreeNode> nodes, int notShown, string indent, bool quest = false)
     {
         var all = new List<string>();
         void Put(TreeNode n, string ind)
@@ -183,7 +184,9 @@ internal static class FindTree
         if (all.Count <= MaxLines && notShown == 0) return all;
         var more = Math.Max(0, all.Count - MaxLines) + notShown;
         var kept = all.Take(MaxLines).ToList();
-        kept.Add($"{indent}... and {more} more line{(more == 1 ? "" : "s")} not shown (--json --full has up to {MaxNodes.ToString("N0", CultureInfo.InvariantCulture)} nodes)");
+        kept.Add($"{indent}... and {more} more line{(more == 1 ? "" : "s")} not shown: use --json --full for the whole record " +
+                 $"(up to {MaxNodes.ToString("N0", CultureInfo.InvariantCulture)} nodes)" +
+                 (quest ? ", or --stages for its stages, log entries and objectives" : ""));
         return kept;
     }
 

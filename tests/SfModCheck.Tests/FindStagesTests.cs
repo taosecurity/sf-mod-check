@@ -26,7 +26,66 @@ public class FindStagesTests
     sealed class Game : Sandbox
     {
         public readonly string Data, PluginsTxt;
-        public readonly FormKey Quest, Keyword;
+        public readonly FormKey Quest, Keyword, FragQuest;
+
+        /// <summary>SQ_FragQuest in SqBase.esm, with stage fragments in the made-up loose script SQ:QF_FragQuest
+        /// (Data\Scripts\SQ\QF_FragQuest.pex; the record fills its properties OtherQuest = SQ_Quest, StageProp = 30):
+        ///   stage 10, log entry 0: SetObjectiveDisplayed(10, true, false) through kmyQuest (self cast), SetStage(20) on self
+        ///   stage 20, log entry 0: SetObjectiveCompleted(10, true) on self, SetStage(StageProp) on self, SetStage(20) on
+        ///                          OtherQuest; SetStage of a value worked out at run time; SetObjectiveFailed on a quest
+        ///                          that can't be told. A second fragment for log entry 3, which stage 20 doesn't have,
+        ///                          names a function the script lacks.
+        ///   stage 30, log entry 0: a fragment in SQ:QF_Missing, a script that isn't there
+        ///   a fragment of stage 99, which the quest doesn't have (never runs; left out)
+        /// Objective 10 "Made-up fragment objective."</summary>
+        static FormKey AddFragQuest(StarfieldMod b, FormKey other, string data)
+        {
+            var q = b.Quests.AddNew("SQ_FragQuest");
+            foreach (var s in new[] { 10, 20, 30 })
+            {
+                var st = new QuestStage { Index = (ushort)s };
+                st.LogEntries.Add(new QuestLogEntry { Entry = $"Made-up stage {s}." });
+                q.Stages.Add(st);
+            }
+            q.Objectives.Add(new QuestObjective { Index = 10, DisplayText = "Made-up fragment objective." });
+            var script = new ScriptEntry { Name = "SQ:QF_FragQuest" };
+            var op = new ScriptObjectProperty { Name = "OtherQuest" };
+            op.Object.SetTo(other);
+            script.Properties.Add(op);
+            script.Properties.Add(new ScriptIntProperty { Name = "StageProp", Data = 30 });
+            q.VirtualMachineAdapter = new QuestAdapter { Script = script };
+            void Frag(int stage, int index, string scriptName, string fn) =>
+                q.VirtualMachineAdapter.Fragments.Add(new QuestScriptFragment { Stage = (ushort)stage, StageIndex = index, ScriptName = scriptName, FragmentName = fn });
+            Frag(10, 0, "SQ:QF_FragQuest", "Fragment_Stage_0010_Item_00");
+            Frag(20, 0, "SQ:QF_FragQuest", "Fragment_Stage_0020_Item_00");
+            Frag(20, 3, "SQ:QF_FragQuest", "Fragment_Stage_0020_Item_03");
+            Frag(30, 0, "SQ:QF_Missing", "Fragment_Stage_0030_Item_00");
+            Frag(99, 0, "SQ:QF_FragQuest", "Fragment_Stage_0099_Item_00");
+
+            PFn Fn(string name, params PIns[] code) => new(name, Locals: [("::temp0", "Quest"), ("::temp1", "Bool"), ("::temp2", "Int"), ("kmyQuest", "Quest")], Code: code);
+            var pex = PexBytes.Build([new PObj("SQ:QF_FragQuest", "Quest",
+                Vars: [("::OtherQuest_var", "Quest", PV.None), ("::StageProp_var", "Int", PV.Int(0))],
+                States: [("",
+                [
+                    Fn("Fragment_Stage_0010_Item_00",
+                        new PIns(0x0E, [PV.Id("::temp0"), PV.Id("self")]),
+                        new PIns(0x0E, [PV.Id("kmyQuest"), PV.Id("::temp0")]),
+                        PIns.CallMethod("SetObjectiveDisplayed", "kmyQuest", "::NoneVar", PV.Int(10), PV.Bool(true), PV.Bool(false)),
+                        PIns.CallMethod("SetStage", "self", "::temp1", PV.Int(20))),
+                    Fn("Fragment_Stage_0020_Item_00",
+                        PIns.CallMethod("SetObjectiveCompleted", "self", "::NoneVar", PV.Int(10), PV.Bool(true)),
+                        PIns.CallMethod("SetStage", "self", "::temp1", PV.Id("::StageProp_var")),
+                        PIns.CallMethod("SetStage", "::OtherQuest_var", "::temp1", PV.Int(20)),
+                        PIns.CallMethod("GetCurrentStageID", "self", "::temp2"),
+                        PIns.CallMethod("SetStage", "self", "::temp1", PV.Id("::temp2")),
+                        PIns.CallMethod("SetObjectiveFailed", "::temp0", "::NoneVar", PV.Int(10), PV.Bool(true))),
+                    Fn("Fragment_Stage_0099_Item_00", PIns.CallMethod("SetStage", "self", "::temp1", PV.Int(77))),
+                ])])]);
+            var path = Path.Combine(data, "Scripts", "SQ", "QF_FragQuest.pex");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, pex);
+            return q.FormKey;
+        }
 
         static ConditionFloat StageDone(FormKey q, int stage, float value)
         {
@@ -57,6 +116,7 @@ public class FindStagesTests
             o10.Targets.Add(target);
             quest.Objectives.Add(o10);
             quest.Objectives.Add(new QuestObjective { Index = 20, Flags = QuestObjective.Flag.OrWithPrevious, DisplayText = "Made-up second objective." });
+            FragQuest = AddFragQuest(b, Quest, Data);
             using (var g = new GameData(Data)) PluginWriter.Write(b, Data, g, NoGap);
 
             var m = Plugin.New("SqMod.esm", PluginStyle.Light, "test", "made-up mod");
@@ -143,6 +203,62 @@ public class FindStagesTests
         (code, stdout, _) = game.Find("SQ_Quest", "--json");
         using var plain = JsonDocument.Parse(stdout);
         Assert.False(plain.RootElement.GetProperty("matches")[0].TryGetProperty("stages", out _));
+    }
+
+    [Fact]
+    public void Stages_reads_what_each_stage_fragment_sets_and_says_plainly_what_it_cant_read()
+    {
+        using var game = new Game();
+        var (code, stdout, stderr) = game.Find("SQ_FragQuest", "--stages");
+        Assert.True(code == 0, stdout + stderr);
+        var text = Norm(stdout);
+        var other = $"SQ_Quest [{game.Quest}]";
+        Assert.Contains("      log entry 0: \"Made-up stage 10.\"\n" +
+                        "        fragment SQ:QF_FragQuest.Fragment_Stage_0010_Item_00: sets stage 20; shows objective 10\n", text);
+        Assert.Contains("      log entry 0: \"Made-up stage 20.\"\n" +
+                        $"        fragment SQ:QF_FragQuest.Fragment_Stage_0020_Item_00: sets stage 30; sets stage 20 of {other}; completes objective 10\n" +
+                        "          a call sf-mod-check can't read the value of: SetStage(::temp2) on self (the stage number is worked out while the game runs)\n" +
+                        "          a call sf-mod-check can't read the value of: SetObjectiveFailed(10, True) on ::temp0 (the quest it runs on can't be told)\n", text);
+        Assert.Contains("      fragment SQ:QF_FragQuest.Fragment_Stage_0020_Item_03 (for log entry 3, which stage 20 doesn't have): " +
+                        "can't be read: the script SQ:QF_FragQuest has no function Fragment_Stage_0020_Item_03\n", text);
+        Assert.Contains("        fragment SQ:QF_Missing.Fragment_Stage_0030_Item_00: can't be read: the script SQ:QF_Missing was not found\n", text);
+        Assert.DoesNotContain("stage 77", text);   // stage 99's fragment never runs
+        Assert.DoesNotContain("Fragment_Stage_0099", text);
+        Assert.Contains("    objective 10: \"Made-up fragment objective.\"\n" +
+                        "      changed by stage 10 (log entry 0): shows it\n" +
+                        "      changed by stage 20 (log entry 0): completes it\n", text);
+
+        (code, stdout, stderr) = game.Find("SQ_FragQuest", "--stages", "--json");
+        Assert.True(code == 0, stdout + stderr);
+        using var doc = JsonDocument.Parse(stdout);
+        var st = doc.RootElement.GetProperty("matches")[0].GetProperty("stages");
+        var f10 = st.GetProperty("stages")[0].GetProperty("logEntries")[0].GetProperty("fragment");
+        Assert.Equal("SQ:QF_FragQuest", f10.GetProperty("script").GetString());
+        Assert.Equal("Fragment_Stage_0010_Item_00", f10.GetProperty("function").GetString());
+        Assert.Equal(JsonValueKind.Null, f10.GetProperty("problem").ValueKind);
+        Assert.Equal(20, f10.GetProperty("setsStages")[0].GetProperty("stage").GetInt32());
+        Assert.Equal(JsonValueKind.Null, f10.GetProperty("setsStages")[0].GetProperty("quest").ValueKind);   // this quest
+        var oc = f10.GetProperty("objectiveCalls")[0];
+        Assert.Equal("SetObjectiveDisplayed", oc.GetProperty("call").GetString());
+        Assert.Equal(10, oc.GetProperty("objective").GetInt32());
+        Assert.True(oc.GetProperty("value").GetBoolean());
+        var s20 = st.GetProperty("stages")[1];
+        var f20 = s20.GetProperty("logEntries")[0].GetProperty("fragment");
+        Assert.Equal(other, f20.GetProperty("setsStages")[1].GetProperty("quest").GetString());
+        Assert.Equal(2, f20.GetProperty("unread").GetArrayLength());
+        Assert.Contains("has no function", s20.GetProperty("otherFragments")[0].GetProperty("problem").GetString());
+        Assert.Equal("the script SQ:QF_Missing was not found",
+            st.GetProperty("stages")[2].GetProperty("logEntries")[0].GetProperty("fragment").GetProperty("problem").GetString());
+        var setBy = st.GetProperty("objectives")[0].GetProperty("setBy");
+        Assert.Equal(2, setBy.GetArrayLength());
+        Assert.Equal(20, setBy[1].GetProperty("stage").GetInt32());
+        Assert.Equal("SetObjectiveCompleted", setBy[1].GetProperty("call").GetString());
+
+        // a quest with no fragments: no fragment keys filled, as before
+        (code, stdout, _) = game.Find("SQ_Quest", "--stages", "--json");
+        using var plain = JsonDocument.Parse(stdout);
+        var log0 = plain.RootElement.GetProperty("matches")[0].GetProperty("stages").GetProperty("stages")[0].GetProperty("logEntries")[0];
+        Assert.Equal(JsonValueKind.Null, log0.GetProperty("fragment").ValueKind);
     }
 
     [Fact]
