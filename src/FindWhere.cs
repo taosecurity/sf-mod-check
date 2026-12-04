@@ -422,7 +422,7 @@ internal static class FindWhere
         hits = hits.OrderBy(h => h.Winner.Plugin.Index).ThenBy(h => h.Key.ToString(), StringComparer.Ordinal).ToList();
         var listed = q.Max == 0 ? hits : hits.Take(q.Max).ToList();
         foreach (var h in listed)
-            foreach (var f in q.Filters) h.Shown.Add((f.Field, Show(Values(f, h.Copies), Link)));
+            foreach (var f in q.Filters) h.Shown.Add((f.Field, Show(Values(f, h.Copies) ?? [], Link)));
         Log.Write($"where: {tested} record(s) tested, {hits.Count} match, {listed.Count} listed, {sw.Elapsed.TotalSeconds:F1} s");
 
         var what = Describe(q);
@@ -536,8 +536,11 @@ internal static class FindWhere
 
     /// <summary>The values the filter's path reaches on the winning copy: the top-level field (a partial form's absent
     /// field from the earlier copy), then one member per part, fanning out over every list on the way.</summary>
-    static List<object?> Values(Filter f, List<(PluginInfo Plugin, IMajorRecordGetter Rec)> copies)
+    static List<object?>? Values(Filter f, List<(PluginInfo Plugin, IMajorRecordGetter Rec)> copies)
     {
+        // null: the winning copy's class has no such field (an armor mod and a weapon mod's MaxRank, 0.30.0 code review
+        // round 4), so the record lacks it and matches no operator, != included
+        if (copies.Count == 0 || Prop(copies[^1].Rec.GetType(), f.Path[0], true) == null) return null;
         object? top = null;
         for (int i = copies.Count - 1; i >= 0; i--)
         {
@@ -591,7 +594,7 @@ internal static class FindWhere
         _ => FieldCompare.IsEmpty(v),
     };
 
-    internal static bool Matches(Filter f, List<object?> values, Func<IFormLinkGetter, string?> eid) => f.Op switch
+    internal static bool Matches(Filter f, List<object?>? values, Func<IFormLinkGetter, string?> eid) => values != null && f.Op switch
     {
         Op.Exists => values.Any(v => !Empty(v)),
         Op.Eq => Flat(values).Any(v => Equal(f, v, eid)),

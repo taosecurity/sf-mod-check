@@ -239,6 +239,12 @@ public static class FindStages
                     // its filled value; on a cast of self (kmyQuest) the property is the quest script's, so it isn't read
                     origin[i.Args[2].Text] = i.Args[1].IsIdent && i.Args[1].Text.Equals("self", NoCase) && filled.TryGetValue(i.Args[0].Text, out var pv) ? pv : default;
                     break;
+                case "propset":
+                    // (property, object, value): code review 0.30.0 round 4: once the fragment writes a property, on self
+                    // or on an object that may be self (kmyQuest), its filled value is no longer the one read later, so it
+                    // stays unknown for the rest of the function (propget and ::X_var both fall back to "can't read")
+                    if (i.Args.Count > 0) { filled.Remove(i.Args[0].Text); origin[$"::{i.Args[0].Text}_var"] = default; }
+                    break;
                 case "callmethod":
                 {
                     var fn = i.Args[0].Text;

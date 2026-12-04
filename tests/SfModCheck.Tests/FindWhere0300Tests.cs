@@ -45,3 +45,52 @@ public class FindWhere0300Tests
         Assert.NotNull(Check("MISC", "MaxRank exists"));
     }
 }
+
+/// <summary>A made-up plugin with one armor mod and one weapon mod (only the weapon mod's class has MaxRank).</summary>
+public sealed class OmodWhereGame : Sandbox
+{
+    public readonly string Data;
+
+    public OmodWhereGame()
+    {
+        Data = Sub("Data");
+        var b = BuildKit.Plugin.New("OmodBase.esm", BuildKit.PluginStyle.Full, "test", "made-up object mods");
+        b.ObjectModifications.Add(new Mutagen.Bethesda.Starfield.ArmorModification(b) { EditorID = "W_ArmorMod" });
+        b.ObjectModifications.Add(new Mutagen.Bethesda.Starfield.WeaponModification(b) { EditorID = "W_WeaponMod" });
+        using var g = new BuildKit.GameData(Data);
+        BuildKit.PluginWriter.Write(b, Data, g, new BuildKit.WriteOptions { GapCheck = false, FixEffects = false });
+    }
+
+    public (int Code, string Stdout, string Stderr) Run(params string[] args)
+    {
+        var txt = Path.Combine(Dir, "Plugins.txt");
+        File.WriteAllLines(txt, ["*OmodBase.esm"]);
+        return ExeTests.RunSplit(["find", .. args, "--data", Data, "--plugins", txt, "--quiet"]);
+    }
+}
+
+// 0.30.0 code review round 4: a record whose class lacks the field matched `!=`, though the README says a record that
+// lacks the field doesn't match. Of the OMOD classes find reads, only the unknown-kind one has ObjectModificationTargetName,
+// so "ObjectModificationTargetName != X" listed every armor and weapon mod.
+public class FindWhere0300RunTests(OmodWhereGame game) : IClassFixture<OmodWhereGame>
+{
+    static List<string> Listed(string stdout) =>
+        stdout.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.StartsWith("W_", StringComparison.Ordinal)).Select(l => l.Split(' ')[0]).ToList();
+
+    [Theory]
+    [InlineData("ObjectModificationTargetName != W_Nothing")]
+    [InlineData("ObjectModificationTargetName exists")]
+    public void A_record_whose_class_lacks_the_field_never_matches(string where)
+    {
+        var (code, stdout, stderr) = game.Run("--type", "OMOD", "--where", where);
+        Assert.True(code == 0 || code == 1, stdout + stderr);
+        Assert.Empty(Listed(stdout));
+    }
+
+    [Fact]
+    public void Not_equals_still_lists_records_whose_class_has_the_field()
+    {
+        var (_, stdout, stderr) = game.Run("--type", "OMOD", "--where", "MaxRank != 3");
+        Assert.Equal(["W_ArmorMod", "W_WeaponMod"], Listed(stdout));
+    }
+}

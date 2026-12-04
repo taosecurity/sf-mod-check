@@ -515,6 +515,26 @@ public class PatchTests
         Assert.False(File.Exists(Path.Combine(game.Out, "MyPatch.esm")));
     }
 
+    // code review 0.30.0 round 4: a same-named file cut short (a broken copy) is reported as damaged, not as another
+    // author's mod, and a refused run leaves no output folder behind
+    [Fact]
+    public void A_same_named_plugin_cut_short_is_called_damaged_and_a_refused_run_makes_no_folder()
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
+        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
+        game.Mod("MyPatch.esm", (m, b) => Misc(m, b).Weight = 99, PatchCommand.PatchAuthor);
+        var path = Path.Combine(game.Data, "MyPatch.esm");
+        File.WriteAllBytes(path, File.ReadAllBytes(path).Take(30).ToArray());   // the header cut off after 30 bytes
+        var (code, stdout, stderr) = ExeTests.RunSplit("patch", "--data", game.Data, "--plugins", game.Txt("Base.esm", "ModA.esm", "ModB.esm", "MyPatch.esm"),
+            "--out", game.Out, "--name", "MyPatch.esm");
+        Assert.True(code == 2, stdout + stderr);
+        Assert.StartsWith("RESULT: CANNOT BUILD (the plugin MyPatch.esm in the load order can't be read)", ExeTests.ResultLine(stdout));
+        Assert.Contains("the file may be damaged", stderr);
+        Assert.DoesNotContain("not a patch made by sf-mod-check", stderr);
+        Assert.False(Directory.Exists(game.Out), "a refused run made the output folder");
+    }
+
     // code review 0.30.0 round 3: --name in another letter case than the listed plugin's file still finds that file (on
     // Linux File.Exists did not, so the other mod was dropped and its name taken)
     [Fact]

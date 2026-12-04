@@ -336,7 +336,7 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     exit 2 and `RESULT: CANNOT BUILD (--name <name> is another mod in the load order)` (with no `--name`: `the
     patch's default name ConflictPatch.esm is another mod ...`), so ask the user for another name; one whose header
     can't be read stops with exit 2 and `RESULT: CANNOT BUILD (the plugin <name> in the load order can't be read)`,
-    so ask the user to close the program that has it open. Run it again after any of the patch's masters is added, removed or
+    so ask the user to close the program that has it open or to replace a damaged copy. Run it again after any of the patch's masters is added, removed or
     updated. `--include-official` (off by default; not with `--only`) also restores changes one official plugin loses
     to another; use it only when the user asks, since `conflict` never lists those losses and can't show them restored.
 

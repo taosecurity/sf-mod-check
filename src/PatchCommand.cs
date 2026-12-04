@@ -327,7 +327,7 @@ public static class PatchCommand
         if (maxGb > 0) { Analyzer.MaxManagedBytes = (long)(maxGb * 1e9); Log.Write($"memory limit: {maxGb.ToString(CultureInfo.InvariantCulture)} GB"); }
 
         // The load order without an older copy of this patch: the new patch replaces it, and must not be built on it.
-        Directory.CreateDirectory(outDir);
+        // The output folder is made only after the --name checks, so a refused run writes nothing (code review 0.30.0 round 4).
         var orderTxt = pluginsTxt;
         LoadOrderSetup.PluginOrder order;
         try { order = input.Order(); }
@@ -352,7 +352,7 @@ public static class PatchCommand
                 cantWhy = $"the plugin {name} in the load order can't be read";
                 Console.Error.WriteLine($"{(named ? "--name " + name : $"The patch's default name {name}")}: your load order already has a plugin of that name ({oldPath}), " +
                                         $"and sf-mod-check can't read its header ({unreadable}), so it can't tell whether it is an older patch. " +
-                                        "Close any program that has it open (xEdit, the Creation Kit) or fix this account's read access to it, then run again.");
+                                        "Close any program that has it open (xEdit, the Creation Kit), fix this account's read access to it or replace a damaged copy, then run again.");
                 Log.Write($"--name {name} stopped: {oldPath} can't be read: {unreadable}");
                 return 2;
             }
@@ -372,6 +372,7 @@ public static class PatchCommand
             {
                 // a Plugins.txt copy without it, kept beside the patch (as before 0.16.0)
                 var lines = File.ReadAllLines(pluginsTxt);
+                Directory.CreateDirectory(outDir);
                 orderTxt = Path.Combine(outDir, "Plugins-without-patch.txt");
                 File.WriteAllLines(orderTxt, lines.Where(l => !IsPatch(l.Trim().TrimStart('*'))));
                 order = LoadOrderSetup.ReadPluginsTxt(orderTxt);
@@ -389,6 +390,7 @@ public static class PatchCommand
             if (!quiet) Console.Error.WriteLine($"note: your load order already has {name}; it is left out while the new one is built (the new one replaces it)");
             Log.Write($"{name} is in the load order: analyzed without it ({(input.Mo2 is null ? orderTxt : "the MO2 profile's order, in memory")})");
         }
+        Directory.CreateDirectory(outDir);
         // Plugins-with-patch.txt is this plus the patch: the Plugins.txt lines, or with --mo2 the profile's active order
         // (turned-off plugins kept as unstarred lines, so a later --plugins run doesn't load a turned-off official Creation)
         IEnumerable<string> withoutPatch = input.Mo2 is null ? File.ReadAllLines(orderTxt)
@@ -2151,10 +2153,16 @@ public static class PatchCommand
         {
             using var s = File.OpenRead(path);
             var head = new byte[24];
-            if (s.Read(head, 0, 24) == 24 && Encoding.Latin1.GetString(head, 0, 4) == "TES4")
+            // code review 0.30.0 round 4: a file with no whole plugin header (cut short by a broken copy, say) is
+            // unreadable, never "another author's mod"
+            if (s.Read(head, 0, 24) != 24 || Encoding.Latin1.GetString(head, 0, 4) != "TES4")
+                unreadable = "it doesn't start with a plugin header; the file may be damaged";
+            else
             {
                 var size = BitConverter.ToUInt32(head, 4);
-                if (size <= s.Length - 24 && size <= 16 * 1024 * 1024)
+                if (size > s.Length - 24 || size > 16 * 1024 * 1024)
+                    unreadable = "its header is cut short or too big; the file may be damaged";
+                else
                 {
                     var body = new byte[size];
                     s.ReadExactly(body);

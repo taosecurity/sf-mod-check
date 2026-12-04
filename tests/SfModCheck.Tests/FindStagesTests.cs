@@ -381,7 +381,7 @@ public class FindStagesTests
         var data = box.Sub("Data");
         var b = Plugin.New("SqProp.esm", PluginStyle.Full, "test", "made-up property quest");
         var q = b.Quests.AddNew("SQ_PropQuest");
-        foreach (var s in new[] { 10, 20, 30 })
+        foreach (var s in new[] { 10, 20, 30, 40 })
         {
             var st = new QuestStage { Index = (ushort)s };
             st.LogEntries.Add(new QuestLogEntry { Entry = $"Made-up property stage {s}." });
@@ -391,7 +391,7 @@ public class FindStagesTests
         script.Properties.Add(new ScriptIntProperty { Name = "StageProp", Data = 20 });
         script.Properties.Add(new ScriptIntProperty { Name = "NextStage", Data = 10 });
         q.VirtualMachineAdapter = new QuestAdapter { Script = script };
-        foreach (var s in new[] { 10, 20, 30 })
+        foreach (var s in new[] { 10, 20, 30, 40 })
             q.VirtualMachineAdapter.Fragments.Add(new QuestScriptFragment { Stage = (ushort)s, StageIndex = 0, ScriptName = "SQ:QF_PropQuest", FragmentName = $"Fragment_Stage_00{s}_Item_00" });
         var big = b.Quests.AddNew("SQ_BigQuest");
         for (var s = 0; s < 700; s++)
@@ -421,6 +421,12 @@ public class FindStagesTests
                     PIns.CallMethod("SetStage", "kmyQuest", "::temp1", PV.Id("::temp2")),
                     new PIns(0x1C, [PV.Id("NextStage"), PV.Id("self"), PV.Id("::temp2")]),       // propget on the fragment script
                     PIns.CallMethod("SetStage", "self", "::temp1", PV.Id("::temp2"))),
+                // code review 0.30.0 round 4: self.StageProp = 40, then SetStage(self.StageProp): the game sets 40
+                Fn("Fragment_Stage_0040_Item_00",
+                    new PIns(0x1D, [PV.Id("StageProp"), PV.Id("self"), PV.Int(40)]),            // propset
+                    new PIns(0x1C, [PV.Id("StageProp"), PV.Id("self"), PV.Id("::temp2")]),
+                    PIns.CallMethod("SetStage", "self", "::temp1", PV.Id("::temp2")),
+                    PIns.CallMethod("SetStage", "self", "::temp1", PV.Id("::StageProp_var"))),
             ])])]);
         var path = Path.Combine(data, "Scripts", "SQ", "QF_PropQuest.pex");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -437,6 +443,9 @@ public class FindStagesTests
                         "          a call sf-mod-check can't read the value of: SetStage(StageProp) on self (the stage number is worked out while the game runs)\n", text);
         Assert.Contains("        fragment SQ:QF_PropQuest.Fragment_Stage_0030_Item_00: sets stage 10\n" +
                         "          a call sf-mod-check can't read the value of: SetStage(::temp2) on kmyQuest (the stage number is worked out while the game runs)\n", text);
+        Assert.Contains("        fragment SQ:QF_PropQuest.Fragment_Stage_0040_Item_00: no call sf-mod-check can read\n" +
+                        "          a call sf-mod-check can't read the value of: SetStage(::temp2) on self (the stage number is worked out while the game runs)\n" +
+                        "          a call sf-mod-check can't read the value of: SetStage(StageProp) on self (the stage number is worked out while the game runs)\n", text);
         Assert.DoesNotContain("sets stage 20", text);
 
         // the cut-off line: --stages named only when it wasn't given
