@@ -5,7 +5,9 @@
 // compiled fragment function's call list (no decompiler): the stages it sets (SetStage, SetStageNoWait) and the
 // objectives it shows, completes or fails (SetObjectiveDisplayed, SetObjectiveCompleted, SetObjectiveFailed) when the
 // arguments are constants or properties the record fills; any other such call is listed as one whose value
-// sf-mod-check can't read, never guessed. Each objective then lists the stages whose fragment changes it. Design:
+// sf-mod-check can't read, never guessed. Every other objective call (CompleteAllObjectives, FailAllObjectives and any
+// other SetObjective... call) is shown as written, not worked out. Each objective then lists the stages whose fragment
+// changes it through the three calls above. Design:
 // NOTES "## 0.30.0 (Spend-2026-12-04)".
 using System.Globalization;
 using System.Text.Json.Nodes;
@@ -31,8 +33,9 @@ public sealed record StageCall(string? Quest, int Stage);
 public sealed record ObjectiveCall(string Call, string? Quest, int Objective, bool Value);
 
 /// <summary>What a stage fragment does: its script and function, a problem when it couldn't be read (said plainly),
-/// the stages it sets, the objective calls, and the calls whose quest or value sf-mod-check can't read.
-/// LogEntry: the fragment's StageIndex (the log entry it belongs to).</summary>
+/// the stages it sets, the objective calls, the calls whose quest or value sf-mod-check can't read, and the other
+/// objective calls, shown as written (OtherCalls: CompleteAllObjectives, FailAllObjectives, SetObjectiveSkipped and
+/// the like). LogEntry: the fragment's StageIndex (the log entry it belongs to).</summary>
 public sealed class FragmentInfo
 {
     public required string Script, Function;
@@ -41,6 +44,7 @@ public sealed class FragmentInfo
     public List<StageCall> SetsStages = new();
     public List<ObjectiveCall> ObjectiveCalls = new();
     public List<string> Unread = new();
+    public List<string> OtherCalls = new();
 }
 
 /// <summary>One stage: index, flags and log entries; OtherFragments: fragments whose StageIndex names no log entry of
@@ -161,7 +165,8 @@ public static class FindStages
                 }
             }
             Log.Write($"stages: stage {stage.Index} log entry {frag.LogEntry}: fragment {frag.Script}.{frag.Function}: " +
-                      (frag.Problem ?? $"{frag.SetsStages.Count} stage call(s), {frag.ObjectiveCalls.Count} objective call(s), {frag.Unread.Count} unread"));
+                      (frag.Problem ?? $"{frag.SetsStages.Count} stage call(s), {frag.ObjectiveCalls.Count} objective call(s), " +
+                          $"{frag.OtherCalls.Count} other objective call(s), {frag.Unread.Count} unread"));
             var entry = stage.LogEntries.FirstOrDefault(e => e.Number == f.StageIndex);
             if (entry is { Fragment: null }) entry.Fragment = frag;
             else stage.OtherFragments.Add(frag);
@@ -180,9 +185,16 @@ public static class FindStages
 
     static readonly string[] ObjectiveCallNames = ["SetObjectiveDisplayed", "SetObjectiveCompleted", "SetObjectiveFailed"];
 
-    /// <summary>A name from the code as a reader sees it: a property's hidden variable "::X_var" as X.</summary>
+    /// <summary>A quest call that changes objectives but isn't one of ObjectiveCallNames (code review 0.30.0 round 3:
+    /// CompleteAllObjectives, FailAllObjectives and every other SetObjective... call). It is shown as written, never
+    /// worked out.</summary>
+    static bool IsOtherObjectiveCall(string fn) =>
+        fn.Equals("CompleteAllObjectives", NoCase) || fn.Equals("FailAllObjectives", NoCase) ||
+        fn.StartsWith("SetObjective", NoCase) && !ObjectiveCallNames.Any(n => n.Equals(fn, NoCase));
+
+    /// <summary>A name from the code as a reader sees it, on one line: a property's hidden variable "::X_var" as X.</summary>
     static string Shown(PexValue v) =>
-        v.IsIdent && v.Text.StartsWith("::", StringComparison.Ordinal) && v.Text.EndsWith("_var", NoCase) ? v.Text[2..^4] : SafeText.OneLine(v.ToString());
+        SafeText.OneLine(v.IsIdent && v.Text.StartsWith("::", StringComparison.Ordinal) && v.Text.EndsWith("_var", NoCase) ? v.Text[2..^4] : v.ToString());
 
     /// <summary>Lists the fragment function's stage and objective calls. Arguments are read when they are constants or
     /// properties the record fills (an int, a bool, or a quest for the call's target); every other such call goes to
@@ -234,6 +246,14 @@ public static class FindStages
                     if (i.Args[2].IsIdent) origin[i.Args[2].Text] = fn.Equals("GetOwningQuest", NoCase) && on.Kind == VKind.Self ? on : default;
                     var isStage = fn.Equals("SetStage", NoCase) || fn.Equals("SetStageNoWait", NoCase);
                     var objCall = ObjectiveCallNames.FirstOrDefault(n => n.Equals(fn, NoCase));
+                    if (!isStage && objCall == null && IsOtherObjectiveCall(fn))
+                    {
+                        var written = $"{SafeText.OneLine(fn)}({string.Join(", ", i.Extra.Select(Shown))})";
+                        frag.OtherCalls.Add(on.Kind == VKind.Self || on.Kind == VKind.Quest && on.Quest == self ? written
+                            : on.Kind == VKind.Quest ? $"{written} on {link(new FormLink<IQuestGetter>(on.Quest))}"
+                            : $"{written} on {Shown(i.Args[1])} (the quest it runs on can't be told)");
+                        break;
+                    }
                     if (!isStage && objCall == null || i.Extra.Count == 0) break;
                     var callText = $"{(objCall ?? fn)}({string.Join(", ", i.Extra.Select(Shown))}) on {Shown(i.Args[1])}";
                     string? quest = null;
@@ -313,6 +333,7 @@ public static class FindStages
         var parts = f.SetsStages.Select(s => $"sets stage {s.Stage}{(s.Quest != null ? $" of {s.Quest}" : "")}")
             .Concat(f.ObjectiveCalls.Select(c => $"{Verb(c.Call, c.Value)} objective {c.Objective}" +
                 (c.Quest != null ? $" of {c.Quest}" : objectives.Contains(c.Objective) ? "" : " (the quest has no such objective)")))
+            .Concat(f.OtherCalls.Select(c => $"calls {c}"))
             .ToList();
         return parts.Count > 0 ? string.Join("; ", parts) : f.Unread.Count > 0 ? "no call sf-mod-check can read" : "no stage or objective calls";
     }
@@ -416,6 +437,7 @@ public static class FindStages
             ["call"] = c.Call, ["quest"] = c.Quest, ["objective"] = c.Objective, ["value"] = c.Value,
         }).ToArray()),
         ["unread"] = Strings(f.Unread),
+        ["otherCalls"] = Strings(f.OtherCalls),
     };
 
     /// <summary>The JSON view ("stages" key of the match).</summary>

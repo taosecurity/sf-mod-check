@@ -566,7 +566,9 @@ report's Notes say so: the game still loads that master after the patch, as it d
   one is built, and the new one replaces it. Since 0.30.0 that happens only when the plugin is an older patch: its
   author field is `sf-mod-check patch`, or a `patch-sources.json` beside it names it. Any other mod of that name is
   refused with exit 2 and `RESULT: CANNOT BUILD (--name <name> is another mod in the load order)` (with no `--name`:
-  `the patch's default name ConflictPatch.esm is another mod ...`), and nothing is written: pick another `--name`. Before 0.30.0 such a mod was left out of the conflicts the patch fixes, and the
+  `the patch's default name ConflictPatch.esm is another mod ...`), and nothing is written: pick another `--name`. A
+  plugin of that name whose header can't be read (another program has it open) stops the run with exit 2 and
+  `RESULT: CANNOT BUILD (the plugin <name> in the load order can't be read)`. Before 0.30.0 such a mod was left out of the conflicts the patch fixes, and the
   patch was written under its name in `--out`, with only a note on stderr.
 - `--only`: patch only the conflicts that involve these plugins (file names, separated by commas; give it more than
   once if you like). It is also faster: only the records those plugins change are compared.
@@ -1061,8 +1063,12 @@ It takes one quest, given as for `find` (an EditorID, a FormKey or a console For
 known without running the game: the quest is the quest itself (or a quest property the record fills), and the number
 is a constant or a number property the record fills. Any other such call is listed on its own line as "a call
 sf-mod-check can't read the value of", with the reason, for example "the stage number is worked out while the game
-runs". A value picked on one branch of an `if` or in a loop counts as worked out while the game runs. A script that
-isn't found, or that has no such function, is a `can't be read:` line.
+runs". A value picked on one branch of an `if` or in a loop counts as worked out while the game runs. A call is
+listed whether or not it sits inside an `if`: a fragment that completes an objective on one branch and fails it on
+the other shows both. Every other objective call (`CompleteAllObjectives`, `FailAllObjectives`, `SetObjectiveSkipped`
+and any other `SetObjective...` call) is shown as written, for example `calls CompleteAllObjectives()`, and is not
+added to the objectives' `changed by` lines. A script that isn't found, or that has no such function, is a
+`can't be read:` line.
 
 A fragment that names a
 log entry the stage doesn't have is shown under the stage as `fragment ... (for log entry n, which stage n doesn't
@@ -1080,7 +1086,8 @@ With `--json`, each match keeps its usual keys and adds `stages`: `source` (the 
 `objectives` (each `index`, `flags`, `text`, `targets` and `setBy`). A log entry has `number`, `flags`, `text`,
 `note`, `conditions` and `fragment` (null when it has none). A fragment has `script`, `function`, `logEntry`,
 `problem` (null, or what couldn't be read), `setsStages` (each `quest` and `stage`; `quest` is null for this
-quest), `objectiveCalls` (each `call`, `quest`, `objective` and `value`) and `unread` (the calls it couldn't read). A
+quest), `objectiveCalls` (each `call`, `quest`, `objective` and `value`), `unread` (the calls it couldn't read) and
+`otherCalls` (the other objective calls, as written). A
 target has `alias`, `flags`, `keyword` and `conditions`; a `setBy` entry has `stage`, `logEntry`, `call` and
 `value`.
 

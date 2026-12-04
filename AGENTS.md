@@ -334,7 +334,9 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     <Patch.esm>` (default `ConflictPatch.esm`); since 0.30.0 a `--name` that is another mod in the load order (not an
     older patch: its author isn't `sf-mod-check patch` and no `patch-sources.json` beside it names it) is refused with
     exit 2 and `RESULT: CANNOT BUILD (--name <name> is another mod in the load order)` (with no `--name`: `the
-    patch's default name ConflictPatch.esm is another mod ...`), so ask the user for another name. Run it again after any of the patch's masters is added, removed or
+    patch's default name ConflictPatch.esm is another mod ...`), so ask the user for another name; one whose header
+    can't be read stops with exit 2 and `RESULT: CANNOT BUILD (the plugin <name> in the load order can't be read)`,
+    so ask the user to close the program that has it open. Run it again after any of the patch's masters is added, removed or
     updated. `--include-official` (off by default; not with `--only`) also restores changes one official plugin loses
     to another; use it only when the user asks, since `conflict` never lists those losses and can't show them restored.
 
@@ -452,7 +454,10 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     then the load order's archives, last-loaded first, as the game does). A call is read only when its quest
     (itself, or a quest property the record fills) and its number (a constant, or a number property the record fills)
     are known without running the game (a value picked on one branch of an `if` or in a loop is not); any other call is listed as "a call sf-mod-check can't read the value of"
-    with the reason, and a missing script or function is a `can't be read:` line. Never fill such a gap with a guess:
+    with the reason, and a missing script or function is a `can't be read:` line. A call inside an `if` is listed as
+    if it always ran. Other objective calls (`CompleteAllObjectives`, `FailAllObjectives`, `SetObjectiveSkipped` and
+    any other `SetObjective...`) are shown as written (`calls CompleteAllObjectives()`; JSON `otherCalls`) and not
+    added to `changed by`. Never fill such a gap with a guess:
     tell the user what sf-mod-check couldn't read. A fragment for a log entry the stage lacks is shown under the stage
     (`for log entry n, which stage n doesn't have`, or `a second fragment for log entry n`); a fragment of a stage the quest lacks never runs and is left
     out. Calls in other scripts (aliases, scenes, other quests) are not followed. `--full`, `--versions`, `--refs`

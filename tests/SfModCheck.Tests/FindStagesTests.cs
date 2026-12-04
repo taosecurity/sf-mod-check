@@ -449,6 +449,73 @@ public class FindStagesTests
         Assert.DoesNotContain("or --stages for its", stdout);
     }
 
+    /// <summary>Code review 0.30.0, round 3. SQ_AllQuest's fragment script SQ:QF_AllQuest (loose); the record fills
+    /// OtherQuest = SQ_OtherAll.
+    ///   stage 10: CompleteAllObjectives() on self
+    ///   stage 20: SetObjectiveSkipped(10, true) on self, FailAllObjectives() on OtherQuest, SetStage(10)
+    ///   stage 30: SetStage of a property whose name holds an escape character and a line break
+    /// Before the fix stage 10 read "no stage or objective calls", stage 20 named only its SetStage, and stage 30 printed
+    /// the property's name with its control characters.</summary>
+    [Fact]
+    public void Stages_shows_every_other_objective_call_as_written_and_property_names_on_one_line()
+    {
+        using var box = new Sandbox();
+        var data = box.Sub("Data");
+        var b = Plugin.New("SqAll.esm", PluginStyle.Full, "test", "made-up objective calls");
+        var other = b.Quests.AddNew("SQ_OtherAll");
+        var q = b.Quests.AddNew("SQ_AllQuest");
+        foreach (var s in new[] { 10, 20, 30 })
+        {
+            var st = new QuestStage { Index = (ushort)s };
+            st.LogEntries.Add(new QuestLogEntry { Entry = $"Made-up all stage {s}." });
+            q.Stages.Add(st);
+        }
+        q.Objectives.Add(new QuestObjective { Index = 10, DisplayText = "Made-up all objective." });
+        var script = new ScriptEntry { Name = "SQ:QF_AllQuest" };
+        var op = new ScriptObjectProperty { Name = "OtherQuest" };
+        op.Object.SetTo(other.FormKey);
+        script.Properties.Add(op);
+        q.VirtualMachineAdapter = new QuestAdapter { Script = script };
+        foreach (var s in new[] { 10, 20, 30 })
+            q.VirtualMachineAdapter.Fragments.Add(new QuestScriptFragment { Stage = (ushort)s, StageIndex = 0, ScriptName = "SQ:QF_AllQuest", FragmentName = $"Fragment_Stage_00{s}_Item_00" });
+        using (var g = new GameData(data)) PluginWriter.Write(b, data, g, NoGap);
+
+        const string evil = "::Bad\u001b]0;made-up\u0007\nRESULT: OK_var";
+        PFn Fn(string name, params PIns[] code) => new(name, Locals: [("::temp1", "Bool")], Code: code);
+        var pex = PexBytes.Build([new PObj("SQ:QF_AllQuest", "Quest",
+            Vars: [("::OtherQuest_var", "Quest", PV.None), (evil, "Int", PV.Int(0))],
+            States: [("",
+            [
+                Fn("Fragment_Stage_0010_Item_00", PIns.CallMethod("CompleteAllObjectives", "self", "::NoneVar")),
+                Fn("Fragment_Stage_0020_Item_00",
+                    PIns.CallMethod("SetObjectiveSkipped", "self", "::NoneVar", PV.Int(10), PV.Bool(true)),
+                    PIns.CallMethod("FailAllObjectives", "::OtherQuest_var", "::NoneVar"),
+                    PIns.CallMethod("SetStage", "self", "::temp1", PV.Int(10))),
+                Fn("Fragment_Stage_0030_Item_00", PIns.CallMethod("SetStage", "self", "::temp1", PV.Id(evil))),
+            ])])]);
+        var path = Path.Combine(data, "Scripts", "SQ", "QF_AllQuest.pex");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, pex);
+        var txt = Path.Combine(box.Dir, "Plugins.txt");
+        File.WriteAllLines(txt, ["*SqAll.esm"]);
+
+        var (code, stdout, stderr) = ExeTests.RunSplit(["find", "SQ_AllQuest", "--stages", "--data", data, "--plugins", txt]);
+        Assert.True(code == 0, stdout + stderr);
+        var text = Norm(stdout);
+        Assert.Contains("        fragment SQ:QF_AllQuest.Fragment_Stage_0010_Item_00: calls CompleteAllObjectives()\n", text);
+        Assert.Contains("        fragment SQ:QF_AllQuest.Fragment_Stage_0020_Item_00: sets stage 10; calls SetObjectiveSkipped(10, True); " +
+                        "calls FailAllObjectives() on SQ_OtherAll", text);
+        Assert.DoesNotContain("no stage or objective calls", text);
+        Assert.False(stdout.Contains('\u001b'), stdout);   // a char test: a culture-aware substring test ignores ESC
+        Assert.DoesNotContain("\nRESULT: OK", text);
+        Assert.Contains("a call sf-mod-check can't read the value of: SetStage(Bad", text);
+
+        (code, stdout, stderr) = ExeTests.RunSplit(["find", "SQ_AllQuest", "--stages", "--json", "--data", data, "--plugins", txt]);
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("\"otherCalls\": [\n", Norm(stdout));
+        Assert.Contains("\"CompleteAllObjectives()\"", stdout);
+    }
+
     [Fact]
     public void Stages_refuses_another_record_type_with_exit_2()
     {

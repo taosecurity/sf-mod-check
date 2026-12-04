@@ -342,8 +342,20 @@ public static class PatchCommand
         {
             // 0.30.0 (Round 4 A2): only an older patch is left out and replaced. A listed plugin of that name made by
             // anything else is another mod, so --name is refused rather than dropping that mod from the analysis.
-            var oldPath = input.AssetDirs.Select(d => Path.Combine(d, name)).FirstOrDefault(File.Exists);
-            var evidence = oldPath == null ? null : OldPatchEvidence(oldPath, name);
+            // code review 0.30.0 round 3: found the way Plugins.txt matches it, ignoring letter case on every system
+            var oldPath = GapCheck.Find(name, input.AssetDirs.ToList());
+            string? unreadable = null;
+            var evidence = oldPath == null ? null : OldPatchEvidence(oldPath, name, out unreadable);
+            if (oldPath != null && evidence is null && unreadable != null)
+            {
+                // a header that can't be read says nothing about who made the plugin: say so, don't call it another mod
+                cantWhy = $"the plugin {name} in the load order can't be read";
+                Console.Error.WriteLine($"{(named ? "--name " + name : $"The patch's default name {name}")}: your load order already has a plugin of that name ({oldPath}), " +
+                                        $"and sf-mod-check can't read its header ({unreadable}), so it can't tell whether it is an older patch. " +
+                                        "Close any program that has it open (xEdit, the Creation Kit) or fix this account's read access to it, then run again.");
+                Log.Write($"--name {name} stopped: {oldPath} can't be read: {unreadable}");
+                return 2;
+            }
             if (oldPath != null && evidence is null)
             {
                 cantWhy = $"{(named ? "--name " + name : $"the patch's default name {name}")} is another mod in the load order";
@@ -2130,9 +2142,11 @@ public static class PatchCommand
     public const string PatchAuthor = "sf-mod-check patch";
 
     /// <summary>Why the plugin at path is an older sf-mod-check patch called name (its header's author is
-    /// <see cref="PatchAuthor"/>, or a patch-sources.json beside it names it), or null when it is not (0.30.0, A2).</summary>
-    internal static string? OldPatchEvidence(string path, string name)
+    /// <see cref="PatchAuthor"/>, or a patch-sources.json beside it names it), or null when it is not (0.30.0, A2).
+    /// unreadable: why the header couldn't be read (null when it could), so null evidence then proves nothing.</summary>
+    internal static string? OldPatchEvidence(string path, string name, out string? unreadable)
     {
+        unreadable = null;
         try
         {
             using var s = File.OpenRead(path);
@@ -2150,7 +2164,11 @@ public static class PatchCommand
                 }
             }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"can't read the header of {path}: {e.Message}"); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            unreadable = SafeText.OneLine(e.Message);
+            Log.Write($"can't read the header of {path}: {e.Message}");
+        }
         var sources = Path.Combine(Path.GetDirectoryName(path)!, PatchSources.FileName);
         try
         {

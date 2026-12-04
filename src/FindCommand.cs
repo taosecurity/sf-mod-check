@@ -66,8 +66,9 @@ public static class FindCommand
         "            replaces the fields block. A log entry's stage fragment is read from its compiled script (loose\n" +
         "            files, then the archives): the stages it sets and the objectives it shows, completes or fails, when\n" +
         "            the values are constants or properties the quest fills; any other such call is listed as one\n" +
-        "            sf-mod-check can't read, and a script that isn't found is said plainly. Each objective lists the\n" +
-        "            stages that change it. Any other record type is refused (exit 2).\n" +
+        "            sf-mod-check can't read, and a script that isn't found is said plainly. Other objective calls\n" +
+        "            (CompleteAllObjectives and the like) are shown as written. Each objective lists the stages that\n" +
+        "            show, complete or fail it. Any other record type is refused (exit 2).\n" +
         "       sf-mod-check find --type <SIG> --where \"<field> <op> [<value>]\" [--where ...] [--editorid-match <regex>]\n" +
         "                         [load-order options as above, or --plugin] [--max <n>] [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "       sf-mod-check find --editorid-match <regex> [--type <SIG>] [load-order options as above, or --plugin] [--max <n>] [...]\n" +

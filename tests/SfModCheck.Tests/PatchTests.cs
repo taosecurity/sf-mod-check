@@ -495,6 +495,41 @@ public class PatchTests
         Assert.False(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")));
     }
 
+    // code review 0.30.0 round 3: a plugin of that name whose header can't be read (another program holds it locked) is
+    // not called another mod's: the run stops and says the file can't be read
+    [Fact]
+    public void A_same_named_plugin_that_cant_be_read_is_reported_as_unreadable_not_as_another_mod()
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
+        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
+        game.Mod("MyPatch.esm", (m, b) => Misc(m, b).Weight = 99);
+        var txt = game.Txt("Base.esm", "ModA.esm", "ModB.esm", "MyPatch.esm");
+        int code; string stdout, stderr;
+        using (new FileStream(Path.Combine(game.Data, "MyPatch.esm"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            (code, stdout, stderr) = ExeTests.RunSplit("patch", "--data", game.Data, "--plugins", txt, "--out", game.Out, "--name", "MyPatch.esm");
+        Assert.True(code == 2, stdout + stderr);
+        Assert.StartsWith("RESULT: CANNOT BUILD (the plugin MyPatch.esm in the load order can't be read)", ExeTests.ResultLine(stdout));
+        Assert.Contains("can't read its header", stderr);
+        Assert.DoesNotContain("not a patch made by sf-mod-check", stderr);
+        Assert.False(File.Exists(Path.Combine(game.Out, "MyPatch.esm")));
+    }
+
+    // code review 0.30.0 round 3: --name in another letter case than the listed plugin's file still finds that file (on
+    // Linux File.Exists did not, so the other mod was dropped and its name taken)
+    [Fact]
+    public void A_name_in_another_letter_case_is_still_refused_for_another_mod()
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
+        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
+        game.Mod("MyMod.esm", (m, b) => Misc(m, b).Weight = 99);
+        var (code, stdout, stderr) = ExeTests.RunSplit("patch", "--data", game.Data, "--plugins", game.Txt("Base.esm", "ModA.esm", "ModB.esm", "MyMod.esm"),
+            "--out", game.Out, "--name", "mymod.esm");
+        Assert.True(code == 2, stdout + stderr);
+        Assert.StartsWith("RESULT: CANNOT BUILD (--name mymod.esm is another mod in the load order)", ExeTests.ResultLine(stdout));
+    }
+
     [Fact]
     public void An_older_patch_named_by_the_patch_sources_file_beside_it_is_still_replaced()
     {

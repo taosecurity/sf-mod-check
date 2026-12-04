@@ -332,8 +332,8 @@ public static class GapCheck
 
     static readonly HashSet<string> RefSigs = ["REFR", "ACHR", "PGRE", "PMIS", "PARW", "PBEA", "PFLA", "PCON", "PBAR", "PHZD"];
 
-    /// <summary>Looks a master up in each folder in turn (case-insensitive on every system).</summary>
-    static string? Find(string name, IReadOnlyList<string> dirs)
+    /// <summary>Looks a master up in each folder in turn (case-insensitive on every system; patch uses it too).</summary>
+    internal static string? Find(string name, IReadOnlyList<string> dirs)
     {
         // a master name comes from the plugin's own bytes: a path in it (..\, a drive or a \\host\share) is never looked up
         if (!BuildKit.GameData.IsPlainPluginName(name)) return null;
