@@ -92,6 +92,45 @@ internal static class FindWhere
         return map;
     });
 
+    /// <summary>Every record class of a signature (OMOD: armor, weapon, NPC, container, flora and unknown object mods;
+    /// GMST: one class per value kind), with their binary-overlay classes, so --where accepts a field any of them has, as
+    /// find prints it (0.30.0, Round 4 C1n). A record of a class without that field simply doesn't match.</summary>
+    internal static readonly Lazy<Dictionary<string, List<Type>>> Classes = new(() =>
+    {
+        // every getter interface that carries a signature (an abstract base's too), then every concrete record class
+        // built on one of them: the classes with setters, then the binary-overlay classes find reads plugins with,
+        // which have a few fields of their own (an OMOD's DataName, MaxRank and LevelTierScaledOffset)
+        var map = new Dictionary<string, List<Type>>(StringComparer.Ordinal);
+        var asm = typeof(IStarfieldModGetter).Assembly;
+        var all = asm.GetTypes();
+        var concrete = all.Where(c => c.IsClass && !c.IsAbstract && c.Namespace == "Mutagen.Bethesda.Starfield"
+                                      && typeof(IStarfieldMajorRecordGetter).IsAssignableFrom(c))
+                          .OrderBy(c => c.Name.Contains("BinaryOverlay")).ThenBy(c => c.Name, StringComparer.Ordinal).ToList();
+        foreach (var g in all.Where(t => t.IsInterface && t.Namespace == "Mutagen.Bethesda.Starfield"))
+        {
+            // only an interface of one signature: a shared one (placed references, say) would let one kind's fields
+            // pass for another's
+            var sigs = g.GetCustomAttributes<AssociatedRecordTypesAttribute>(false).SelectMany(a => a.Types).Select(rt => rt.Type).Distinct().ToList();
+            if (sigs.Count != 1) continue;
+            if (!map.TryGetValue(sigs[0], out var list)) map[sigs[0]] = list = new();
+            foreach (var c in concrete.Where(g.IsAssignableFrom))
+                if (!list.Contains(c)) list.Add(c);
+        }
+        return map;
+    });
+
+    /// <summary>A signature's top-level fields as --where names them: those of the class Types names first, then any
+    /// other field of a class that shares the signature.</summary>
+    static List<PropertyInfo> SigFields(string sig, Type first)
+    {
+        var list = TopFields(first);
+        foreach (var c in Classes.Value.GetValueOrDefault(sig) ?? [])
+            if (c != first)
+                foreach (var p in TopFields(c))
+                    if (!list.Any(q => q.Name.Equals(p.Name, StringComparison.OrdinalIgnoreCase))) list.Add(p);
+        return list;
+    }
+
     /// <summary>The members a path part may name on a declared type: its nested properties without padding, and for an
     /// abstract type those of every class in the same assembly built on it (a level list's entries, an NPC's Level).</summary>
     static List<PropertyInfo> Members(Type t)
@@ -152,7 +191,7 @@ internal static class FindWhere
         if (!Types.Value.TryGetValue(sig, out var tt)) return $"--where can't read the fields of {sig} records (Mutagen has no record class for it); --editorid-match still works on them";
         foreach (var f in filters)
         {
-            var props = TopFields(tt.Class);
+            var props = SigFields(sig, tt.Class);
             Type declared = typeof(object);
             bool viaList = false;
             for (int i = 0; i < f.Path.Length; i++)

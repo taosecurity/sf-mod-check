@@ -132,6 +132,30 @@ public class GapCheckTests
         Assert.Empty(GapCheck.Check(ok, [s.Sub("ok"), dir]).Errors);
     }
 
+    // 0.30.0: a full-style FormID's high byte counts the full masters only. With a light master listed first, the
+    // plugin's own new references (high byte 01 = one full master) are its own, not GapM's; v0.29.0 compared the high
+    // byte with every master (2), read them as references of master [1] (GapM, full) and gave a false ONAM ERROR.
+    [Fact]
+    public void A_plugins_own_references_after_a_light_master_need_no_ONAM()
+    {
+        var (s, dir) = Setup();
+        using var _ = s;
+        Write(dir, "GapL.esm", Flags.Master | Flags.Light, [], null, Top("MISC", Misc(0x800, 0)));
+        var ownCell = Record("CELL", 0x01000A03, 0, Field("EDID", Z("GAP_OwnCell")), Field("DATA", new byte[2]));
+        var ownRef = Record("REFR", 0x01000A04, 0, Field("NAME", BitConverter.GetBytes(0x800u)), Field("DATA", new byte[24]));
+        byte[] Cells() => Top("CELL", Group(0, 2, Group(0, 3,
+            CellRec, Group(0x803, 6, Group(0x803, 9, RefRec)),
+            ownCell, Group(0x01000A03, 6, Group(0x01000A03, 9, ownRef)))));
+        // GapM's reference 804 is overridden and listed in ONAM; the plugin's own reference 01000A04 needs no entry
+        var ok = Write(dir, "GapP.esm", Flags.Master, ["GapL.esm", "GapM.esm"], [0x804], Cells());
+        var r = GapCheck.Check(ok, [dir]);
+        Assert.Empty(r.Errors);
+        // the master's reference is still checked: without ONAM, it alone is reported
+        var bad = Write(s.Sub("bad"), "GapP.esm", Flags.Master, ["GapL.esm", "GapM.esm"], null, Cells());
+        Assert.Equal(["ONAM: 1 overridden temporary reference(s) of full masters not listed in ONAM (e.g. 00000804); the game ignores those edits"],
+            GapCheck.Check(bad, [s.Sub("bad"), dir]).Errors);
+    }
+
     [Fact]
     public void Temporary_reference_of_a_light_master_needs_no_ONAM()
     {

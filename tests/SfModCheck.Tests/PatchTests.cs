@@ -44,9 +44,9 @@ public class PatchTests
             PluginWriter.Write(b, Data, g, NoGap);
         }
 
-        public void Mod(string name, Action<StarfieldMod, IStarfieldModGetter> build)
+        public void Mod(string name, Action<StarfieldMod, IStarfieldModGetter> build, string author = "test")
         {
-            var mod = Plugin.New(name, PluginStyle.Light, "test", "made-up mod");
+            var mod = Plugin.New(name, PluginStyle.Light, author, "made-up mod");
             using var g = new GameData(Data);
             build(mod, g.Open("Base.esm"));
             PluginWriter.Write(mod, Data, g, NoGap);
@@ -446,14 +446,51 @@ public class PatchTests
         using var game = new Game();
         game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
         game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
-        // an old patch that sets something else, installed at the end
-        game.Mod("ConflictPatch.esm", (m, b) => Misc(m, b).Weight = 99);
+        // an old patch (its header's author is the patch's) that sets something else, installed at the end
+        game.Mod("ConflictPatch.esm", (m, b) => Misc(m, b).Weight = 99, PatchCommand.PatchAuthor);
         var (code, stdout, stderr) = ExeTests.RunSplit("patch", "--data", game.Data, "--plugins", game.Txt("Base.esm", "ModA.esm", "ModB.esm", "ConflictPatch.esm"), "--out", game.Out);
         Assert.True(code == 0, stdout + stderr);
         Assert.Contains("already has ConflictPatch.esm", stderr);
         var patch = game.Open(Path.Combine(game.Out, "ConflictPatch.esm"));
         Assert.Equal((10, 2f), (Assert.Single(patch.MiscItems).Value, patch.MiscItems.First().Weight));
         Assert.DoesNotContain(patch.ModHeader.MasterReferences, r => r.Master.FileName == "ConflictPatch.esm");
+    }
+
+    // 0.30.0 (Round 4 A2): v0.29.0 dropped any listed plugin named like --name from the analysis and wrote the patch
+    // under its name. Now a plugin of that name that isn't an sf-mod-check patch refuses --name.
+    [Fact]
+    public void A_name_shared_with_another_mod_in_the_load_order_is_refused()
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
+        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
+        game.Mod("MyMod.esm", (m, b) => Misc(m, b).Weight = 99);   // someone else's mod, made by "test"
+        var before = File.ReadAllBytes(Path.Combine(game.Data, "MyMod.esm"));
+        var (code, stdout, stderr) = ExeTests.RunSplit("patch", "--data", game.Data, "--plugins", game.Txt("Base.esm", "ModA.esm", "ModB.esm", "MyMod.esm"),
+            "--out", game.Out, "--name", "MyMod.esm");
+        Assert.True(code == 2, stdout + stderr);
+        Assert.StartsWith("RESULT: CANNOT BUILD (--name MyMod.esm is another mod in the load order)", ExeTests.ResultLine(stdout));
+        Assert.Contains("not a patch made by sf-mod-check", stderr);
+        Assert.False(File.Exists(Path.Combine(game.Out, "MyMod.esm")));
+        Assert.Equal(before, File.ReadAllBytes(Path.Combine(game.Data, "MyMod.esm")));
+    }
+
+    [Fact]
+    public void An_older_patch_named_by_the_patch_sources_file_beside_it_is_still_replaced()
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
+        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
+        game.Mod("OldPatch.esm", (m, b) => Misc(m, b).Weight = 99);   // author "test", but the manifest installed with it names it
+        var manifest = new PatchSources.Manifest(PatchSources.Schema, "sf-mod-check 0.29.0", "2026-12-01T00:00:00Z",
+            new PatchSources.PatchFacts("OldPatch.esm", 1, "00"), new PatchSources.LoadOrderFacts([]), [], []);
+        PatchSources.Write(Path.Combine(game.Data, PatchSources.FileName), manifest);
+        var (code, stdout, stderr) = ExeTests.RunSplit("patch", "--data", game.Data, "--plugins", game.Txt("Base.esm", "ModA.esm", "ModB.esm", "OldPatch.esm"),
+            "--out", game.Out, "--name", "OldPatch.esm");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("already has OldPatch.esm", stderr);
+        var patch = game.Open(Path.Combine(game.Out, "OldPatch.esm"));
+        Assert.Equal((10, 2f), (Assert.Single(patch.MiscItems).Value, patch.MiscItems.First().Weight));
     }
 
     [Fact]

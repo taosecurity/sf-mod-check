@@ -339,6 +339,19 @@ public static class PatchCommand
         bool IsPatch(string n) => string.Equals(n.Trim(), name, StringComparison.OrdinalIgnoreCase);
         if (order.Listed.Any(IsPatch) || order.TurnedOff.Any(IsPatch))
         {
+            // 0.30.0 (Round 4 A2): only an older patch is left out and replaced. A listed plugin of that name made by
+            // anything else is another mod, so --name is refused rather than dropping that mod from the analysis.
+            var oldPath = input.AssetDirs.Select(d => Path.Combine(d, name)).FirstOrDefault(File.Exists);
+            if (oldPath != null && OldPatchEvidence(oldPath, name) is null)
+            {
+                cantWhy = $"--name {name} is another mod in the load order";
+                Console.Error.WriteLine($"--name {name}: your load order already has a plugin of that name ({oldPath}), and it is not a patch made by sf-mod-check " +
+                                        $"(its header's author is not \"{PatchAuthor}\", and no {PatchSources.FileName} beside it names it). " +
+                                        "The patch would leave that mod out and take its name. Pick another name, for example --name ConflictPatch.esm.");
+                Log.Write($"--name {name} refused: {oldPath} is not an sf-mod-check patch");
+                return 2;
+            }
+            if (oldPath != null) Log.Write($"{oldPath} is an older patch: {OldPatchEvidence(oldPath, name)}");
             if (input.Mo2 is null)
             {
                 // a Plugins.txt copy without it, kept beside the patch (as before 0.16.0)
@@ -2109,9 +2122,44 @@ public static class PatchCommand
 
     // ---------- writing ----------
 
+    /// <summary>The TES4 author (CNAM) every patch is written with.</summary>
+    public const string PatchAuthor = "sf-mod-check patch";
+
+    /// <summary>Why the plugin at path is an older sf-mod-check patch called name (its header's author is
+    /// <see cref="PatchAuthor"/>, or a patch-sources.json beside it names it), or null when it is not (0.30.0, A2).</summary>
+    internal static string? OldPatchEvidence(string path, string name)
+    {
+        try
+        {
+            using var s = File.OpenRead(path);
+            var head = new byte[24];
+            if (s.Read(head, 0, 24) == 24 && Encoding.Latin1.GetString(head, 0, 4) == "TES4")
+            {
+                var size = BitConverter.ToUInt32(head, 4);
+                if (size <= s.Length - 24 && size <= 16 * 1024 * 1024)
+                {
+                    var body = new byte[size];
+                    s.ReadExactly(body);
+                    foreach (var (t, d) in Subrecords.Parse(body, out _))
+                        if (t == "CNAM" && Encoding.UTF8.GetString(d).TrimEnd('\0') == PatchAuthor)
+                            return $"its header's author is \"{PatchAuthor}\"";
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"can't read the header of {path}: {e.Message}"); }
+        var sources = Path.Combine(Path.GetDirectoryName(path)!, PatchSources.FileName);
+        try
+        {
+            if (File.Exists(sources) && PatchSources.Read(sources, out _) is { } m && string.Equals(m.Patch?.Name, name, StringComparison.OrdinalIgnoreCase))
+                return $"{sources} names it";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"can't read {sources}: {e.Message}"); }
+        return null;
+    }
+
     static List<string> WritePatch(Plan plan, LoadOrderSetup lo, string dataDir, IReadOnlyList<string> overDirs, string outDir, string name)
     {
-        var patch = Plugin.New(name, PluginStyle.Light, "sf-mod-check patch", "Local conflict patch for one load order. For your own game only: it holds other authors' data.");
+        var patch = Plugin.New(name, PluginStyle.Light, PatchAuthor,"Local conflict patch for one load order. For your own game only: it holds other authors' data.");
         if (name.EndsWith(".esp", StringComparison.OrdinalIgnoreCase)) patch.ModHeader.Flags &= ~StarfieldModHeader.HeaderFlag.Master;
         // Worldspaces go in before the cells: an exterior cell is written inside its worldspace's block (0.13.0).
         foreach (var r in plan.Records.Where(r => r.Record is not Cell and not IPlaced and not NavigationMesh and not DialogTopic and not DialogResponses))

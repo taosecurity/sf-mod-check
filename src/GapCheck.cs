@@ -378,7 +378,11 @@ public static class GapCheck
         // the plugin's overrides, in file order: (origin file lower, local ID) -> record
         var tempRefs = new List<uint>();
         var overrides = new Dictionary<(string, uint), Rec>();
-        foreach (var r in Records(plugin, null, tempRefs, ph.Masters.Count))
+        // A full-style FormID's high byte indexes the FULL masters only: Starfield numbers full, medium and light masters
+        // separately (0.30.0: v0.29.0 compared it with every master, so with a light or medium master the plugin's own new
+        // references counted as a master's and gave a false ONAM ERROR).
+        var fullMasters = pmap.List(Style.Full);
+        foreach (var r in Records(plugin, null, tempRefs, fullMasters.Count))
         {
             var key = Decode(pmap, r.FormId);
             if (key.File == pmap.Self) { result.Own++; continue; }
@@ -438,9 +442,10 @@ public static class GapCheck
             CheckPair(theirs.Rec.Sig, mine.Fields, theirs.Rec.Fields, result.Errors, result.Warnings, where, (mine.Flags & 0x4000) != 0);
         }
 
-        // ONAM: overridden temporary references of full masters must be listed (the Creation Kit leaves light
-        // masters' refs out, so those aren't checked).
-        var lacking = tempRefs.Where(fid => !ph.Onam.Contains(fid) && (FlagOf(ph.Masters[(int)(fid >> 24)]) & Flags.Light) == 0).ToList();
+        // ONAM: overridden temporary references of full masters must be listed. tempRefs holds only full-style FormIDs
+        // whose high byte names a full master. Light and medium masters' references are written as FE and FD FormIDs and
+        // aren't checked, as before (the Creation Kit leaves light masters' references out of ONAM).
+        var lacking = tempRefs.Where(fid => !ph.Onam.Contains(fid)).ToList();
         if (lacking.Count > 0)
             result.Errors.Add($"ONAM: {lacking.Count} overridden temporary reference(s) of full masters not listed in ONAM " +
                               $"(e.g. {string.Join(", ", lacking.Take(5).Select(x => x.ToString("X8")))}); the game ignores those edits");
