@@ -1050,8 +1050,9 @@ It takes one quest, given as for `find` (an EditorID, a FormKey or a console For
   `(no text)`), the note, and each condition in `find`'s usual form. A stage with none says `(no log entries)`.
 - Under a log entry with a script fragment (the code the stage runs), a `fragment <script>.<function>:` line with what
   it does to quests: the stages it sets (on this quest, or on another quest it names) and the objectives it shows,
-  hides, completes or fails. sf-mod-check reads these from the compiled script (`.pex`), looked for as loose files,
-  then in the plugin's archives, then in its masters' archives and `Starfield - Misc.ba2`.
+  hides, completes or fails. sf-mod-check reads these from the compiled script (`.pex`), looked for as the game does:
+  as loose files, then in the load order's archives, last-loaded first, so another mod's archive that replaces the
+  script wins.
 - `objectives: n`, then each objective with its index, flags and display text, each target (its alias, flags,
   keyword and conditions), and `changed by stage n (log entry n): shows it` lines that list the fragments that
   change it, in stage order.
@@ -1060,11 +1061,12 @@ It takes one quest, given as for `find` (an EditorID, a FormKey or a console For
 known without running the game: the quest is the quest itself (or a quest property the record fills), and the number
 is a constant or a number property the record fills. Any other such call is listed on its own line as "a call
 sf-mod-check can't read the value of", with the reason, for example "the stage number is worked out while the game
-runs". A script that isn't found, or that has no such function, is a `can't be read:` line.
+runs". A value picked on one branch of an `if` or in a loop counts as worked out while the game runs. A script that
+isn't found, or that has no such function, is a `can't be read:` line.
 
 A fragment that names a
 log entry the stage doesn't have is shown under the stage as `fragment ... (for log entry n, which stage n doesn't
-have)`. A fragment of a stage the quest doesn't have never runs and is left out. A script variable's starting value
+have)`, and a second fragment for one log entry as `fragment ... (a second fragment for log entry n)`. A fragment of a stage the quest doesn't have never runs and is left out. A script variable's starting value
 is not used: only the properties the quest record fills. Calls in other scripts (an alias's script, a scene, another
 quest) are not followed.
 

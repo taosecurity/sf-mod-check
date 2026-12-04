@@ -44,7 +44,7 @@ public sealed class FragmentInfo
 }
 
 /// <summary>One stage: index, flags and log entries; OtherFragments: fragments whose StageIndex names no log entry of
-/// the stage (shown so none is lost).</summary>
+/// the stage, or a log entry that already has one (shown so none is lost).</summary>
 public sealed record StageInfo(int Index, List<string> Flags, List<StageLogEntry> LogEntries)
 {
     public List<FragmentInfo> OtherFragments = new();
@@ -208,8 +208,14 @@ public static class FindStages
             if (v.Text.StartsWith("::", StringComparison.Ordinal) && v.Text.EndsWith("_var", NoCase) && filled.TryGetValue(v.Text[2..^4], out var pv)) return pv;
             return default;
         }
-        foreach (var i in func.Code)
+        var code = func.Code;
+        var forgetAt = JumpForgets(code);
+        for (var k = 0; k < code.Count; k++)
         {
+            var i = code[k];
+            // code review 0.30.0: a jump target is reached on more than one path, so a variable that one of them writes
+            // holds a value the pass can't tell there
+            if (forgetAt.TryGetValue(k, out var lost)) foreach (var v in lost) origin.Remove(v);
             switch (i.Name)
             {
                 case "assign" or "cast":
@@ -243,19 +249,49 @@ public static class FindStages
                     frag.ObjectiveCalls.Add(new ObjectiveCall(objCall!, quest, n.Int, value.Int != 0));
                     break;
                 }
-                case "callstatic":
-                    if (i.Args.Count > 2 && i.Args[2].IsIdent) origin.Remove(i.Args[2].Text);
-                    break;
-                case "callparent":
-                    if (i.Args.Count > 1 && i.Args[1].IsIdent) origin.Remove(i.Args[1].Text);
-                    break;
                 default:
-                    // any other instruction that writes its first argument leaves it unknown
-                    if (i.Args.Count > 0 && i.Args[0].IsIdent && i.Name is not ("jmp" or "jmpt" or "jmpf" or "return" or "propset" or "array_setelement" or "struct_set"))
-                        origin.Remove(i.Args[0].Text);
+                    // any other instruction that writes a variable leaves it unknown
+                    if (Writes(i) is { } w) origin.Remove(w);
                     break;
             }
         }
+    }
+
+    /// <summary>The variable an instruction writes, or null. Most write their first argument; the calls and propget
+    /// write their result argument, the array find forms their second (the first is the array), and the jumps, return
+    /// and the setters write none.</summary>
+    static string? Writes(PexInstruction i)
+    {
+        var at = i.Name switch
+        {
+            "callmethod" or "callstatic" or "propget" => 2,
+            "callparent" or "array_findelement" or "array_rfindelement" or "array_findstruct" or "array_rfindstruct" => 1,
+            "jmp" or "jmpt" or "jmpf" or "return" or "propset" or "array_setelement" or "struct_set" or "array_add"
+                or "array_insert" or "array_removelast" or "array_remove" or "array_clear" or "lock_guards" or "unlock_guards" or "nop" => -1,
+            _ => 0,
+        };
+        return at >= 0 && i.Args.Count > at && i.Args[at].IsIdent ? i.Args[at].Text : null;
+    }
+
+    /// <summary>For each jump target, the variables written on a path that the jump skips or repeats: for a forward jump
+    /// the instructions it skips, for a backward one (a loop) the instructions it runs again. One pass can't tell their
+    /// value there.</summary>
+    static Dictionary<int, HashSet<string>> JumpForgets(List<PexInstruction> code)
+    {
+        var forget = new Dictionary<int, HashSet<string>>();
+        for (var s = 0; s < code.Count; s++)
+        {
+            var i = code[s];
+            var at = i.Name switch { "jmp" => 0, "jmpt" or "jmpf" => 1, _ => -1 };
+            if (at < 0 || i.Args.Count <= at || i.Args[at].Kind != PexValueKind.Int) continue;
+            var t = s + i.Args[at].Int;   // a jump's offset counts from the jump itself
+            if (t < 0 || t > code.Count || t == s) continue;
+            var (from, to) = t > s ? (s + 1, t) : (t, s + 1);
+            if (!forget.TryGetValue(t, out var set)) forget[t] = set = new(StringComparer.OrdinalIgnoreCase);
+            for (var k = from; k < to; k++)
+                if (Writes(code[k]) is { } w) set.Add(w);
+        }
+        return forget;
     }
 
     /// <summary>What an objective call does, in words.</summary>
@@ -298,16 +334,27 @@ public static class FindStages
     /// <summary>The names of the flags set, in bit order; a bit with no name prints as its hex value.</summary>
     internal static List<string> FlagNames<T>(T value) where T : struct, Enum
     {
-        var bits = Convert.ToUInt64(value, CultureInfo.InvariantCulture);
+        var bits = Bits(value);
         var names = new List<string>();
         foreach (var f in Enum.GetValues<T>())
         {
-            var b = Convert.ToUInt64(f, CultureInfo.InvariantCulture);
+            var b = Bits(f);
             if (b != 0 && (b & (b - 1)) == 0 && (bits & b) == b) { names.Add(f.ToString()); bits &= ~b; }
         }
         for (var b = 1UL; bits != 0 && b != 0; b <<= 1)
             if ((bits & b) != 0) { names.Add($"0x{b:X}"); bits &= ~b; }
         return names;
+    }
+
+    /// <summary>A flags value's bits at the enum's own width (code review 0.30.0: Mutagen's int-backed flags are negative
+    /// when bit 31 is set, which Convert.ToUInt64 refuses).</summary>
+    static ulong Bits<T>(T value) where T : struct, Enum
+    {
+        var size = System.Runtime.CompilerServices.Unsafe.SizeOf<T>();
+        var raw = Type.GetTypeCode(Enum.GetUnderlyingType(typeof(T))) is TypeCode.UInt64
+            ? Convert.ToUInt64(value, CultureInfo.InvariantCulture)
+            : unchecked((ulong)Convert.ToInt64(value, CultureInfo.InvariantCulture));
+        return size >= 8 ? raw : raw & ((1UL << (size * 8)) - 1);
     }
 
     static string Flags(List<string> f) => f.Count == 0 ? "" : $" [{string.Join(", ", f)}]";
@@ -334,7 +381,10 @@ public static class FindStages
                 if (e.Fragment is { } f) FragmentLines(lines, $"fragment {f.Script}.{f.Function}", f, objectives, "        ");
             }
             foreach (var f in s.OtherFragments)
-                FragmentLines(lines, $"fragment {f.Script}.{f.Function} (for log entry {f.LogEntry}, which stage {s.Index} doesn't have)", f, objectives, "      ");
+                FragmentLines(lines, $"fragment {f.Script}.{f.Function} " +
+                    (s.LogEntries.Any(e => e.Number == f.LogEntry)
+                        ? $"(a second fragment for log entry {f.LogEntry})"   // code review 0.30.0: the entry exists
+                        : $"(for log entry {f.LogEntry}, which stage {s.Index} doesn't have)"), f, objectives, "      ");
         }
         lines.Add($"  objectives: {info.Objectives.Count}");
         foreach (var o in info.Objectives)

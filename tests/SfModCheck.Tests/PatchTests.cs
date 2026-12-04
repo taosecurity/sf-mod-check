@@ -475,6 +475,24 @@ public class PatchTests
         Assert.Equal(before, File.ReadAllBytes(Path.Combine(game.Data, "MyMod.esm")));
     }
 
+    // code review 0.30.0: with no --name, another mod called ConflictPatch.esm is refused too, and the message neither
+    // claims the user typed --name nor suggests the name it just refused
+    [Fact]
+    public void The_default_name_shared_with_another_mod_is_refused_with_a_different_suggestion()
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
+        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
+        game.Mod("ConflictPatch.esm", (m, b) => Misc(m, b).Weight = 99);   // someone else's mod of that name
+        var (code, stdout, stderr) = ExeTests.RunSplit("patch", "--data", game.Data, "--plugins", game.Txt("Base.esm", "ModA.esm", "ModB.esm", "ConflictPatch.esm"),
+            "--out", game.Out);
+        Assert.True(code == 2, stdout + stderr);
+        Assert.Contains("The patch's default name ConflictPatch.esm: your load order already has a plugin of that name", stderr);
+        Assert.Contains("for example --name ConflictPatch-MyLoadOrder.esm.", stderr);
+        Assert.DoesNotContain("--name ConflictPatch.esm", stderr);
+        Assert.False(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")));
+    }
+
     [Fact]
     public void An_older_patch_named_by_the_patch_sources_file_beside_it_is_still_replaced()
     {

@@ -226,6 +226,7 @@ public static class PatchCommand
         string? outDir = null, logFile = null;
         using var input = new LoadOrderInput(command: "patch");
         var name = DefaultName;
+        var named = false;   // --name given
         double maxGb = 0;
         bool quiet = false, verbose = false, includeOfficial = false;
         var only = new List<string>();
@@ -241,7 +242,7 @@ public static class PatchCommand
                     outDir = o; break;
                 case "--name":
                     if (Value(ref i, "a plugin file name such as MyPatch.esm") is not { } n) return 2;
-                    name = n; break;
+                    name = n; named = true; break;
                 case "--only":
                     if (Value(ref i, "plugin file names, separated by commas") is not { } ol) return 2;
                     only.AddRange(ol.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
@@ -345,9 +346,11 @@ public static class PatchCommand
             if (oldPath != null && OldPatchEvidence(oldPath, name) is null)
             {
                 cantWhy = $"--name {name} is another mod in the load order";
-                Console.Error.WriteLine($"--name {name}: your load order already has a plugin of that name ({oldPath}), and it is not a patch made by sf-mod-check " +
-                                        $"(its header's author is not \"{PatchAuthor}\", and no {PatchSources.FileName} beside it names it). " +
-                                        "The patch would leave that mod out and take its name. Pick another name, for example --name ConflictPatch.esm.");
+                // code review 0.30.0: never suggest the name just refused, and say when it is the default name
+                var other = name.Equals(DefaultName, StringComparison.OrdinalIgnoreCase) ? "ConflictPatch-MyLoadOrder.esm" : DefaultName;
+                Console.Error.WriteLine($"{(named ? "--name " + name : $"The patch's default name {name}")}: your load order already has a plugin of that name ({oldPath}), " +
+                                        $"and it is not a patch made by sf-mod-check (its header's author is not \"{PatchAuthor}\", and no {PatchSources.FileName} beside it names it). " +
+                                        $"The patch would leave that mod out and take its name. Pick another name, for example --name {other}.");
                 Log.Write($"--name {name} refused: {oldPath} is not an sf-mod-check patch");
                 return 2;
             }

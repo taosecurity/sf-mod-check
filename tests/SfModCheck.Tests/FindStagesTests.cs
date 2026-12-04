@@ -297,6 +297,75 @@ public class FindStagesTests
         Assert.Contains("the script SQ:QF_Missing was not found", text);   // the zip doesn't hold that one
     }
 
+    /// <summary>The made-up script SQ:QF_BranchQuest. Stage 10's fragment picks the stage in an if/else (jmpf, then jmp),
+    /// so SetStage(::temp2) can't be read; then ::temp2 = 60 and SetStage(::temp2) sets stage 60; then array_findelement
+    /// writes ::temp2 (its second argument) and SetStage(::temp2) can't be read; then SetObjectiveDisplayed(10).
+    /// Stage 20's fragment sets stage <paramref name="stage20"/>, and a second fragment for the same log entry sets 40.</summary>
+    static byte[] BranchScript(int stage20)
+    {
+        PFn Fn(string name, params PIns[] code) => new(name, Locals: [("::temp1", "Bool"), ("::temp2", "Int"), ("::arr", "Int[]")], Code: code);
+        return PexBytes.Build([new PObj("SQ:QF_BranchQuest", "Quest", States: [("",
+        [
+            Fn("Fragment_Stage_0010_Item_00",
+                new PIns(0x16, [PV.Id("::temp1"), PV.Int(3)]),   // 0: jmpf ::temp1 to 3
+                PIns.Assign("::temp2", PV.Int(10)),               // 1
+                new PIns(0x14, [PV.Int(2)]),                      // 2: jmp to 4
+                PIns.Assign("::temp2", PV.Int(20)),               // 3
+                PIns.CallMethod("SetStage", "self", "::temp1", PV.Id("::temp2")),   // 4: 10 or 20
+                PIns.Assign("::temp2", PV.Int(60)),
+                PIns.CallMethod("SetStage", "self", "::temp1", PV.Id("::temp2")),   // 60
+                new PIns(0x22, [PV.Id("::arr"), PV.Id("::temp2"), PV.Int(5), PV.Int(0)]),   // array_findelement into ::temp2
+                PIns.CallMethod("SetStage", "self", "::temp1", PV.Id("::temp2")),   // the index found
+                PIns.CallMethod("SetObjectiveDisplayed", "self", "::NoneVar", PV.Int(10))),
+            Fn("Fragment_Stage_0020_Item_00", PIns.CallMethod("SetStage", "self", "::temp1", PV.Int(stage20))),
+            Fn("Fragment_Stage_0020_Item_00b", PIns.CallMethod("SetStage", "self", "::temp1", PV.Int(40))),
+        ])])]);
+    }
+
+    /// <summary>Code review 0.30.0, round 1. SqBranch.esm's quest SQ_BranchQuest has its fragment script in
+    /// "SqBranch - Main.ba2"; SqFix.esm (no master of it, no records) loads later and its "SqFix - Main.ba2" replaces the
+    /// script, so stage 20 sets 50, not 30, as in the game. Before the fixes, find --stages read SqBranch's own archive
+    /// (stage 30), took a constant across the if/else (stage 20) and kept 60 after array_findelement wrote ::temp2,
+    /// called the second fragment's log entry missing, and stopped on the objective's bit-31 flag.</summary>
+    [Fact]
+    public void Stages_reads_branches_array_finds_and_the_archive_that_wins_in_the_load_order()
+    {
+        using var box = new Sandbox();
+        var data = box.Sub("Data");
+        var b = Plugin.New("SqBranch.esm", PluginStyle.Full, "test", "made-up branch quest");
+        var q = b.Quests.AddNew("SQ_BranchQuest");
+        foreach (var s in new[] { 10, 20, 30, 40, 50, 60 })
+        {
+            var st = new QuestStage { Index = (ushort)s };
+            st.LogEntries.Add(new QuestLogEntry { Entry = $"Made-up branch stage {s}." });
+            q.Stages.Add(st);
+        }
+        q.Objectives.Add(new QuestObjective { Index = 10, DisplayText = "Made-up branch objective.", Flags = (QuestObjective.Flag)unchecked((int)0x80000000) });
+        q.VirtualMachineAdapter = new QuestAdapter { Script = new ScriptEntry { Name = "SQ:QF_BranchQuest" } };
+        foreach (var (stage, fn) in new[] { (10, "Fragment_Stage_0010_Item_00"), (20, "Fragment_Stage_0020_Item_00"), (20, "Fragment_Stage_0020_Item_00b") })
+            q.VirtualMachineAdapter.Fragments.Add(new QuestScriptFragment { Stage = (ushort)stage, StageIndex = 0, ScriptName = "SQ:QF_BranchQuest", FragmentName = fn });
+        using (var g = new GameData(data)) PluginWriter.Write(b, data, g, NoGap);
+        var fix = Plugin.New("SqFix.esm", PluginStyle.Light, "test", "made-up script fix");
+        using (var g = new GameData(data)) PluginWriter.Write(fix, data, g, NoGap);
+        File.WriteAllBytes(Path.Combine(data, "SqBranch - Main.ba2"), AssetFilesTests.Gnrl(("Scripts/SQ/QF_BranchQuest.pex", BranchScript(30))));
+        File.WriteAllBytes(Path.Combine(data, "SqFix - Main.ba2"), AssetFilesTests.Gnrl(("Scripts/SQ/QF_BranchQuest.pex", BranchScript(50))));
+        var txt = Path.Combine(box.Dir, "Plugins.txt");
+        File.WriteAllLines(txt, ["*SqBranch.esm", "*SqFix.esm"]);
+
+        var (code, stdout, stderr) = ExeTests.RunSplit(["find", "SQ_BranchQuest", "--stages", "--data", data, "--plugins", txt]);
+        Assert.True(code == 0, stdout + stderr);
+        var text = Norm(stdout);
+        Assert.Contains("        fragment SQ:QF_BranchQuest.Fragment_Stage_0010_Item_00: sets stage 60; shows objective 10\n" +
+                        "          a call sf-mod-check can't read the value of: SetStage(::temp2) on self (the stage number is worked out while the game runs)\n" +
+                        "          a call sf-mod-check can't read the value of: SetStage(::temp2) on self (the stage number is worked out while the game runs)\n", text);
+        Assert.DoesNotContain("sets stage 20", text);
+        Assert.DoesNotContain("sets stage 60; sets stage 60", text);
+        Assert.Contains("        fragment SQ:QF_BranchQuest.Fragment_Stage_0020_Item_00: sets stage 50\n", text);   // SqFix's copy wins
+        Assert.DoesNotContain("sets stage 30", text);
+        Assert.Contains("      fragment SQ:QF_BranchQuest.Fragment_Stage_0020_Item_00b (a second fragment for log entry 0): sets stage 40\n", text);
+        Assert.Contains("    objective 10 [0x80000000]: \"Made-up branch objective.\"\n", text);
+    }
+
     [Fact]
     public void Stages_refuses_another_record_type_with_exit_2()
     {

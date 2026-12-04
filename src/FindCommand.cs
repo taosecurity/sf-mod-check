@@ -521,15 +521,16 @@ public static class FindCommand
 
     /// <summary>The winning copies' fields and list entries, links named from the load order. --full also builds the
     /// tree, and for a dialogue topic its lines (0.22.0); pluginMode is the --plugin file or null.</summary>
-    /// <summary>--stages (0.30.0): finds a quest's fragment scripts as check and scenes do (loose files, then the winning
-    /// plugin's archives, then its masters', then "Starfield - Misc.ba2"). The script index is built only when a quest has
-    /// fragments, once per run; if it can't be built, each fragment says why.</summary>
-    static Func<PluginInfo, Func<string, (PexFile? Pex, string? Problem)>> FragmentScripts(LoadOrderSetup lo, LoadOrderInput input)
+    /// <summary>--stages (0.30.0): finds a quest's fragment scripts as the game does: loose files, then every general
+    /// archive of the load order, last-loaded first (code review 0.30.0: another mod's archive that replaces the script
+    /// wins, as in the game, even when it is no master of the quest's plugin). The script index is built only when a
+    /// quest has fragments, once per run; if it can't be built, each fragment says why.</summary>
+    static Func<string, (PexFile? Pex, string? Problem)> FragmentScripts(LoadOrderSetup lo, LoadOrderInput input)
     {
         AssetIndex? assets = null;
         string? failed = null;
-        var sources = new Dictionary<string, QuestStages.ScriptSource>(StringComparer.OrdinalIgnoreCase);
-        return winner => script =>
+        QuestStages.ScriptSource? src = null;
+        return script =>
         {
             if (assets == null && failed == null)
             {
@@ -545,14 +546,13 @@ public static class FindCommand
                 }
             }
             if (assets == null) return (null, failed);
-            if (!sources.TryGetValue(winner.FileName, out var src))
-                sources[winner.FileName] = src = new QuestStages.ScriptSource(assets, QuestStages.ArchivesFor(assets, winner.FileName, winner.Masters, input.DataDir));
+            src ??= new QuestStages.ScriptSource(assets, assets.GeneralArchivesInLoadOrder().Reverse().ToList());
             return src.Get(script);
         };
     }
 
     static void FillFields(List<Match> matches, LoadOrderSetup lo, bool full, string? pluginMode,
-        Func<PluginInfo, Func<string, (PexFile? Pex, string? Problem)>>? stageScripts = null)
+        Func<string, (PexFile? Pex, string? Problem)>? stageScripts = null)
     {
         var stages = stageScripts != null;
         var idCache = lo.Plugins.Select(p => (IStarfieldModGetter)p.Mod).ToImmutableLinkCache<IStarfieldMod, IStarfieldModGetter>(LinkCachePreferences.OnlyIdentifiers());
@@ -564,7 +564,7 @@ public static class FindCommand
             {
                 // 0.30.0: --stages (FindStages.cs)
                 Analyzer.Where = $"reading the stages of {m.Key} from {m.Winner.Plugin.FileName}";
-                m.Stages = FindStages.Build(m.Copies, Link, stageScripts!(m.Winner.Plugin));
+                m.Stages = FindStages.Build(m.Copies, Link, stageScripts);
                 Log.Write($"stages: {m.Key}: {m.Stages.Stages.Count} stage(s), {m.Stages.Stages.Sum(s => s.LogEntries.Count)} log entries, " +
                           $"{m.Stages.Objectives.Count} objective(s), from {m.Stages.Source}");
             }
