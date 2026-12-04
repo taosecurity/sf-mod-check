@@ -31,7 +31,8 @@ commands:
 - [`find`](#look-up-a-record-sf-mod-check-find) looks up one record in your load order by EditorID, FormKey or
   console FormID, and says which plugin defines it, which wins it, and what its main fields hold. With `--plugin`
   it reads one plugin and its masters from any folder, and with no record given it lists every record in that plugin.
-  `--full`, `--versions`, `--refs` and `--layout` show more.
+  `--full`, `--versions`, `--refs` and `--layout` show more, and on a quest
+  [`--stages`](#a-quests-stages-and-objectives-find---stages) (0.30.0) lists its stages, log entries and objectives.
 - [`lines`](#dialogue-lines-of-one-npc-sf-mod-check-lines) lists every dialogue line an NPC can speak, by type, and
   [`voice-lines`](#a-plugins-voiced-lines-as-a-list-sf-mod-check-voice-lines) writes a plugin's voiced lines as a list
   for voice tools.
@@ -562,7 +563,11 @@ report's Notes say so: the game still loads that master after the patch, as it d
 - `--name`: the patch's file name (default `ConflictPatch.esm`). A name that ends in an official plugin's name (such
   as `-ShatteredSpace.esm`) or starts with `BlueprintShips-` is refused, because the game drops such names from
   Plugins.txt. If your load order already has a plugin of that name (last time's patch), it is left out while the new
-  one is built, and the new one replaces it.
+  one is built, and the new one replaces it. Since 0.30.0 that happens only when the plugin is an older patch: its
+  author field is `sf-mod-check patch`, or a `patch-sources.json` beside it names it. Any other mod of that name is
+  refused with exit 2 and `RESULT: CANNOT BUILD (--name <name> is another mod in the load order)`, and nothing is
+  written: pick another `--name`. Before 0.30.0 such a mod was left out of the conflicts the patch fixes, and the
+  patch was written under its name in `--out`, with only a note on stderr.
 - `--only`: patch only the conflicts that involve these plugins (file names, separated by commas; give it more than
   once if you like). It is also faster: only the records those plugins change are compared.
 - `--pick`: see step 3. A pick that matches nothing gets a WARNING. For a field pick, the WARNING says why: the
@@ -897,7 +902,8 @@ without a zip (0.15.0).
 Output is a summary line (own records, overrides, how many were compared), then `ERROR` lines for what Mutagen
 0.54.4 is known to lose (a hazard's OPDS, material swap entries, a dialogue response's TROI, traversal flags, SFTR
 fields the master leaves out, and overridden placed references of full masters missing from the ONAM list, whose
-edits the game ignores) and `WARNING` lines for any other field the master's copy has and the plugin's lacks (it may
+edits the game ignores; since 0.30.0 a plugin with light or medium masters no longer gets a false ONAM ERROR for its
+own references) and `WARNING` lines for any other field the master's copy has and the plugin's lacks (it may
 be on purpose; at most 200 are shown). A count line follows, then `RESULT: OK (0 errors, n warnings)`,
 `RESULT: FAIL (n errors, n warnings)` or `RESULT: CANNOT CHECK (...)`. Exit codes: 0 no errors (warnings allowed),
 1 errors, 2 can't check (a missing plugin, a master in none of the folders searched, a file that isn't a plugin, or
@@ -916,9 +922,9 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
 
     sf-mod-check find <EditorID | FormKey | FormID> [--type <SIG>] [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]]
                       [--data <Data folder>] [--extra-data <folder or archive>] [--full] [--versions] [--refs [--max <n>]]
-                      [--layout] [--json] [--quiet] [--verbose] [--log <file>]
+                      [--layout] [--stages] [--json] [--quiet] [--verbose] [--log <file>]
     sf-mod-check find [<record>] --plugin <plugin file or archive> [--masters-dir <folder>]... [--max <n>] [--type <SIG>]
-                      [--data <Data folder>] [--full] [--versions] [--refs] [--layout] [--json] [--quiet] [--verbose] [--log <file>]
+                      [--data <Data folder>] [--full] [--versions] [--refs] [--layout] [--stages] [--json] [--quiet] [--verbose] [--log <file>]
 
 - The record: an exact **EditorID** (letter case doesn't matter; there is no partial or fuzzy search), a **FormKey**
   (`01295A:Starfield.esm`, the form `conflict` and `patch` print), or a **FormID** of 8 hex digits as the console
@@ -948,8 +954,10 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
 - `--full` (0.20.0): print every nested value of the winning copy as an indented `tree:` in place of `fields:`.
   Zeros, `False` and an enum's first value print (they are real values); empty text, empty lists, null links and
   padding the game doesn't read are left out. A list entry that is empty prints `(empty)` so the numbers stay true.
-  The tree stops at 12 levels, 20,000 values and 2,000 lines; a last line counts what was cut. It works in a load
-  order and with `--plugin`, also in the `--plugin` listing.
+  The tree stops at 12 levels, 20,000 values and 2,000 lines; a last line counts what was cut. Since 0.30.0, when
+  the text stops at 2,000 lines, that line also says to use `--json --full` for the whole record (up to 20,000
+  values), or `--stages` when the record is a quest. It works in a load order and with `--plugin`, also in the
+  `--plugin` listing.
 - `--versions` (0.20.0): after the fields, list every copy of the record in load order and what each copy changes,
   field by field, against the copy it was built on (the latest earlier copy among the plugin's masters that has the
   field; a change against another plugin says `(against <plugin>)`). A copy that doesn't have an earlier copy's
@@ -983,6 +991,9 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
   part way marks only the records the walk never reached ("the record wasn't reached: ..."), not every record, and a
   record that one plugin holds twice shows its first copy with a `note:` line giving the other copy's offset (up to 10
   offsets, then a count); with `--json` the layout has `otherCopies` (the other copies' file offsets).
+- `--stages` (0.30.0): on a quest (QUST), list its stages, log entries and objectives in place of `fields:`, and
+  what each stage's script fragment does. See [A quest's stages and objectives](#a-quests-stages-and-objectives-find---stages)
+  below. Any other record type is refused (exit 2).
 - `--json`: print one JSON object on stdout instead of the text: `tool`, `version`, `query`, `type`, `loadOrder`
   (`source`, `plugins`), `matches` (each with `formKey`, `editorId`, `type`, `name`, `definedIn`, `winner`,
   `plugins` in load order, `fields` and, 0.16.1, `entries`: each list field's entries as text), `result` (`found`,
@@ -991,7 +1002,8 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
   its `query` is null. Since 0.20.0 each match also has `tree` (with `--full`; `treeNotShown` when a cap cut it),
   `versions` (with `--versions`) and `refs` (with `--refs`), and only with those flags. Since 0.22.0, `infos` (a
   topic with `--full`: `total`, `records`, `notShown`, `unreadable`) and `layout` (with `--layout`; since 0.24.0 it can
-  also have `otherCopies`, the file offsets of the other copies of a record that one plugin holds twice).
+  also have `otherCopies`, the file offsets of the other copies of a record that one plugin holds twice). Since
+  0.30.0, `stages` (with `--stages`; see below).
 - `--quiet`: no byline or progress on stderr. `--verbose`, `--log <file>`: as for `check`.
 
 For each record it prints the heading `EditorID [FormKey] TYPE "Name"`, then `defined in:` (the plugin the record
@@ -1018,6 +1030,108 @@ Exit codes: 0 found, 1 not found (with `--plugin` and no record: the plugin hold
 `--type`), 2 couldn't run (a bad option, no load order, a missing folder or master). An EditorID search reads every
 plugin in the load order: about 20 seconds for the game's own 18 plugins. A `--plugin` run reads only the plugin and
 its masters, but a master as big as Starfield.esm still takes about 10 seconds.
+
+### A quest's stages and objectives: `find --stages`
+
+Use it when you need to know how a quest moves on: which stages it has, what each stage writes in the quest log,
+which objectives it shows or completes, and which stage sets which (0.30.0). It reads the records and the compiled
+scripts and changes nothing.
+
+    sf-mod-check find MyQuest --stages
+    sf-mod-check find MyQuest --stages --json
+    sf-mod-check find MyQuest --stages --plugin "C:\Downloads\MyMod\MyMod.esm"
+
+It takes one quest, given as for `find` (an EditorID, a FormKey or a console FormID), in a load order or with
+`--plugin`. In place of `fields:` it prints:
+
+- `stages: n (from the winning copy in <plugin>[, which overrides <plugins>])`: every stage of the copy the game
+  uses, with its index and flags by name (`RunOnStart`, for example).
+- Under each stage, its log entries, numbered from 0 in the order the stage holds them: the flags, the text (or
+  `(no text)`), the note, and each condition in `find`'s usual form. A stage with none says `(no log entries)`.
+- Under a log entry with a script fragment (the code the stage runs), a `fragment <script>.<function>:` line with what
+  it does to quests: the stages it sets (on this quest, or on another quest it names) and the objectives it shows,
+  hides, completes or fails. sf-mod-check reads these from the compiled script (`.pex`), looked for as loose files,
+  then in the plugin's archives, then in its masters' archives and `Starfield - Misc.ba2`.
+- `objectives: n`, then each objective with its index, flags and display text, each target (its alias, flags,
+  keyword and conditions), and `changed by stage n (log entry n): shows it` lines that list the fragments that
+  change it.
+
+**What it can't read, said plainly.** A fragment call is read only when the quest it runs on and its number are
+known without running the game: the quest is the quest itself (or a quest property the record fills), and the number
+is a constant or a number property the record fills. Any other such call is listed on its own line as "a call
+sf-mod-check can't read the value of", with the reason, for example "the stage number is worked out while the game
+runs". A script that isn't found, or that has no such function, is a `can't be read:` line.
+
+A fragment that names a
+log entry the stage doesn't have is shown under the stage as `fragment ... (for log entry n, which stage n doesn't
+have)`. A fragment of a stage the quest doesn't have never runs and is left out. A script variable's starting value
+is not used: only the properties the quest record fills. Calls in other scripts (an alias's script, a scene, another
+quest) are not followed.
+
+`--stages` replaces only the fields block: `--full`, `--versions`, `--refs` and `--layout` still add theirs. It is
+refused with exit 2 (the reason on stderr, then `RESULT: CANNOT CHECK (...)`) when the record isn't a quest, with
+`--type` of another type, with `--plugin` and no record, and with `--where` or `--editorid-match`. When an EditorID
+names a quest and a record of another type, only the quest is shown.
+
+With `--json`, each match keeps its usual keys and adds `stages`: `source` (the plugin of the winning copy),
+`overrides` (the plugins it overrides), `stages` (each `index`, `flags`, `logEntries` and `otherFragments`), and
+`objectives` (each `index`, `flags`, `text`, `targets` and `setBy`). A log entry has `number`, `flags`, `text`,
+`note`, `conditions` and `fragment` (null when it has none). A fragment has `script`, `function`, `logEntry`,
+`problem` (null, or what couldn't be read), `setsStages` (each `quest` and `stage`; `quest` is null for this
+quest), `objectiveCalls` (each `call`, `quest`, `objective` and `value`) and `unread` (the calls it couldn't read). A
+target has `alias`, `flags`, `keyword` and `conditions`; a `setBy` entry has `stage`, `logEntry`, `call` and
+`value`.
+
+**Example** (made-up plugins: `SqBase.esm` adds both quests, and `SqMod.esm` changes `SQ_Quest`'s first log entry
+and adds stage 30; `--quiet` leaves out the line that names the load order):
+
+    sf-mod-check find SQ_Quest --stages --quiet
+    SQ_Quest [000801:SqBase.esm] QUST "Made-up quest"
+      defined in: SqBase.esm
+      winner: SqMod.esm
+      stages: 3 (from the winning copy in SqMod.esm, which overrides SqBase.esm)
+        stage 10 [RunOnStart]
+          log entry 0: "Made-up start, changed."
+            note: "Made-up note."
+          log entry 1 [CompleteQuest]: "Made-up end."
+            condition: GetStageDone(SQ_Quest [000801:SqBase.esm], 10) == 1 (run on Subject)
+        stage 20
+          (no log entries)
+        stage 30
+          (no log entries)
+      objectives: 2
+        objective 10: "Made-up objective."
+          target: alias 0 [Hostile]
+            condition: GetStageDone(SQ_Quest [000801:SqBase.esm], 10) == 0 (run on Subject)
+        objective 20 [OrWithPrevious]: "Made-up second objective."
+    RESULT: FOUND 1 record (1 s)
+
+A quest with stage fragments (the script `SQ:QF_FragQuest` is a made-up loose `.pex`; `SQ:QF_Missing` isn't there):
+
+    sf-mod-check find SQ_FragQuest --stages --quiet
+    SQ_FragQuest [000802:SqBase.esm] QUST
+      defined in: SqBase.esm
+      winner: SqBase.esm
+      stages: 3 (from the winning copy in SqBase.esm)
+        stage 10
+          log entry 0: "Made-up stage 10."
+            fragment SQ:QF_FragQuest.Fragment_Stage_0010_Item_00: sets stage 20; shows objective 10
+        stage 20
+          log entry 0: "Made-up stage 20."
+            fragment SQ:QF_FragQuest.Fragment_Stage_0020_Item_00: sets stage 30; sets stage 20 of SQ_Quest [000801:SqBase.esm]; completes objective 10
+              a call sf-mod-check can't read the value of: SetStage(::temp2) on self (the stage number is worked out while the game runs)
+              a call sf-mod-check can't read the value of: SetObjectiveFailed(10, True) on ::temp0 (the quest it runs on can't be told)
+          fragment SQ:QF_FragQuest.Fragment_Stage_0020_Item_03 (for log entry 3, which stage 20 doesn't have): can't be read: the script SQ:QF_FragQuest has no function Fragment_Stage_0020_Item_03
+        stage 30
+          log entry 0: "Made-up stage 30."
+            fragment SQ:QF_Missing.Fragment_Stage_0030_Item_00: can't be read: the script SQ:QF_Missing was not found
+      objectives: 1
+        objective 10: "Made-up fragment objective."
+          changed by stage 10 (log entry 0): shows it
+          changed by stage 20 (log entry 0): completes it
+    RESULT: FOUND 1 record (1 s)
+
+Exit codes are `find`'s: 0 found, 1 not found, 2 refused or couldn't run.
 
 ## Dialogue lines of one NPC: `sf-mod-check lines`
 
@@ -1498,7 +1612,9 @@ every misc item whose EditorID starts with your mod's prefix (0.27.0). It is a s
   field counts as not equal), `~` (contains the text), `has` (a flag is set, or a list has the entry) and `exists`
   (the field isn't empty; no value after it). Empty is what `find`'s fields block leaves out, so 0, false and a flags
   field with no flag set count as empty.
-- **An unknown field is refused** (exit 2) with that record type's field list.
+- **An unknown field is refused** (exit 2) with that record type's field list. Since 0.30.0 the list holds every field
+  `find` prints for the type: 0.29.0 refused a few that only some kinds of the type have, such as an OMOD's
+  `DataName`, `MaxRank` and `LevelTierScaledOffset`. A record that lacks the field doesn't match.
 - **Flags with no name:** a flag field shows the named flags that are set, and any bit the library has no name for in
   hex, for example `Female, Unique, 0x2000010`. A number stored in a flags field is therefore not the count of named
   flags: use `has` with the name.

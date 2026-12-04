@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.30.0 (unreleased)
+
+### Changes you may notice
+
+- **`patch --name` refuses another mod's name.** When the load order already holds a plugin with the `--name` you gave, `patch` used to leave that plugin out of the conflicts it fixes and write the patch under its name in `--out`, with only a note on stderr. Now it does that only for an older patch: a plugin whose author field is `sf-mod-check patch`, or one that a `patch-sources.json` beside it names. Any other mod of that name stops the run with exit 2 and `RESULT: CANNOT BUILD (--name <name> is another mod in the load order)`, and nothing is written. Pick another `--name`.
+
+### What's new
+
+- **`find --stages` lists a quest's stages, log entries and objectives.** On a quest (QUST), in a load order or with `--plugin`, it prints every stage of the winning copy with its flags and log entries (text, note and conditions), then every objective with its flags, display text and targets. For each log entry with a stage fragment, it reads the compiled script and says which stages the fragment sets and which objectives it shows, completes or fails. Each objective lists the stages that change it. A call whose quest or number is only known while the game runs is listed as one sf-mod-check can't read, and a missing script is said plainly. With `--json`, each match gains a `stages` key. Any other record type is refused with exit 2. README "A quest's stages and objectives" and AGENTS.md task 18 say what it reads and what it can't.
+- **`find --full` points to the whole record.** When the text tree stops at 2,000 lines, the last line now says to use `--json --full` for the whole record (up to 20,000 values), or `--stages` when the record is a quest.
+
+### Fixes
+
+- **`find --where` accepts every field `find` prints for the type.** An OMOD's `DataName`, `MaxRank` and `LevelTierScaledOffset` were refused as unknown, though `find` prints them. A record that lacks a field still doesn't match.
+- **No false ONAM ERROR with light or medium masters.** `gap`, `release`'s `mutagen-gap` rule, `--gap-check` and `edit`'s gap check compared a reference's FormID with the whole master list, so a plugin with light or medium masters had its own temporary references counted as a master's, and got an ONAM ERROR that counted them. Only full masters are counted now.
+
+### Example
+
+Made-up plugins: `SqBase.esm` adds the quest `SQ_FragQuest`, whose stage fragments are in the made-up script `SQ:QF_FragQuest` (a loose `.pex`). `SQ:QF_Missing` isn't there:
+
+    sf-mod-check find SQ_FragQuest --stages --quiet
+    SQ_FragQuest [000802:SqBase.esm] QUST
+      defined in: SqBase.esm
+      winner: SqBase.esm
+      stages: 3 (from the winning copy in SqBase.esm)
+        stage 10
+          log entry 0: "Made-up stage 10."
+            fragment SQ:QF_FragQuest.Fragment_Stage_0010_Item_00: sets stage 20; shows objective 10
+        stage 20
+          log entry 0: "Made-up stage 20."
+            fragment SQ:QF_FragQuest.Fragment_Stage_0020_Item_00: sets stage 30; sets stage 20 of SQ_Quest [000801:SqBase.esm]; completes objective 10
+              a call sf-mod-check can't read the value of: SetStage(::temp2) on self (the stage number is worked out while the game runs)
+              a call sf-mod-check can't read the value of: SetObjectiveFailed(10, True) on ::temp0 (the quest it runs on can't be told)
+          fragment SQ:QF_FragQuest.Fragment_Stage_0020_Item_03 (for log entry 3, which stage 20 doesn't have): can't be read: the script SQ:QF_FragQuest has no function Fragment_Stage_0020_Item_03
+        stage 30
+          log entry 0: "Made-up stage 30."
+            fragment SQ:QF_Missing.Fragment_Stage_0030_Item_00: can't be read: the script SQ:QF_Missing was not found
+      objectives: 1
+        objective 10: "Made-up fragment objective."
+          changed by stage 10 (log entry 0): shows it
+          changed by stage 20 (log entry 0): completes it
+    RESULT: FOUND 1 record (1 s)
+
 ## 0.29.0 (2026-12-01)
 
 ### Changes you may notice

@@ -1,7 +1,7 @@
 # sf-mod-check: instructions for AI assistants
 
 These steps are for an AI assistant (or anyone) helping a Starfield player or mod author use sf-mod-check. Every command
-here was last run on sf-mod-check 0.29.0 (2026-12-01) before release. The [README](README.md) has the full description.
+here was last run on sf-mod-check 0.30.0 (2026-12-04) before release. The [README](README.md) has the full description.
 Until 0.7.0 the tool was called **sfmodcheck**: the command is now `sf-mod-check` (the exe zip also holds a
 `sfmodcheck.cmd` that runs it under the old name, for one release). Old caches and `SFMODCHECK_*` variables still work.
 
@@ -331,7 +331,10 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     `--data`, `--extra-data`, `--max-memory`, `--log` as for `conflict`; `--out <folder>` (never the Data folder, the
     `--extra-data` folder or an MO2 mod or Overwrite folder; with `--mo2` the user adds the patch in MO2 with Create
     empty mod, as the patch report says); `--name
-    <Patch.esm>` (default `ConflictPatch.esm`). Run it again after any of the patch's masters is added, removed or
+    <Patch.esm>` (default `ConflictPatch.esm`); since 0.30.0 a `--name` that is another mod in the load order (not an
+    older patch: its author isn't `sf-mod-check patch` and no `patch-sources.json` beside it names it) is refused with
+    exit 2 and `RESULT: CANNOT BUILD (--name <name> is another mod in the load order)`, so ask the user for another
+    name. Run it again after any of the patch's masters is added, removed or
     updated. `--include-official` (off by default; not with `--only`) also restores changes one official plugin loses
     to another; use it only when the user asks, since `conflict` never lists those losses and can't show them restored.
 
@@ -432,6 +435,30 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     match gains `layout`. With the `--plugin` listing, `--type QUST --layout` surveys every quest's layout. Since 0.24.0
     a read failure part way through a file marks only the records the walk never reached, and a record one plugin holds
     twice shows its first copy with a `note:` line (the other copies' offsets; `--json` `otherCopies`).
+    Since 0.30.0, when `--full` text stops at 2,000 lines, its last line says to use `--json --full` for the whole
+    record, or `--stages` for a quest.
+
+    **A quest's stages and objectives (0.30.0)**, in a load order or with `--plugin`. Use it instead of reading a
+    quest's stages out of the `--full` tree or decompiling its fragments:
+
+        sf-mod-check find MyQuest --stages
+        sf-mod-check find MyQuest --stages --json
+
+    In place of `fields:` it prints `stages: n (from the winning copy in <plugin>[, which overrides <plugins>])`,
+    each stage (index, flags) with its log entries (numbered from 0 in the stage: flags, text, note, conditions),
+    then `objectives: n`, each with its flags, display text, targets (alias, flags, keyword, conditions) and
+    `changed by stage n (log entry n): shows it` lines. A log entry with a stage fragment gets a
+    `fragment <script>.<function>: sets stage 20; shows objective 10` line, read from the compiled `.pex` (loose,
+    then the plugin's archives, then its masters' and `Starfield - Misc.ba2`). A call is read only when its quest
+    (itself, or a quest property the record fills) and its number (a constant, or a number property the record fills)
+    are known without running the game; any other call is listed as "a call sf-mod-check can't read the value of"
+    with the reason, and a missing script or function is a `can't be read:` line. Never fill such a gap with a guess:
+    tell the user what sf-mod-check couldn't read. A fragment for a log entry the stage lacks is shown under the stage
+    (`for log entry n, which stage n doesn't have`); a fragment of a stage the quest lacks never runs and is left
+    out. Calls in other scripts (aliases, scenes, other quests) are not followed. `--full`, `--versions`, `--refs`
+    and `--layout` still add their blocks. Refused with exit 2 and `RESULT: CANNOT CHECK (...)`: a record that isn't
+    a quest, `--type` other than QUST, `--plugin` with no record, `--where` and `--editorid-match`. With `--json` each
+    match gains `stages` (section 6).
 
     Masters are looked for in the plugin's own folder, then each `--masters-dir` in order, then `--data` (Steam's
     Data by default); a master in none of them is exit 2. `--plugin` with `--plugins`, `--mo2` or `--extra-data`,
@@ -651,7 +678,8 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     text), `has` (a flag is set, or a list has the entry) and `exists` (not empty as `find`'s fields block shows it: 0, false and no flag set are empty; no value). The field is a name from
     `find`'s fields block; a dotted path goes one level down per part, and a list on the way matches when any entry does.
     Several `--where` must all match. A record whose winning copy is deleted is never listed. An unknown field is
-    refused (exit 2) with that type's field list: use it to learn the names. **Flags with no name** (bits the library doesn't name) print in hex in the fields, for example
+    refused (exit 2) with that type's field list: use it to learn the names. Since 0.30.0 that list holds every
+    field `find` prints for the type (0.29.0 refused an OMOD's `DataName`, `MaxRank` and `LevelTierScaledOffset`). **Flags with no name** (bits the library doesn't name) print in hex in the fields, for example
     `Female, Unique, 0x2000010`. `--editorid-match <regex>` keeps records whose EditorID matches a .NET regular
     expression (letter case ignored); without `--type` it searches every type. There is no query language. With `--plugin`, only the
     records that plugin holds (new or overridden) are listed. `--max` (default 100; 0 = all). Exit 0 = found, 1 = none, 2 = couldn't run. `--json` has `tool`, `version`, `query` (null here), `type`, `where` (each filter's `field`, `op` and `value`), `editorIdMatch`, `loadOrder`, `matches` (each with `formKey`, `editorId`, `name`, `type`, `winner` and `fields`), `listed`, `total`, `unread` and `result`.
@@ -749,7 +777,8 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
   `RESULT: NO REPORT (...)`. Exit codes: 0 = report written (whatever it found: there is no "fail"); 2 = bad input,
   setup or an error that stops the run. Scripts should read the exit code and the JSON.
 - **`gap`:** input is one plugin and its masters. Output: a summary line, `  ERROR   ...` lines (data Mutagen 0.54.4
-  loses, and placed references missing from the ONAM list), `  WARNING ...` lines (other fields the master has and
+  loses, and full masters' placed references missing from the ONAM list; since 0.30.0 a plugin with light or
+  medium masters no longer gets a false ONAM ERROR for its own references), `  WARNING ...` lines (other fields the master has and
   the plugin lacks; at most 200, then `  ... n more warnings`), a count line, then always one last line
   `RESULT: OK (0 errors, n warnings)`, `RESULT: FAIL (n errors, n warnings)` or `RESULT: CANNOT CHECK (...)`. A
   missing master prints `master <name> not found in <folders>` before the CANNOT CHECK line. Exit codes: 0 = no
@@ -767,6 +796,13 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
   type: ...`, then `RESULT: FOUND n record(s) in <plugin>[, n listed] (n s)`; the JSON adds `plugin`, `total`,
   `listed` and `byType`, and `query` is null. Exit codes: 0 = found, 1 = not found (or a plugin with no records of
   that `--type`), 2 = can't run (bad option, no load order, missing folder or master). `--help` exits 0.
+  With `--stages` (0.30.0) on a quest, the text has `  stages:` and `  objectives:` blocks in place of `  fields:`,
+  and each JSON match gains `stages` {`source`, `overrides`, `stages` [{`index`, `flags`, `logEntries` [{`number`,
+  `flags`, `text`, `note`, `conditions`, `fragment`}], `otherFragments`}], `objectives` [{`index`, `flags`, `text`,
+  `targets` [{`alias`, `flags`, `keyword`, `conditions`}], `setBy` [{`stage`, `logEntry`, `call`, `value`}]}]}.
+  A `fragment` (null when the log entry has none) is {`script`, `function`, `logEntry`, `problem` (null or what
+  couldn't be read), `setsStages` [{`quest` (null = this quest), `stage`}], `objectiveCalls` [{`call`, `quest`,
+  `objective`, `value`}], `unread` [text]}.
 - **`diff`:** input is two plugins, or two mods (each a .zip, .7z or .rar, unpacked into a temp folder that is
   removed at the end, or a folder read where it is); plugins in two mods are paired by file name. Output: the report
   on stdout, or in the `--out` file (text, or JSON with `--json`), then always one last line on stdout:
