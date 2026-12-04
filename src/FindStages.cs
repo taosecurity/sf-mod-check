@@ -215,15 +215,17 @@ public static class FindStages
             var i = code[k];
             // code review 0.30.0: a jump target is reached on more than one path, so a variable that one of them writes
             // holds a value the pass can't tell there
-            if (forgetAt.TryGetValue(k, out var lost)) foreach (var v in lost) origin.Remove(v);
+            // (kept as unknown, not removed: a removed property variable would read as the record's value again)
+            if (forgetAt.TryGetValue(k, out var lost)) foreach (var v in lost) origin[v] = default;
             switch (i.Name)
             {
                 case "assign" or "cast":
                     origin[i.Args[0].Text] = Of(i.Args[1]);
                     break;
                 case "propget":
-                    // (property, object, result): a property of the script itself reads as its filled value
-                    origin[i.Args[2].Text] = Of(i.Args[1]).Kind == VKind.Self && filled.TryGetValue(i.Args[0].Text, out var pv) ? pv : default;
+                    // (property, object, result): a property of the fragment script itself (on the literal self) reads as
+                    // its filled value; on a cast of self (kmyQuest) the property is the quest script's, so it isn't read
+                    origin[i.Args[2].Text] = i.Args[1].IsIdent && i.Args[1].Text.Equals("self", NoCase) && filled.TryGetValue(i.Args[0].Text, out var pv) ? pv : default;
                     break;
                 case "callmethod":
                 {
@@ -250,8 +252,8 @@ public static class FindStages
                     break;
                 }
                 default:
-                    // any other instruction that writes a variable leaves it unknown
-                    if (Writes(i) is { } w) origin.Remove(w);
+                    // any other instruction that writes a variable leaves it unknown (never the record's value again)
+                    if (Writes(i) is { } w) origin[w] = default;
                     break;
             }
         }

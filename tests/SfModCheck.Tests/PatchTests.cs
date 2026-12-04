@@ -490,6 +490,8 @@ public class PatchTests
         Assert.Contains("The patch's default name ConflictPatch.esm: your load order already has a plugin of that name", stderr);
         Assert.Contains("for example --name ConflictPatch-MyLoadOrder.esm.", stderr);
         Assert.DoesNotContain("--name ConflictPatch.esm", stderr);
+        // code review 0.30.0 round 2: nor does the RESULT line
+        Assert.StartsWith("RESULT: CANNOT BUILD (the patch's default name ConflictPatch.esm is another mod in the load order)", ExeTests.ResultLine(stdout));
         Assert.False(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")));
     }
 

@@ -4,7 +4,7 @@
 
 ### Changes you may notice
 
-- **`patch --name` refuses another mod's name.** When the load order already holds a plugin with the `--name` you gave, `patch` used to leave that plugin out of the conflicts it fixes and write the patch under its name in `--out`, with only a note on stderr. Now it does that only for an older patch: a plugin whose author field is `sf-mod-check patch`, or one that a `patch-sources.json` beside it names. Any other mod of that name stops the run with exit 2 and `RESULT: CANNOT BUILD (--name <name> is another mod in the load order)`, and nothing is written. Pick another `--name`. This also applies to the default name `ConflictPatch.esm` when you give no `--name`.
+- **`patch --name` refuses another mod's name.** When the load order already holds a plugin with the `--name` you gave, `patch` used to leave that plugin out of the conflicts it fixes and write the patch under its name in `--out`, with only a note on stderr. Now it does that only for an older patch: a plugin whose author field is `sf-mod-check patch`, or one that a `patch-sources.json` beside it names. Any other mod of that name stops the run with exit 2 and `RESULT: CANNOT BUILD (--name <name> is another mod in the load order)`, and nothing is written. Pick another `--name`. This also applies to the default name `ConflictPatch.esm` when you give no `--name`; the RESULT line then reads `(the patch's default name ConflictPatch.esm is another mod in the load order)`.
 
 ### What's new
 

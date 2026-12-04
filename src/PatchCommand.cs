@@ -343,9 +343,10 @@ public static class PatchCommand
             // 0.30.0 (Round 4 A2): only an older patch is left out and replaced. A listed plugin of that name made by
             // anything else is another mod, so --name is refused rather than dropping that mod from the analysis.
             var oldPath = input.AssetDirs.Select(d => Path.Combine(d, name)).FirstOrDefault(File.Exists);
-            if (oldPath != null && OldPatchEvidence(oldPath, name) is null)
+            var evidence = oldPath == null ? null : OldPatchEvidence(oldPath, name);
+            if (oldPath != null && evidence is null)
             {
-                cantWhy = $"--name {name} is another mod in the load order";
+                cantWhy = $"{(named ? "--name " + name : $"the patch's default name {name}")} is another mod in the load order";
                 // code review 0.30.0: never suggest the name just refused, and say when it is the default name
                 var other = name.Equals(DefaultName, StringComparison.OrdinalIgnoreCase) ? "ConflictPatch-MyLoadOrder.esm" : DefaultName;
                 Console.Error.WriteLine($"{(named ? "--name " + name : $"The patch's default name {name}")}: your load order already has a plugin of that name ({oldPath}), " +
@@ -354,7 +355,7 @@ public static class PatchCommand
                 Log.Write($"--name {name} refused: {oldPath} is not an sf-mod-check patch");
                 return 2;
             }
-            if (oldPath != null) Log.Write($"{oldPath} is an older patch: {OldPatchEvidence(oldPath, name)}");
+            if (oldPath != null) Log.Write($"{oldPath} is an older patch: {evidence}");
             if (input.Mo2 is null)
             {
                 // a Plugins.txt copy without it, kept beside the patch (as before 0.16.0)

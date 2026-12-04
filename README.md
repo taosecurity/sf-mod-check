@@ -565,8 +565,8 @@ report's Notes say so: the game still loads that master after the patch, as it d
   Plugins.txt. If your load order already has a plugin of that name (last time's patch), it is left out while the new
   one is built, and the new one replaces it. Since 0.30.0 that happens only when the plugin is an older patch: its
   author field is `sf-mod-check patch`, or a `patch-sources.json` beside it names it. Any other mod of that name is
-  refused with exit 2 and `RESULT: CANNOT BUILD (--name <name> is another mod in the load order)`, and nothing is
-  written: pick another `--name`. Before 0.30.0 such a mod was left out of the conflicts the patch fixes, and the
+  refused with exit 2 and `RESULT: CANNOT BUILD (--name <name> is another mod in the load order)` (with no `--name`:
+  `the patch's default name ConflictPatch.esm is another mod ...`), and nothing is written: pick another `--name`. Before 0.30.0 such a mod was left out of the conflicts the patch fixes, and the
   patch was written under its name in `--out`, with only a note on stderr.
 - `--only`: patch only the conflicts that involve these plugins (file names, separated by commas; give it more than
   once if you like). It is also faster: only the records those plugins change are compared.

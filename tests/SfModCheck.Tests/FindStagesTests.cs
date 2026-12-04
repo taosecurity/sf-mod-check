@@ -366,6 +366,89 @@ public class FindStagesTests
         Assert.Contains("    objective 10 [0x80000000]: \"Made-up branch objective.\"\n", text);
     }
 
+    /// <summary>Code review 0.30.0, round 2. SQ_PropQuest's fragment script SQ:QF_PropQuest (loose); the record fills
+    /// its properties StageProp = 20 and NextStage = 10.
+    ///   stage 10: StageProp += 10, then SetStage(StageProp): the game sets 30, so the call can't be read
+    ///   stage 20: if ::temp1, StageProp = 50; then SetStage(StageProp): 20 or 50, so it can't be read
+    ///   stage 30: kmyQuest.SetStage(kmyQuest.NextStage) reads the quest script's NextStage, not the fragment script's,
+    ///             so it can't be read; self.NextStage is the fragment script's own (10)
+    /// Before the fix all three read the record's value (sets stage 20, 20 and 10). SQ_BigQuest has 700 stages, so
+    /// find --full cuts its text: the cut-off line names --stages only when --stages wasn't given.</summary>
+    [Fact]
+    public void Stages_never_reads_a_changed_property_or_the_quest_scripts_property_as_the_records_value()
+    {
+        using var box = new Sandbox();
+        var data = box.Sub("Data");
+        var b = Plugin.New("SqProp.esm", PluginStyle.Full, "test", "made-up property quest");
+        var q = b.Quests.AddNew("SQ_PropQuest");
+        foreach (var s in new[] { 10, 20, 30 })
+        {
+            var st = new QuestStage { Index = (ushort)s };
+            st.LogEntries.Add(new QuestLogEntry { Entry = $"Made-up property stage {s}." });
+            q.Stages.Add(st);
+        }
+        var script = new ScriptEntry { Name = "SQ:QF_PropQuest" };
+        script.Properties.Add(new ScriptIntProperty { Name = "StageProp", Data = 20 });
+        script.Properties.Add(new ScriptIntProperty { Name = "NextStage", Data = 10 });
+        q.VirtualMachineAdapter = new QuestAdapter { Script = script };
+        foreach (var s in new[] { 10, 20, 30 })
+            q.VirtualMachineAdapter.Fragments.Add(new QuestScriptFragment { Stage = (ushort)s, StageIndex = 0, ScriptName = "SQ:QF_PropQuest", FragmentName = $"Fragment_Stage_00{s}_Item_00" });
+        var big = b.Quests.AddNew("SQ_BigQuest");
+        for (var s = 0; s < 700; s++)
+        {
+            var st = new QuestStage { Index = (ushort)s };
+            st.LogEntries.Add(new QuestLogEntry { Entry = $"Made-up big stage {s}." });
+            big.Stages.Add(st);
+        }
+        using (var g = new GameData(data)) PluginWriter.Write(b, data, g, NoGap);
+
+        PFn Fn(string name, params PIns[] code) => new(name, Locals: [("::temp0", "Quest"), ("::temp1", "Bool"), ("::temp2", "Int"), ("kmyQuest", "Quest")], Code: code);
+        var pex = PexBytes.Build([new PObj("SQ:QF_PropQuest", "Quest",
+            Vars: [("::StageProp_var", "Int", PV.Int(0)), ("::NextStage_var", "Int", PV.Int(0))],
+            States: [("",
+            [
+                Fn("Fragment_Stage_0010_Item_00",
+                    new PIns(0x01, [PV.Id("::StageProp_var"), PV.Id("::StageProp_var"), PV.Int(10)]),   // iadd
+                    PIns.CallMethod("SetStage", "self", "::temp1", PV.Id("::StageProp_var"))),
+                Fn("Fragment_Stage_0020_Item_00",
+                    new PIns(0x16, [PV.Id("::temp1"), PV.Int(2)]),          // 0: jmpf ::temp1 to 2
+                    PIns.Assign("::StageProp_var", PV.Int(50)),             // 1
+                    PIns.CallMethod("SetStage", "self", "::temp1", PV.Id("::StageProp_var"))),   // 2: 20 or 50
+                Fn("Fragment_Stage_0030_Item_00",
+                    new PIns(0x0E, [PV.Id("::temp0"), PV.Id("self")]),
+                    new PIns(0x0E, [PV.Id("kmyQuest"), PV.Id("::temp0")]),
+                    new PIns(0x1C, [PV.Id("NextStage"), PV.Id("kmyQuest"), PV.Id("::temp2")]),   // propget on the quest script
+                    PIns.CallMethod("SetStage", "kmyQuest", "::temp1", PV.Id("::temp2")),
+                    new PIns(0x1C, [PV.Id("NextStage"), PV.Id("self"), PV.Id("::temp2")]),       // propget on the fragment script
+                    PIns.CallMethod("SetStage", "self", "::temp1", PV.Id("::temp2"))),
+            ])])]);
+        var path = Path.Combine(data, "Scripts", "SQ", "QF_PropQuest.pex");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, pex);
+        var txt = Path.Combine(box.Dir, "Plugins.txt");
+        File.WriteAllLines(txt, ["*SqProp.esm"]);
+
+        var (code, stdout, stderr) = ExeTests.RunSplit(["find", "SQ_PropQuest", "--stages", "--data", data, "--plugins", txt]);
+        Assert.True(code == 0, stdout + stderr);
+        var text = Norm(stdout);
+        Assert.Contains("        fragment SQ:QF_PropQuest.Fragment_Stage_0010_Item_00: no call sf-mod-check can read\n" +
+                        "          a call sf-mod-check can't read the value of: SetStage(StageProp) on self (the stage number is worked out while the game runs)\n", text);
+        Assert.Contains("        fragment SQ:QF_PropQuest.Fragment_Stage_0020_Item_00: no call sf-mod-check can read\n" +
+                        "          a call sf-mod-check can't read the value of: SetStage(StageProp) on self (the stage number is worked out while the game runs)\n", text);
+        Assert.Contains("        fragment SQ:QF_PropQuest.Fragment_Stage_0030_Item_00: sets stage 10\n" +
+                        "          a call sf-mod-check can't read the value of: SetStage(::temp2) on kmyQuest (the stage number is worked out while the game runs)\n", text);
+        Assert.DoesNotContain("sets stage 20", text);
+
+        // the cut-off line: --stages named only when it wasn't given
+        (code, stdout, stderr) = ExeTests.RunSplit(["find", "SQ_BigQuest", "--full", "--data", data, "--plugins", txt]);
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("use --json --full for the whole record (up to 20,000 nodes), or --stages for its stages, log entries and objectives", stdout);
+        (code, stdout, stderr) = ExeTests.RunSplit(["find", "SQ_BigQuest", "--full", "--stages", "--data", data, "--plugins", txt]);
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("use --json --full for the whole record (up to 20,000 nodes)", stdout);
+        Assert.DoesNotContain("or --stages for its", stdout);
+    }
+
     [Fact]
     public void Stages_refuses_another_record_type_with_exit_2()
     {

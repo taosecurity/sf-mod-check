@@ -1035,7 +1035,8 @@ public static class FindCommand
             // --full (0.20.0) replaces the fields block
             if (m.Tree.Count == 0 && m.TreeNotShown == 0) return;
             Console.WriteLine("  tree:");
-            foreach (var l in FindTree.Lines(m.Tree, m.TreeNotShown, "    ", m.Winner.Rec is IQuestGetter)) Console.WriteLine(l);
+            // (the --stages hint only when --stages wasn't given)
+            foreach (var l in FindTree.Lines(m.Tree, m.TreeNotShown, "    ", m.Winner.Rec is IQuestGetter && m.Stages == null)) Console.WriteLine(l);
             return;
         }
         if (m.Fields.Count == 0 || m.Stages != null) return;   // --stages (0.30.0) replaces the fields block
