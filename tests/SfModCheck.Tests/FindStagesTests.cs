@@ -37,6 +37,7 @@ public class FindStagesTests
         ///                          names a function the script lacks.
         ///   stage 30, log entry 0: a fragment in SQ:QF_Missing, a script that isn't there
         ///   a fragment of stage 99, which the quest doesn't have (never runs; left out)
+        /// The record lists stage 20's fragments before stage 10's (vanilla's lists are in no set order).
         /// Objective 10 "Made-up fragment objective."</summary>
         static FormKey AddFragQuest(StarfieldMod b, FormKey other, string data)
         {
@@ -56,9 +57,11 @@ public class FindStagesTests
             q.VirtualMachineAdapter = new QuestAdapter { Script = script };
             void Frag(int stage, int index, string scriptName, string fn) =>
                 q.VirtualMachineAdapter.Fragments.Add(new QuestScriptFragment { Stage = (ushort)stage, StageIndex = index, ScriptName = scriptName, FragmentName = fn });
-            Frag(10, 0, "SQ:QF_FragQuest", "Fragment_Stage_0010_Item_00");
+            // stage 20's fragments come first, as vanilla records list them in no set order: the objective's
+            // "changed by" lines must still read in stage order
             Frag(20, 0, "SQ:QF_FragQuest", "Fragment_Stage_0020_Item_00");
             Frag(20, 3, "SQ:QF_FragQuest", "Fragment_Stage_0020_Item_03");
+            Frag(10, 0, "SQ:QF_FragQuest", "Fragment_Stage_0010_Item_00");
             Frag(30, 0, "SQ:QF_Missing", "Fragment_Stage_0030_Item_00");
             Frag(99, 0, "SQ:QF_FragQuest", "Fragment_Stage_0099_Item_00");
 

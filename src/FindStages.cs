@@ -168,6 +168,10 @@ public static class FindStages
             foreach (var c in frag.ObjectiveCalls.Where(c => c.Quest == null))
                 info.Objectives.FirstOrDefault(o => o.Index == c.Objective)?.SetBy.Add(new ObjectiveSetter(stage.Index, frag.LogEntry, c.Call, c.Value));
         }
+        // the record lists its fragments in no set order: show each objective's changes in stage order (a stable sort,
+        // so one fragment's calls keep their order in the code)
+        foreach (var o in info.Objectives)
+            o.SetBy = o.SetBy.OrderBy(b => b.Stage).ThenBy(b => b.LogEntry).ToList();
     }
 
     // What a variable holds, as far as one pass over the fragment's code can tell (as QuestStages reads stage calls).

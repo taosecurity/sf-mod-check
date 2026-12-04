@@ -447,7 +447,7 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     In place of `fields:` it prints `stages: n (from the winning copy in <plugin>[, which overrides <plugins>])`,
     each stage (index, flags) with its log entries (numbered from 0 in the stage: flags, text, note, conditions),
     then `objectives: n`, each with its flags, display text, targets (alias, flags, keyword, conditions) and
-    `changed by stage n (log entry n): shows it` lines. A log entry with a stage fragment gets a
+    `changed by stage n (log entry n): shows it` lines in stage order. A log entry with a stage fragment gets a
     `fragment <script>.<function>: sets stage 20; shows objective 10` line, read from the compiled `.pex` (loose,
     then the plugin's archives, then its masters' and `Starfield - Misc.ba2`). A call is read only when its quest
     (itself, or a quest property the record fills) and its number (a constant, or a number property the record fills)

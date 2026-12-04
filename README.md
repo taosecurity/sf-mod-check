@@ -1054,7 +1054,7 @@ It takes one quest, given as for `find` (an EditorID, a FormKey or a console For
   then in the plugin's archives, then in its masters' archives and `Starfield - Misc.ba2`.
 - `objectives: n`, then each objective with its index, flags and display text, each target (its alias, flags,
   keyword and conditions), and `changed by stage n (log entry n): shows it` lines that list the fragments that
-  change it.
+  change it, in stage order.
 
 **What it can't read, said plainly.** A fragment call is read only when the quest it runs on and its number are
 known without running the game: the quest is the quest itself (or a quest property the record fills), and the number
