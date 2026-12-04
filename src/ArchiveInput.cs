@@ -2,7 +2,8 @@
 // run's own temp folder with triage's guarded unpacker (ReleaseCommand.Unpack for a zip, TriageCommand.UnpackOther for
 // a 7z or rar), so every guard comes along: no entry outside the folder, no name twice, the size and entry caps, no
 // encrypted archive. Commands that read only plugins have only the plugins and their strings (loose .strings files and
-// the non-texture BA2s) written; every entry is still checked.
+// the non-texture BA2s) written, and since 0.30.0 loose compiled scripts (.pex, for find --stages); every entry is
+// still checked.
 // LoadOrderInput owns the temp folder and deletes it when the command ends.
 namespace SfModCheck;
 
@@ -13,7 +14,7 @@ public static class ArchiveInput
     {
         /// <summary>Refused with "needs the mod installed or unpacked" (patch, voice-lines).</summary>
         Refuse,
-        /// <summary>Unpacked, plugins and their strings only (find, overrides, summary).</summary>
+        /// <summary>Unpacked, plugins, their strings and loose compiled scripts only (find, overrides, summary).</summary>
         PluginsOnly,
         /// <summary>Unpacked in full (conflict, lines and scenes: they read the archive's BA2s and loose files too).</summary>
         Everything,
@@ -31,14 +32,16 @@ public static class ArchiveInput
 
     /// <summary>The files a plugins-only unpack writes (code review round 2): the plugins, and what a localized plugin's
     /// names and texts are read from: loose .strings, .dlstrings and .ilstrings files and the BA2s, except texture BA2s
-    /// (the CK puts the strings in "&lt;plugin&gt; - Main.ba2"). Without them every name of a localized plugin read as "".</summary>
+    /// (the CK puts the strings in "&lt;plugin&gt; - Main.ba2"). Without them every name of a localized plugin read as "".
+    /// 0.30.0: also loose compiled scripts (.pex), which find --stages reads a quest's stage fragments from; without them
+    /// a script the archive holds loose was reported as "not found".</summary>
     public static bool IsPluginOrStrings(string name)
     {
         var file = name.TrimEnd('/', '\\').Replace('\\', '/').Split('/')[^1];
         if (IsPluginName(file)) return true;
         var ext = Path.GetExtension(file);
         if (ext.Equals(".strings", StringComparison.OrdinalIgnoreCase) || ext.Equals(".dlstrings", StringComparison.OrdinalIgnoreCase)
-            || ext.Equals(".ilstrings", StringComparison.OrdinalIgnoreCase)) return true;
+            || ext.Equals(".ilstrings", StringComparison.OrdinalIgnoreCase) || ext.Equals(".pex", StringComparison.OrdinalIgnoreCase)) return true;
         return ext.Equals(".ba2", StringComparison.OrdinalIgnoreCase) && !file.Contains(" - textures", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -50,7 +53,7 @@ public static class ArchiveInput
         why = "";
         var kind = TriageCommand.KindOf(archive)!.Value;
         var shown = SafeText.OneLine(Path.GetFileName(archive));
-        Log.Write($"archive input: {shown} ({kind}, {(use == Use.Everything ? "every file" : "plugins and their strings only")}) into {dest}");
+        Log.Write($"archive input: {shown} ({kind}, {(use == Use.Everything ? "every file" : "plugins, their strings and scripts only")}) into {dest}");
         try
         {
             var (_, files) = TriageCommand.Gather(kind, archive, dest, write: use == Use.Everything ? null : IsPluginOrStrings);

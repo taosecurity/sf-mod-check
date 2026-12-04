@@ -275,6 +275,28 @@ public class FindStagesTests
         Assert.Contains("      log entry 0: \"Made-up start.\"\n", text);
     }
 
+    /// <summary>Bug hunt (plan step 6): a downloaded mod's zip that holds its scripts loose (Scripts\SQ\QF_FragQuest.pex
+    /// next to the plugin). find --plugin &lt;zip&gt; --stages reads the fragments from the zip; 0.30.0 before the fix wrote
+    /// only the plugins and their strings, and said "the script SQ:QF_FragQuest was not found".</summary>
+    [Fact]
+    public void Stages_with_plugin_zip_reads_the_scripts_the_zip_holds_loose()
+    {
+        using var game = new Game();
+        var zip = Path.Combine(game.Sub("Downloads"), "SqBase-1.0.zip");
+        using (var z = System.IO.Compression.ZipFile.Open(zip, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z, Path.Combine(game.Data, "SqBase.esm"), "SqBase.esm");
+            System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(z, Path.Combine(game.Data, "Scripts", "SQ", "QF_FragQuest.pex"), "Scripts/SQ/QF_FragQuest.pex");
+        }
+        var noScripts = game.Sub("NoScriptsData");   // a Data folder without the script, so only the zip can supply it
+        var (code, stdout, stderr) = ExeTests.RunSplit(["find", "SQ_FragQuest", "--stages", "--plugin", zip, "--data", noScripts]);
+        Assert.True(code == 0, stdout + stderr);
+        var text = Norm(stdout);
+        Assert.Contains("        fragment SQ:QF_FragQuest.Fragment_Stage_0010_Item_00: sets stage 20; shows objective 10\n", text);
+        Assert.DoesNotContain("the script SQ:QF_FragQuest was not found", text);
+        Assert.Contains("the script SQ:QF_Missing was not found", text);   // the zip doesn't hold that one
+    }
+
     [Fact]
     public void Stages_refuses_another_record_type_with_exit_2()
     {

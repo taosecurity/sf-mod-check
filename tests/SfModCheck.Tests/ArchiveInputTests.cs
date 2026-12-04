@@ -246,7 +246,8 @@ public class ArchiveInputTests
         Assert.Equal(["Mod.esm"], u!.Plugins);
         var written = Directory.EnumerateFiles(dest, "*", SearchOption.AllDirectories)
             .Select(f => Path.GetRelativePath(dest, f).Replace('\\', '/')).Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(["Data/Mod - Main.ba2", "Data/Mod.esm", "Data/Strings/Mod_en.dlstrings", "Data/Strings/Mod_en.ilstrings", "Data/Strings/Mod_en.strings"], written);
+        // 0.30.0: loose compiled scripts too (find --stages reads stage fragments from them)
+        Assert.Equal(["Data/Mod - Main.ba2", "Data/Mod.esm", "Data/Scripts/a.pex", "Data/Strings/Mod_en.dlstrings", "Data/Strings/Mod_en.ilstrings", "Data/Strings/Mod_en.strings"], written);
     }
 
     /// <summary>Plan step 5: a drive-letter entry (zip and 7z), and a zip whose entries carry the encrypted flag, built in
@@ -334,7 +335,7 @@ public class ArchiveInputTests
         }
         var (fc, fo, fe) = s.Run("find", "--plugin", zip, "--data", s.Data, "--verbose");
         Assert.True(fc == 0, fo + fe);
-        Assert.Contains("Pack.zip (Zip, plugins and their strings only)", fe);
+        Assert.Contains("Pack.zip (Zip, plugins, their strings and scripts only)", fe);
         s.TmpIsEmpty();
     }
 
