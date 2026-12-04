@@ -451,9 +451,9 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     then `objectives: n`, each with its flags, display text, targets (alias, flags, keyword, conditions) and
     `changed by stage n (log entry n): shows it` lines in stage order. A log entry with a stage fragment gets a
     `fragment <script>.<function>: sets stage 20; shows objective 10` line, read from the compiled `.pex` (loose,
-    then the load order's archives, last-loaded first, as the game does). A call is read only when its quest
-    (itself, or a quest property the record fills) and its number (a constant, or a number property the record fills)
-    are known without running the game (a value picked on one branch of an `if` or in a loop is not); any other call is listed as "a call sf-mod-check can't read the value of"
+    then the load order's archives, last-loaded first; the game uses a loose script first when `StarfieldCustom.ini`
+    sets `bInvalidateOlderFiles=1`). A call is read only when its quest (itself, or a quest property the record fills)
+    and its number (a constant in the code; a number held in a property is never read) are known without running the game (a value picked on one branch of an `if` or in a loop is not); any other call is listed as "a call sf-mod-check can't read the value of"
     with the reason, and a missing script or function is a `can't be read:` line. A call inside an `if` is listed as
     if it always ran. Other objective calls (`CompleteAllObjectives`, `FailAllObjectives`, `SetObjectiveSkipped` and
     any other `SetObjective...`) are shown as written (`calls CompleteAllObjectives()`; JSON `otherCalls`) and not

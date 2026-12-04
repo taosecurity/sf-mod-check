@@ -4,11 +4,11 @@
 // targets (alias and conditions). Everything comes from the record and, for a log entry with a stage fragment, from the
 // compiled fragment function's call list (no decompiler): the stages it sets (SetStage, SetStageNoWait) and the
 // objectives it shows, completes or fails (SetObjectiveDisplayed, SetObjectiveCompleted, SetObjectiveFailed) when the
-// arguments are constants or properties the record fills; any other such call is listed as one whose value
+// numbers are constants in the code (the quest a call runs on may be a quest property the record fills); any other
+// such call, one whose number comes from a property included, is listed as one whose value
 // sf-mod-check can't read, never guessed. Every other objective call (CompleteAllObjectives, FailAllObjectives and any
 // other SetObjective... call) is shown as written, not worked out. Each objective then lists the stages whose fragment
-// changes it through the three calls above. Design:
-// NOTES "## 0.30.0 (Spend-2026-12-04)".
+// changes it through the three calls above.
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Mutagen.Bethesda.Plugins;
@@ -196,19 +196,18 @@ public static class FindStages
     static string Shown(PexValue v) =>
         SafeText.OneLine(v.IsIdent && v.Text.StartsWith("::", StringComparison.Ordinal) && v.Text.EndsWith("_var", NoCase) ? v.Text[2..^4] : v.ToString());
 
-    /// <summary>Lists the fragment function's stage and objective calls. Arguments are read when they are constants or
-    /// properties the record fills (an int, a bool, or a quest for the call's target); every other such call goes to
+    /// <summary>Lists the fragment function's stage and objective calls. Numbers and true/false values are read only when
+    /// they are constants in the code; the quest a call runs on may also be a quest property the record fills. Every
+    /// other such call goes to
     /// Unread with the reason.</summary>
     static void ReadCalls(PexFunction func, FragmentInfo frag, IReadOnlyList<IScriptPropertyGetter> props, FormKey self, Func<IFormLinkGetter, string> link)
     {
+        // code review 0.30.0 round 6: only an object property (the quest a call runs on) reads as the value the record
+        // fills. A number or true/false property is never read: any fragment of the script can change it before this
+        // one runs, so such a call is listed as one sf-mod-check can't read
         var filled = new Dictionary<string, Val>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in props)
-            switch (p)
-            {
-                case IScriptObjectPropertyGetter op when !op.Object.IsNull: filled[p.Name] = new(VKind.Quest, Quest: op.Object.FormKey); break;
-                case IScriptIntPropertyGetter ip: filled[p.Name] = new(VKind.Int, ip.Data); break;
-                case IScriptBoolPropertyGetter bp: filled[p.Name] = new(VKind.Bool, bp.Data ? 1 : 0); break;
-            }
+            if (p is IScriptObjectPropertyGetter op && !op.Object.IsNull) filled[p.Name] = new(VKind.Quest, Quest: op.Object.FormKey);
         // (property, object, value): code review 0.30.0 rounds 4 and 5: a property the fragment writes anywhere (propset,
         // on self or on an object that may be self, such as kmyQuest) never reads as its filled value in this function,
         // before or after the write, in a loop too (propget and ::X_var both fall back to "can't read")

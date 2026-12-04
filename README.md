@@ -1052,16 +1052,18 @@ It takes one quest, given as for `find` (an EditorID, a FormKey or a console For
   `(no text)`), the note, and each condition in `find`'s usual form. A stage with none says `(no log entries)`.
 - Under a log entry with a script fragment (the code the stage runs), a `fragment <script>.<function>:` line with what
   it does to quests: the stages it sets (on this quest, or on another quest it names) and the objectives it shows,
-  hides, completes or fails. sf-mod-check reads these from the compiled script (`.pex`), looked for as the game does:
-  as loose files, then in the load order's archives, last-loaded first, so another mod's archive that replaces the
-  script wins.
+  hides, completes or fails. sf-mod-check reads these from the compiled script (`.pex`), looked for as a loose file
+  first, then in the load order's archives, last-loaded first, so another mod's archive that replaces the script
+  wins. The game uses a loose script first only when `StarfieldCustom.ini` sets `bInvalidateOlderFiles=1`, as modded
+  setups usually do; without it, a loose copy left beside an archived one may not be the one the game runs.
 - `objectives: n`, then each objective with its index, flags and display text, each target (its alias, flags,
   keyword and conditions), and `changed by stage n (log entry n): shows it` lines that list the fragments that
   change it, in stage order.
 
 **What it can't read, said plainly.** A fragment call is read only when the quest it runs on and its number are
 known without running the game: the quest is the quest itself (or a quest property the record fills), and the number
-is a constant or a number property the record fills. Any other such call is listed on its own line as "a call
+is a constant in the code. A number held in a property isn't read, because any fragment of the script can change
+it before this one runs. Any other such call is listed on its own line as "a call
 sf-mod-check can't read the value of", with the reason, for example "the stage number is worked out while the game
 runs". A value picked on one branch of an `if` or in a loop counts as worked out while the game runs. A call is
 listed whether or not it sits inside an `if`: a fragment that completes an objective on one branch and fails it on
@@ -1073,7 +1075,7 @@ added to the objectives' `changed by` lines. A script that isn't found, or that 
 A fragment that names a
 log entry the stage doesn't have is shown under the stage as `fragment ... (for log entry n, which stage n doesn't
 have)`, and a second fragment for one log entry as `fragment ... (a second fragment for log entry n)`. A fragment of a stage the quest doesn't have never runs and is left out. A script variable's starting value
-is not used: only the properties the quest record fills. Calls in other scripts (an alias's script, a scene, another
+is not used, and of the properties the quest record fills, only quest properties are used. Calls in other scripts (an alias's script, a scene, another
 quest) are not followed.
 
 `--stages` replaces only the fields block: `--full`, `--versions`, `--refs` and `--layout` still add theirs. It is
@@ -1127,7 +1129,8 @@ A quest with stage fragments (the script `SQ:QF_FragQuest` is a made-up loose `.
             fragment SQ:QF_FragQuest.Fragment_Stage_0010_Item_00: sets stage 20; shows objective 10
         stage 20
           log entry 0: "Made-up stage 20."
-            fragment SQ:QF_FragQuest.Fragment_Stage_0020_Item_00: sets stage 30; sets stage 20 of SQ_Quest [000801:SqBase.esm]; completes objective 10
+            fragment SQ:QF_FragQuest.Fragment_Stage_0020_Item_00: sets stage 20 of SQ_Quest [000801:SqBase.esm]; completes objective 10
+              a call sf-mod-check can't read the value of: SetStage(StageProp) on self (the stage number is worked out while the game runs)
               a call sf-mod-check can't read the value of: SetStage(::temp2) on self (the stage number is worked out while the game runs)
               a call sf-mod-check can't read the value of: SetObjectiveFailed(10, True) on ::temp0 (the quest it runs on can't be told)
           fragment SQ:QF_FragQuest.Fragment_Stage_0020_Item_03 (for log entry 3, which stage 20 doesn't have): can't be read: the script SQ:QF_FragQuest has no function Fragment_Stage_0020_Item_03

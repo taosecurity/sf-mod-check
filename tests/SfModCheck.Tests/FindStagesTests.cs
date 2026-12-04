@@ -31,7 +31,8 @@ public class FindStagesTests
         /// <summary>SQ_FragQuest in SqBase.esm, with stage fragments in the made-up loose script SQ:QF_FragQuest
         /// (Data\Scripts\SQ\QF_FragQuest.pex; the record fills its properties OtherQuest = SQ_Quest, StageProp = 30):
         ///   stage 10, log entry 0: SetObjectiveDisplayed(10, true, false) through kmyQuest (self cast), SetStage(20) on self
-        ///   stage 20, log entry 0: SetObjectiveCompleted(10, true) on self, SetStage(StageProp) on self, SetStage(20) on
+        ///   stage 20, log entry 0: SetObjectiveCompleted(10, true) on self, SetStage(StageProp) on self (a number
+        ///                          property: never read, code review 0.30.0 round 6), SetStage(20) on
         ///                          OtherQuest; SetStage of a value worked out at run time; SetObjectiveFailed on a quest
         ///                          that can't be told. A second fragment for log entry 3, which stage 20 doesn't have,
         ///                          names a function the script lacks.
@@ -219,7 +220,8 @@ public class FindStagesTests
         Assert.Contains("      log entry 0: \"Made-up stage 10.\"\n" +
                         "        fragment SQ:QF_FragQuest.Fragment_Stage_0010_Item_00: sets stage 20; shows objective 10\n", text);
         Assert.Contains("      log entry 0: \"Made-up stage 20.\"\n" +
-                        $"        fragment SQ:QF_FragQuest.Fragment_Stage_0020_Item_00: sets stage 30; sets stage 20 of {other}; completes objective 10\n" +
+                        $"        fragment SQ:QF_FragQuest.Fragment_Stage_0020_Item_00: sets stage 20 of {other}; completes objective 10\n" +
+                        "          a call sf-mod-check can't read the value of: SetStage(StageProp) on self (the stage number is worked out while the game runs)\n" +
                         "          a call sf-mod-check can't read the value of: SetStage(::temp2) on self (the stage number is worked out while the game runs)\n" +
                         "          a call sf-mod-check can't read the value of: SetObjectiveFailed(10, True) on ::temp0 (the quest it runs on can't be told)\n", text);
         Assert.Contains("      fragment SQ:QF_FragQuest.Fragment_Stage_0020_Item_03 (for log entry 3, which stage 20 doesn't have): " +
@@ -247,8 +249,9 @@ public class FindStagesTests
         Assert.True(oc.GetProperty("value").GetBoolean());
         var s20 = st.GetProperty("stages")[1];
         var f20 = s20.GetProperty("logEntries")[0].GetProperty("fragment");
-        Assert.Equal(other, f20.GetProperty("setsStages")[1].GetProperty("quest").GetString());
-        Assert.Equal(2, f20.GetProperty("unread").GetArrayLength());
+        Assert.Equal(1, f20.GetProperty("setsStages").GetArrayLength());
+        Assert.Equal(other, f20.GetProperty("setsStages")[0].GetProperty("quest").GetString());
+        Assert.Equal(3, f20.GetProperty("unread").GetArrayLength());
         Assert.Contains("has no function", s20.GetProperty("otherFragments")[0].GetProperty("problem").GetString());
         Assert.Equal("the script SQ:QF_Missing was not found",
             st.GetProperty("stages")[2].GetProperty("logEntries")[0].GetProperty("fragment").GetProperty("problem").GetString());
@@ -371,7 +374,9 @@ public class FindStagesTests
     ///   stage 10: StageProp += 10, then SetStage(StageProp): the game sets 30, so the call can't be read
     ///   stage 20: if ::temp1, StageProp = 50; then SetStage(StageProp): 20 or 50, so it can't be read
     ///   stage 30: kmyQuest.SetStage(kmyQuest.NextStage) reads the quest script's NextStage, not the fragment script's,
-    ///             so it can't be read; self.NextStage is the fragment script's own (10)
+    ///             so it can't be read; self.NextStage is the fragment script's own, which stage 60 changes, so it
+    ///             can't be read either (round 6: a number property is never read)
+    ///   stage 60 writes NextStage = 40; stage 70: SetStage(NextStage) sets 40 in the game, so it can't be read
     /// Before the fix all three read the record's value (sets stage 20, 20 and 10). SQ_BigQuest has 700 stages, so
     /// find --full cuts its text: the cut-off line names --stages only when --stages wasn't given.</summary>
     [Fact]
@@ -381,7 +386,7 @@ public class FindStagesTests
         var data = box.Sub("Data");
         var b = Plugin.New("SqProp.esm", PluginStyle.Full, "test", "made-up property quest");
         var q = b.Quests.AddNew("SQ_PropQuest");
-        foreach (var s in new[] { 10, 20, 30, 40, 50 })
+        foreach (var s in new[] { 10, 20, 30, 40, 50, 60, 70 })
         {
             var st = new QuestStage { Index = (ushort)s };
             st.LogEntries.Add(new QuestLogEntry { Entry = $"Made-up property stage {s}." });
@@ -391,7 +396,7 @@ public class FindStagesTests
         script.Properties.Add(new ScriptIntProperty { Name = "StageProp", Data = 20 });
         script.Properties.Add(new ScriptIntProperty { Name = "NextStage", Data = 10 });
         q.VirtualMachineAdapter = new QuestAdapter { Script = script };
-        foreach (var s in new[] { 10, 20, 30, 40, 50 })
+        foreach (var s in new[] { 10, 20, 30, 40, 50, 60, 70 })
             q.VirtualMachineAdapter.Fragments.Add(new QuestScriptFragment { Stage = (ushort)s, StageIndex = 0, ScriptName = "SQ:QF_PropQuest", FragmentName = $"Fragment_Stage_00{s}_Item_00" });
         var big = b.Quests.AddNew("SQ_BigQuest");
         for (var s = 0; s < 700; s++)
@@ -433,6 +438,10 @@ public class FindStagesTests
                     PIns.CallMethod("SetStage", "self", "::temp1", PV.Id("::StageProp_var")),    // 0
                     new PIns(0x1D, [PV.Id("StageProp"), PV.Id("self"), PV.Int(60)]),            // 1: propset
                     new PIns(0x14, [PV.Int(-2)])),                                               // 2: jmp to 0
+                // code review 0.30.0 round 6: stage 60's fragment writes NextStage = 40 (the compiled form of a write to
+                // the script's own property), and stage 70's sets stage NextStage: the game sets 40, not the record's 10
+                Fn("Fragment_Stage_0060_Item_00", PIns.Assign("::NextStage_var", PV.Int(40))),
+                Fn("Fragment_Stage_0070_Item_00", PIns.CallMethod("SetStage", "self", "::temp1", PV.Id("::NextStage_var"))),
             ])])]);
         var path = Path.Combine(data, "Scripts", "SQ", "QF_PropQuest.pex");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -447,8 +456,12 @@ public class FindStagesTests
                         "          a call sf-mod-check can't read the value of: SetStage(StageProp) on self (the stage number is worked out while the game runs)\n", text);
         Assert.Contains("        fragment SQ:QF_PropQuest.Fragment_Stage_0020_Item_00: no call sf-mod-check can read\n" +
                         "          a call sf-mod-check can't read the value of: SetStage(StageProp) on self (the stage number is worked out while the game runs)\n", text);
-        Assert.Contains("        fragment SQ:QF_PropQuest.Fragment_Stage_0030_Item_00: sets stage 10\n" +
-                        "          a call sf-mod-check can't read the value of: SetStage(::temp2) on kmyQuest (the stage number is worked out while the game runs)\n", text);
+        Assert.Contains("        fragment SQ:QF_PropQuest.Fragment_Stage_0030_Item_00: no call sf-mod-check can read\n" +
+                        "          a call sf-mod-check can't read the value of: SetStage(::temp2) on kmyQuest (the stage number is worked out while the game runs)\n" +
+                        "          a call sf-mod-check can't read the value of: SetStage(::temp2) on self (the stage number is worked out while the game runs)\n", text);
+        Assert.Contains("        fragment SQ:QF_PropQuest.Fragment_Stage_0070_Item_00: no call sf-mod-check can read\n" +
+                        "          a call sf-mod-check can't read the value of: SetStage(NextStage) on self (the stage number is worked out while the game runs)\n", text);
+        Assert.DoesNotContain("sets stage 10", text);
         Assert.Contains("        fragment SQ:QF_PropQuest.Fragment_Stage_0040_Item_00: no call sf-mod-check can read\n" +
                         "          a call sf-mod-check can't read the value of: SetStage(::temp2) on self (the stage number is worked out while the game runs)\n" +
                         "          a call sf-mod-check can't read the value of: SetStage(StageProp) on self (the stage number is worked out while the game runs)\n", text);
