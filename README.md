@@ -2620,6 +2620,8 @@ Things found and left alone, because they need an unusual file or setup and no w
 - `diff` reads each pair of plugins a second time to list moved references, and keeps every placed reference's position while it does. A diff of two builds of a large master uses noticeably more time and memory than in 0.30.0.
 - For a bare plugin, `triage` lists the `Scripts` folder beside it and follows linked folders inside it, unlike the rest of `triage`. A link loop there ends that listing with a logged error.
 - In `--editorid-exceptions`, a line that is only `*` excepts every EditorID, and text before a `*` keeps any spaces in it.
+- The `--editorid-exceptions` WARNING "matches no record the plugin adds; remove the line" also fires for a line that names a record already starting with the prefix, or a `Name*` line whose records an exact-name line already covers. The line isn't needed in either case, so removing it is still right.
+- `find --fields` (text or `--tsv`) prints its "couldn't be read" notes before it looks up the EditorIDs of linked records. A plugin that fails only during that lookup leaves those cells without an EditorID and no note on stderr; `--json` lists it under `unread`.
 
 ## Build from source
 
