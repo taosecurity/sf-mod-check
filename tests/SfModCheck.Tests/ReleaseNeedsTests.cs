@@ -177,6 +177,33 @@ public class ReleaseNeedsTests
     }
 
     [Fact]
+    public void Dmmdeps_materials_found_nowhere_count_as_found_when_a_material_database_holds_them()
+    {
+        // 0.31.0 fix 13: the game's materials are compiled into materialsbeta.cdb, not shipped as .mat files, so DMMDeps
+        // listed every game material a plugin names as found nowhere. A loaded database's material is found (one NOTE).
+        using var s = new Sandbox();
+        var cdb = Path.Combine(s.Dir, "materialsbeta.cdb");
+        File.WriteAllBytes(cdb, AssetFilesTests.Cdb(@"materials\madeup\stone01.mat", @"materials\madeup\glow\neon02.mat"));
+        var index = AssetIndex.Build(Array.Empty<string>(), new[] { s.Sub("Loose") }, Array.Empty<string>(), "en");
+        index.AddCdb(cdb, null);
+        var discard = new List<string> { "materials\\madeup\\stone01.mat", "materials\\madeup\\glow\\neon02.mat", "materials\\madeup\\gone.mat", "textures\\madeup\\gone.dds" };
+        var lists = new[] { ("Mod.esm", new HashSet<string>(), new List<string>(), discard) };
+        var none = new Dictionary<string, HashSet<string>>();
+        var f = ReleaseNeeds.MapLists("Mod-0.1.0.zip", [], lists, new HashSet<string>(StringComparer.OrdinalIgnoreCase), none, index.InCdb);
+        Assert.Equal(2, f.Count(x => x.Level == Level.Problem));
+        Assert.Contains(f, x => x.Level == Level.Problem && x.Text.Contains("gone.mat") && x.Text.Contains("found nowhere"));
+        Assert.Contains(f, x => x.Level == Level.Problem && x.Text.Contains("gone.dds"));
+        Assert.DoesNotContain(f, x => x.Text.Contains("stone01") || x.Text.Contains("neon02"));
+        Assert.Contains("2 material(s) DMMDeps found nowhere are in a loaded material database", Assert.Single(f, x => x.Level == Level.Note).Text);
+
+        // no database could be read: every one stays a PROBLEM, as before
+        var empty = AssetIndex.Build(Array.Empty<string>(), new[] { s.Sub("Loose2") }, Array.Empty<string>(), "en");
+        var g = ReleaseNeeds.MapLists("Mod-0.1.0.zip", [], lists, new HashSet<string>(StringComparer.OrdinalIgnoreCase), none, empty.InCdb);
+        Assert.Equal(4, g.Count(x => x.Level == Level.Problem && x.Text.Contains("found nowhere")));
+        Assert.DoesNotContain(g, x => x.Level == Level.Note);
+    }
+
+    [Fact]
     public void Dmmdeps_paths_lose_data_and_slashes()
     {
         Assert.Equal("meshes\\a\\b.nif", ReleaseNeeds.Norm("Data/Meshes//A\\B.nif"));

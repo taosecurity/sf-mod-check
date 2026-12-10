@@ -48,8 +48,8 @@ public static class ReleaseNeeds
             Log.Write("needs: no plugins in the zips; scripts, DMMDeps and the plugin check skipped");
             return findings;
         }
-        var scripts = Scripts(c, plugins, findings);
-        if (c.Options.DmmDeps is { } exe) DmmDeps(c, exe, scripts, findings);
+        var scripts = Scripts(c, plugins, findings, out var index);
+        if (c.Options.DmmDeps is { } exe) DmmDeps(c, exe, scripts, index, findings);
         else findings.Add(new(Level.Note, "dmmdeps", "DMMDeps wasn't given (--dmmdeps), so only sf-mod-check's own check of the files the " +
                                                      "plugins need ran: attached scripts, models, the .mesh geometry of the mod's own models, materials, textures, NPC face data and the sounds of the mod's own sound banks (the voice files are checked by voice-missing)."));
         PluginCheck(c, plugins, findings);
@@ -62,7 +62,9 @@ public static class ReleaseNeeds
     /// paths already reported missing (not reported again by DMMDeps).</summary>
     internal sealed record PluginScripts(HashSet<string> Names, HashSet<string> Reported);
 
-    static Dictionary<string, PluginScripts> Scripts(ReleaseContext c, List<(ReleasePackage Package, string Path)> plugins, List<ReleaseFinding> findings)
+    /// <summary>Step 1 per plugin. index: the run's asset index (the zips' files and every material database the zips,
+    /// the game's and the masters' archives hold), for the DMMDeps step; null when no plugin got that far.</summary>
+    static Dictionary<string, PluginScripts> Scripts(ReleaseContext c, List<(ReleasePackage Package, string Path)> plugins, List<ReleaseFinding> findings, out AssetIndex? runIndex)
     {
         var result = new Dictionary<string, PluginScripts>(StringComparer.OrdinalIgnoreCase);
         var pluginDirs = PluginDirs(c);
@@ -218,6 +220,7 @@ public static class ReleaseNeeds
                     "Install its masters or give --masters-dir their folder; the plugin check below says more."));
             }
         }
+        runIndex = index;
         return result;
     }
 
@@ -440,7 +443,7 @@ public static class ReleaseNeeds
         return Convert.ToHexString(SHA256.HashData(f)).ToLowerInvariant();
     }
 
-    static void DmmDeps(ReleaseContext c, string exe, Dictionary<string, PluginScripts> scripts, List<ReleaseFinding> findings)
+    static void DmmDeps(ReleaseContext c, string exe, Dictionary<string, PluginScripts> scripts, AssetIndex? index, List<ReleaseFinding> findings)
     {
         string digest;
         try { digest = Sha256(exe); }
@@ -522,16 +525,20 @@ public static class ReleaseNeeds
             var reported = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
             foreach (var plugin in pkg.Plugins)
                 if (scripts.TryGetValue(plugin, out var s)) { named.UnionWith(s.Names); reported[Path.GetFileName(plugin)] = s.Reported; }
-            findings.AddRange(MapLists(pkg.Name, staged, lists, named, reported));
+            findings.AddRange(MapLists(pkg.Name, staged, lists, named, reported, index == null ? null : index.InCdb));
         }
     }
 
     /// <summary>The packaging script's mapping of DMMDeps' lists. staged: the zip's files (its archives' contents included, its
     /// plugins left out). lists: per plugin, the .achlist (keep), .achlist_warn and .achlist_discard. named: script
-    /// names the zip's plugins attach. reported: per plugin, paths step 1 already reported missing.</summary>
+    /// names the zip's plugins attach. reported: per plugin, paths step 1 already reported missing. inCdb: whether a
+    /// loaded material database holds a material (AssetIndex.InCdb; null when none could be read).
+    /// 0.31.0 (fix 13): the game ships its materials compiled into materials\materialsbeta.cdb, not as .mat files, and
+    /// DMMDeps looks for files, so every vanilla material a plugin names came back "found nowhere" (676 PROBLEMs on one real
+    /// mod, 674 of them false). A .mat that a loaded material database holds counts as found, with one NOTE per plugin.</summary>
     internal static List<ReleaseFinding> MapLists(string zip, HashSet<string> staged,
         IReadOnlyList<(string Plugin, HashSet<string> Keep, List<string> Warn, List<string> Discard)> lists,
-        HashSet<string> named, IReadOnlyDictionary<string, HashSet<string>> reported)
+        HashSet<string> named, IReadOnlyDictionary<string, HashSet<string>> reported, Func<string, bool?>? inCdb = null)
     {
         var f = new List<ReleaseFinding>();
         var keepAll = new HashSet<string>(StringComparer.Ordinal);
@@ -542,10 +549,22 @@ public static class ReleaseNeeds
             foreach (var p in keep.Where(p => !staged.Contains(p)).Order(StringComparer.Ordinal))
                 if (!done.Contains(p))
                     f.Add(new(Level.Problem, "dmmdeps", $"{plugin} needs {p} (DMMDeps), but it is not in {zip}: add it to the zip or its archive"));
+            int compiled = 0;
             foreach (var p in discard.Distinct())
-                if (!done.Contains(p))
-                    f.Add(new(Level.Problem, "dmmdeps", $"{plugin} references {p} (DMMDeps), but it is found nowhere, not in {zip} nor in the game's archives: " +
-                                                       "add the file, or fix the reference in the plugin"));
+            {
+                if (done.Contains(p)) continue;
+                if (inCdb != null && p.EndsWith(".mat", StringComparison.OrdinalIgnoreCase) && inCdb(p) == true)
+                {
+                    compiled++;
+                    Log.Write($"dmmdeps: {plugin}: {p} is in a loaded material database, so it counts as found");
+                    continue;
+                }
+                f.Add(new(Level.Problem, "dmmdeps", $"{plugin} references {p} (DMMDeps), but it is found nowhere, not in {zip} nor in the game's archives: " +
+                                                   "add the file, or fix the reference in the plugin"));
+            }
+            if (compiled > 0)
+                f.Add(new(Level.Note, "dmmdeps", $"{plugin}: {compiled} material(s) DMMDeps found nowhere are in a loaded material database (.cdb; the game " +
+                                                 "ships its own materials compiled there, not as .mat files), so they count as found"));
             foreach (var p in warn.Distinct())
                 f.Add(new(Level.Review, "dmmdeps", $"{plugin} uses {p}, which is also in the game's archives (DMMDeps): make sure replacing the game's copy is deliberate"));
         }
