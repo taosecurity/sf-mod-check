@@ -459,8 +459,9 @@ internal static class FindWhere
         // 0.31.0, --fields and --tsv: every value of each column, uncut, with each link's EditorID (a link to any record
         // type reads the load order's EditorIDs once, on the first such link)
         string FullLink(IFormLinkGetter l) => LinkEid(l) is { } e ? $"{SafeText.OneLine(e)} [{l.FormKey}]" : $"[{l.FormKey}]";
-        // (a --tsv column the five fixed ones already hold, EditorID or Name, isn't repeated)
-        var columns = (q.Tsv ? q.Filters.Concat(q.Fields).Where(f => !TsvFixed.Contains(f.Field, StringComparer.OrdinalIgnoreCase)) : q.Fields)
+        // (a --tsv column the fixed ones already hold, EditorID or Name, isn't repeated; a record's own field named like
+        // another fixed column, a keyword's Type for one, is a column of its own: real-data run, plan step 10)
+        var columns = (q.Tsv ? q.Filters.Concat(q.Fields).Where(f => !TsvSameAsFixed.Contains(f.Field, StringComparer.OrdinalIgnoreCase)) : q.Fields)
             .DistinctBy(f => f.Field, StringComparer.OrdinalIgnoreCase).ToList();
         foreach (var h in listed)
         {
@@ -486,7 +487,7 @@ internal static class FindWhere
         {
             // the table alone on standard output, so it can go straight to a file; everything else on standard error
             if (!q.Quiet) Console.Error.WriteLine(heading);
-            Console.WriteLine(string.Join("\t", TsvFixed.Concat(columns.Select(f => f.Field))));
+            Console.WriteLine(string.Join("\t", TsvFixed.Concat(columns.Select(f => TsvHeading(f.Field)))));
             foreach (var h in listed)
             {
                 var row = new List<string?> { h.Key.ToString(), WinningEditorId(h.Copies), NameOfHit(h), TypeOf(h.Winner.Rec), h.Winner.Plugin.FileName };
@@ -814,12 +815,21 @@ internal static class FindWhere
         return texts;
     }
 
-    /// <summary>0.31.0: one --tsv cell. Tabs, line breaks and other control or direction characters are written as
-    /// escapes (\t, \n, ‮), so a value can't add a column or a row; text that a spreadsheet would run as a formula
-    /// (starting with =, +, -, @) gets a leading ' unless it is a number.</summary>
     /// <summary>The first five --tsv columns, in order.</summary>
     static readonly string[] TsvFixed = ["FormKey", "EditorID", "Name", "Type", "Winner"];
 
+    /// <summary>The --fields names whose values the fixed columns already hold (EditorID, and Name as the fixed column
+    /// reads it); the other fixed headings (FormKey, the record type, the winning plugin) aren't record fields.</summary>
+    static readonly string[] TsvSameAsFixed = ["EditorID", "Name"];
+
+    /// <summary>A --fields column's heading: the field's name, or "&lt;name&gt; (field)" when a fixed column has that
+    /// heading (a keyword's own Type beside the record type), so no two headings are the same.</summary>
+    internal static string TsvHeading(string field) =>
+        TsvFixed.Contains(field, StringComparer.OrdinalIgnoreCase) ? field + " (field)" : field;
+
+    /// <summary>0.31.0: one --tsv cell. Tabs, line breaks and other control or direction characters are written as
+    /// escapes (\t, \n, ‮), so a value can't add a column or a row; text that a spreadsheet would run as a formula
+    /// (starting with =, +, -, @) gets a leading ' unless it is a number.</summary>
     internal static string TsvCell(string? s)
     {
         if (string.IsNullOrEmpty(s)) return "";

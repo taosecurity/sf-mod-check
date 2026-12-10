@@ -66,8 +66,8 @@ public sealed class NaviInfo
     public Dictionary<string, int> Other = new(StringComparer.Ordinal);
 }
 
-/// <summary>The --navmesh view of one copy: Nvnm or Navi, or NotNavmesh (another record type), or Problem (the record
-/// or its NVNM couldn't be read).</summary>
+/// <summary>The --navmesh view of one copy: Nvnm or Navi, or NotNavmesh (another record type), or Deleted (the record
+/// is marked deleted, so the game reads no data from it), or Problem (the record or its NVNM couldn't be read).</summary>
 public sealed class NavmeshView
 {
     public required string Plugin;
@@ -75,6 +75,9 @@ public sealed class NavmeshView
     public NvnmInfo? Nvnm;
     public NaviInfo? Navi;
     public string? NotNavmesh;
+    /// <summary>The copy has the Deleted flag (0x20): a plugin that removes a master's navmesh holds it with no data
+    /// (real-data run, plan step 10: 169 of one Creation's 1,102 navmeshes).</summary>
+    public bool Deleted;
     public string? Problem;
 }
 
@@ -337,6 +340,7 @@ public static class Navmeshes
     public static NavmeshView View(RecordLayout lay, Ids ids)
     {
         var v = new NavmeshView { Plugin = lay.Plugin, Sig = lay.Sig };
+        if (lay.Sig is "NAVM" or "NAVI" && (lay.Flags & Flags.Deleted) != 0) { v.Deleted = true; return v; }
         if (lay.Body == null) { v.Problem = $"can't be read: {lay.Problem ?? "not read"}"; return v; }
         if (lay.Sig == "NAVI")
         {
@@ -355,6 +359,8 @@ public static class Navmeshes
         return v;
     }
 
+    public const string DeletedText = "deleted (the record is marked deleted, so it has no navmesh data)";
+
     public static string NotNavmeshText(string sig) =>
         $"not shown: {Impact.WithArticle(SafeText.OneLine(sig))} record is not a navmesh (NAVM) or a navmesh info map (NAVI)";
 
@@ -370,6 +376,7 @@ public static class Navmeshes
     {
         var who = SafeText.OneLine(v.Plugin);
         if (v.NotNavmesh != null) { yield return $"  navmesh ({who}): {v.NotNavmesh}"; yield break; }
+        if (v.Deleted) { yield return $"  navmesh ({who}): {DeletedText}"; yield break; }
         if (v.Nvnm is { } n)
         {
             var head = $"  navmesh ({who}, NVNM {n.Size:N0} bytes): ";
@@ -443,6 +450,7 @@ public static class Navmeshes
     {
         var o = new JsonObject { ["plugin"] = v.Plugin, ["signature"] = v.Sig };
         if (v.NotNavmesh != null) o["notNavmesh"] = v.NotNavmesh;
+        if (v.Deleted) o["deleted"] = true;
         if (v.Nvnm is { } n)
         {
             o["kind"] = "NVNM";
@@ -518,26 +526,28 @@ public static class Navmeshes
     }
 
     /// <summary>The counts a --plugin listing prints once at the end.</summary>
-    public sealed record Summary(int Navmeshes, int NavmeshesFit, long Vertices, long Triangles, int Maps, int Entries, int EntriesFit, int Unread);
+    public sealed record Summary(int Navmeshes, int NavmeshesFit, long Vertices, long Triangles, int Maps, int Entries, int EntriesFit, int Unread, int Deleted);
 
     public static Summary Summarize(IEnumerable<NavmeshView> views)
     {
-        var l = views.Where(v => v.NotNavmesh == null).ToList();
+        var all = views.Where(v => v.NotNavmesh == null).ToList();
+        var l = all.Where(v => !v.Deleted).ToList();
         var nv = l.Where(v => v.Nvnm != null).Select(v => v.Nvnm!).ToList();
         var maps = l.Where(v => v.Navi != null).Select(v => v.Navi!).ToList();
         return new(nv.Count, nv.Count(n => n.Fits), nv.Where(n => n.Fits).Sum(n => n.Vertices ?? 0), nv.Where(n => n.Fits).Sum(n => n.Triangles ?? 0),
-                   maps.Count, maps.Sum(m => m.Entries.Count), maps.Sum(m => m.Entries.Count(e => e.Fits)), l.Count(v => v.Nvnm == null && v.Navi == null));
+                   maps.Count, maps.Sum(m => m.Entries.Count), maps.Sum(m => m.Entries.Count(e => e.Fits)), l.Count(v => v.Nvnm == null && v.Navi == null), all.Count - l.Count);
     }
 
     public static string SummaryLine(Summary s) =>
         $"navmesh: {s.Navmeshes:N0} navmesh{(s.Navmeshes == 1 ? "" : "es")} read ({s.NavmeshesFit:N0} fit the known layout; " +
         $"{s.Vertices:N0} {(s.Vertices == 1 ? "vertex" : "vertices")}, {s.Triangles:N0} triangle{(s.Triangles == 1 ? "" : "s")}); {s.Maps:N0} navmesh info map{(s.Maps == 1 ? "" : "s")} " +
         $"({s.Entries:N0} entr{(s.Entries == 1 ? "y" : "ies")}, {s.EntriesFit:N0} fit)" +
-        (s.Unread > 0 ? $"; {s.Unread:N0} couldn't be read" : "");
+        (s.Unread > 0 ? $"; {s.Unread:N0} couldn't be read" : "") +
+        (s.Deleted > 0 ? $"; {s.Deleted:N0} deleted (no data)" : "");
 
     public static JsonObject SummaryJson(Summary s) => new()
     {
         ["navmeshes"] = s.Navmeshes, ["navmeshesFit"] = s.NavmeshesFit, ["vertices"] = s.Vertices, ["triangles"] = s.Triangles,
-        ["infoMaps"] = s.Maps, ["entries"] = s.Entries, ["entriesFit"] = s.EntriesFit, ["unread"] = s.Unread,
+        ["infoMaps"] = s.Maps, ["entries"] = s.Entries, ["entriesFit"] = s.EntriesFit, ["unread"] = s.Unread, ["deleted"] = s.Deleted,
     };
 }

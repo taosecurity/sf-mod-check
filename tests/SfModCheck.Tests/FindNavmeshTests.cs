@@ -236,6 +236,26 @@ public class FindNavmeshTests
     }
 
     [Fact]
+    public void A_deleted_navmesh_is_counted_as_deleted_not_as_unreadable()
+    {
+        // a plugin that removes a master's navmesh holds it flagged deleted with no data (real-data run, 2026-12-10)
+        var gone = Navmeshes.View(new RecordLayout { Plugin = "NvMod.esm", Sig = "NAVM", Flags = Flags.Deleted, Body = [] }, Ids());
+        Assert.True(gone.Deleted);
+        Assert.Null(gone.Problem);
+        Assert.Equal(["  navmesh (NvMod.esm): deleted (the record is marked deleted, so it has no navmesh data)"], Navmeshes.Lines(gone).ToArray());
+        Assert.True(Navmeshes.Json(gone)["deleted"]!.GetValue<bool>());
+
+        var empty = Navmeshes.View(new RecordLayout { Plugin = "NvMod.esm", Sig = "NAVM", Flags = 0, Body = [] }, Ids());
+        Assert.False(empty.Deleted);
+        Assert.Equal("the record has no NVNM subrecord", empty.Problem);
+
+        var s = Navmeshes.Summarize([gone, empty]);
+        Assert.Equal((1, 1), (s.Unread, s.Deleted));
+        Assert.EndsWith("; 1 couldn't be read; 1 deleted (no data)", Navmeshes.SummaryLine(s));
+        Assert.Equal(1, Navmeshes.SummaryJson(s)["deleted"]!.GetValue<int>());
+    }
+
+    [Fact]
     public void Nvnm_exterior_with_every_part_counts_each_and_names_the_files_its_links_point_into()
     {
         // world 0x00000800 (NvBase.esm), grid Y -3 X 2; edge links into NvBase.esm, NvMod.esm itself and Other.esm (light)

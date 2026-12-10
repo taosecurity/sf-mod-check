@@ -497,9 +497,10 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     and a `problem:` for entries that don't fit. The layout is xEdit's Starfield definition (Mutagen agrees up to the
     grid bounds); values show only for a part that fits it to its last byte, else `doesn't fit the known layout: <why>
     (at byte <k>)`. No coordinates or raw bytes. The listing adds `navmesh: N navmeshes read (F fit the known layout;
-    V vertices, T triangles); M navmesh info maps (E entries, G fit)` before RESULT. `--json`: each match gains
+    V vertices, T triangles); M navmesh info maps (E entries, G fit)[; U couldn't be read][; D deleted (no data)]`
+    before RESULT; a copy marked deleted prints `deleted (the record is marked deleted, so it has no navmesh data)`. `--json`: each match gains
     `navmesh` (`kind` `NVNM` or `NAVI`; NAVI `entries` up to 5,000 with `navmesh`, `fits`, counts, `island`, parent);
-    a listing gains `navmeshSummary`. Refused with `--where`, `--editorid-match` and `--fields` (exit 2).
+    a deleted copy has `deleted: true`; a listing gains `navmeshSummary` (with `unread` and `deleted`). Refused with `--where`, `--editorid-match` and `--fields` (exit 2).
     Since 0.30.0, when `--full` text stops at 2,000 lines, its last line says to use `--json --full` for the whole
     record, or `--stages` for a quest.
 
@@ -758,10 +759,11 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     `--max` is given. Use it instead of one `find --full` per record:
 
         sf-mod-check find --type MISC --fields "Name,Value,Keywords" --json
-        sf-mod-check find --type PNDT --fields "Name,Keywords" --tsv > planets.tsv
+        sf-mod-check find --type PNDT --fields "Biomes,Temperature" --tsv > planets.tsv
 
     `--tsv` prints a tab-separated table on stdout (header `FormKey`, `EditorID`, `Name`, `Type`, `Winner`, then each
-    `--where` and `--fields` field; list entries joined with `; `; values uncut; tab and line break escaped as `\t` and
+    `--where` and `--fields` field, `EditorID` and `Name` not repeated, a field named like another fixed column
+    headed `<name> (field)`, such as a keyword's `Type (field)`; list entries joined with `; `; values uncut; tab and line break escaped as `\t` and
     `\n`; text starting with `=`, `+`, `-` or `@` that isn't a number gets a leading `'`), and the heading, notes and
     RESULT line on stderr. Goes with `--where`, `--editorid-match` or `--fields`; refused with `--json` (exit 2). With
     `--json`, the object gains `exportFields` and each match `values`: a list field (or a path through a list) as an

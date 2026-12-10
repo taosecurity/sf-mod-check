@@ -79,6 +79,20 @@ public class FindFieldsTests(WhereGame game) : IClassFixture<WhereGame>
     }
 
     [Fact]
+    public void Tsv_keeps_a_records_own_Type_field_as_a_column_of_its_own()
+    {
+        // a keyword's Type is its own field, not the record type the fixed Type column holds (real-data run, 2026-12-10)
+        var (code, stdout, stderr) = game.Run("--type", "KYWD", "--fields", "Name,Type,EditorID", "--tsv");
+        Assert.True(code == 0, stdout + stderr);
+        var rows = Lines(stdout);
+        Assert.Equal("FormKey\tEditorID\tName\tType\tWinner\tType (field)", rows[0]);
+        var one = rows.Single(r => r.StartsWith($"{game.KOne}\t", StringComparison.Ordinal)).Split('\t');
+        Assert.Equal(6, one.Length);
+        Assert.Equal("W_KeyOne", one[1]);
+        Assert.Equal("KYWD", one[3]);
+    }
+
+    [Fact]
     public void The_JSON_gives_lists_as_arrays_and_other_fields_as_one_text()
     {
         var (code, stdout, stderr) = game.Run("--type", "NPC_", "--fields", "Name,Keywords,Factions.Faction,Race", "--json");

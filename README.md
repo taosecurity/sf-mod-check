@@ -1052,14 +1052,16 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
   layout to its last byte; otherwise it says "doesn't fit the known layout", the reason and the byte where it
   stopped, so a changed layout shows up as that line, not as wrong numbers. FormIDs show as FormKeys read through the
   plugin's own master list. It never prints coordinates, triangle or grid contents, or raw bytes (`--layout` shows a
-  preview). The `--plugin` listing ends with one count line. With `--json` each match has `navmesh` (`kind` `NVNM`:
+  preview). A navmesh copy marked deleted (how a plugin removes a master's navmesh) says "deleted" instead. The
+  `--plugin` listing ends with one count line, which counts deleted navmeshes on their own. With `--json` each match has `navmesh` (`kind` `NVNM`:
   `size`, `fits`, `version`, `cellCrc`, `parentWorld` or `parentCell` (each `formKey` and `stored`), `gridX`,
   `gridY`, `counts`, `edgeLinksByFile`, `doorLinksByFile`, `parts`, or `problem` and `stopsAt`; `kind` `NAVI`:
   `version`, `entryCount`, `entriesFit`, `pathingFits`, `precomputedPaths`, `precomputedPathNavmeshes`,
   `roadMarkers`, `entriesByFile`, `duplicateNavmeshes`, `entries` (up to 5,000, each with `index`, `offset`, `size`,
   `fits`, `navmesh`, and when it fits `flags`, `edgeLinks`, `preferredEdgeLinks`, `doorLinks`, `traversals`,
   `island` (`triangles`, `vertices`), `parentWorld`, `parentCell`, `gridX`, `gridY`, else `problem`),
-  `otherSubrecords`), and a listing has `navmeshSummary`. Example, from a made-up plugin (NvBase.esm: one navmesh,
+  `otherSubrecords`; a deleted copy has `deleted` true), and a listing has `navmeshSummary` (`navmeshes`,
+  `navmeshesFit`, `vertices`, `triangles`, `infoMaps`, `entries`, `entriesFit`, `unread`, `deleted`). Example, from a made-up plugin (NvBase.esm: one navmesh,
   and a navmesh info map whose third entry was damaged on purpose):
 
       sf-mod-check find --plugin NvBase.esm --navmesh
@@ -1743,11 +1745,11 @@ every misc item whose EditorID starts with your mod's prefix (0.27.0). It is a s
 ## Export chosen fields: `find --fields` (since 0.31.0)
 
 Use it when you want the same few fields of many records at once, for example the name, value and keywords of every
-misc item, or the keywords of every planet, for a spreadsheet or a script. `find --full` on each record would load the
+misc item, or the biomes and temperature of every planet, for a spreadsheet or a script. `find --full` on each record would load the
 load order once per record; `--fields` reads every record of the type in one load.
 
     sf-mod-check find --type MISC --fields "Name,Value,Weight,Keywords"
-    sf-mod-check find --type PNDT --fields "Name,Keywords" --tsv > planets.tsv
+    sf-mod-check find --type PNDT --fields "Biomes,Temperature" --tsv > planets.tsv
     sf-mod-check find --type NPC_ --where "Flags has Unique" --fields "Race,Factions.Faction" --json
     sf-mod-check find --plugin MyMod.esm --type LCTN --fields "Name,Keywords" --tsv > mymod-locations.tsv
 
@@ -1762,7 +1764,8 @@ load order once per record; `--fields` reads every record of the type in one loa
   `--tsv` and `--json` print every value, uncut.
 - `--tsv`: a tab-separated table on standard output, with a header row: `FormKey`, `EditorID`, `Name`, `Type`,
   `Winner`, then each `--where` and `--fields` field (one that is already a fixed column, `EditorID` or `Name`, isn't
-  repeated). A list's entries are joined with `; `. The heading, notes and RESULT line go to standard error, so `>
+  repeated; a record's own field named like another fixed column, such as a keyword's `Type`, is headed `Type
+  (field)`). A list's entries are joined with `; `. The heading, notes and RESULT line go to standard error, so `>
   file.tsv` keeps only the table. A tab or line break inside a value is written as `\t` or `\n`, and text that starts
   with `=`, `+`, `-` or `@` and isn't a number gets a leading `'`, so a spreadsheet shows it instead of running it.
   Goes with `--where`, `--editorid-match` or `--fields`; not with `--json`.
