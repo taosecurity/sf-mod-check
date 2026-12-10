@@ -1832,7 +1832,11 @@ The three edits (give at least one; they can be combined):
 
 - `--drop-master <name>` removes a master the plugin doesn't use, and renumbers the FormIDs after it. Refused when
   anything still uses the master: Mutagen's list of links and a raw scan of every FormID must both find no use, and if
-  they disagree the edit is refused. Since 0.28.0 only values Mutagen really reads as links are renumbered: `edit`
+  they disagree the edit is refused. Since 0.31.0 a value of the raw scan counts only when Mutagen doesn't read its
+  bytes as data: a text, a number or navmesh geometry that only looks like one of the master's FormIDs is no use (each
+  field is tested by changing those bytes in a copy in memory and reading it back). A value in bytes Mutagen keeps raw
+  (component data in REFL fields, a field it doesn't know) still counts, and the refusal says which fields hold such
+  values. Since 0.28.0 only values Mutagen really reads as links are renumbered: `edit`
   puts a test value in each candidate spot, reads the copy back in memory, and renumbers only the spots that come back
   as links. A number that only looks like a FormID (a value, a weight, a byte list) is left alone, and the report says
   "left N look-alike values alone" (`--verbose` logs each one). It is refused, rather than guessed, when a field

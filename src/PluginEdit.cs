@@ -12,6 +12,7 @@ using Mutagen.Bethesda.Plugins.Binary.Parameters;
 using Mutagen.Bethesda.Plugins.Order;
 using Mutagen.Bethesda.Plugins.Records;
 using Mutagen.Bethesda.Starfield;
+using Mutagen.Bethesda.Strings;
 
 namespace SfModCheck;
 
@@ -484,26 +485,36 @@ public static class PluginEdit
         // 2. raw: every stored ID that decodes to the master and names one of its records
         int rawUses = 0;
         bool Uses(uint v) => ids.Decode(v) is var d && d.File == master && own.Contains(IdMap.Mask(d.Local, mStyle));
+        var hits = new List<(RawRecord Rec, int Field, int At)>();
         foreach (var r in records)
         {
             if (Uses(r.FormId)) rawUses++;
             var fields = Subrecords.Parse(Body(input, r), out _);
-            foreach (var (_, data) in fields)
-                for (int j = 0; j + 4 <= data.Length; j++)
-                    if (Uses(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(j)))) rawUses++;
+            for (int f = 0; f < fields.Count; f++)
+                for (int j = 0; j + 4 <= fields[f].Data.Length; j++)
+                    if (Uses(BinaryPrimitives.ReadUInt32LittleEndian(fields[f].Data.AsSpan(j)))) hits.Add((r, f, j));
         }
         Rewrite(input, input.AsSpan(0, 24 + (int)h.Size).ToArray(), (_, _) => null, (label, _) => { if (Uses(label)) rawUses++; return label; });
         foreach (var (t, data) in Subrecords.Parse(input.AsSpan(24, (int)h.Size), out _))
             if (t == "ONAM")
                 for (int j = 0; j + 4 <= data.Length; j += 4)
                     if (Uses(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(j)))) rawUses++;
-        Log.Write($"edit: drop-master {master}: Mutagen finds {mutagenUses} uses among {links.Count} linked IDs, the raw scan finds {rawUses}");
+        // 0.31.0 (fix 12): when Mutagen finds no use, a field value counts only when Mutagen doesn't read its bytes as
+        // data. Text, numbers and navmesh geometry that only look like the master's FormIDs no longer count; values in
+        // bytes Mutagen keeps raw (REFL, unknown fields) or skips still do. With a Mutagen use, the master is used anyway.
+        var counted = mutagenUses == 0 && hits.Count > 0
+            ? UnreadHits(input, input.AsSpan(0, 24 + (int)h.Size).ToArray(), hits, r => ids.Decode(r.FormId) is var d && d.File != null ? (d.File.ToLowerInvariant(), d.Local) : null, selfName, styles)
+            : hits;
+        rawUses += counted.Count;
+        Log.Write($"edit: drop-master {master}: Mutagen finds {mutagenUses} uses among {links.Count} linked IDs, the raw scan finds {rawUses}"
+            + (counted.Count == hits.Count ? "" : $" ({hits.Count - counted.Count} field values that only look like its FormIDs left out: Mutagen reads them as data)"));
 
         if (mutagenUses > 0 && rawUses > 0)
             throw new EditRefusedException($"{master} is still used: Mutagen finds {mutagenUses} link{(mutagenUses == 1 ? "" : "s")} or records pointing at it, and the raw scan finds {rawUses} stored FormID{(rawUses == 1 ? "" : "s")}.",
                 $"Keep the master, or remove what points at it first (`sf-mod-check find --refs` on its records lists them).");
         if (mutagenUses != rawUses)
-            throw new EditRefusedException($"The two use checks disagree on {master}: Mutagen finds {mutagenUses} use{(mutagenUses == 1 ? "" : "s")}, the raw scan finds {rawUses}.",
+            throw new EditRefusedException($"The two use checks disagree on {master}: Mutagen finds {mutagenUses} use{(mutagenUses == 1 ? "" : "s")}, the raw scan finds {rawUses}."
+                + (counted.Count == 0 ? "" : $" {(counted.Count == 1 ? "One value sits" : $"{counted.Count} values sit")} in bytes Mutagen keeps raw or doesn't read: {Where(input, counted)}."),
                 "Keep the master: a use one reader can't see is still a use. If you are sure, remove the master in xEdit and check the plugin there.");
 
         var newIds = new IdMap(selfName, h.Style, h.Masters.Where((_, i) => i != k).Select(m => (m, masterStyle(m) ?? Style.Full)));
@@ -511,6 +522,170 @@ public static class PluginEdit
         // 3. the probe read (0.28.0): which candidate windows Mutagen reads as links
         drop.Probe(input, input.AsSpan(0, 24 + (int)h.Size).ToArray(), records, selfName, styles);
         return drop;
+    }
+
+    /// <summary>The compare behind <see cref="UnreadHits"/>: conflict's walk without child records (check's property
+    /// list), byte blobs always equal, so it tells only whether a value Mutagen reads as data changed. An object with
+    /// nothing to walk counts as unchanged, so its bytes stay counted.</summary>
+    static readonly DeepCompare DataOnly = new()
+    {
+        EqualsFirst = false, WalkValueTypeLists = true, TypesByEquals = true, EmptyByEquals = false, BlobsAlwaysEqual = true,
+        SelectProperties = Overrides.FindCompared,
+    };
+
+    /// <summary>The number of probe passes the last UnreadHits on this thread made (for the tests and the log).</summary>
+    [ThreadStatic] internal static int UnreadPasses;
+
+    /// <summary>The raw use check's field values (0.31.0, fix 12) that Mutagen doesn't read as data: the ones that may
+    /// be FormIDs Mutagen can't see. Each pass changes, in a copy made in memory, the bytes of every value in one field
+    /// of each record (each byte inverted), and Mutagen reads the copy. When none of that record's data changes (text,
+    /// numbers, flags, links, navmesh geometry), the field's values are in bytes Mutagen keeps raw or skips, and all of
+    /// them count. When data changes, Mutagen reads those bytes, and only the values whose 4 bytes all lie inside the
+    /// byte blobs Mutagen keeps for the record (found by their bytes in the field) count. A record whose two reads of
+    /// the original don't compare equal (a part that can't be read, or past the compare's depth limit), or one that
+    /// can't be matched to Mutagen's records, keeps all its values counted; a record whose changed copy Mutagen can't
+    /// read is data (its bytes are structure: sizes, counts, types). Only run when Mutagen finds no use, so no value
+    /// here is a link Mutagen reads.</summary>
+    static List<(RawRecord Rec, int Field, int At)> UnreadHits(byte[] input, byte[] header, List<(RawRecord Rec, int Field, int At)> hits,
+        Func<RawRecord, (string, uint)?> keyOf, string selfName, LoadOrder<IModMasterStyledGetter> styles)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var counted = new List<(RawRecord Rec, int Field, int At)>();
+        var read = new BinaryReadParameters { MasterFlagsLookup = styles };
+        (string, uint) KeyOf(IStarfieldModGetter mod, IMajorRecordGetter rec) =>
+            ((rec.FormKey.ModKey == mod.ModKey ? selfName : rec.FormKey.ModKey.FileName.String).ToLowerInvariant(), rec.FormKey.ID);
+        // each record's hits, field by field; pass p changes each record's p-th field
+        var groups = hits.GroupBy(x => x.Rec.Offset).Select(g => g.GroupBy(x => x.Field).Select(f => f.ToList()).ToList()).ToList();
+        UnreadPasses = 0;
+        // the original, read twice: a record counts as comparable only when its two reads compare equal
+        using var origStream = new MemoryStream(input, writable: false);
+        using var orig = StarfieldMod.CreateFromBinaryOverlay(origStream, StarfieldRelease.Starfield, ModKey.FromFileName(selfName), read);
+        using var againStream = new MemoryStream(input, writable: false);
+        using var again = StarfieldMod.CreateFromBinaryOverlay(againStream, StarfieldRelease.Starfield, ModKey.FromFileName(selfName), read);
+        var origByKey = new Dictionary<(string, uint), List<(IMajorRecordGetter Rec, IMajorRecordGetter Again)>>();
+        foreach (var (rec, rec2) in orig.EnumerateMajorRecords().Zip(again.EnumerateMajorRecords()))
+        {
+            var k = KeyOf(orig, rec);
+            if (!origByKey.TryGetValue(k, out var l)) origByKey[k] = l = [];
+            l.Add((rec, rec2));
+        }
+        // the original records Mutagen reads whole and compares equal to themselves (nothing past the compare's depth
+        // limit, no part that can't be read), once each; a record found twice under one key can't be matched
+        var readable = new Dictionary<(string, uint), (IMajorRecordGetter Rec, List<byte[]> Blobs)?>();
+        (IMajorRecordGetter Rec, List<byte[]> Blobs)? Original((string, uint)? key)
+        {
+            if (key is not { } k) return null;
+            if (readable.TryGetValue(k, out var known)) return known;
+            (IMajorRecordGetter, List<byte[]>)? r = null;
+            if (origByKey.TryGetValue(k, out var l) && l.Count == 1)
+            {
+                try
+                {
+                    var blobs = new List<byte[]>();
+                    if (DataOnly.Eq(l[0].Rec, l[0].Again, 0)) { CollectBlobs(l[0].Rec, blobs, 0); r = (l[0].Rec, blobs); }
+                }
+                catch (Exception e) when (Fatal.Recoverable(e)) { }
+            }
+            return readable[k] = r;
+        }
+
+        for (int p = 0; groups.Any(g => g.Count > p); p++)
+        {
+            UnreadPasses++;
+            var pass = groups.Where(g => g.Count > p).Select(g => g[p]).ToList();
+            // records that can't be compared keep every value counted
+            var probed = new Dictionary<(string, uint), List<(RawRecord Rec, int Field, int At)>>();
+            foreach (var f in pass)
+            {
+                if (Original(keyOf(f[0].Rec)) is null) counted.AddRange(f);
+                else probed[keyOf(f[0].Rec)!.Value] = f;
+            }
+            if (probed.Count == 0) continue;
+            var byOffset = probed.Values.ToDictionary(f => f[0].Rec.Offset);
+            var probe = Rewrite(input, header, (rec, stored) => byOffset.TryGetValue(rec.Offset, out var f)
+                ? new RecordChange(rec.FormId, b =>
+                {
+                    var fields = Subrecords.Parse(b, out _);
+                    var d = (byte[])fields[f[0].Field].Data.Clone();
+                    var flip = new bool[d.Length];
+                    foreach (var x in f) for (int k = 0; k < 4; k++) flip[x.At + k] = true;
+                    for (int i = 0; i < d.Length; i++) if (flip[i]) d[i] ^= 0xFF;
+                    fields[f[0].Field] = (fields[f[0].Field].Type, d);
+                    return PackFields(fields);
+                })
+                : null);
+            var changed = new HashSet<(string, uint)>();
+            var seen = new HashSet<(string, uint)>();
+            try
+            {
+                using var ms = new MemoryStream(probe, writable: false);
+                using var mod = StarfieldMod.CreateFromBinaryOverlay(ms, StarfieldRelease.Starfield, ModKey.FromFileName(selfName), read);
+                foreach (var rec in mod.EnumerateMajorRecords())
+                {
+                    var k = KeyOf(mod, rec);
+                    if (!probed.ContainsKey(k)) continue;
+                    seen.Add(k);
+                    bool same;
+                    try { same = DataOnly.Eq(Original(k)!.Value.Rec, rec, 0); }
+                    catch (Exception e) when (Fatal.Recoverable(e)) { same = false; }   // the changed bytes are structure
+                    if (!same) changed.Add(k);
+                }
+            }
+            catch (Exception e) when (Fatal.Recoverable(e))
+            {
+                Log.Write($"edit: drop-master: unread-value pass {UnreadPasses}: Mutagen stopped reading the changed copy ({e.GetType().Name}: {SafeText.OneLine(e.Message)}); the records it didn't reach keep their values counted");
+            }
+            foreach (var (k, f) in probed)
+            {
+                if (!seen.Contains(k) || !changed.Contains(k)) { counted.AddRange(f); continue; }
+                // Mutagen reads the field: only values wholly inside one of the record's byte blobs count
+                var data = Subrecords.Parse(Body(input, f[0].Rec), out _)[f[0].Field].Data;
+                var inBlob = new bool[data.Length];
+                foreach (var blob in Original(k)!.Value.Blobs)
+                    for (int from = 0; from + blob.Length <= data.Length;)
+                    {
+                        int n = data.AsSpan(from).IndexOf(blob);
+                        if (n < 0) break;
+                        Array.Fill(inBlob, true, from + n, blob.Length);
+                        from += n + 1;
+                    }
+                counted.AddRange(f.Where(x => inBlob[x.At] && inBlob[x.At + 1] && inBlob[x.At + 2] && inBlob[x.At + 3]));
+            }
+        }
+        Log.Write($"edit: drop-master: {hits.Count} field values look like the master's FormIDs; {UnreadPasses} probe pass{(UnreadPasses == 1 ? "" : "es")}: {counted.Count} sit in bytes Mutagen keeps raw or doesn't read, {sw.Elapsed.TotalSeconds:F1} s");
+        return counted.OrderBy(x => x.Rec.Offset).ThenBy(x => x.Field).ThenBy(x => x.At).ToList();
+    }
+
+    /// <summary>Every byte blob of 4 bytes or more that Mutagen keeps for a value, walked as <see cref="DataOnly"/>
+    /// walks it.</summary>
+    static void CollectBlobs(object? v, List<byte[]> into, int depth)
+    {
+        if (v is null or string or ITranslatedStringGetter || depth > DeepCompare.MaxDepth) return;
+        if (Overrides.TryBlob(v, out var bytes)) { if (bytes.Length >= 4) into.Add(bytes.ToArray()); return; }
+        var t = v.GetType();
+        if (v is Type || (t.IsValueType && v is not System.Collections.IEnumerable)) return;
+        if (v is System.Collections.IEnumerable e) { foreach (var x in e) CollectBlobs(x, into, depth + 1); return; }
+        foreach (var p in DataOnly.Properties(t)) CollectBlobs(p.GetValue(v), into, depth + 1);
+        foreach (var f in DataOnly.Fields(t)) CollectBlobs(f.GetValue(v), into, depth + 1);
+    }
+
+    /// <summary>Where the counted raw values sit, for the refusal: the three commonest (record type, field) pairs with
+    /// their counts, and the first value's place.</summary>
+    static string Where(byte[] input, List<(RawRecord Rec, int Field, int At)> counted)
+    {
+        var types = new Dictionary<long, List<string>>();
+        string TypeOf((RawRecord Rec, int Field, int At) x)
+        {
+            if (!types.TryGetValue(x.Rec.Offset, out var t))
+                types[x.Rec.Offset] = t = Subrecords.Parse(Body(input, x.Rec), out _).Select(f => SafeText.OneLine(f.Type)).ToList();
+            return x.Field < t.Count ? t[x.Field] : "?";
+        }
+        var top = counted.GroupBy(x => (Sig: SafeText.OneLine(x.Rec.Sig), Type: TypeOf(x))).OrderByDescending(g => g.Count()).ThenBy(g => g.Key.Sig, StringComparer.Ordinal)
+            .ThenBy(g => g.Key.Type, StringComparer.Ordinal).ToList();
+        var first = counted[0];
+        return string.Join(", ", top.Take(3).Select(g => $"{g.Count()} in {g.Key.Sig} {g.Key.Type} fields"))
+            + (top.Count > 3 ? $" and {counted.Count - top.Take(3).Sum(g => g.Count())} more" : "")
+            + $"; the first is {SafeText.OneLine(first.Rec.Sig)} {first.Rec.FormId:X8}'s {TypeOf(first)} field at byte {first.At}";
     }
 
     /// <summary>A master's own record IDs (raw header index), masked to its style, and the style.</summary>

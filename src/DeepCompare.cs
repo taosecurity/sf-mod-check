@@ -78,6 +78,10 @@ public sealed class DeepCompare
     /// reads as one entry (code-review, 0.11.0 VMAD order).</summary>
     public bool ScriptsByName { get; init; }
 
+    /// <summary>Rule 9 (edit --drop-master, 0.31.0). Two byte blobs of the same kind always count as equal, so a
+    /// compare tells only whether a value Mutagen reads as data (text, a number, a link) changed.</summary>
+    public bool BlobsAlwaysEqual { get; init; }
+
     /// <summary>Whether a member's list is matched by name (rule 8); holder: the type that holds the member.</summary>
     static bool NamedList(Type holder, string member) => member is "Scripts" or "Properties"
         || (member == "Members" && typeof(IScriptEntryStructsGetter).IsAssignableFrom(holder));
@@ -146,7 +150,7 @@ public sealed class DeepCompare
         if (a is string || b is string) return a is string sa && b is string sb && string.Equals(sa, sb, StringComparison.Ordinal);
         if (a.GetType() != b.GetType()) return false;
         // byte blobs (unknown data, navmesh geometry): compare bytes, not slice positions in two different files
-        if (Overrides.BlobEq(a, b) is bool blobs) return blobs;
+        if (Overrides.BlobEq(a, b) is bool blobs) return blobs || BlobsAlwaysEqual;
         // XCLC (cell grid) = X, Y, one byte of land flags, 3 unused bytes (xEdit wbDefinitionsCommon.pas). Mutagen 0.54.4
         // reads flags + unused as one 4-byte value, and Bethesda leaves junk in the unused bytes (Starfield.esm cell
         // 0151D8: A9CE0000), so compare only the point and the low byte (0.5.0).

@@ -459,12 +459,16 @@ public class EditTests
         Assert.Contains("isn't a master of drop9.esm (its masters: TestFull.esm, UnusedFull.esm)", Why(input, "Nope.esm"));
         Assert.Contains("UnusedFull.esm can't be found", Why(input, "UnusedFull.esm", _ => null));
 
-        // a text field that holds UnusedFull's keyword ID as stored (index 1): only the raw scan sees it
-        var b = File.ReadAllBytes(input);
-        var at = Enumerable.Range(0, b.Length - 4).Single(i => b.AsSpan(i, 5).SequenceEqual("ABCD\0"u8));
-        Bytes.SetU32(b, at, 0x01000000u | unusedKw.ID);
-        var hidden = Save(w, "drop9-hidden", b);
-        Assert.Contains("The two use checks disagree on UnusedFull.esm: Mutagen finds 0 uses, the raw scan finds 1.", Why(hidden, "UnusedFull.esm"));
+        // a byte array Mutagen keeps raw (the MISC's FLAG) that holds UnusedFull's keyword ID as stored (index 1): only
+        // the raw scan sees it (0.31.0: a text holding it is no use any more; DropMaster_LookAlikesInDataAreNoUse)
+        var hidden = BuildWith(w, "drop9-hidden", PluginStyle.Full, [World.Full, "UnusedFull.esm"], mod =>
+        {
+            var misc = mod.MiscItems.AddNew("SFM_Misc");
+            misc.Keywords = [w.FullKw.ToLink<IKeywordGetter>()];
+            misc.FLAG = BitConverter.GetBytes(0x01000000u | unusedKw.ID);
+        });
+        Assert.Contains("The two use checks disagree on UnusedFull.esm: Mutagen finds 0 uses, the raw scan finds 1. One value sits in bytes Mutagen keeps raw or doesn't read: 1 in MISC FLAG fields; the first is MISC ",
+            Why(hidden, "UnusedFull.esm"));
 
         // and the clean one drops
         Assert.Equal([World.Full], MastersOf(Apply(w, input, new EditPlan { DropMaster = "UnusedFull.esm" }).Output));
@@ -632,6 +636,54 @@ public class EditTests
         Assert.Equal(BitConverter.GetBytes(0x01414299u), FieldOf(r.Output, "MISC", "KWDA"));
         Assert.Contains("left 1 look-alike value alone", r.Changes[0].What);
         Walks(Save(w, "unreadfield-out", r.Output));
+    }
+
+    // 0.31.0 (fix 12): values that only look like the dropped master's FormIDs, in bytes Mutagen reads as data (a
+    // text, unaligned, and a number), are no use, so the drop is kept and both fields stay byte for byte the same.
+    // 0.30.0 refused it ("the raw scan finds 2"). The same value in bytes Mutagen keeps raw (a byte array) or doesn't
+    // read (an unknown field) is still a use Mutagen can't see, and each refusal says where it sits.
+    [Fact]
+    public void DropMaster_LookAlikesInDataAreNoUse()
+    {
+        using var w = new World();
+        // the dropped master's keyword at 414243, so its stored ID 01414243 has no zero byte to end the text early
+        var unused = Plugin.New("UnusedFull.esm", PluginStyle.Full, "test", "made-up unused master with a high ID");
+        unused.Keywords.Add(new Keyword(new FormKey(unused.ModKey, 0x414243), StarfieldRelease.Starfield) { EditorID = "Unused_Keyword" });
+        using (var g = new GameData(w.Dir)) PluginWriter.Write(unused, w.Dir, g, NoGap);
+        const uint stored = 0x01414243;
+        string Build(string file, Action<MiscItem> fill) => BuildWith(w, file, PluginStyle.Full, [World.Full, "UnusedFull.esm"], mod =>
+        {
+            var misc = mod.MiscItems.AddNew("SFM_Misc");
+            misc.Keywords = [w.FullKw.ToLink<IKeywordGetter>()];
+            fill(misc);
+            mod.Messages.Add(new Message(mod) { EditorID = "SFM_Message", Description = "ABCDEFGH" });
+        });
+
+        var number = Build("fix12", m => m.Value = (int)stored);
+        var input = WithDescription(w, number, "fix12-text", [0x58, .. BitConverter.GetBytes(stored), 0x59, 0x5A, 0x57]);
+        var inBytes = File.ReadAllBytes(input);
+        Assert.True(Contains(FieldOf(inBytes, "MESG", "DESC"), stored) && Contains(FieldOf(inBytes, "MISC", "DATA"), stored));
+        var o = Prove(w, input, "fix12-out.esm", new EditPlan { DropMaster = "UnusedFull.esm" });
+        AllPassed(o);
+        var outBytes = File.ReadAllBytes(Path.Combine(w.Dir, "fix12-out.esm"));
+        Assert.Equal([World.Full], MastersOf(outBytes));
+        Assert.Equal(FieldOf(inBytes, "MESG", "DESC"), FieldOf(outBytes, "MESG", "DESC"));
+        Assert.Equal(FieldOf(inBytes, "MISC", "DATA"), FieldOf(outBytes, "MISC", "DATA"));
+        Assert.Equal(1, PluginEdit.UnreadPasses);   // one field each in two records: one probe pass
+
+        string Why(string path) => Assert.Throws<EditRefusedException>(() => Apply(w, path, new EditPlan { DropMaster = "UnusedFull.esm" })).Reason;
+        // a byte array Mutagen keeps raw
+        var blob = Build("fix12-blob", m => m.FLAG = new byte[] { 0x00 }.Concat(BitConverter.GetBytes(stored)).ToArray());
+        Assert.Contains("the raw scan finds 1. One value sits in bytes Mutagen keeps raw or doesn't read: 1 in MISC FLAG fields; the first is MISC ", Why(blob));
+        Assert.Contains("'s FLAG field at byte 1.", Why(blob));
+        // a field Mutagen doesn't read (a made-up ZZZZ field added by the raw writer), next to the data look-alikes
+        var built = File.ReadAllBytes(input);
+        var zzzz = "ZZZZ"u8.ToArray().Concat(BitConverter.GetBytes((ushort)4)).Concat(BitConverter.GetBytes(stored)).ToArray();
+        var unknown = Save(w, "fix12-unknown", PluginEdit.Rewrite(built, built.AsSpan(0, 24 + (int)Bytes.U32(built, 4)).ToArray(),
+            (rec, _) => rec.Sig == "MISC" ? new PluginEdit.RecordChange(rec.FormId, b => b.Concat(zzzz).ToArray()) : null));
+        Walks(unknown);
+        Assert.Contains("the raw scan finds 1. One value sits in bytes Mutagen keeps raw or doesn't read: 1 in MISC ZZZZ fields", Why(unknown));
+        Assert.Equal(2, PluginEdit.UnreadPasses);   // the MISC's DATA and ZZZZ fields: two passes
     }
 
     // (b) test 5: three candidates probed two at a time (two passes) give the same output as one pass
