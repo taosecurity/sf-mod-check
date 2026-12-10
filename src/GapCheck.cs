@@ -214,7 +214,7 @@ public static class GapCheck
         if (plugin == null) return BadArgs("give the plugin to check, for example: sf-mod-check gap MyMod.esm --masters-dir out");
         if (!quiet) Console.Error.WriteLine(byline);
         if (verbose) Log.ToStderr();
-        if (logFile != null && Log.ToFile(logFile) is { } logError) return CantCheck("the log file can't be written", logError);
+        if (logFile != null && Log.ToFile(logFile) is { } logError) return CantCheck(Log.FailWhy, logError);
         Log.Write($"sf-mod-check {version} gap on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}, .NET {Environment.Version}");
         Log.Write($"arguments: {string.Join(" ", a.Select(x => x.Contains(' ') ? $"\"{x}\"" : x))}");
         if (!File.Exists(plugin))

@@ -161,7 +161,7 @@ public static class ScenesCommand
         }
         if (!quiet && !json) Console.Error.WriteLine(byline);
         if (verbose) Log.ToStderr();
-        if (logFile != null && Log.ToFile(logFile) is { } logError) { Console.Error.WriteLine(logError); cantWhy = "the log file can't be written"; return 2; }
+        if (logFile != null && Log.ToFile(logFile) is { } logError) { Console.Error.WriteLine(logError); cantWhy = Log.FailWhy; return 2; }
         Log.Write($"sf-mod-check {version} scenes on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}, .NET {Environment.Version}");
         Log.Write($"arguments: {string.Join(" ", a.Select(x => x.Contains(' ') ? $"\"{x}\"" : x))}");
         Log.Write($"working folder: {Environment.CurrentDirectory}");

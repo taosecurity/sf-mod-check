@@ -235,7 +235,11 @@ of them. The findings and the RESULT line are the same with or without the log.
 
 `--log` never writes over a mod file (since 0.29.0, for every command): a plugin, archive, string file, script, DLL,
 program, `.ini` or loose asset name, a link to one, an existing file whose first bytes are one of those, a file stream
-(a colon in the name) and a folder are refused with exit 2. Give it a `.txt` name such as `sf-mod-check-log.txt`.
+(a colon in the name) and a folder are refused with exit 2. Since 0.31.0 it also never writes over a load order (an
+existing file whose lines are all plugin names, `*` marks and `#` comments, as in `Plugins.txt`, whatever its name) or,
+for `patch check`, the `--manifest` file or the patch's own `patch-sources.json`, and the RESULT line names the reason
+(`RESULT: CANNOT CHECK (--log names a load order)`; before, every refusal read "the log file can't be written"). Give
+it a `.txt` name such as `sf-mod-check-log.txt`.
 
 What it records, with the time of each line: the sf-mod-check, Windows (or Linux) and .NET versions; the arguments; the
 plugin's path, size and date and its header (light, medium or full; its masters); which Data folder was used and why
@@ -278,7 +282,7 @@ plugin's full path.
 |---|---|
 | 0 | no errors (warnings are allowed) |
 | 1 | errors |
-| 2 | couldn't check: bad arguments, a missing file, a file it couldn't open, or it ran out of memory (the RESULT line then says `CANNOT CHECK`) |
+| 2 | couldn't check: bad arguments, a missing file, a file it couldn't open, or it ran out of memory (the RESULT line then says `CANNOT CHECK`); `patch check` also exits 2 when the patch isn't active, so nothing was checked (`RESULT: NOT CHECKED`, since 0.29.0) |
 
 For every command, `--help`, `-h` and `<command> --help` print the help on stdout and exit 0 with no RESULT line (since 0.13.0; earlier versions exited 2). A bad argument still exits 2 with its RESULT line, also when `--help` comes after it.
 
@@ -820,8 +824,9 @@ so the game plays them silent, and everything `check` finds in each plugin.
   what is wrong with it. Can be given more than once. A finding from DMMDeps (`dmmdeps`) or any other rule can't be
   accepted.
 - `--accept-file <file>` (0.15.2): the same entries from a text file, one per line. A `#` starts a comment that runs
-  to the end of the line, and blank lines are skipped. An `ACCEPTED` line names the file and the line. Can be given
-  more than once, and mixed with `--accept`.
+  to the end of the line, and blank lines are skipped, so an entry whose detail holds a `#` can't go in the file:
+  give that one with `--accept` (an entry cut at its `#` matches nothing and gets a `WARNING [accept]`). An
+  `ACCEPTED` line names the file and the line. Can be given more than once, and mixed with `--accept`.
 - `--quiet`, `--verbose`, `--log <file>`: as for `check`. With `--verbose` the log names each script compared and,
   for a script that differs, the first line of the listing where the two builds differ.
 

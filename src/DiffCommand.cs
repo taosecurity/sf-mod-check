@@ -545,7 +545,7 @@ public static class DiffCommand
         if (!o.Quiet) Console.Error.WriteLine(byline);
         if (o.Verbose) SfModCheck.Log.ToStderr();
         if (LogProblem(o) is { } logProblem) return CantRun("the log file can't be used", logProblem);
-        if (o.Log != null && SfModCheck.Log.ToFile(o.Log) is { } logError) return CantRun("the log file can't be written", logError);
+        if (o.Log != null && SfModCheck.Log.ToFile(o.Log) is { } logError) return CantRun(SfModCheck.Log.FailWhy, logError);
         SfModCheck.Log.Write($"sf-mod-check {version} diff on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}, .NET {Environment.Version}");
         SfModCheck.Log.Write($"arguments: {string.Join(" ", a.Select(x => x.Contains(' ') ? $"\"{x}\"" : x))}");
 

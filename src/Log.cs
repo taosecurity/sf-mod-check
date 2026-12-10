@@ -20,11 +20,16 @@ public static class Log
 
     public static void ToStderr() => toStderr = true;
 
+    /// <summary>The short reason for the RESULT line after <see cref="ToFile"/> returned an error: the guard's reason
+    /// ("--log names a load order") for a refused name, else "the log file can't be written".</summary>
+    public static string FailWhy { get; private set; } = "the log file can't be written";
+
     /// <summary>Opens the log file (overwrites it). Returns an error text naming the file and the fix, or null.
     /// Refuses what <see cref="OutGuard.Problem"/> refuses (0.29.0; it refused only .esm .esp .esl .ba2 and a file that
     /// starts like a plugin before), so a mistyped --log can't overwrite a mod.</summary>
-    public static string? ToFile(string path)
+    public static string? ToFile(string path, params (string Path, string What)[] keep)
     {
+        FailWhy = "the log file can't be written";
         try
         {
             var full = Path.GetFullPath(path);
@@ -33,8 +38,16 @@ public static class Log
                 return $"can't write the log file {full}: the folder {dir} doesn't exist. Make the folder, or give --log a path in a folder that exists.";
             // 0.29.0 (Round 3 leftovers): the same guard as --out (a mod file by name, by its real path through links or
             // by its first bytes, a file stream, a folder), so a mistyped --log can't overwrite a .zip, .strings, .pex or .dll
-            if (OutGuard.Problem(path, "--log", "the log", "sf-mod-check-log.txt") is { } og)
-                return $"won't write the log to {SafeText.OneLine(full)}: {og.Message}";
+            // 0.31.0 (Round 4 A1, PMTW6 V-E1-1): also not the same file as one the run reads (patch check's manifest), and
+            // the RESULT line names the refusal's short reason (FailWhy), not only "the log file can't be written"
+            var og = OutGuard.Problem(path, "--log", "the log", "sf-mod-check-log.txt");
+            foreach (var (other, what) in keep)
+                og ??= OutGuard.Same(path, "--log", other, what, "sf-mod-check-log.txt");
+            if (og is { } refused)
+            {
+                FailWhy = refused.Why;
+                return $"won't write the log to {SafeText.OneLine(full)}: {refused.Message}";
+            }
             file = new StreamWriter(full, append: false, new UTF8Encoding(false)) { AutoFlush = true };
             filePath = full;
             return null;

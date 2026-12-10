@@ -51,7 +51,42 @@ static class OutGuard
         if (ContentKind(real) is { } found)
             return ($"{option} {SafeText.OneLine(outFile)} is already {found} (by its first bytes), and {what} would overwrite it: give another file name, such as {example}.",
                     $"{option} names a mod file");
+        // 0.31.0 (Round 4 A1): a mistyped --log naming the load order's Plugins.txt (or the copy given with --plugins)
+        // emptied it before the run read it, so an existing list of plugins is refused by its lines, whatever its name
+        if (IsLoadOrderList(real))
+            return ($"{option} {SafeText.OneLine(outFile)} is already a load order (a Plugins.txt list of plugins, by its lines), and {what} would overwrite it: give another file name, such as {example}.",
+                    $"{option} names a load order");
         return null;
+    }
+
+    /// <summary>True for an existing file of at most 1 MB whose lines are all blank, comments (#) or plugin names with
+    /// an optional leading * (a Plugins.txt), with at least one plugin name. Anything else, or a file that can't be
+    /// read, is false.</summary>
+    internal static bool IsLoadOrderList(string path)
+    {
+        string text;
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length == 0 || info.Length > 1_000_000) return false;
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var sr = new StreamReader(fs, new System.Text.UTF8Encoding(false), detectEncodingFromByteOrderMarks: true);
+            text = sr.ReadToEnd();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        if (text.Contains('\0')) return false;
+        var plugins = 0;
+        foreach (var raw in text.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line.StartsWith('#')) continue;
+            if (line.StartsWith('*')) line = line[1..];
+            var ext = Path.GetExtension(line);
+            if (!BuildKit.GameData.IsPlainPluginName(line) || !(ext.Equals(".esm", PathCase) || ext.Equals(".esp", PathCase) || ext.Equals(".esl", PathCase)))
+                return false;
+            plugins++;
+        }
+        return plugins > 0;
     }
 
     /// <summary>The name checks: a mod file extension or a ':' (a file stream). <paramref name="real"/> is the link's

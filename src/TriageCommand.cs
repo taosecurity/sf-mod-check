@@ -371,7 +371,7 @@ public static class TriageCommand
         }
         if (!quiet) Console.Error.WriteLine(byline);
         if (verbose) Log.ToStderr();
-        if (logFile != null && Log.ToFile(logFile) is { } logError) return CantRun("the log file can't be written", logError);
+        if (logFile != null && Log.ToFile(logFile) is { } logError) return CantRun(Log.FailWhy, logError);
         Log.Write($"sf-mod-check {version} triage on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}, .NET {Environment.Version}");
         Log.Write($"arguments: {string.Join(" ", a.Select(x => x.Contains(' ') ? $"\"{x}\"" : x))}");
 

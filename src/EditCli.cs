@@ -276,7 +276,7 @@ public static class EditCommand
         if (o.Log != null)
         {
             if (LogProblem(o.Log, o.Input, o.Out) is { } lp) return Stop("the log file can't be used", lp);
-            if (Log.ToFile(o.Log) is { } le) return Stop("the log file can't be written", le);
+            if (Log.ToFile(o.Log) is { } le) return Stop(Log.FailWhy, le);
         }
         Log.Write($"sf-mod-check {version} edit on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}, .NET {Environment.Version}");
         Log.Write($"arguments: {string.Join(" ", a.Select(x => x.Contains(' ') ? $"\"{x}\"" : x))}");

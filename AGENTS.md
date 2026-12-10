@@ -293,7 +293,8 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     GUID in braces (`sound-event-missing`) or the missing file's path. Case doesn't matter, and wildcards aren't
     allowed. The finding still prints, as an `ACCEPTED [rule] ...` line naming the entry, and no longer counts toward
     FAIL. An entry that matches nothing is a `WARNING [accept]` line. A malformed entry, or an `--accept-file` that
-    can't be read, is exit 2. The file holds one entry per line; `#` starts a comment. Accept only a finding the
+    can't be read, is exit 2. The file holds one entry per line; `#` starts a comment, so an entry whose detail holds a `#` goes in
+    `--accept` instead. Accept only a finding the
     user has looked at and agreed is a known gap; never add an entry on your own judgement.
 
     `--editorid-prefix <prefix>` and `--editorid-exceptions <file>` (0.31.0) run the same EditorID prefix check as
@@ -789,7 +790,10 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     `.ini`, loose assets (`.nif`, `.dds`, `.mat`, `.wem` and the like) and an existing file whose first bytes are a plugin,
     archive, script, program or texture. `--out` equal to `--log` is refused, and `patch check --json` refuses the patch's
     `patch-sources.json`, the `--manifest` file, the load order's `Plugins.txt` and the `--log` file, with the reason on the
-    RESULT line. `check` names a master loop in one ERROR: `A.esm and B.esm list each other as masters (a master loop)`,
+    RESULT line. Since 0.31.0 `--log` also refuses an existing load order (a file whose lines are all plugin names, `*`
+    marks and `#` comments, as in `Plugins.txt`) and, for `patch check`, the `--manifest` file and the patch's
+    `patch-sources.json`; every `--log` refusal names its reason on the RESULT line (`CANNOT CHECK (--log names a load
+    order)`). `check` names a master loop in one ERROR: `A.esm and B.esm list each other as masters (a master loop)`,
     `master X.esm lists itself as a master` or `the masters form a loop: A.esm needs B.esm needs C.esm needs A.esm`.
 31. Read the text a player will see in a mod (0.28.0), for example in an audit or evaluation, without the mod's download
     page. Read only:

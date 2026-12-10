@@ -151,7 +151,13 @@ public static class PatchCheck
             WriteJson(jsonOut, r);
             return 2;
         }
-        if (logFile != null && Log.ToFile(logFile) is { } logError) return Cant("the log file can't be written", logError);
+        // 0.31.0 (Round 4 A1): the log must not replace the manifest or the patch's own patch-sources.json either (a
+        // Plugins.txt is refused by its lines in OutGuard), or the check would read the log lines as the manifest
+        var keepFromLog = new List<(string, string)>();
+        if (manifestPath != null) keepFromLog.Add((manifestPath, "the --manifest file"));
+        try { keepFromLog.Add((Path.Combine(Path.GetDirectoryName(Path.GetFullPath(patch)) ?? "", PatchSources.FileName), "the patch's own patch-sources.json")); }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { /* the patch check below reports it */ }
+        if (logFile != null && Log.ToFile(logFile, keepFromLog.ToArray()) is { } logError) return Cant(Log.FailWhy, logError);
         Log.Write($"sf-mod-check {version} patch check on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}, .NET {Environment.Version}");
         Log.Write($"arguments: {string.Join(" ", a.Select(x => x.Contains(' ') ? $"\"{x}\"" : x))}");
         Log.Write($"working folder: {Environment.CurrentDirectory}");
