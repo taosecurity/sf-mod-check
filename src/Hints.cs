@@ -105,6 +105,10 @@ public static class Hints
         ["editorids"] =
             "Give each new record its own Editor ID that no master uses either. CK: open the form and change its " +
             "ID. xEdit: edit the EDID field. This usually comes from duplicating a record or Copy as New Record.",
+        ["editorid-prefix"] =
+            "Start every new record's Editor ID with the prefix (so the Object Window filter finds them all). CK: open " +
+            "the form and change its ID. xEdit: edit the EDID field. A record copied from another author's mod keeps " +
+            "its name: list it in the --editorid-exceptions file instead (Name* covers a whole prefix).",
         ["trees"] =
             "The plugin edits an official Story Manager or Planet Content Manager node. Every mod that edits the same " +
             "node conflicts, and the last one loaded wins. CK: make your own node under the official branch (Story " +

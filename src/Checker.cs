@@ -39,6 +39,12 @@ public sealed class Options
     public List<string> Inis = new();
     /// <summary>Voice archives of other languages are skipped (--language, default en).</summary>
     public string Language = "en";
+    /// <summary>--editorid-prefix (0.31.0): every new record's EditorID must start with it (EditorIdPrefix.cs); null = no check.</summary>
+    public string? EditorIdPrefix;
+    /// <summary>--editorid-exceptions (0.31.0): records that keep their names; null = none.</summary>
+    public EditorIdExceptions? EditorIdExceptions;
+    /// <summary>False when the caller (release, over several plugins) reports the unused exceptions lines itself.</summary>
+    public bool ReportUnusedEditorIdExceptions = true;
 }
 
 public sealed class Result
@@ -54,6 +60,10 @@ public sealed class Result
     public string Summary = "";
     /// <summary>0.10.0: the ships listing (Ships.cs); empty when the plugin has no ship base form.</summary>
     public List<Ships.Listing> ShipListings = new();
+    /// <summary>0.31.0: the --editorid-prefix summary line (null when the option wasn't given or the plugin couldn't be read).</summary>
+    public string? EditorIdPrefixSummary;
+    /// <summary>0.31.0: the --editorid-exceptions lines that matched a record (as EditorIdExceptions.Lines spells them).</summary>
+    public readonly HashSet<string> EditorIdExceptionsUsed = new(StringComparer.Ordinal);
     public int Errors => Findings.Count(f => f.Severity == "ERROR");
     public int Warnings => Findings.Count(f => f.Severity == "WARNING");
     public bool Has(string severity, string check) => Findings.Any(f => f.Severity == severity && f.Check == check);
@@ -454,6 +464,23 @@ public static class Checker
         }
         catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"editorids: {e}"); add("WARNING", "editorids", $"EditorIDs not checked: {e.GetType().Name}: {e.Message}"); }
         Stage("editorids");
+        // 1d. --editorid-prefix (0.31.0): every record the plugin adds (not overrides) starts with the prefix
+        if (o.EditorIdPrefix is { } prefix)
+        {
+            try
+            {
+                var seen = new HashSet<FormKey>();
+                var own = new List<(string?, string)>();
+                foreach (var (rec, _) in perRecord)
+                    if (rec.FormKey.ModKey == selfKey && seen.Add(rec.FormKey)) own.Add((rec.EditorID, Name(rec)));
+                var counts = EditorIdPrefix.Run(own, prefix, o.EditorIdExceptions, add, r.EditorIdExceptionsUsed, o.ReportUnusedEditorIdExceptions);
+                r.EditorIdPrefixSummary = EditorIdPrefix.Summary(counts, prefix, o.EditorIdExceptions);
+                Log.Write(r.EditorIdPrefixSummary);
+            }
+            // asked for, so not checked is an ERROR, never a quiet pass
+            catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"editorid-prefix: {e}"); add("ERROR", "editorid-prefix", $"EditorID prefix not checked: {e.GetType().Name}: {e.Message}"); }
+            Stage("editorid-prefix");
+        }
 
         foreach (var n in navKeys) if (n.Key is { } nk) targets.Add(nk);
 

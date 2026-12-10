@@ -2,7 +2,7 @@
 // build gates use: it prints ERROR / WARNING lines, a HINT line per check that found something, and one RESULT line.
 // Exit 0 = no errors, 1 = errors, 2 = could not run.
 //   sf-mod-check check <plugin> [--data <Data folder>] [--masters-dir <folder>]... [--max <lines per check>] [--quiet] [--no-hints]
-//                    [--no-assets] [--ini <file>]... [--language <code>]
+//                    [--no-assets] [--ini <file>]... [--language <code>] [--editorid-prefix <p> [--editorid-exceptions <file>]] (0.31.0)
 //                             [--verbose] [--log <file>]        (troubleshooting log: Log.cs)
 //   sf-mod-check conflict [--plugins <Plugins.txt>] [--data D] [--extra-data F] [--out F] [--max-memory GB] [--no-assets]
 //                       [--no-priorities] [--ini F]... [--language C] [--quiet] [--verbose] [--log <file>]        (whole load order: ConflictCommand.cs; exit 0, 2 or 3)
@@ -43,6 +43,7 @@ const string DefaultData = Cli.SteamData;
 const string Usage =
     "usage: sf-mod-check check <plugin> [--data <Data folder>] [--masters-dir <folder>]... [--max <lines per check>] [--quiet] [--no-hints]\n" +
     "                                 [--no-assets] [--ini <file>]... [--language <code>] [--verbose] [--log <file>]\n" +
+    "                                 [--editorid-prefix <prefix> [--editorid-exceptions <file>]]\n" +
     "       sf-mod-check conflict [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]] [--data <Data folder>] [--extra-data <folder or archive>]\n" +
     "                           [--out <folder>] [--max-memory <GB>] [--no-assets] [--no-priorities] [--ini <file>]... [--language <code>]\n" +
     "                           [--quiet] [--verbose] [--log <file>]\n" +
@@ -244,6 +245,14 @@ int CheckLogged(string[] a, out bool resultPrinted, out string cantWhy)
                     return 2;
                 }
                 o.Language = lang; break;
+            case "--editorid-prefix":   // 0.31.0 (EditorIdPrefix.cs)
+                if (Value(ref i, "the prefix every new record's EditorID starts with") is not { } pre) return 2;
+                if (EditorIdPrefix.BadPrefix(pre) is { } badPre) { Console.Error.WriteLine(badPre); return 2; }
+                o.EditorIdPrefix = pre; break;
+            case "--editorid-exceptions":
+                if (Value(ref i, "a text file of EditorIDs that keep their names") is not { } exf) return 2;
+                if (EditorIdPrefix.Read(exf, out var exError) is not { } ex) { Console.Error.WriteLine(exError); return 2; }
+                o.EditorIdExceptions = ex; break;
             // Help that was asked for: stdout, exit 0, no RESULT line (0.13.0; until then exit 2 with a RESULT line).
             case "-h": case "--help": Console.WriteLine(Usage); return 0;
             default:
@@ -268,6 +277,11 @@ int CheckLogged(string[] a, out bool resultPrinted, out string cantWhy)
                 plugin = a[i];
                 break;
         }
+    }
+    if (o.EditorIdExceptions != null && o.EditorIdPrefix == null)
+    {
+        Console.Error.WriteLine("--editorid-exceptions works only with --editorid-prefix (it lists the records that keep a name without the prefix); add --editorid-prefix <prefix> or leave it out");
+        return 2;
     }
     if (plugin == null)
     {
@@ -381,6 +395,7 @@ int CheckLogged(string[] a, out bool resultPrinted, out string cantWhy)
             Console.WriteLine($"HINT [{g.Key.Check}] {hint}");
     }
     if (Ships.Summary(r.ShipListings) is { } shipLine) Console.WriteLine(shipLine);
+    if (r.EditorIdPrefixSummary is { } prefixLine) Console.WriteLine(SafeText.OneLine(prefixLine));   // 0.31.0
     var note = r.CannotCheckLinks ? "; links not checked" : "";
     if (r.ScenesNotChecked > 0) note += $"; {r.ScenesNotChecked} official scene{(r.ScenesNotChecked == 1 ? "" : "s")} not checked ({r.ScenesNotCheckedWhy})";
     var verdict = r.Errors > 0 ? "FAILED" : "OK";

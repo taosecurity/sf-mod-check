@@ -781,13 +781,20 @@ public static class ReleaseNeeds
     static void PluginCheck(ReleaseContext c, List<(ReleasePackage Package, string Path)> plugins, List<ReleaseFinding> findings)
     {
         var dirs = PluginDirs(c).Concat(c.Options.MastersDirs).ToList();
+        // --editorid-prefix (0.31.0): an exceptions line is unused only when no plugin of the run matched it
+        var usedLines = new HashSet<string>(StringComparer.Ordinal);
+        bool prefixRan = false;
         foreach (var (_, path) in plugins)
         {
             var name = Path.GetFileName(path);
             Result r;
             try
             {
-                r = Checker.Run(new Options { Plugin = path, DataDir = c.DataDir, MastersDirs = dirs, NoAssets = true });
+                r = Checker.Run(new Options
+                {
+                    Plugin = path, DataDir = c.DataDir, MastersDirs = dirs, NoAssets = true,
+                    EditorIdPrefix = c.Options.EditorIdPrefix, EditorIdExceptions = c.Options.EditorIdExceptions, ReportUnusedEditorIdExceptions = false,
+                });
             }
             catch (Exception e) when (Fatal.Recoverable(e))
             {
@@ -805,6 +812,11 @@ public static class ReleaseNeeds
             var note = r.CannotCheckLinks ? "; links not checked" : "";
             if (r.ScenesNotChecked > 0) note += $"; {r.ScenesNotChecked} official scene{(r.ScenesNotChecked == 1 ? "" : "s")} not checked ({r.ScenesNotCheckedWhy})";
             findings.Add(new(Level.Note, "plugin-check", $"{name}: {(r.Errors > 0 ? "FAILED" : "OK")}, {r.Errors} errors, {r.Warnings} warnings{note} ({r.Summary})"));
+            if (r.EditorIdPrefixSummary is { } prefixLine) { findings.Add(new(Level.Note, "plugin-check", $"{name}: {prefixLine}")); prefixRan = true; }
+            usedLines.UnionWith(r.EditorIdExceptionsUsed);
         }
+        if (prefixRan && c.Options.EditorIdExceptions is { } ex)
+            foreach (var line in ex.Lines.Where(l => !usedLines.Contains(l)))
+                findings.Add(new(Level.Warning, "plugin-check", $"[editorid-prefix] {EditorIdPrefix.Unused(ex, line, "the plugins add")}"));
     }
 }

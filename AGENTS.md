@@ -149,6 +149,15 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
    log (`--log` or `--verbose`) also lists records that lack a field every official record of their type has; that
    listing is never a finding.
 
+   A mod whose records all start with one EditorID prefix (0.31.0): `--editorid-prefix Abc` makes each record the
+   plugin adds (not overrides) whose EditorID doesn't start with `Abc` (letter case counts) an
+   `ERROR [editorid-prefix]` line; records with no EditorID are only counted, in one `editorid-prefix:` line before
+   RESULT. `--editorid-exceptions keep-names.txt` lists the EditorIDs that keep their names (one per line, `Name*` for
+   a prefix, `#` for a comment; UTF-8); a line that matches no record is a WARNING. The file is read only when named.
+   It checks; it never renames. A bad prefix, a missing or non-UTF-8 file, or `--editorid-exceptions` alone is exit 2.
+
+       sf-mod-check check MyMod.esm --editorid-prefix Abc --editorid-exceptions keep-names.txt
+
 7. Check a whole load order for conflicts (Steam, the game's own `%LOCALAPPDATA%\Starfield\Plugins.txt`), then open
    `sf-mod-check-conflict\report.html`:
 
@@ -286,6 +295,12 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     FAIL. An entry that matches nothing is a `WARNING [accept]` line. A malformed entry, or an `--accept-file` that
     can't be read, is exit 2. The file holds one entry per line; `#` starts a comment. Accept only a finding the
     user has looked at and agreed is a known gap; never add an entry on your own judgement.
+
+    `--editorid-prefix <prefix>` and `--editorid-exceptions <file>` (0.31.0) run the same EditorID prefix check as
+    `check` on every plugin in the zips: a record to rename is a `PROBLEM [plugin-check]` line in every profile, each
+    plugin's counts a NOTE, and an exceptions line that no plugin of the run matched is one WARNING.
+
+        sf-mod-check release MyMod-1.0.0.zip --editorid-prefix Abc --editorid-exceptions keep-names.txt
 
 14. Look over a downloaded mod before installing it (0.8.0). The report goes next to the download unless `--out` is
     given; open the `.html` file:

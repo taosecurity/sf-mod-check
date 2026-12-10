@@ -347,7 +347,7 @@ public class ExeTests
             System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(dir!.FullName, "src", file)), @"case ""(--[a-z0-9-]+)"":")
                 .Select(m => m.Groups[1].Value).Where(o => o != "--help").ToHashSet();
         var check = Options("Program.cs");
-        Assert.Equal(new[] { "--data", "--ini", "--language", "--log", "--masters-dir", "--max", "--no-assets", "--no-hints", "--quiet", "--verbose" }, check.Order());
+        Assert.Equal(new[] { "--data", "--editorid-exceptions", "--editorid-prefix", "--ini", "--language", "--log", "--masters-dir", "--max", "--no-assets", "--no-hints", "--quiet", "--verbose" }, check.Order());   // --editorid-*: 0.31.0
         // 0.16.0: conflict's load-order options (with --mo2 and --profile) are read by LoadOrderInput.cs
         var conflict = Options("ConflictCommand.cs").Union(Options("LoadOrderInput.cs")).ToHashSet();
         Assert.Equal(new[] { "--data", "--extra-data", "--ini", "--language", "--log", "--max-memory", "--mo2", "--no-assets", "--no-priorities", "--out", "--plugins", "--profile", "--quiet", "--verbose" }, conflict.Order());
@@ -508,7 +508,7 @@ public class ExeTests
         var re = new System.Text.RegularExpressions.Regex(@"\b[Aa]dd\((?:""(?:ERROR|WARNING)""|sev), ""([a-z-]+)""");
         var used = Directory.GetFiles(Path.Combine(dir!.FullName, "src"), "*.cs")
             .SelectMany(f => re.Matches(File.ReadAllText(f)).Select(m => m.Groups[1].Value)).ToHashSet();
-        Assert.Equal(22, used.Count);   // structure, header, ids, records, read, links, navi, conditions, dialogue, scenes, editorids, itm, assets, trees, ships (0.10.0), quest-stage-unset, quest-stage-missing (0.19.0), scene-phase-missing, scene-no-exit, stage-gate-unset, stage-set-unchecked, scene-topic-unused (0.24.0)
+        Assert.Equal(23, used.Count);   // structure, header, ids, records, read, links, navi, conditions, dialogue, scenes, editorids, itm, assets, trees, ships (0.10.0), quest-stage-unset, quest-stage-missing (0.19.0), scene-phase-missing, scene-no-exit, stage-gate-unset, stage-set-unchecked, scene-topic-unused (0.24.0), editorid-prefix (0.31.0)
         Assert.Equal(used.OrderBy(x => x), Hints.ByCheck.Keys.OrderBy(x => x));
         Assert.All(Hints.ByCheck.Values, h => Assert.True(h.Length > 40 && !h.Contains('\n'), "hint too short or not one line: " + h));
         // README's "For Creation Kit and xEdit authors" section repeats each hint word for word.

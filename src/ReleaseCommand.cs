@@ -59,6 +59,9 @@ public sealed class ReleaseOptions
     public bool SizeTotal { get; set; }
     /// <summary>--accept and --accept-file entries: known findings that print as ACCEPTED and don't count (ReleaseAccept).</summary>
     public List<AcceptEntry> Accept { get; } = new();
+    /// <summary>--editorid-prefix and --editorid-exceptions (0.31.0): passed to each plugin's check (EditorIdPrefix.cs).</summary>
+    public string? EditorIdPrefix { get; set; }
+    public EditorIdExceptions? EditorIdExceptions { get; set; }
 }
 
 /// <summary>One input: an unpacked zip, a folder used in place, or the run's loose .ba2 and plugin files.</summary>
@@ -97,7 +100,11 @@ public static class ReleaseCommand
         "                          [--profile basic|house|creations] [--creations-master <plugin>]... [--size-total]\n" +
         "                          [--tested <zip|ba2>]... [--stage <folder>]\n" +
         "                          [--accept <rule>:<plugin>:<detail>]... [--accept-file <file>]...\n" +
+        "                          [--editorid-prefix <prefix> [--editorid-exceptions <file>]]\n" +
         "                          [--quiet] [--verbose] [--log <file>]\n" +
+        "  --editorid-prefix (0.31.0): each plugin's new records (not overrides) whose EditorID doesn't start with the prefix\n" +
+        "  are a PROBLEM; --editorid-exceptions names a file of EditorIDs that keep their names (one per line, Name* for a\n" +
+        "  prefix, # for a comment); a line that matches no record is a WARNING.\n" +
         "  Sound rules (0.23.0): sound-event-missing (WARNING) a record names a Wwise event that no loaded sound bank holds,\n" +
         "  so the sound is silent; sound-bank-manifest-missing (WARNING) a bank of the mod's own has no <bank id>.json beside\n" +
         "  it; sound-bank-name and music-track-silent (NOTE). --accept takes sound-event-missing and\n" +
@@ -227,6 +234,14 @@ public static class ReleaseCommand
                     if (Value(ref i, "a text file of --accept entries (one per line)") is not { } af) return BadArgs();
                     if (ReleaseAccept.ReadFile(af, out var afError) is not { } entries) { Console.Error.WriteLine(afError); return BadArgs(); }
                     o.Accept.AddRange(entries); break;
+                case "--editorid-prefix":   // 0.31.0
+                    if (Value(ref i, "the prefix every new record's EditorID starts with") is not { } pre) return BadArgs();
+                    if (EditorIdPrefix.BadPrefix(pre) is { } badPre) { Console.Error.WriteLine(badPre); return BadArgs(); }
+                    o.EditorIdPrefix = pre; break;
+                case "--editorid-exceptions":
+                    if (Value(ref i, "a text file of EditorIDs that keep their names") is not { } exf) return BadArgs();
+                    if (EditorIdPrefix.Read(exf, out var exError) is not { } ex) { Console.Error.WriteLine(exError); return BadArgs(); }
+                    o.EditorIdExceptions = ex; break;
                 case "--log":
                     if (Value(ref i, "a file name") is not { } lf) return BadArgs();
                     logFile = lf; break;
@@ -253,6 +268,11 @@ public static class ReleaseCommand
         {
             Console.Error.WriteLine(Usage);
             Console.Error.WriteLine("To check a mod before you upload it, run: sf-mod-check release MyMod-1.0.0.zip");
+            return BadArgs();
+        }
+        if (o.EditorIdExceptions != null && o.EditorIdPrefix == null)
+        {
+            Console.Error.WriteLine("--editorid-exceptions works only with --editorid-prefix (it lists the records that keep a name without the prefix); add --editorid-prefix <prefix> or leave it out");
             return BadArgs();
         }
         if (o.SizeTotal && o.Profile != "creations")
