@@ -881,7 +881,7 @@ texture, `.mesh` geometry or sound shows the same way, as a WARNING line that na
 | `creations-master` | creations | A master that isn't Bethesda's (Starfield, the DLC, `BlueprintShips-Starfield.esm`, `SFBGS###` and `sftaNN` plugins and their `BlueprintShips-` files, by exact name, so `SFBGS003Fixes.esm` isn't one) and isn't known to be on Creations. Make it optional in code (`Game.IsPluginInstalled`), or allow it with `--creations-master` once you have seen it there. |
 | `creations-xbox` | creations | A PC archive with textures and no `<name>_xbox.ba2` twin (the Creation Kit's Xbox pack refuses PC textures). Any other archive with no twin is a WARNING (Xbox gets no archive). A PlayStation archive (`<name>_ps.ba2`, 0.29.0) is a console copy like the Xbox one, so it needs no twin of its own. |
 | `creations-size` | creations | A zip whose plugins and archives come to over 2 GB, the most a Creation may hold. Each zip (or folder) is checked on its own, since each one becomes its own Creation; with `--size-total` (0.15.0) all the inputs of the run are added up as one Creation. |
-| `creations-audio` | never | `.wem` or `.bnk` sound in an archive or loose (WARNING): PC-format audio is silent on Xbox and PlayStation until the Creation Kit makes their versions from WAV sources. |
+| `creations-audio` | never | PC-format sound where a console reads it (WARNING): loose `.wem` or `.bnk` files, a PC archive with sound and no `_xbox` or `_ps` copy, or `.wem` files in an Xbox or PlayStation archive whose format is Wwise Vorbis (format tag 0xFFFF, the PC format). PC-format audio is silent on Xbox and PlayStation until the Creation Kit makes their versions (WEM Opus, format tag 0x3041) from WAV sources. A console archive with no sound while its PC archive has some also warns. A console `.wem` of another format, or one that can't be read, is a NOTE: it wasn't checked. |
 | `creations-debug` | never | `Debug.Notification` or `Debug.MessageBox` that the player would see (WARNING), read from the compiled scripts. The Debug script does nothing on Xbox and PlayStation; show a Message record with `Show()` instead. A call counts as debug-only, and isn't reported, when its function's name mentions debug, trace or verbose, or when it sits inside an `If` that tests a debug switch (something so named) without negating it. |
 
 ## Check a plugin for Mutagen losses: `sf-mod-check gap`
@@ -1915,7 +1915,9 @@ harmful; you decide that after reading. `triage` doesn't list the mod's player-f
 
 - `<mod>`: a `.zip`, `.7z` or `.rar` download (unpacked into a temp folder that is always removed; password-protected
   archives are refused), a mod folder (for example `MO2\mods\SomeMod`, read where it is; never the game's own folders, and never a folder whose path can't be checked against them), or one plugin (with the
-  `<Plugin> - *.ba2` archives beside it).
+  `<Plugin> - *.ba2` archives beside it). For one plugin, scripts loose in the `Scripts` folder beside it are looked up by
+  name only (since 0.31.0): an attached script found there is named in a NOTE, not called missing, but triage doesn't read
+  those scripts; give it the mod's folder or download to check them too.
 - `--game <folder>`: the game's folder, its `Data` folder, or for Game Pass its `Content` folder. Without it, Steam's
   usual folder is used. With no game found, nothing is compared with the game and the report says so.
 - `--out <folder>`: where the report goes (default: next to the input, or the current folder when the input is

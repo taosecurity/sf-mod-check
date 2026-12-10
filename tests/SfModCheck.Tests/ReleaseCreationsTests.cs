@@ -427,7 +427,7 @@ public class ReleaseCreationsTests
         var pex = PexBytes.Build([new PObj("MyMod:Quest", "Quest", States: [("", [new PFn("OnInit", Locals: Locals, Code: [Notify("Hello")])])])]);
         var zip = MakeZip(s, "Mod-0.1.0.zip", ("MyMod.esm", ReleaseRulesTests.Plugin("Starfield.esm")),
             ("MyMod - Main.ba2", Ba2Stored(("scripts/mymod/quest.pex", pex))),
-            ("MyMod - Main_xbox.ba2", Ba2Stored(("scripts/mymod/quest.pex", pex), ("sound/voice/a.wem", T("x")))));
+            ("MyMod - Main_xbox.ba2", Ba2Stored(("scripts/mymod/quest.pex", pex), ("sound/voice/a.wem", Wem(ReleaseCreations.WemVorbis)))));
         var f = Run(s, zip);
         Assert.True(Of(f, "creations-debug", Level.Warning).Count == 1, List(f));
         Assert.Contains("MyMod - Main_xbox.ba2", Assert.Single(Of(f, "creations-audio", Level.Warning)).Text);
@@ -463,15 +463,85 @@ public class ReleaseCreationsTests
     }
 
     [Fact]
-    public void Sound_in_a_PC_archive_and_its_Xbox_twin_gives_one_warning()
+    public void PC_sound_copied_into_an_Xbox_twin_gives_one_warning_for_the_twin()
     {
-        // 0.10.0 code review round 2: one WARNING per pair, naming both archives
+        // 0.10.0 code review round 2: one WARNING per pair. 0.31.0: the PC archive's sound is what PC plays, so the
+        // WARNING is the twin's, whose .wem files are Wwise Vorbis (PC format)
         using var s = new Sandbox();
         var zip = MakeZip(s, "Snd-0.1.0.zip", ("Snd.esm", ReleaseRulesTests.Plugin("Starfield.esm")),
-            ("Snd - Main.ba2", Ba2("GNRL", "sound/voice/a.wem")), ("Snd - Main_xbox.ba2", Ba2("GNRL", "sound/voice/a.wem")));
+            ("Snd - Main.ba2", Ba2Stored(("sound/voice/a.wem", Wem(ReleaseCreations.WemVorbis)))),
+            ("Snd - Main_xbox.ba2", Ba2Stored(("sound/voice/a.wem", Wem(ReleaseCreations.WemVorbis)))));
         var f = Run(s, zip);
         var audio = Assert.Single(Of(f, "creations-audio", Level.Warning));
-        Assert.StartsWith("Snd-0.1.0.zip:Snd - Main.ba2 (1 sound file) and Snd - Main_xbox.ba2 (1 sound file).", audio.Text);
+        Assert.StartsWith("Snd-0.1.0.zip:Snd - Main_xbox.ba2: 1 of 1 .wem file is PC-format audio (Wwise Vorbis)", audio.Text);
+    }
+
+    /// <summary>A made-up .wem header: RIFF (or RIFX, big endian) WAVE, an optional chunk before "fmt ", then the
+    /// format tag. Only the header matters to the rule.</summary>
+    internal static byte[] Wem(int tag, bool bigEndian = false, byte[]? before = null)
+    {
+        using var o = new MemoryStream();
+        using var w = new BinaryWriter(o);
+        void U32(uint v) { var b = BitConverter.GetBytes(v); if (bigEndian) Array.Reverse(b); w.Write(b); }
+        void U16(ushort v) { var b = BitConverter.GetBytes(v); if (bigEndian) Array.Reverse(b); w.Write(b); }
+        w.Write(T(bigEndian ? "RIFX" : "RIFF")); U32(0); w.Write(T("WAVE"));
+        if (before != null) { w.Write(T("JUNK")); U32((uint)before.Length); w.Write(before); if (before.Length % 2 == 1) w.Write((byte)0); }
+        w.Write(T("fmt ")); U32(24); U16((ushort)tag); U16(1); U32(48000); U32(0); U16(0); U16(0); U32(0); U32(0);
+        w.Write(T("data")); U32(16); w.Write(new byte[16]);
+        w.Flush();
+        return o.ToArray();
+    }
+
+    [Fact]
+    public void A_wem_files_format_tag_is_read_from_its_fmt_chunk()
+    {
+        Assert.Equal(0xFFFF, ReleaseCreations.WemFormat(Wem(0xFFFF)));
+        Assert.Equal(0x3041, ReleaseCreations.WemFormat(Wem(0x3041)));
+        Assert.Equal(0x3041, ReleaseCreations.WemFormat(Wem(0x3041, bigEndian: true)));
+        Assert.Equal(0xFFFF, ReleaseCreations.WemFormat(Wem(0xFFFF, before: new byte[5])));   // an odd chunk is padded
+        Assert.Null(ReleaseCreations.WemFormat(T("x")));
+        Assert.Null(ReleaseCreations.WemFormat(Wem(0xFFFF)[..20]));   // cut inside the fmt chunk's header
+    }
+
+    [Fact]
+    public void Console_archives_with_WEM_Opus_sound_pass_and_PC_format_sound_there_warns()
+    {
+        // 0.31.0 (next step 11): v0.30.0 warned "PC-format audio" on every console archive with sound, even when its
+        // .wem files were WEM Opus (format tag 0x3041), the console format the Creation Kit makes
+        using var s = new Sandbox();
+        var pc = Ba2Stored(("sound/voice/my.esm/a.wem", Wem(ReleaseCreations.WemVorbis)), ("sound/voice/my.esm/b.wem", Wem(ReleaseCreations.WemVorbis)));
+        // stored, zlib and LZ4 entries are all read
+        var opus = Ba2CommandTests.Gnrl(("sound/voice/my.esm/a.wem", Wem(ReleaseCreations.WemOpus), Ba2CommandTests.Pack.Zlib),
+            ("sound/voice/my.esm/b.wem", Wem(ReleaseCreations.WemOpus), Ba2CommandTests.Pack.Stored));
+        var opusLz4 = Ba2CommandTests.Gnrl(("sound/voice/my.esm/a.wem", Wem(ReleaseCreations.WemOpus), Ba2CommandTests.Pack.Lz4),
+            ("sound/voice/my.esm/b.wem", Wem(ReleaseCreations.WemOpus), Ba2CommandTests.Pack.Lz4));
+        var good = MakeZip(s, "Good-0.1.0.zip", ("My.esm", ReleaseRulesTests.Plugin("Starfield.esm")),
+            ("My - Main.ba2", pc), ("My - Main_xbox.ba2", opus), ("My - Main_ps.ba2", opusLz4));
+        var g = Run(s, good);
+        Assert.True(Of(g, "creations-audio", Level.Warning).Count == 0 && Of(g, "creations-audio", Level.Note).Count == 0, List(g));
+
+        // PC-format sound copied into the PlayStation archive warns, for that archive only
+        var vorbisPs = Ba2CommandTests.Gnrl(("sound/voice/my.esm/a.wem", Wem(ReleaseCreations.WemOpus), Ba2CommandTests.Pack.Zlib),
+            ("sound/voice/my.esm/b.wem", Wem(ReleaseCreations.WemVorbis), Ba2CommandTests.Pack.Zlib));
+        var bad = MakeZip(s, "Bad-0.1.0.zip", ("My.esm", ReleaseRulesTests.Plugin("Starfield.esm")),
+            ("My - Main.ba2", pc), ("My - Main_xbox.ba2", opus), ("My - Main_ps.ba2", vorbisPs));
+        var audio = Assert.Single(Of(Run(s, bad), "creations-audio", Level.Warning));
+        Assert.StartsWith("Bad-0.1.0.zip:My - Main_ps.ba2: 1 of 2 .wem files is PC-format audio (Wwise Vorbis)", audio.Text);
+
+        // a console archive with no sound while its PC archive has some still warns
+        var none = MakeZip(s, "None-0.1.0.zip", ("My.esm", ReleaseRulesTests.Plugin("Starfield.esm")),
+            ("My - Main.ba2", pc), ("My - Main_xbox.ba2", opus), ("My - Main_ps.ba2", Ba2Stored(("meshes/a.nif", T("x")))));
+        Assert.StartsWith("None-0.1.0.zip:My - Main_ps.ba2: no sound files, though its PC archive My - Main.ba2 has 2 sound files",
+            Assert.Single(Of(Run(s, none), "creations-audio", Level.Warning)).Text);
+
+        // a .wem of another format, or not a Wwise header, is a NOTE, never a WARNING
+        var odd = MakeZip(s, "Odd-0.1.0.zip", ("My.esm", ReleaseRulesTests.Plugin("Starfield.esm")),
+            ("My - Main.ba2", pc), ("My - Main_xbox.ba2", Ba2Stored(("sound/voice/my.esm/a.wem", Wem(0x0002)), ("sound/voice/my.esm/b.wem", T("x")))));
+        var o = Run(s, odd);
+        Assert.Empty(Of(o, "creations-audio", Level.Warning));
+        var note = Assert.Single(Of(o, "creations-audio", Level.Note)).Text;
+        Assert.Contains("2 of 2 .wem files not checked for the console format", note);
+        Assert.Contains("format tag 0x0002", note);
     }
 
     [Fact]
@@ -490,8 +560,10 @@ public class ReleaseCreationsTests
         var b = Path.Combine("OptionB", "Opt - Main.ba2");
         var xbox = Assert.Single(Of(f, "creations-xbox", Level.Problem));
         Assert.True(xbox.Text.StartsWith($"Opt-0.1.0.zip:{a}: 1 texture and no Opt - Main_xbox.ba2."), List(f));
-        // one sound WARNING, for OptionB's PC archive only (its twin holds no sound)
-        Assert.Equal($"Opt-0.1.0.zip:{b}: 1 sound file.", Assert.Single(Of(f, "creations-audio", Level.Warning)).Text.Split(" PC-format")[0]);
+        // one sound WARNING, for OptionB's Xbox twin, which holds no sound though its PC archive does (0.31.0; v0.30.0
+        // gave it to the PC archive); OptionA's archive, with no sound, pairs with nothing
+        Assert.StartsWith($"Opt-0.1.0.zip:{Path.Combine("OptionB", "Opt - Main_xbox.ba2")}: no sound files, though its PC archive {b} has 1 sound file,",
+            Assert.Single(Of(f, "creations-audio", Level.Warning)).Text);
         // OptionB's twin script is read: no PC archive in its folder holds it; its label names the folder too
         // ... and the zip's name, as loose scripts' labels have (round 5)
         Assert.StartsWith("Opt-0.1.0.zip:" + Path.Combine("OptionB", "Opt - Main_xbox.ba2") + ":", Assert.Single(Of(f, "creations-debug", Level.Warning)).Text);
@@ -503,9 +575,9 @@ public class ReleaseCreationsTests
         // 0.10.0 code review round 5: the twin was named by its bare file name
         using var s = new Sandbox();
         var zip = MakeZip(s, "Snd-0.1.0.zip", ("Snd.esm", ReleaseRulesTests.Plugin("Starfield.esm")),
-            ("OptionA/Snd - Main.ba2", Ba2("GNRL", "sound/voice/a.wem")), ("OptionA/Snd - Main_xbox.ba2", Ba2("GNRL", "sound/voice/a.wem")));
+            ("OptionA/Snd - Main.ba2", Ba2("GNRL", "sound/voice/a.wem")), ("OptionA/Snd - Main_xbox.ba2", Ba2Stored(("sound/voice/a.wem", Wem(ReleaseCreations.WemVorbis)))));
         var audio = Assert.Single(Of(Run(s, zip), "creations-audio", Level.Warning));
-        Assert.StartsWith($"Snd-0.1.0.zip:{Path.Combine("OptionA", "Snd - Main.ba2")} (1 sound file) and {Path.Combine("OptionA", "Snd - Main_xbox.ba2")} (1 sound file).", audio.Text);
+        Assert.StartsWith($"Snd-0.1.0.zip:{Path.Combine("OptionA", "Snd - Main_xbox.ba2")}: 1 of 1 .wem file is PC-format audio", audio.Text);
     }
 
     [Fact]

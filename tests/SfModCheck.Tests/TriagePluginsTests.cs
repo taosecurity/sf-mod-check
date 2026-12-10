@@ -58,14 +58,17 @@ public class TriagePluginsTests
             return PluginWriter.Write(mod, dir ?? ModDir, g, o ?? NoGap);
         }
 
-        public TriageContext Context(string? dataDir = null)
+        /// <summary>The mod folder as triage's input, or with plugin set, that bare plugin (0.31.0).</summary>
+        public TriageContext Context(string? dataDir = null, string? plugin = null)
         {
             var data = dataDir ?? Data;
-            var (root, files) = TriageCommand.Gather(TriageInputKind.Folder, ModDir, "unused");
+            var kind = plugin == null ? TriageInputKind.Folder : TriageInputKind.Plugin;
+            var input = plugin ?? ModDir;
+            var (root, files) = TriageCommand.Gather(kind, input, "unused");
             var report = new TriageReport { InputName = "Mod", HasGame = File.Exists(Path.Combine(data, "Starfield.esm")), DataDir = data };
             return new TriageContext
             {
-                Options = new TriageOptions { DataDir = data }, Kind = TriageInputKind.Folder, InputPath = ModDir, Root = root, Files = files,
+                Options = new TriageOptions { DataDir = data }, Kind = kind, InputPath = input, Root = root, Files = files,
                 DataPrefix = "", DataDir = data, Work = Sub("work"), Report = report,
             };
         }
@@ -119,6 +122,31 @@ public class TriagePluginsTests
         var look = One(Run(c), TriageLevel.Look, "trlink.esm", "1 attached script is in neither the mod (loose or in its archives) nor the game's archives, so it doesn't run");
         Assert.Contains("TrTest:InLink", look.Text);
         Assert.EndsWith(" (triage skipped 1 linked item, which may hold it; see Files)", look.Text);
+    }
+
+    [Fact]
+    public void A_bare_plugins_scripts_loose_beside_it_are_found_not_missing()
+    {
+        // 0.31.0 (check 15): triage on a bare plugin reads only the plugin and its archives, so a script loose in the
+        // Scripts folder beside it was called missing though the game runs it from there. It is now looked up there
+        // (by name, never read) and named in a NOTE; a script found nowhere keeps its LOOK.
+        using var game = new Game();
+        var plugin = game.Mod("TrBare.esm", (m, _) =>
+            m.Activators.AddNew("TrB_Act").VirtualMachineAdapter = new VirtualMachineAdapter
+            {
+                Scripts = { new ScriptEntry { Name = "TrTest:Beside" }, new ScriptEntry { Name = "TrTest:Deep:Frag" }, new ScriptEntry { Name = "TrTest:Gone" } },
+            });
+        Directory.CreateDirectory(Path.Combine(game.ModDir, "scripts", "TrTest", "Deep"));   // any case, as the game reads it
+        File.WriteAllText(Path.Combine(game.ModDir, "scripts", "TrTest", "Beside.pex"), "x");
+        File.WriteAllText(Path.Combine(game.ModDir, "scripts", "TrTest", "Deep", "Frag.pex"), "x");
+        var c = game.Context(plugin: plugin);
+        Assert.DoesNotContain(c.Files, x => x.EndsWith(".pex", StringComparison.Ordinal));   // still not read as the mod's files
+        var f = Run(c);
+        var miss = One(f, TriageLevel.Look, "trbare.esm", "1 attached script is in neither the mod");
+        Assert.Contains("TrTest:Gone", miss.Text);
+        Assert.DoesNotContain("TrTest:Beside", miss.Text);
+        var note = One(f, TriageLevel.Note, "trbare.esm", "2 attached scripts aren't in the plugin's archives or the game's, but are loose in the Scripts folder beside it");
+        Assert.Contains("give triage the mod's folder or download", note.Text);
     }
 
     [Fact]

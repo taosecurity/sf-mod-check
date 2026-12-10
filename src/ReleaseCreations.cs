@@ -12,8 +12,12 @@
 //                                 pack refuses PC textures); WARNING for any other archive with no twin. A
 //                                 PlayStation archive ("<name>_ps.ba2", 0.29.0; the Creation Kit lists _xbox and _ps
 //                                 side by side) is a console copy like the Xbox one: it needs no twin of its own
-//   creations-audio      WARNING  .wem or .bnk sound, in an archive or loose: PC-format audio is silent on consoles
-//                                 until the Creation Kit makes their versions from WAV sources
+//   creations-audio      WARNING  PC-format sound where a console reads it: loose .wem or .bnk files, a PC archive
+//                                 with sound and no Xbox or PlayStation twin, or a console archive's .wem files in
+//                                 Wwise Vorbis (format tag 0xFFFF, PC). 0.31.0: a console archive's .wem files are
+//                                 read, so WEM Opus (0x3041, the console format) passes; a console archive with no
+//                                 sound while its PC archive has some warns too. A .wem of another or unreadable
+//                                 format is a NOTE (not checked)
 //   creations-size       PROBLEM  a zip's plugins and archives over 2 GB (each zip is its own Creation); with
 //                                 --size-total (0.15.0) every input of the run together, as one Creation
 //   creations-debug      WARNING  Debug.Notification or Debug.MessageBox the player would see: the Debug script does
@@ -160,6 +164,63 @@ public static class ReleaseCreations
     /// can hold archives of the same name, and each pairs only with its own folder's twin).</summary>
     static string XboxTwinPath(string archive) => Path.Combine(Path.GetDirectoryName(archive) ?? "", XboxTwin(archive));
 
+    /// <summary>The full path of a PC archive's PlayStation twin, in the same folder (0.31.0).</summary>
+    static string PsTwinPath(string archive) => Path.Combine(Path.GetDirectoryName(archive) ?? "", Path.GetFileNameWithoutExtension(archive) + "_ps.ba2");
+
+    /// <summary>The Wwise format tag a .wem file's header gives (the first field of its "fmt " chunk; RIFF is little
+    /// endian, RIFX big endian), or null when the bytes aren't a RIFF/RIFX WAVE with that chunk inside them. 0xFFFF is
+    /// Wwise Vorbis (PC), 0x3041 WEM Opus (consoles).</summary>
+    internal static int? WemFormat(ReadOnlySpan<byte> h)
+    {
+        if (h.Length < 12 || !h[8..12].SequenceEqual("WAVE"u8)) return null;
+        bool le = h[..4].SequenceEqual("RIFF"u8);
+        if (!le && !h[..4].SequenceEqual("RIFX"u8)) return null;
+        long pos = 12;
+        while (pos + 8 <= h.Length)
+        {
+            var size = le ? System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(h[(int)(pos + 4)..]) : System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(h[(int)(pos + 4)..]);
+            if (h.Slice((int)pos, 4).SequenceEqual("fmt "u8))
+                return pos + 10 > h.Length ? null : le ? System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(h[(int)(pos + 8)..]) : System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(h[(int)(pos + 8)..]);
+            pos += 8L + size + (size & 1);   // RIFF pads a chunk of odd size to an even one
+        }
+        return null;
+    }
+
+    public const int WemVorbis = 0xFFFF, WemOpus = 0x3041;
+
+    /// <summary>A console archive's .wem files by format: Vorbis (PC), Opus (console), and the rest (another tag, not a
+    /// WAVE header, or not readable), with up to three of the rest's reasons for the NOTE.</summary>
+    sealed record WemCounts(int Vorbis, int Opus, int Rest, List<string> Why);
+
+    static WemCounts WemFormats(string archive)
+    {
+        int vorbis = 0, opus = 0, rest = 0;
+        var why = new List<string>();
+        void Other(string entry, string reason) { rest++; if (why.Count < 3) why.Add($"{entry} ({reason})"); }
+        Ba2Command.Index index;
+        try { index = Ba2Command.Read(archive); }
+        catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            var wems = Ba2Names.Read(archive).Count(n => n.EndsWith(".wem", StringComparison.Ordinal));
+            return new(0, 0, wems, [$"the archive's file records can't be read: {e.Message}"]);
+        }
+        using var f = File.OpenRead(archive);
+        foreach (var it in index.Items.Where(x => x.Name.EndsWith(".wem", StringComparison.Ordinal)))
+        {
+            byte[] head;
+            try { head = Ba2Command.EntryHead(f, index, it, 4096, 256L * 1024 * 1024); }
+            catch (Exception e) when (e is InvalidDataException or IOException) { Other(it.Name, e.Message); continue; }
+            switch (WemFormat(head))
+            {
+                case WemVorbis: vorbis++; break;
+                case WemOpus: opus++; break;
+                case null: Other(it.Name, "no Wwise WAVE header"); break;
+                case int tag: Other(it.Name, $"format tag 0x{tag:X4}"); break;
+            }
+        }
+        return new(vorbis, opus, rest, why);
+    }
+
     /// <summary>The full path of an Xbox twin's PC archive, in the same folder.</summary>
     static string PcTwinPath(string xboxArchive) => Path.Combine(Path.GetDirectoryName(xboxArchive) ?? "", PcTwin(xboxArchive));
 
@@ -249,19 +310,26 @@ public static class ReleaseCreations
                         Log.Write($"creations: {p.Name}:{an}: {(IsXbox(name) ? "Xbox" : "PlayStation")} archive not read, so its sound wasn't checked (ba2-unreadable reports it)");
                     continue;
                 }
-                // sound is counted in every archive, the Xbox one too (code review: copied PC sound there is the case
-                // this rule is for); a PC archive and its Xbox twin that both hold sound share one WARNING (round 2)
+                // sound is counted in every archive. 0.31.0: a console archive's .wem files are read, so only PC-format
+                // (Wwise Vorbis) sound there warns, and WEM Opus, the console format, passes; a PC archive's sound warns
+                // only when it has no console twin, whose own sound is what consoles play.
                 int sound = inside.Count(n => SoundExts.Any(e => n.EndsWith(e, StringComparison.Ordinal)));
-                bool pairShared = IsXbox(name) ? SoundIn(PcTwinPath(a)) > 0 : SoundIn(XboxTwinPath(a)) > 0;
-                if (sound > 0 && IsXbox(name) && pairShared)
-                    Log.Write($"creations: {p.Name}:{an}: {sound} sounds, reported with its PC twin {ArchiveLabel(p, PcTwinPath(a))}");
-                else if (sound > 0 && pairShared)
-                    Add(Level.Warning, "creations-audio", $"{p.Name}:{an} ({Files(sound, "sound file")}) and {ArchiveLabel(p, XboxTwinPath(a))} ({Files(SoundIn(XboxTwinPath(a)), "sound file")}). PC-format audio is silent on Xbox and PlayStation; let the Creation Kit make their versions from WAV sources, or use the game's own sounds.");
-                else if (sound > 0)
-                    Add(Level.Warning, "creations-audio", $"{p.Name}:{an}: {Files(sound, "sound file")}. PC-format audio is silent on Xbox and PlayStation; let the Creation Kit make their versions from WAV sources, or use the game's own sounds.");
                 if (IsConsole(name))
                 {
                     var console = IsXbox(name) ? "Xbox" : "PlayStation";   // 0.29.0: a _ps archive is a console copy too
+                    int pcSound = SoundIn(PcTwinPath(a));
+                    if (sound == 0 && pcSound > 0)
+                        Add(Level.Warning, "creations-audio", $"{p.Name}:{an}: no sound files, though its PC archive {ArchiveLabel(p, PcTwinPath(a))} has {Files(pcSound, "sound file")}, so {console} players hear none of them; let the Creation Kit make the {console} versions from WAV sources and pack them here.");
+                    else if (sound > 0)
+                    {
+                        var w = WemFormats(a);
+                        int wems = w.Vorbis + w.Opus + w.Rest;
+                        if (w.Vorbis > 0)
+                            Add(Level.Warning, "creations-audio", $"{p.Name}:{an}: {w.Vorbis} of {Files(wems, ".wem file")} {(w.Vorbis == 1 ? "is" : "are")} PC-format audio (Wwise Vorbis), which is silent on Xbox and PlayStation; let the Creation Kit make the {console} versions (WEM Opus) from WAV sources, or use the game's own sounds.");
+                        if (w.Rest > 0)
+                            Add(Level.Note, "creations-audio", $"{p.Name}:{an}: {w.Rest} of {Files(wems, ".wem file")} not checked for the console format (first: {string.Join("; ", w.Why)}).");
+                        Log.Write($"creations: {p.Name}:{an}: .wem formats: {w.Opus} WEM Opus, {w.Vorbis} Wwise Vorbis, {w.Rest} other or unread; {sound - wems} other sound files (.bnk)");
+                    }
                     Add(Level.Note, "creations-xbox", $"{p.Name}: {console} archive present: {an}.");
                     Log.Write($"creations: {p.Name}:{an}: {inside.Count} files, {sound} sounds ({console} archive)");
                     continue;
@@ -269,6 +337,8 @@ public static class ReleaseCreations
                 var twin = XboxTwin(name);
                 int textures = inside.Count(n => n.EndsWith(".dds", StringComparison.Ordinal));
                 bool hasTwin = paths.Contains(XboxTwinPath(a));
+                if (sound > 0 && !hasTwin && !paths.Contains(PsTwinPath(a)))
+                    Add(Level.Warning, "creations-audio", $"{p.Name}:{an}: {Files(sound, "sound file")} and no Xbox or PlayStation copy of this archive. PC-format audio is silent on Xbox and PlayStation; let the Creation Kit make their versions from WAV sources, or use the game's own sounds.");
                 if (!hasTwin)
                 {
                     if (textures > 0)

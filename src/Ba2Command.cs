@@ -543,4 +543,34 @@ public static class Ba2Command
         if (z.Read(new byte[1], 0, 1) != 0) throw new InvalidDataException($"it unpacks to more than the {it.Size:N0} bytes its record says");
         return data;
     }
+
+    /// <summary>The first n bytes of a general-archive entry, unpacked (fewer when the entry is shorter): 0.31.0, the
+    /// creations-audio rule reads only a sound file's header. A stored or zlib entry is read only as far as needed; an
+    /// LZ4 entry (one block) is unpacked whole, within max, by EntryBytes. Throws as EntryBytes does.</summary>
+    public static byte[] EntryHead(Stream f, Index index, Item it, int n, long max)
+    {
+        if (index.Type != "GNRL") throw new InvalidDataException("it is in a texture (DX10) archive");
+        if (it.Packed != 0 && index.Method == 3)
+        {
+            var all = EntryBytes(f, index, it, max);
+            return all.Length <= n ? all : all[..n];
+        }
+        var stored = it.Packed != 0 ? it.Packed : (ulong)it.Size;
+        if (it.Offset > (ulong)f.Length || it.Offset + stored > (ulong)f.Length) throw new InvalidDataException($"its data at byte {it.Offset} runs past the end of the archive");
+        var data = new byte[(int)Math.Min(n, it.Size)];
+        f.Seek((long)it.Offset, SeekOrigin.Begin);
+        if (it.Packed == 0) { f.ReadExactly(data); return data; }
+        if (it.Packed > max) throw new InvalidDataException($"it is larger than {max:N0} bytes");
+        var raw = new byte[it.Packed];
+        f.ReadExactly(raw);
+        using var z = new ZLibStream(new MemoryStream(raw), CompressionMode.Decompress);
+        int at = 0;
+        while (at < data.Length)
+        {
+            var got = z.Read(data, at, data.Length - at);
+            if (got == 0) throw new InvalidDataException($"it unpacks to {at:N0} bytes, fewer than the {data.Length:N0} read for its header");
+            at += got;
+        }
+        return data;
+    }
 }

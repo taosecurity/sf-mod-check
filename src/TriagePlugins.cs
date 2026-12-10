@@ -970,6 +970,10 @@ public static class TriagePlugins
         }
         var vanilla = VanillaIndex.Get(c.DataDir);
         bool Has(string pex) => have.Contains(pex) || vanilla.ArchiveOf(pex) != null;
+        // 0.31.0 (check 15): a bare plugin brings only its own archives, so a script loose in the Scripts folder beside
+        // it was called missing, though the game runs it from there. Such scripts are looked up by name only (never
+        // read: they may be any mod's) and named in a NOTE.
+        var beside = c.Kind == TriageInputKind.Plugin ? LooseScriptsBeside(c.Root) : null;
 
         // The game's own copy of an override, to tell a script Bethesda's record names too (carried over) from the mod's
         // own. Records inside cells (placed objects, navmeshes) aren't looked up: finding one makes Mutagen index every
@@ -989,6 +993,7 @@ public static class TriagePlugins
         {
             var p = facts.First(x => x.Name.Equals(info.FileName, StringComparison.OrdinalIgnoreCase));
             var missing = new SortedDictionary<string, (string Script, List<string> Users)>(StringComparer.Ordinal);
+            var loose = new SortedSet<string>(StringComparer.Ordinal);
             int uses = 0, inherited = 0;
             var distinct = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             try
@@ -1004,6 +1009,7 @@ public static class TriagePlugins
                         distinct.Add(s);
                         var pex = Assets.PexPath(s);
                         if (Has(pex)) continue;
+                        if (beside != null && beside.Contains(pex)) { loose.Add(s); continue; }
                         if (rec.FormKey.ModKey != info.Mod.ModKey)
                         {
                             try
@@ -1036,6 +1042,28 @@ public static class TriagePlugins
             if (inherited > 0)
                 note(p.Rel, $"{inherited:N0} attached script use{(inherited == 1 ? " names a script" : "s name scripts")} found nowhere, but the game's own copy of the record " +
                             "names the same script, so the mod only carries it over (not listed above)");
+            if (loose.Count > 0)
+                note(p.Rel, $"{loose.Count:N0} attached script{(loose.Count == 1 ? " isn't" : "s aren't")} in the plugin's archives or the game's, but {(loose.Count == 1 ? "is" : "are")} loose in the Scripts folder beside it " +
+                            $"({string.Join(", ", loose.Take(3))}{(loose.Count > 3 ? $" and {loose.Count - 3:N0} more" : "")}), so {(loose.Count == 1 ? "it runs" : "they run")} when that folder is the game's Data folder. " +
+                            "Triage read only the plugin and its archives, so it didn't check those scripts: give triage the mod's folder or download to check them too");
         }
+    }
+
+    /// <summary>0.31.0 (check 15): the .pex files under the Scripts folder beside a bare plugin (any case), as
+    /// lower-case paths from that folder ("scripts\foo\bar.pex"). Names only: nothing is opened. Empty when there is no
+    /// such folder or it can't be listed (logged).</summary>
+    internal static HashSet<string> LooseScriptsBeside(string dir)
+    {
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        var ci = new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive, AttributesToSkip = 0, RecurseSubdirectories = false };
+        try
+        {
+            foreach (var scripts in Directory.EnumerateDirectories(dir, "scripts", ci))
+                foreach (var f in Directory.EnumerateFiles(scripts, "*.pex", new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive, AttributesToSkip = 0, RecurseSubdirectories = true }))
+                    found.Add(Ba2Names.Normalize(Path.GetRelativePath(dir, f).Replace(Path.DirectorySeparatorChar, '\\')));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"triage plugins: the Scripts folder beside the plugin wasn't listed: {e.Message}"); }
+        Log.Write($"triage plugins: {found.Count:N0} loose scripts beside the plugin, looked up by name only");
+        return found;
     }
 }
