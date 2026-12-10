@@ -175,4 +175,28 @@ public class EditorIdPrefixTests
         Assert.Contains("1 excepted (names.txt), 0 to rename", stdout);
         Assert.StartsWith("RESULT: OK", ExeTests.ResultLine(stdout));
     }
+
+    // 0.31.0 bug hunt: --log given the exceptions file's path wrote the log over the user's list of names
+    [Fact]
+    public void Log_never_writes_over_the_exceptions_file()
+    {
+        using var s = new Sandbox();
+        var ex = Exceptions(s, "Theirs_Keyword\n");
+        var before = File.ReadAllBytes(ex);
+        var mod = Plugin.New("PfxLog.esm", PluginStyle.Light, "test", "no masters");
+        mod.Keywords.AddNew("ABC_Keyword");
+        var dir = s.Sub("plugin");
+        using (var g = new GameData(dir)) PluginWriter.Write(mod, dir, g, new WriteOptions { GapCheck = false });
+        var p = Path.Combine(dir, "PfxLog.esm");
+        var (code, stdout, err) = ExeTests.RunSplit("check", p, "--data", s.Sub("data"), "--editorid-prefix", "ABC_", "--editorid-exceptions", ex, "--log", ex);
+        Assert.Equal(2, code);
+        Assert.Contains("the --editorid-exceptions file", err);
+        Assert.Contains("RESULT: CANNOT CHECK (--log is the same file as the --editorid-exceptions file)", stdout);
+        Assert.Equal(before, File.ReadAllBytes(ex));
+        (code, stdout, err) = ExeTests.RunSplit("release", p, "--data", s.Sub("data"), "--editorid-prefix", "ABC_", "--editorid-exceptions", ex, "--log", ex);
+        Assert.Equal(2, code);
+        Assert.Contains("the --editorid-exceptions file", err);
+        Assert.Contains("--log is the same file as the --editorid-exceptions file", stdout);
+        Assert.Equal(before, File.ReadAllBytes(ex));
+    }
 }

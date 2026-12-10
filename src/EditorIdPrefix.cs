@@ -21,6 +21,10 @@ public static class EditorIdPrefix
 {
     public const string Check = "editorid-prefix";
 
+    /// <summary>The file --log must not write over (Log.ToFile's keep list): the exceptions file, when one was named.</summary>
+    public static (string Path, string What)[] KeepFromLog(EditorIdExceptions? ex) =>
+        ex == null ? [] : [(ex.Path, "the --editorid-exceptions file")];
+
     /// <summary>Reads an exceptions file; null and an error message (with the fix) when it can't be read.</summary>
     public static EditorIdExceptions? Read(string path, out string error)
     {

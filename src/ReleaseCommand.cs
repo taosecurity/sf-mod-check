@@ -305,7 +305,8 @@ public static class ReleaseCommand
         }
         if (!quiet) Console.Error.WriteLine(byline);
         if (verbose) Log.ToStderr();
-        if (logFile != null && Log.ToFile(logFile) is { } logError) return CantRun(Log.FailWhy, logError);
+        // 0.31.0 bug hunt: the log never goes over the --editorid-exceptions file the run reads
+        if (logFile != null && Log.ToFile(logFile, EditorIdPrefix.KeepFromLog(o.EditorIdExceptions)) is { } logError) return CantRun(Log.FailWhy, logError);
         Log.Write($"sf-mod-check {version} release on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}, .NET {Environment.Version}");
         Log.Write($"arguments: {string.Join(" ", a.Select(x => x.Contains(' ') ? $"\"{x}\"" : x))}");
         Log.Write($"profile: {o.Profile}");
