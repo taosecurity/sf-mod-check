@@ -463,6 +463,21 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     match gains `layout`. With the `--plugin` listing, `--type QUST --layout` surveys every quest's layout. Since 0.24.0
     a read failure part way through a file marks only the records the walk never reached, and a record one plugin holds
     twice shows its first copy with a `note:` line (the other copies' offsets; `--json` `otherCopies`).
+    `--raw-diff` (0.31.0) compares a copy byte for byte with the copy it overrides (the winning copy, or with the
+    `--plugin` listing the plugin's own copy; against the latest earlier copy among its plugin's masters):
+
+        sf-mod-check find --plugin MadeMod.esm --raw-diff --type MISC   # do the overrides change only what was meant?
+
+    Each match gets a `raw diff (<plugin> against <base>):` line (`identical byte for byte`, or the count of changes
+    and their signatures), then one line per change: `changed <SIG> at <old offset> -> <new offset>, <size> bytes,
+    <n> differ from byte <k>` (or `<old> -> <new> bytes`), `added <SIG> at ...`, `removed <SIG> at ...`, and
+    `header flags|form version <old> -> <new>` (the Compressed flag is ignored). Repeated subrecords pair as lines in a
+    text diff. No value is printed (use `--layout` or `--full`). A `note:` warns when the two plugins number their
+    masters differently (FormIDs in fields can differ in bytes then). The listing adds one line before RESULT:
+    `raw diff: N overrides compared, I identical, D differ (records per subrecord type: ...)`. `--json`: each match
+    gains `rawDiff` (`status` is `identical`, `differs`, `adds`, `no-base` or `not-compared`; `changes` holds `kind`,
+    `signature`, `oldOffset`, `newOffset`, `oldSize`, `newSize`, `firstDifference`, `bytesDiffering`); a listing
+    gains `rawDiffSummary`. Refused with `--where` and `--editorid-match` (exit 2).
     Since 0.30.0, when `--full` text stops at 2,000 lines, its last line says to use `--json --full` for the whole
     record, or `--stages` for a quest.
 

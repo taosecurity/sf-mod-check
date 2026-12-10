@@ -34,9 +34,10 @@ public static class FindCommand
     public const string Usage =
         "usage: sf-mod-check find <EditorID | FormKey | FormID> [--type <SIG>] [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]]\n" +
         "                         [--data <Data folder>] [--extra-data <folder or archive>] [--full] [--versions] [--refs [--max <n>]]\n" +
-        "                         [--layout] [--stages] [--json] [--quiet] [--verbose] [--log <file>]\n" +
+        "                         [--layout] [--raw-diff] [--stages] [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "       sf-mod-check find [<record>] --plugin <plugin file or archive> [--masters-dir <folder>]... [--max <n>] [--type <SIG>]\n" +
-        "                         [--data <Data folder>] [--full] [--versions] [--refs] [--layout] [--stages] [--json] [--quiet] [--verbose] [--log <file>]\n" +
+        "                         [--data <Data folder>] [--full] [--versions] [--refs] [--layout] [--raw-diff]\n" +
+        "                         [--stages] [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "  EditorID  exact, letter case ignored: CityNewAtlantisLocation\n" +
         "  FormKey   <6 hex digits>:<plugin>: 01295A:Starfield.esm\n" +
         "  FormID    8 hex digits as the console shows them: 0001295A (the first digits pick the plugin by load order)\n" +
@@ -61,6 +62,12 @@ public static class FindCommand
         "  --layout  list the winning copy's subrecords as the file stores them, in order: offset, signature, size and a\n" +
         "            short preview of the value (text, a number, or the first 16 bytes in hex); --json adds it as\n" +
         "            \"layout\". A damaged record lists the subrecords before the bad spot and says what is wrong.\n" +
+        "  --raw-diff  compare the winning copy (with the --plugin listing: the plugin's own copy of each record) byte for\n" +
+        "            byte with the copy it overrides, the latest earlier copy among its plugin's masters: each subrecord\n" +
+        "            that changed (offsets, sizes, the first byte that differs and how many differ), was added or was\n" +
+        "            removed, and header flags or form version that differ. Repeated subrecords pair as lines in a text\n" +
+        "            diff. Values are never printed; look at them with --layout or --full. The listing ends with a count\n" +
+        "            of identical and changed overrides; --json adds \"rawDiff\" (and \"rawDiffSummary\" to a listing).\n" +
         "  --stages  for a quest (QUST): its stages from the winning copy, each with its flags and log entries (text, note and\n" +
         "            conditions), then its objectives (display text, flags, targets); --json adds it as \"stages\". It\n" +
         "            replaces the fields block. A log entry's stage fragment is read from its compiled script (loose\n" +
@@ -167,7 +174,7 @@ public static class FindCommand
         resultPrinted = false;
         cantWhy = "bad arguments; see the message above";
         string? q = null, type = null, logFile = null;
-        bool quiet = false, verbose = false, json = false, full = false, versions = false, refs = false, layout = false, stages = false;
+        bool quiet = false, verbose = false, json = false, full = false, versions = false, refs = false, layout = false, stages = false, rawDiff = false;
         int? max = null;
         var wheres = new List<string>();   // 0.27.0: --where, --editorid-match (FindWhere.cs)
         string? eidMatch = null;
@@ -203,6 +210,7 @@ public static class FindCommand
                 case "--versions": versions = true; break;
                 case "--refs": refs = true; break;
                 case "--layout": layout = true; break;
+                case "--raw-diff": rawDiff = true; break;
                 case "--stages": stages = true; break;
                 case "--verbose": verbose = true; break;
                 case "--quiet": quiet = true; break;
@@ -236,7 +244,7 @@ public static class FindCommand
                 cantWhy = $"a record and {opt} together";
                 return 2;
             }
-            var other = full ? "--full" : versions ? "--versions" : refs ? "--refs" : layout ? "--layout" : stages ? "--stages" : null;
+            var other = full ? "--full" : versions ? "--versions" : refs ? "--refs" : layout ? "--layout" : rawDiff ? "--raw-diff" : stages ? "--stages" : null;
             if (other != null)
             {
                 Console.Error.WriteLine($"{other} doesn't go with {opt} in this version: list the records first, then look one up with find <EditorID> {other}.");
@@ -402,7 +410,7 @@ public static class FindCommand
                 var listTargets = input.ArchivePlugins.Count > 0
                     ? lo.Plugins.Where(p => input.ArchivePlugins.Contains(p.FileName, StringComparer.OrdinalIgnoreCase)).ToList()
                     : lo.Plugins.Where(p => p.FileName.Equals(Path.GetFileName(input.Plugin!), StringComparison.OrdinalIgnoreCase)).Take(1).ToList();
-                return ListPlugin(lo, listTargets, type, max ?? DefaultMax, json, quiet, full, layout, version, sw, out resultPrinted, out cantWhy);
+                return ListPlugin(lo, listTargets, type, max ?? DefaultMax, json, quiet, full, layout, rawDiff, version, sw, out resultPrinted, out cantWhy);
             }
 
             var unread = new List<string>();
@@ -472,6 +480,7 @@ public static class FindCommand
             }
             FillFields(matches, lo, full, input.Plugin != null ? Path.GetFileName(input.Plugin) : null, stages ? FragmentScripts(lo, input) : null);
             if (layout) FillLayout(matches, lo);
+            if (rawDiff) FillRawDiff(matches, lo, m => m.Copies.Count - 1);
             if (versions) FillVersions(matches, lo);
             if (refs)
             {
@@ -609,6 +618,70 @@ public static class FindCommand
         }
     }
 
+    /// <summary>--raw-diff (0.31.0, FindRawDiff.cs): the copy at thisCopy(m) against the copy it overrides, the latest
+    /// earlier copy whose plugin is one of its masters. Each plugin's file is walked once for all the copies read from it.</summary>
+    static void FillRawDiff(List<Match> matches, LoadOrderSetup lo, Func<Match, int> thisCopy)
+    {
+        if (matches.Count == 0) return;
+        var (files, masterLists) = PatchSources.Styles(lo);
+        var pairs = new List<(Match M, PluginInfo Mine, PluginInfo? Base)>();
+        var want = new Dictionary<int, (PluginInfo P, HashSet<FormKey> Keys)>();
+        void Want(PluginInfo p, FormKey k)
+        {
+            if (!want.TryGetValue(p.Index, out var w)) want[p.Index] = w = (p, new());
+            w.Keys.Add(k);
+        }
+        foreach (var m in matches)
+        {
+            int i = thisCopy(m);
+            var mine = m.Copies[i].Plugin;
+            m.RawDiff = new RawDiff { Plugin = mine.FileName };
+            if (m.Key.ModKey == mine.Mod.ModKey) { m.RawDiff.Status = "adds"; pairs.Add((m, mine, null)); continue; }
+            PluginInfo? b = null;
+            for (int j = i - 1; j >= 0 && b == null; j--)
+                if (mine.Masters.Contains(m.Copies[j].Plugin.FileName, StringComparer.OrdinalIgnoreCase)) b = m.Copies[j].Plugin;
+            if (b == null) { m.RawDiff.Status = "no-base"; pairs.Add((m, mine, null)); continue; }
+            m.RawDiff.Against = b.FileName;
+            Want(mine, m.Key);
+            Want(b, m.Key);
+            pairs.Add((m, mine, b));
+        }
+        var read = new Dictionary<int, Dictionary<FormKey, RecordLayout>>();
+        foreach (var (idx, (p, keys)) in want)
+        {
+            var sw = Stopwatch.StartNew();
+            Analyzer.Where = $"reading the raw data of {keys.Count} record(s) in {p.FileName}";
+            read[idx] = RecordLayouts.ReadMany(p, keys.ToList(), files, masterLists.GetValueOrDefault(p.FileName) ?? [], 0, keepBody: true);
+            Log.Write($"raw-diff: {p.FileName}: {keys.Count} record(s) read in one pass, {sw.Elapsed.TotalSeconds:F1} s");
+        }
+        foreach (var (m, mine, b) in pairs)
+        {
+            var d = m.RawDiff!;
+            if (b != null)
+            {
+                var newL = read[mine.Index][m.Key];
+                var oldL = read[b.Index][m.Key];
+                if (newL.Body == null || oldL.Body == null)
+                {
+                    d.Status = "not-compared";
+                    d.Problem = newL.Body == null ? $"{SafeText.OneLine(mine.FileName)}'s copy: {newL.Problem ?? "not read"}"
+                                                  : $"{SafeText.OneLine(b.FileName)}'s copy: {oldL.Problem ?? "not read"}";
+                }
+                else if (!RawDiffs.Compare(d, oldL.Body, newL.Body)) d.Status = "not-compared";
+                else
+                {
+                    RawDiffs.CompareHeader(d, oldL, newL);
+                    d.Status = d.Changes.Count == 0 && d.Header.Count == 0 ? "identical" : "differs";
+                    if (d.Status == "differs") d.Note = RawDiffs.NumberingNote(b.FileName, mine.FileName, files, masterLists);
+                }
+                newL.Body = oldL.Body = null;   // only the result is kept
+            }
+            Log.Write($"raw-diff: {m.Key} in {mine.FileName}{(b != null ? $" against {b.FileName}" : "")}: {d.Status}" +
+                      (d.Status == "differs" ? $", {d.Changes.Count} subrecord change(s), {d.Header.Count} header change(s)" : "") +
+                      (d.Problem != null ? $", {d.Problem}" : ""));
+        }
+    }
+
     /// <summary>--versions (0.20.0): every copy of each match and what it changes (FindVersions.cs).</summary>
     static void FillVersions(List<Match> matches, LoadOrderSetup lo)
     {
@@ -640,7 +713,7 @@ public static class FindCommand
 
     /// <summary>find --plugin with no record (0.16.1): every record the plugin holds, group by group as Mutagen reads
     /// them, at most max (0 = all), each through the same printer, then a summary of all of them.</summary>
-    static int ListPlugin(LoadOrderSetup lo, List<PluginInfo> targets, string? type, int max, bool json, bool quiet, bool full, bool layout, string version,
+    static int ListPlugin(LoadOrderSetup lo, List<PluginInfo> targets, string? type, int max, bool json, bool quiet, bool full, bool layout, bool rawDiff, string version,
                           Stopwatch sw, out bool resultPrinted, out string cantWhy)
     {
         resultPrinted = false;
@@ -690,8 +763,16 @@ public static class FindCommand
         foreach (var u in unread) Console.Error.WriteLine($"note: {u}");
         FillFields(matches, lo, full, name);
         if (layout) FillLayout(matches, lo);
+        RawDiffs.Summary? rawSummary = null;
+        if (rawDiff)
+        {
+            // 0.31.0: the listed plugin's own copy (the first of the archive's plugins that holds it), not a later one
+            var own = targets.Select(t => t.Index).ToHashSet();
+            FillRawDiff(matches, lo, m => Math.Max(0, m.Copies.FindIndex(c => own.Contains(c.Plugin.Index))));
+            rawSummary = RawDiffs.Summarize(matches.Select(m => m.RawDiff!));
+        }
 
-        var summary = $"{name} holds {all.Count} record{(all.Count == 1 ? "" : "s")}: {newCount} new, {all.Count - newCount} override{(all.Count - newCount == 1 ? "" : "s")}" +
+        var summary =$"{name} holds {all.Count} record{(all.Count == 1 ? "" : "s")}: {newCount} new, {all.Count - newCount} override{(all.Count - newCount == 1 ? "" : "s")}" +
                       (byType.Count > 0 ? $"; by type: {string.Join(", ", byType.Select(t => $"{t.Type} {t.Count}"))}" : "");
         resultPrinted = true;
         if (kept.Count == 0)
@@ -706,7 +787,11 @@ public static class FindCommand
             Log.Write($"result: not found ({what}), exit code 1, {sw.Elapsed.TotalSeconds:F1} s");
             return 1;
         }
-        if (json) Console.WriteLine(Json(version, null, type, source, lo.Plugins.Count, matches, "found", null, root => ListJson(root, name, targets, kept.Count, byType)));
+        if (json) Console.WriteLine(Json(version, null, type, source, lo.Plugins.Count, matches, "found", null, root =>
+        {
+            ListJson(root, name, targets, kept.Count, byType);
+            if (rawSummary != null) root["rawDiffSummary"] = RawDiffs.SummaryJson(rawSummary);   // 0.31.0, the listed records only
+        }));
         else
         {
             if (!quiet) Console.WriteLine($"sf-mod-check {version} find: every record{(type != null ? $" of type {type}" : "")} in {name} (load order: {source})");
@@ -715,6 +800,8 @@ public static class FindCommand
             if (kept.Count > listed.Count)
                 Console.WriteLine($"... and {kept.Count - listed.Count} more record{(kept.Count - listed.Count == 1 ? "" : "s")} (--max 0 lists them all, or --type narrows the list)");
             Console.WriteLine(summary);
+            if (rawSummary != null)
+                Console.WriteLine(RawDiffs.SummaryLine(rawSummary) + (listed.Count < kept.Count ? $" (of the {listed.Count} listed records; --max 0 compares them all)" : ""));
             Console.WriteLine($"RESULT: FOUND {kept.Count} record{(kept.Count == 1 ? "" : "s")}{(type != null ? $" of type {type}" : "")} in {name}" +
                               $"{(listed.Count < kept.Count ? $", {listed.Count} listed" : "")} ({sw.Elapsed.TotalSeconds:F0} s)");
         }
@@ -755,6 +842,8 @@ public static class FindCommand
         public TopicLines? Lines;
         /// <summary>--layout (0.22.0): the winning copy's raw subrecords, or null without --layout.</summary>
         public RecordLayout? Layout;
+        /// <summary>--raw-diff (0.31.0): the copy against the copy it overrides, or null without --raw-diff.</summary>
+        public RawDiff? RawDiff;
         /// <summary>--stages (0.30.0): the quest's stages and objectives, or null without --stages.</summary>
         public QuestStagesInfo? Stages;
     }
@@ -1011,6 +1100,7 @@ public static class FindCommand
         PrintFields(m);
         if (m.Stages != null) foreach (var l in FindStages.Lines(m.Stages)) Console.WriteLine(l);   // --stages (0.30.0)
         if (m.Layout != null) foreach (var l in RecordLayouts.Lines(m.Layout)) Console.WriteLine(l);   // --layout (0.22.0)
+        if (m.RawDiff != null) foreach (var l in RawDiffs.Lines(m.RawDiff)) Console.WriteLine(l);   // --raw-diff (0.31.0)
         if (m.Lines != null) foreach (var l in TopicInfos.Lines(m.Lines)) Console.WriteLine(l);   // --full on a topic (0.22.0)
         if (m.Versions != null)
             foreach (var l in RecordVersions.Lines(m.Versions, m.TypesDiffer, m.Key.ModKey.FileName.String, view?.Loaded.Contains(m.Key.ModKey.FileName.String) == true, view?.PluginMode))
@@ -1089,6 +1179,7 @@ public static class FindCommand
                 if (m.Lines != null) o["infos"] = TopicInfos.Json(m.Lines);   // --full on a topic (0.22.0)
                 if (m.Stages != null) o["stages"] = FindStages.Json(m.Stages);   // --stages (0.30.0)
                 if (m.Layout != null) o["layout"] = RecordLayouts.Json(m.Layout);   // --layout (0.22.0)
+                if (m.RawDiff != null) o["rawDiff"] = RawDiffs.Json(m.RawDiff);   // --raw-diff (0.31.0)
                 if (m.Versions != null) o["versions"] = RecordVersions.Json(m.Versions, m.TypesDiffer);   // --versions (0.20.0)
                 if (m.Refs != null) o["refs"] = RecordRefs.Json(m.Refs, view?.MaxRefs ?? DefaultMax);   // --refs (0.20.0)
                 return (JsonNode)o;

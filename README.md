@@ -33,6 +33,7 @@ commands:
   it reads one plugin and its masters from any folder, and with no record given it lists every record in that plugin.
   `--full`, `--versions`, `--refs` and `--layout` show more, and on a quest
   [`--stages`](#a-quests-stages-and-objectives-find---stages) (0.30.0) lists its stages, log entries and objectives.
+  `--raw-diff` (0.31.0) compares a copy byte for byte with the copy it overrides.
 - [`lines`](#dialogue-lines-of-one-npc-sf-mod-check-lines) lists every dialogue line an NPC can speak, by type, and
   [`voice-lines`](#a-plugins-voiced-lines-as-a-list-sf-mod-check-voice-lines) writes a plugin's voiced lines as a list
   for voice tools.
@@ -927,9 +928,10 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
 
     sf-mod-check find <EditorID | FormKey | FormID> [--type <SIG>] [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]]
                       [--data <Data folder>] [--extra-data <folder or archive>] [--full] [--versions] [--refs [--max <n>]]
-                      [--layout] [--stages] [--json] [--quiet] [--verbose] [--log <file>]
+                      [--layout] [--raw-diff] [--stages] [--json] [--quiet] [--verbose] [--log <file>]
     sf-mod-check find [<record>] --plugin <plugin file or archive> [--masters-dir <folder>]... [--max <n>] [--type <SIG>]
-                      [--data <Data folder>] [--full] [--versions] [--refs] [--layout] [--stages] [--json] [--quiet] [--verbose] [--log <file>]
+                      [--data <Data folder>] [--full] [--versions] [--refs] [--layout] [--raw-diff]
+                      [--stages] [--json] [--quiet] [--verbose] [--log <file>]
 
 - The record: an exact **EditorID** (letter case doesn't matter; there is no partial or fuzzy search), a **FormKey**
   (`01295A:Starfield.esm`, the form `conflict` and `patch` print), or a **FormID** of 8 hex digits as the console
@@ -996,6 +998,37 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
   part way marks only the records the walk never reached ("the record wasn't reached: ..."), not every record, and a
   record that one plugin holds twice shows its first copy with a `note:` line giving the other copy's offset (up to 10
   offsets, then a count); with `--json` the layout has `otherCopies` (the other copies' file offsets).
+- `--raw-diff` (0.31.0): compare a copy of the record byte for byte with the copy it overrides, read from the raw
+  files. The copy is the winning one, or with the `--plugin` listing the plugin's own copy of each record; the copy it
+  overrides is the latest earlier copy whose plugin is one of this plugin's masters (the "built on" copy of
+  `--versions`). It lists each subrecord that changed (its offset in each copy, its size, the first byte that differs
+  and, when the size is the same, how many bytes differ), each one added or removed, and a header change (flags other
+  than Compressed, form version). Repeated subrecords pair as lines do in a text diff, so a condition inserted among
+  others is one `added` CTDA, not every later CTDA `changed`. It never prints a value: look at one with `--layout` or
+  `--full`. When the two plugins number their masters differently, a `note:` says a FormID inside a subrecord can
+  differ in bytes and still name the same record. The `--plugin` listing ends with one count line (overrides compared,
+  identical, changed, and how many records changed each subrecord type), so you can check that a plugin's overrides
+  change only what you meant them to. Use it with `--type` to narrow the list and `--max 0` to compare every record.
+  With `--json` each match has `rawDiff` (`plugin`, `against`, `status`: `identical`, `differs`, `adds`, `no-base` or
+  `not-compared`; for a compared copy `subrecords`, `baseSubrecords`, `header` and `changes`, each with `kind`,
+  `signature`, `oldOffset`, `newOffset`, `oldSize`, `newSize`, `firstDifference` and `bytesDiffering`), and a listing
+  has `rawDiffSummary`. Example, from made-up plugins (MadeMod.esm sets a misc item's value from 5 to 9 and keeps
+  another unchanged):
+
+      sf-mod-check find --plugin MadeMod.esm --raw-diff
+
+      MB_Gadget [000800:MadeBase.esm] MISC "Made-up Gadget"
+        ...
+        raw diff (MadeMod.esm against MadeBase.esm): 1 subrecord change (5 subrecords -> 5): DATA
+          changed  DATA  at 75 -> 75, 8 bytes, 1 differ from byte 0
+
+      MB_Same [000801:MadeBase.esm] MISC
+        ...
+        raw diff (MadeMod.esm against MadeBase.esm): identical byte for byte (4 subrecords)
+
+      MadeMod.esm holds 3 records: 1 new, 2 overrides; by type: MISC 2, KYWD 1
+      raw diff: 2 overrides compared, 1 identical, 1 differ (records per subrecord type: DATA 1); 1 new record
+      RESULT: FOUND 3 records in MadeMod.esm (1 s)
 - `--stages` (0.30.0): on a quest (QUST), list its stages, log entries and objectives in place of `fields:`, and
   what each stage's script fragment does. See [A quest's stages and objectives](#a-quests-stages-and-objectives-find---stages)
   below. Any other record type is refused (exit 2).
@@ -1008,7 +1041,8 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
   `versions` (with `--versions`) and `refs` (with `--refs`), and only with those flags. Since 0.22.0, `infos` (a
   topic with `--full`: `total`, `records`, `notShown`, `unreadable`) and `layout` (with `--layout`; since 0.24.0 it can
   also have `otherCopies`, the file offsets of the other copies of a record that one plugin holds twice). Since
-  0.30.0, `stages` (with `--stages`; see below).
+  0.30.0, `stages` (with `--stages`; see below). Since 0.31.0, `rawDiff` (with `--raw-diff`) and, on a listing,
+  `rawDiffSummary`.
 - `--quiet`: no byline or progress on stderr. `--verbose`, `--log <file>`: as for `check`.
 
 For each record it prints the heading `EditorID [FormKey] TYPE "Name"`, then `defined in:` (the plugin the record

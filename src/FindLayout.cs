@@ -34,6 +34,8 @@ public sealed class RecordLayout
     /// <summary>Where other copies of the record start in the same file, when the plugin holds it more than once (the
     /// first copy is the one shown; 0.24.0).</summary>
     public List<long> OtherCopies = new();
+    /// <summary>The (decompressed) record data, kept only when ReadMany is asked to (find --raw-diff, 0.31.0); null otherwise.</summary>
+    public byte[]? Body;
 }
 
 public static class RecordLayouts
@@ -55,7 +57,7 @@ public static class RecordLayouts
     /// (tests use it to make the walk fail at a chosen record).</summary>
     public static Dictionary<FormKey, RecordLayout> ReadMany(PluginInfo p, IReadOnlyCollection<FormKey> keys,
                                     IReadOnlyDictionary<string, (ModKey Key, Style Style)> files,
-                                    IReadOnlyCollection<string> masters, int cap, Action<RawRecord>? afterRecord = null)
+                                    IReadOnlyCollection<string> masters, int cap, Action<RawRecord>? afterRecord = null, bool keepBody = false)
     {
         var result = keys.Distinct().ToDictionary(k => k, _ => new RecordLayout { Plugin = p.FileName });
         if (!files.TryGetValue(p.FileName, out var self))
@@ -112,7 +114,7 @@ public static class RecordLayouts
                 if (lay.OtherCopies.Count > 0)
                     Log.Write($"find --layout: {SafeText.OneLine(p.FileName)} {k}: {copies.Count} copies in the file; the first is shown");
                 // a read that fails names this record only; the others are still filled (code review 0.22.0 round 2)
-                try { Fill(lay, f, r, cap); }
+                try { Fill(lay, f, r, cap, keepBody); }
                 catch (Exception e) when (Fatal.Recoverable(e))
                 {
                     lay.Problem ??= $"the record's data can't be read ({e.GetType().Name})";
@@ -129,7 +131,7 @@ public static class RecordLayouts
         return result;
     }
 
-    static void Fill(RecordLayout lay, RawFile f, RawRecord r, int cap)
+    static void Fill(RecordLayout lay, RawFile f, RawRecord r, int cap, bool keepBody)
     {
         lay.FileOffset = r.Offset;
         lay.Sig = r.Sig;
@@ -148,6 +150,7 @@ public static class RecordLayouts
             body = d;
         }
         lay.BodySize = body.Length;
+        if (keepBody) lay.Body = body.ToArray();
         (lay.Fields, lay.Total, lay.Problem) = Parse(body, cap);
     }
 
