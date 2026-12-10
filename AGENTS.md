@@ -478,6 +478,25 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     gains `rawDiff` (`status` is `identical`, `differs`, `adds`, `no-base` or `not-compared`; `changes` holds `kind`,
     `signature`, `oldOffset`, `newOffset`, `oldSize`, `newSize`, `firstDifference`, `bytesDiffering`); a listing
     gains `rawDiffSummary`. Refused with `--where` and `--editorid-match` (exit 2).
+    `--navmesh` (0.31.0) reads a navmesh (NAVM) or navmesh info map (NAVI) raw (the winning copy, or with the `--plugin`
+    listing the plugin's own copy; in a listing only navmesh records get a block, in a lookup any other record gets one
+    `navmesh (<plugin>): not shown: ...` line, exit 0):
+
+        sf-mod-check find --plugin MyMod.esm --navmesh --type NAVI   # how many navmesh-index entries, and whose?
+        sf-mod-check find <navmesh FormKey> --navmesh               # vertices, triangles, links, parent, grid
+
+    A navmesh prints `navmesh (<plugin>, NVNM <n> bytes): version <v>, pathing cell CRC 0x<hex>, parent cell <FormKey>`
+    (or `parent world <FormKey>, grid X <x>, Y <y>`), a counts line (vertices, triangles, edge links, door links, cover,
+    cover triangle maps, waypoints, grid), a `by file:` line (the files the edge and door links point into) and a
+    `parts (offset, bytes):` line. A navmesh info map prints `navmesh info map (<plugin>): version <v>, <n> entries
+    (NVMI)[, <k> fit the known layout][, precomputed paths ..., road markers ...]`, then entries by the file of their
+    navmesh, the island, interior, exterior, traversal and link totals, a `note:` for navmeshes with more than one entry
+    and a `problem:` for entries that don't fit. The layout is xEdit's Starfield definition (Mutagen agrees up to the
+    grid bounds); values show only for a part that fits it to its last byte, else `doesn't fit the known layout: <why>
+    (at byte <k>)`. No coordinates or raw bytes. The listing adds `navmesh: N navmeshes read (F fit the known layout;
+    V vertices, T triangles); M navmesh info maps (E entries, G fit)` before RESULT. `--json`: each match gains
+    `navmesh` (`kind` `NVNM` or `NAVI`; NAVI `entries` up to 5,000 with `navmesh`, `fits`, counts, `island`, parent);
+    a listing gains `navmeshSummary`. Refused with `--where` and `--editorid-match` (exit 2).
     Since 0.30.0, when `--full` text stops at 2,000 lines, its last line says to use `--json --full` for the whole
     record, or `--stages` for a quest.
 

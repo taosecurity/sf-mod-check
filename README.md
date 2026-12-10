@@ -33,7 +33,8 @@ commands:
   it reads one plugin and its masters from any folder, and with no record given it lists every record in that plugin.
   `--full`, `--versions`, `--refs` and `--layout` show more, and on a quest
   [`--stages`](#a-quests-stages-and-objectives-find---stages) (0.30.0) lists its stages, log entries and objectives.
-  `--raw-diff` (0.31.0) compares a copy byte for byte with the copy it overrides.
+  `--raw-diff` (0.31.0) compares a copy byte for byte with the copy it overrides, and `--navmesh` (0.31.0) reads
+  a navmesh's geometry or a navmesh info map's entries raw.
 - [`lines`](#dialogue-lines-of-one-npc-sf-mod-check-lines) lists every dialogue line an NPC can speak, by type, and
   [`voice-lines`](#a-plugins-voiced-lines-as-a-list-sf-mod-check-voice-lines) writes a plugin's voiced lines as a list
   for voice tools.
@@ -928,9 +929,9 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
 
     sf-mod-check find <EditorID | FormKey | FormID> [--type <SIG>] [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]]
                       [--data <Data folder>] [--extra-data <folder or archive>] [--full] [--versions] [--refs [--max <n>]]
-                      [--layout] [--raw-diff] [--stages] [--json] [--quiet] [--verbose] [--log <file>]
+                      [--layout] [--raw-diff] [--navmesh] [--stages] [--json] [--quiet] [--verbose] [--log <file>]
     sf-mod-check find [<record>] --plugin <plugin file or archive> [--masters-dir <folder>]... [--max <n>] [--type <SIG>]
-                      [--data <Data folder>] [--full] [--versions] [--refs] [--layout] [--raw-diff]
+                      [--data <Data folder>] [--full] [--versions] [--refs] [--layout] [--raw-diff] [--navmesh]
                       [--stages] [--json] [--quiet] [--verbose] [--log <file>]
 
 - The record: an exact **EditorID** (letter case doesn't matter; there is no partial or fuzzy search), a **FormKey**
@@ -1029,6 +1030,50 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
       MadeMod.esm holds 3 records: 1 new, 2 overrides; by type: MISC 2, KYWD 1
       raw diff: 2 overrides compared, 1 identical, 1 differ (records per subrecord type: DATA 1); 1 new record
       RESULT: FOUND 3 records in MadeMod.esm (1 s)
+- `--navmesh` (0.31.0): read a navmesh (NAVM) or a navmesh info map (NAVI) from the raw file, the winning copy, or
+  with the `--plugin` listing the plugin's own copy (only navmesh records get a block there; in a lookup any other
+  record gets one "not shown" line). For a navmesh it reads the geometry (NVNM): version, pathing cell CRC, the
+  parent cell, or the parent world and grid X and Y, and how many vertices, triangles, edge links, door links, cover
+  entries, cover triangle maps and waypoints it holds and its grid size, then the files its edge links and door links
+  point into, and each part's offset and size. For a navmesh info map it reads the version (NVER), the precomputed
+  paths and road markers (NVPP), and the entries (NVMI): counted by the file their navmesh belongs to, with island
+  data, interior (parent cell) or exterior (parent world), their traversals, edge links, preferred edge links and
+  door links, any navmesh with more than one entry, and the entries that don't fit. The layout is the one xEdit's
+  Starfield definitions give (Mutagen agrees up to the grid bounds). A part's values are shown only when it fits that
+  layout to its last byte; otherwise it says "doesn't fit the known layout", the reason and the byte where it
+  stopped, so a changed layout shows up as that line, not as wrong numbers. FormIDs show as FormKeys read through the
+  plugin's own master list. It never prints coordinates, triangle or grid contents, or raw bytes (`--layout` shows a
+  preview). The `--plugin` listing ends with one count line. With `--json` each match has `navmesh` (`kind` `NVNM`:
+  `size`, `fits`, `version`, `cellCrc`, `parentWorld` or `parentCell` (each `formKey` and `stored`), `gridX`,
+  `gridY`, `counts`, `edgeLinksByFile`, `doorLinksByFile`, `parts`, or `problem` and `stopsAt`; `kind` `NAVI`:
+  `version`, `entryCount`, `entriesFit`, `pathingFits`, `precomputedPaths`, `precomputedPathNavmeshes`,
+  `roadMarkers`, `entriesByFile`, `duplicateNavmeshes`, `entries` (up to 5,000, each with `index`, `offset`, `size`,
+  `fits`, `navmesh`, and when it fits `flags`, `edgeLinks`, `preferredEdgeLinks`, `doorLinks`, `traversals`,
+  `island` (`triangles`, `vertices`), `parentWorld`, `parentCell`, `gridX`, `gridY`, else `problem`),
+  `otherSubrecords`), and a listing has `navmeshSummary`. Example, from a made-up plugin (NvBase.esm: one navmesh,
+  and a navmesh info map whose third entry was damaged on purpose):
+
+      sf-mod-check find --plugin NvBase.esm --navmesh
+
+      NV_Navi [000803:NvBase.esm] NAVI
+        ...
+        navmesh info map (NvBase.esm): version 17, 3 entries (NVMI), 2 fit the known layout, precomputed paths 1 (1 navmesh ID), road markers 1
+          entries by the file of their navmesh: NvBase.esm 3
+          entries with island data 1, interior (parent cell) 1, exterior (parent world) 1; traversals 1 in 1 entry; edge links 0, preferred edge links 0, door links 0 (entries that fit)
+          note: 1 navmesh has more than one entry: 000801:NvBase.esm
+          problem: 1 entry doesn't fit the known layout; the first is entry 2 (subrecord at 292, 138 bytes): the island byte is 2, not 0 or 1 (at byte 40 of 138)
+          other subrecords: EDID 1
+
+      NV_Navm [000801:NvBase.esm] NAVM
+        ...
+        navmesh (NvBase.esm, NVNM 180 bytes): version 17, pathing cell CRC 0xA5E9A03C, parent cell 000800:NvBase.esm
+          vertices 3, triangles 1, edge links 1, door links 1, cover 0, cover triangle maps 0, waypoints 0, grid 1 x 1 (1 triangle slot)
+          by file: edge links to navmeshes in NvBase.esm 1; door links to doors in NvBase.esm 1
+          parts (offset, bytes): head 0 16, vertices 16 52, triangles 68 25, edge links 93 15, door links 108 14, cover 122 4, cover triangle maps 126 4, waypoints 130 4, grid 134 42, end 176 4
+
+      NvBase.esm holds 4 records: 4 new, 0 overrides; by type: CELL 1, MISC 1, NAVI 1, NAVM 1
+      navmesh: 1 navmesh read (1 fit the known layout; 3 vertices, 1 triangle); 1 navmesh info map (3 entries, 2 fit)
+      RESULT: FOUND 4 records in NvBase.esm (1 s)
 - `--stages` (0.30.0): on a quest (QUST), list its stages, log entries and objectives in place of `fields:`, and
   what each stage's script fragment does. See [A quest's stages and objectives](#a-quests-stages-and-objectives-find---stages)
   below. Any other record type is refused (exit 2).
@@ -1042,7 +1087,7 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
   topic with `--full`: `total`, `records`, `notShown`, `unreadable`) and `layout` (with `--layout`; since 0.24.0 it can
   also have `otherCopies`, the file offsets of the other copies of a record that one plugin holds twice). Since
   0.30.0, `stages` (with `--stages`; see below). Since 0.31.0, `rawDiff` (with `--raw-diff`) and, on a listing,
-  `rawDiffSummary`.
+  `rawDiffSummary`, and `navmesh` (with `--navmesh`) and, on a listing, `navmeshSummary`.
 - `--quiet`: no byline or progress on stderr. `--verbose`, `--log <file>`: as for `check`.
 
 For each record it prints the heading `EditorID [FormKey] TYPE "Name"`, then `defined in:` (the plugin the record

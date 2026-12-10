@@ -10,6 +10,8 @@
 // 0.20.0: --refs lists the records whose winning copy points at the record (FindRefs.cs).
 // 0.22.0: --layout lists the winning copy's raw subrecords in file order (FindLayout.cs).
 // 0.30.0: --stages lists a quest's stages, log entries and objectives (FindStages.cs).
+// 0.31.0: --raw-diff compares a copy byte for byte with the copy it overrides (FindRawDiff.cs); --navmesh reads a
+// navmesh's NVNM or a navmesh info map's NVMI entries raw (FindNavmesh.cs).
 // Exit 0 = found, 1 = not found, 2 = could not run. The text output ends with one RESULT line; --json prints one object.
 using System.Collections;
 using System.Diagnostics;
@@ -34,9 +36,9 @@ public static class FindCommand
     public const string Usage =
         "usage: sf-mod-check find <EditorID | FormKey | FormID> [--type <SIG>] [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]]\n" +
         "                         [--data <Data folder>] [--extra-data <folder or archive>] [--full] [--versions] [--refs [--max <n>]]\n" +
-        "                         [--layout] [--raw-diff] [--stages] [--json] [--quiet] [--verbose] [--log <file>]\n" +
+        "                         [--layout] [--raw-diff] [--navmesh] [--stages] [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "       sf-mod-check find [<record>] --plugin <plugin file or archive> [--masters-dir <folder>]... [--max <n>] [--type <SIG>]\n" +
-        "                         [--data <Data folder>] [--full] [--versions] [--refs] [--layout] [--raw-diff]\n" +
+        "                         [--data <Data folder>] [--full] [--versions] [--refs] [--layout] [--raw-diff] [--navmesh]\n" +
         "                         [--stages] [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "  EditorID  exact, letter case ignored: CityNewAtlantisLocation\n" +
         "  FormKey   <6 hex digits>:<plugin>: 01295A:Starfield.esm\n" +
@@ -68,6 +70,13 @@ public static class FindCommand
         "            removed, and header flags or form version that differ. Repeated subrecords pair as lines in a text\n" +
         "            diff. Values are never printed; look at them with --layout or --full. The listing ends with a count\n" +
         "            of identical and changed overrides; --json adds \"rawDiff\" (and \"rawDiffSummary\" to a listing).\n" +
+        "  --navmesh  read a navmesh (NAVM) or navmesh info map (NAVI) raw, with the winning copy (with the --plugin listing:\n" +
+        "            the plugin's own copy): a navmesh's geometry (NVNM) gives its version, parent cell or world and grid, and\n" +
+        "            how many vertices, triangles, edge links, door links, cover entries and waypoints it holds; a navmesh info\n" +
+        "            map gives its entries (NVMI) counted by the file of their navmesh, with island data, interior or exterior,\n" +
+        "            and their traversals and links. Values show only when a subrecord fits the known layout to its last\n" +
+        "            byte; otherwise it says where it stops. No coordinates or raw bytes are printed. --json adds \"navmesh\"\n" +
+        "            (each NVMI entry, up to 5,000), and \"navmeshSummary\" to a listing.\n" +
         "  --stages  for a quest (QUST): its stages from the winning copy, each with its flags and log entries (text, note and\n" +
         "            conditions), then its objectives (display text, flags, targets); --json adds it as \"stages\". It\n" +
         "            replaces the fields block. A log entry's stage fragment is read from its compiled script (loose\n" +
@@ -174,7 +183,7 @@ public static class FindCommand
         resultPrinted = false;
         cantWhy = "bad arguments; see the message above";
         string? q = null, type = null, logFile = null;
-        bool quiet = false, verbose = false, json = false, full = false, versions = false, refs = false, layout = false, stages = false, rawDiff = false;
+        bool quiet = false, verbose = false, json = false, full = false, versions = false, refs = false, layout = false, stages = false, rawDiff = false, navmesh = false;
         int? max = null;
         var wheres = new List<string>();   // 0.27.0: --where, --editorid-match (FindWhere.cs)
         string? eidMatch = null;
@@ -211,6 +220,7 @@ public static class FindCommand
                 case "--refs": refs = true; break;
                 case "--layout": layout = true; break;
                 case "--raw-diff": rawDiff = true; break;
+                case "--navmesh": navmesh = true; break;
                 case "--stages": stages = true; break;
                 case "--verbose": verbose = true; break;
                 case "--quiet": quiet = true; break;
@@ -244,7 +254,7 @@ public static class FindCommand
                 cantWhy = $"a record and {opt} together";
                 return 2;
             }
-            var other = full ? "--full" : versions ? "--versions" : refs ? "--refs" : layout ? "--layout" : rawDiff ? "--raw-diff" : stages ? "--stages" : null;
+            var other = full ? "--full" : versions ? "--versions" : refs ? "--refs" : layout ? "--layout" : rawDiff ? "--raw-diff" : navmesh ? "--navmesh" : stages ? "--stages" : null;
             if (other != null)
             {
                 Console.Error.WriteLine($"{other} doesn't go with {opt} in this version: list the records first, then look one up with find <EditorID> {other}.");
@@ -410,7 +420,7 @@ public static class FindCommand
                 var listTargets = input.ArchivePlugins.Count > 0
                     ? lo.Plugins.Where(p => input.ArchivePlugins.Contains(p.FileName, StringComparer.OrdinalIgnoreCase)).ToList()
                     : lo.Plugins.Where(p => p.FileName.Equals(Path.GetFileName(input.Plugin!), StringComparison.OrdinalIgnoreCase)).Take(1).ToList();
-                return ListPlugin(lo, listTargets, type, max ?? DefaultMax, json, quiet, full, layout, rawDiff, version, sw, out resultPrinted, out cantWhy);
+                return ListPlugin(lo, listTargets, type, max ?? DefaultMax, json, quiet, full, layout, rawDiff, navmesh, version, sw, out resultPrinted, out cantWhy);
             }
 
             var unread = new List<string>();
@@ -481,6 +491,7 @@ public static class FindCommand
             FillFields(matches, lo, full, input.Plugin != null ? Path.GetFileName(input.Plugin) : null, stages ? FragmentScripts(lo, input) : null);
             if (layout) FillLayout(matches, lo);
             if (rawDiff) FillRawDiff(matches, lo, m => m.Copies.Count - 1);
+            if (navmesh) FillNavmesh(matches, lo, m => m.Copies.Count - 1);
             if (versions) FillVersions(matches, lo);
             if (refs)
             {
@@ -682,6 +693,51 @@ public static class FindCommand
         }
     }
 
+    /// <summary>--navmesh (0.31.0, FindNavmesh.cs): the copy at thisCopy(m) of each navmesh (NAVM) or navmesh info map
+    /// (NAVI) read raw; other records get a one-line "not a navmesh". Each plugin's file is walked once.</summary>
+    static void FillNavmesh(List<Match> matches, LoadOrderSetup lo, Func<Match, int> thisCopy)
+    {
+        if (matches.Count == 0) return;
+        var (files, masterLists) = PatchSources.Styles(lo);
+        var want = new Dictionary<int, (PluginInfo P, List<Match> Ms)>();
+        foreach (var m in matches)
+        {
+            var mine = m.Copies[thisCopy(m)].Plugin;
+            if (m.Type is not ("NAVM" or "NAVI"))
+            {
+                m.Navmesh = new NavmeshView { Plugin = mine.FileName, Sig = m.Type, NotNavmesh = Navmeshes.NotNavmeshText(m.Type) };
+                continue;
+            }
+            if (!want.TryGetValue(mine.Index, out var w)) want[mine.Index] = w = (mine, new());
+            w.Ms.Add(m);
+        }
+        foreach (var (p, ms) in want.Values)
+        {
+            var sw = Stopwatch.StartNew();
+            Analyzer.Where = $"reading the navmesh data of {ms.Count} record(s) in {p.FileName}";
+            var masters = masterLists.GetValueOrDefault(p.FileName) ?? [];
+            var lays = RecordLayouts.ReadMany(p, ms.Select(m => m.Key).ToList(), files, masters, 0, keepBody: true);
+            var self = files.TryGetValue(p.FileName, out var me) ? me.Style : Style.Full;
+            var ids = new Navmeshes.Ids(new IdMap(p.FileName, self, masters.Select(x => (x, files.TryGetValue(x, out var y) ? y.Style : Style.Full))), files);
+            foreach (var m in ms)
+            {
+                var lay = lays[m.Key];
+                try { m.Navmesh = Navmeshes.View(lay, ids); }
+                catch (Exception e) when (Fatal.Recoverable(e))
+                {
+                    m.Navmesh = new NavmeshView { Plugin = p.FileName, Sig = m.Type, Problem = $"can't be read ({e.GetType().Name})" };
+                    Log.Write($"navmesh: {m.Key} in {p.FileName}: {e.GetType().Name}: {SafeText.OneLine(e.Message)}");
+                }
+                lay.Body = null;   // only the result is kept
+                var v = m.Navmesh;
+                Log.Write($"navmesh: {m.Key} in {p.FileName}: " +
+                          (v.Nvnm is { } n ? $"NVNM {n.Size} bytes, {(n.Fits ? "fits" : $"doesn't fit ({n.Problem})")}"
+                           : v.Navi is { } a ? $"NAVI {a.Entries.Count} entries, {a.Entries.Count(e => e.Fits)} fit" : v.Problem ?? v.NotNavmesh ?? ""));
+            }
+            Log.Write($"navmesh: {p.FileName}: {ms.Count} record(s) read in one pass, {sw.Elapsed.TotalSeconds:F1} s");
+        }
+    }
+
     /// <summary>--versions (0.20.0): every copy of each match and what it changes (FindVersions.cs).</summary>
     static void FillVersions(List<Match> matches, LoadOrderSetup lo)
     {
@@ -713,7 +769,7 @@ public static class FindCommand
 
     /// <summary>find --plugin with no record (0.16.1): every record the plugin holds, group by group as Mutagen reads
     /// them, at most max (0 = all), each through the same printer, then a summary of all of them.</summary>
-    static int ListPlugin(LoadOrderSetup lo, List<PluginInfo> targets, string? type, int max, bool json, bool quiet, bool full, bool layout, bool rawDiff, string version,
+    static int ListPlugin(LoadOrderSetup lo, List<PluginInfo> targets, string? type, int max, bool json, bool quiet, bool full, bool layout, bool rawDiff, bool navmesh, string version,
                           Stopwatch sw, out bool resultPrinted, out string cantWhy)
     {
         resultPrinted = false;
@@ -771,6 +827,15 @@ public static class FindCommand
             FillRawDiff(matches, lo, m => Math.Max(0, m.Copies.FindIndex(c => own.Contains(c.Plugin.Index))));
             rawSummary = RawDiffs.Summarize(matches.Select(m => m.RawDiff!));
         }
+        Navmeshes.Summary? navSummary = null;
+        if (navmesh)
+        {
+            // 0.31.0: as --raw-diff, the listed plugin's own copy; only navmesh records get a block in a listing
+            var own = targets.Select(t => t.Index).ToHashSet();
+            var navs = matches.Where(m => m.Type is "NAVM" or "NAVI").ToList();
+            FillNavmesh(navs, lo, m => Math.Max(0, m.Copies.FindIndex(c => own.Contains(c.Plugin.Index))));
+            navSummary = Navmeshes.Summarize(navs.Select(m => m.Navmesh!));
+        }
 
         var summary =$"{name} holds {all.Count} record{(all.Count == 1 ? "" : "s")}: {newCount} new, {all.Count - newCount} override{(all.Count - newCount == 1 ? "" : "s")}" +
                       (byType.Count > 0 ? $"; by type: {string.Join(", ", byType.Select(t => $"{t.Type} {t.Count}"))}" : "");
@@ -791,6 +856,7 @@ public static class FindCommand
         {
             ListJson(root, name, targets, kept.Count, byType);
             if (rawSummary != null) root["rawDiffSummary"] = RawDiffs.SummaryJson(rawSummary);   // 0.31.0, the listed records only
+            if (navSummary != null) root["navmeshSummary"] = Navmeshes.SummaryJson(navSummary);   // 0.31.0, the listed records only
         }));
         else
         {
@@ -802,6 +868,8 @@ public static class FindCommand
             Console.WriteLine(summary);
             if (rawSummary != null)
                 Console.WriteLine(RawDiffs.SummaryLine(rawSummary) + (listed.Count < kept.Count ? $" (of the {listed.Count} listed records; --max 0 compares them all)" : ""));
+            if (navSummary != null)
+                Console.WriteLine(Navmeshes.SummaryLine(navSummary) + (listed.Count < kept.Count ? $" (of the {listed.Count} listed records; --max 0 reads them all)" : ""));
             Console.WriteLine($"RESULT: FOUND {kept.Count} record{(kept.Count == 1 ? "" : "s")}{(type != null ? $" of type {type}" : "")} in {name}" +
                               $"{(listed.Count < kept.Count ? $", {listed.Count} listed" : "")} ({sw.Elapsed.TotalSeconds:F0} s)");
         }
@@ -844,6 +912,8 @@ public static class FindCommand
         public RecordLayout? Layout;
         /// <summary>--raw-diff (0.31.0): the copy against the copy it overrides, or null without --raw-diff.</summary>
         public RawDiff? RawDiff;
+        /// <summary>--navmesh (0.31.0): the copy's NVNM or NAVI entries read raw, or null without --navmesh.</summary>
+        public NavmeshView? Navmesh;
         /// <summary>--stages (0.30.0): the quest's stages and objectives, or null without --stages.</summary>
         public QuestStagesInfo? Stages;
     }
@@ -1101,6 +1171,7 @@ public static class FindCommand
         if (m.Stages != null) foreach (var l in FindStages.Lines(m.Stages)) Console.WriteLine(l);   // --stages (0.30.0)
         if (m.Layout != null) foreach (var l in RecordLayouts.Lines(m.Layout)) Console.WriteLine(l);   // --layout (0.22.0)
         if (m.RawDiff != null) foreach (var l in RawDiffs.Lines(m.RawDiff)) Console.WriteLine(l);   // --raw-diff (0.31.0)
+        if (m.Navmesh != null) foreach (var l in Navmeshes.Lines(m.Navmesh)) Console.WriteLine(l);   // --navmesh (0.31.0)
         if (m.Lines != null) foreach (var l in TopicInfos.Lines(m.Lines)) Console.WriteLine(l);   // --full on a topic (0.22.0)
         if (m.Versions != null)
             foreach (var l in RecordVersions.Lines(m.Versions, m.TypesDiffer, m.Key.ModKey.FileName.String, view?.Loaded.Contains(m.Key.ModKey.FileName.String) == true, view?.PluginMode))
@@ -1180,6 +1251,7 @@ public static class FindCommand
                 if (m.Stages != null) o["stages"] = FindStages.Json(m.Stages);   // --stages (0.30.0)
                 if (m.Layout != null) o["layout"] = RecordLayouts.Json(m.Layout);   // --layout (0.22.0)
                 if (m.RawDiff != null) o["rawDiff"] = RawDiffs.Json(m.RawDiff);   // --raw-diff (0.31.0)
+                if (m.Navmesh != null) o["navmesh"] = Navmeshes.Json(m.Navmesh);   // --navmesh (0.31.0)
                 if (m.Versions != null) o["versions"] = RecordVersions.Json(m.Versions, m.TypesDiffer);   // --versions (0.20.0)
                 if (m.Refs != null) o["refs"] = RecordRefs.Json(m.Refs, view?.MaxRefs ?? DefaultMax);   // --refs (0.20.0)
                 return (JsonNode)o;
