@@ -99,6 +99,17 @@ public static class FindCommand
         "  --editorid-match  keep only records whose EditorID matches this .NET regular expression (letter case ignored);\n" +
         "            without --type it searches every record type. --max limits the list (default 100; 0 lists them all).\n" +
         "            With --plugin, only the records that plugin holds (new or overridden) are listed.\n" +
+        "       sf-mod-check find --type <SIG> --fields \"<field>,<field>,...\" [--where ...] [--editorid-match <regex>]\n" +
+        "                         [load-order options as above, or --plugin] [--max <n>] [--tsv | --json] [--quiet] [...]\n" +
+        "  --fields  print these fields of the winning copy for every listed record (names and dotted paths as --where\n" +
+        "            takes them; can be given more than once). With no --where it lists every record of the --type, in\n" +
+        "            one load of the load order. It lists them all unless --max says otherwise. --json adds \"values\":\n" +
+        "            a list field as an array of texts, any other field as one text, null when the record has no value.\n" +
+        "  --tsv     print the list as a tab-separated table on standard output (FormKey, EditorID, Name, Type, Winner,\n" +
+        "            then each --where and --fields field; list entries joined with \"; \"; every value uncut), and the\n" +
+        "            heading, notes and RESULT line on standard error, so \"> file.tsv\" keeps only the table. Tabs and\n" +
+        "            line breaks in a value are written as \\t and \\n; text starting with = + - or @ that isn't a number\n" +
+        "            gets a leading ' so a spreadsheet doesn't run it. Goes with --where, --editorid-match or --fields.\n" +
         "Exit 0 = found, 1 = not found, 2 = could not run.";
 
     /// <summary>The field lines printed per record at most (the rest are counted on one line).</summary>
@@ -187,6 +198,8 @@ public static class FindCommand
         int? max = null;
         var wheres = new List<string>();   // 0.27.0: --where, --editorid-match (FindWhere.cs)
         string? eidMatch = null;
+        var fieldArgs = new List<string>();   // 0.31.0: --fields, --tsv (FindWhere.cs)
+        bool tsv = false;
         using var input = new LoadOrderInput(allowPlugin: true, ArchiveInput.Use.PluginsOnly, "find");
         for (int i = 0; i < a.Length; i++)
         {
@@ -214,6 +227,10 @@ public static class FindCommand
                 case "--editorid-match":
                     if (Cli.Value(a, ref i, "a regular expression", Usage) is not { } em) return 2;
                     eidMatch = em; break;
+                case "--fields":
+                    if (Cli.Value(a, ref i, "field names separated by commas, such as \"Name,Keywords\"", Usage) is not { } fl) return 2;
+                    fieldArgs.Add(fl); break;
+                case "--tsv": tsv = true; break;
                 case "--json": json = true; break;
                 case "--full": full = true; break;
                 case "--versions": versions = true; break;
@@ -242,12 +259,27 @@ public static class FindCommand
             }
         }
         // 0.27.0: --where and --editorid-match list every matching record (FindWhere.cs); all refusals come before any plugin is read
-        bool search = wheres.Count > 0 || eidMatch != null;
+        bool search = wheres.Count > 0 || eidMatch != null || fieldArgs.Count > 0;
         FindWhere.Query? where = null;
+        if (tsv && json)
+        {
+            Console.Error.WriteLine("--tsv and --json are two ways to print the same list: give one of them.");
+            cantWhy = "--tsv with --json";
+            return 2;
+        }
+        if (tsv && !search)
+        {
+            Console.Error.WriteLine("--tsv prints the records --where, --editorid-match or --fields list as a table, so it goes with one of those: " +
+                                    "for example --type MISC --fields \"Name,Value\" --tsv.");
+            cantWhy = "--tsv without --where, --editorid-match or --fields";
+            return 2;
+        }
         if (search)
         {
-            var opt = wheres.Count > 0 ? "--where" : "--editorid-match";
-            query = string.Join(" ", wheres.Select(w => $"--where \"{SafeText.OneLine(w)}\"").Concat(eidMatch != null ? [$"--editorid-match {SafeText.OneLine(eidMatch)}"] : []));
+            var opt = wheres.Count > 0 ? "--where" : eidMatch != null ? "--editorid-match" : "--fields";
+            query = string.Join(" ", wheres.Select(w => $"--where \"{SafeText.OneLine(w)}\"")
+                .Concat(eidMatch != null ? [$"--editorid-match {SafeText.OneLine(eidMatch)}"] : [])
+                .Concat(fieldArgs.Select(f => $"--fields \"{SafeText.OneLine(f)}\"")));
             if (!string.IsNullOrEmpty(q))
             {
                 Console.Error.WriteLine($"{opt} lists every record that matches; leave out the record ({SafeText.OneLine(q)}), or leave out {opt}.");
@@ -265,6 +297,12 @@ public static class FindCommand
             {
                 Console.Error.WriteLine("--where needs --type <SIG>, because the fields depend on the record type: for example --type NPC_ --where \"Flags has Unique\".");
                 cantWhy = "--where without --type";
+                return 2;
+            }
+            if (fieldArgs.Count > 0 && type == null)
+            {
+                Console.Error.WriteLine("--fields needs --type <SIG>, because the fields depend on the record type: for example --type MISC --fields \"Name,Value\".");
+                cantWhy = "--fields without --type";
                 return 2;
             }
             if (type != null && (!Signature.IsMatch(type) || !KnownSigs.Value.Contains(type)))
@@ -290,6 +328,23 @@ public static class FindCommand
                 cantWhy = $"a --where filter doesn't fit the {type} fields";
                 return 2;
             }
+            var exportFields = new List<FindWhere.Filter>();
+            if (fieldArgs.Count > 0)
+            {
+                if (FindWhere.ParseFields(fieldArgs, out var fwhy) is not { } fs)
+                {
+                    Console.Error.WriteLine($"{fwhy}.");
+                    cantWhy = "a --fields name can't be read";
+                    return 2;
+                }
+                if (FindWhere.Check(type!, fs, "--fields") is { } fcwhy)
+                {
+                    Console.Error.WriteLine(fcwhy);
+                    cantWhy = $"a --fields name doesn't fit the {type} fields";
+                    return 2;
+                }
+                exportFields = fs;
+            }
             Regex? re = null;
             if (eidMatch != null)
             {
@@ -301,7 +356,9 @@ public static class FindCommand
                     return 2;
                 }
             }
-            where = new FindWhere.Query(type, filters, re, eidMatch, max ?? DefaultMax, json, quiet, input.Plugin != null);
+            // an export (--fields or --tsv) lists every record unless --max says otherwise
+            where = new FindWhere.Query(type, filters, re, eidMatch, max ?? (exportFields.Count > 0 || tsv ? 0 : DefaultMax), json, quiet, input.Plugin != null)
+                { Fields = exportFields, Tsv = tsv };
             input.WholeArchive = true;   // --where with an archive lists what any of its plugins holds, not only the last
         }
         bool listing = !search && string.IsNullOrEmpty(q) && input.Plugin != null;

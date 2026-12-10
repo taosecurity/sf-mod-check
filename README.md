@@ -52,7 +52,9 @@ commands:
   placed reference with its base, position, enable parent and who added and changed it, and the persistent anchors a
   quest alias or a MoveTo can use.
 - [`find --where`](#list-records-by-field-find---where) (0.27.0) lists every record of a type that matches simple
-  field filters, and `find --editorid-match` lists records by an EditorID pattern.
+  field filters, and `find --editorid-match` lists records by an EditorID pattern. Since 0.31.0,
+  [`find --fields`](#export-chosen-fields-find---fields-since-0310) prints chosen fields of every record of a type, as
+  a list, a tab-separated table (`--tsv`) or JSON, in one load of the load order.
 - [`ba2 find`](#which-archive-holds-a-file-sf-mod-check-ba2-find) (0.27.0) says which loaded archives and loose files
   hold a game file, in game order, and which copy wins.
 - **Archive input** (0.26.0): `find`, `conflict`, `lines`, `scenes`, `overrides` and `summary` take a downloaded
@@ -1162,7 +1164,7 @@ quest) are not followed.
 
 `--stages` replaces only the fields block: `--full`, `--versions`, `--refs` and `--layout` still add theirs. It is
 refused with exit 2 (the reason on stderr, then `RESULT: CANNOT CHECK (...)`) when the record isn't a quest, with
-`--type` of another type, with `--plugin` and no record, and with `--where` or `--editorid-match`. When an EditorID
+`--type` of another type, with `--plugin` and no record, and with `--where`, `--editorid-match` or `--fields`. When an EditorID
 names a quest and a record of another type, only the quest is shown.
 
 With `--json`, each match keeps its usual keys and adds `stages`: `source` (the plugin of the winning copy),
@@ -1730,6 +1732,47 @@ every misc item whose EditorID starts with your mod's prefix (0.27.0). It is a s
       Flags: Female, Unique
     1 record matches
     RESULT: FOUND 1 record (2 s)
+
+## Export chosen fields: `find --fields` (since 0.31.0)
+
+Use it when you want the same few fields of many records at once, for example the name, value and keywords of every
+misc item, or the keywords of every planet, for a spreadsheet or a script. `find --full` on each record would load the
+load order once per record; `--fields` reads every record of the type in one load.
+
+    sf-mod-check find --type MISC --fields "Name,Value,Weight,Keywords"
+    sf-mod-check find --type PNDT --fields "Name,Keywords" --tsv > planets.tsv
+    sf-mod-check find --type NPC_ --where "Flags has Unique" --fields "Race,Factions.Faction" --json
+    sf-mod-check find --plugin MyMod.esm --type LCTN --fields "Name,Keywords" --tsv > mymod-locations.tsv
+
+- `--fields "<field>,<field>,..."` (needs `--type`; can be given more than once): print these fields of each record's
+  **winning copy**. The names and dotted paths are the ones `--where` takes, and an unknown one is refused the same
+  way, with the type's field list (exit 2). With no `--where` or `--editorid-match`, every record of the type is
+  listed; with them, only the records that match. A partial form's missing field comes from the earlier copy, as with
+  `--where`. A field the record has no value for prints as `(empty)`, an empty cell, or in JSON `null` (an empty
+  list: `[]`).
+- An export lists **every record** unless `--max <n>` says otherwise (the plain `--where` list stops at 100).
+- The text list prints each field under its record as `--where` does (at most 10 values per field, long text cut).
+  `--tsv` and `--json` print every value, uncut.
+- `--tsv`: a tab-separated table on standard output, with a header row: `FormKey`, `EditorID`, `Name`, `Type`,
+  `Winner`, then each `--where` and `--fields` field (one that is already a fixed column, `EditorID` or `Name`, isn't
+  repeated). A list's entries are joined with `; `. The heading, notes and RESULT line go to standard error, so `>
+  file.tsv` keeps only the table. A tab or line break inside a value is written as `\t` or `\n`, and text that starts
+  with `=`, `+`, `-` or `@` and isn't a number gets a leading `'`, so a spreadsheet shows it instead of running it.
+  Goes with `--where`, `--editorid-match` or `--fields`; not with `--json`.
+- `--json` adds `exportFields` (the field names) and, to each match, `values`: a list field (or a path through a list,
+  such as `Factions.Faction`) as an array of texts, any other field as one text, and `null` when the record's kind has
+  no such field or no value. Values are text as `find` prints them: a link is `EditorID [FormKey]`, flags by name, numbers as written.
+- One `--type` per run. Exit 0 = found, 1 = none, 2 = couldn't run.
+
+**Example** (made-up mod `Camp.esm`; the table is what `camp-items.tsv` holds, with tabs between the columns):
+
+    sf-mod-check find --type MISC --editorid-match "^Camp" --fields "Value,Weight,Keywords" --tsv --quiet > camp-items.tsv
+    2 records match
+    RESULT: FOUND 2 records (0 s)
+
+    FormKey	EditorID	Name	Type	Winner	Value	Weight	Keywords
+    000802:Camp.esm	CampLantern	Camp Lantern	MISC	Camp.esm	40	1.5	CampLightKeyword [000800:Camp.esm]; CampGearKeyword [000801:Camp.esm]
+    000803:Camp.esm	CampMap	Camp Map	MISC	Camp.esm	5	0.1	
 
 ## Which archive holds a file: `sf-mod-check ba2 find`
 

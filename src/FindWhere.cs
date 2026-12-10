@@ -6,6 +6,9 @@
 // plugin is read, so a typo is refused at once with that type's field list. A dotted path (Factions.Faction) walks one
 // level down per part; a list on the way matches when any entry matches. Only the winning copy is tested (a partial
 // form's absent field falls back to the earlier copy, as find's fields block does).
+// 0.31.0: --fields <a,b,...> prints chosen fields (the same names and paths) for every listed record, and with --type
+// alone lists every record of the type; --tsv prints the list as a tab-separated table. A bulk export in one load,
+// instead of one find --full per record.
 // Exit 0 = at least one match, 1 = no record matched, 2 = could not run.
 using System.Collections;
 using System.Diagnostics;
@@ -41,7 +44,30 @@ internal static class FindWhere
         public string? Value;
         public Enum? Flag;
         public FormKey? ConsoleKey;
+        /// <summary>Set by Check: the path is a list or goes through one, so it may reach several values (--fields'
+        /// JSON gives it as an array).</summary>
+        public bool Many;
         public string Field => string.Join(".", Path);
+    }
+
+    internal const string FieldsGrammar = "--fields needs field names separated by commas, for example --fields \"Name,Keywords,Value\"";
+
+    /// <summary>0.31.0: parses the --fields values (each a comma-separated list of field names or dotted paths) into
+    /// filters that only name a path; a repeated name (letter case ignored) is kept once. Null with the refusal.</summary>
+    internal static List<Filter>? ParseFields(IEnumerable<string> values, out string? why)
+    {
+        why = null;
+        var list = new List<Filter>();
+        foreach (var v in values)
+            foreach (var raw in v.Split(','))
+            {
+                var name = raw.Trim();
+                if (name.Length == 0 || !FieldWord.IsMatch(name)) { why = $"{FieldsGrammar}; got \"{SafeText.OneLine(v)}\""; return null; }
+                if (list.Any(f => f.Text.Equals(name, StringComparison.OrdinalIgnoreCase))) continue;
+                list.Add(new Filter { Text = name, Path = name.Split('.'), Op = Op.Exists, OpText = "exists" });
+            }
+        if (list.Count == 0) why = FieldsGrammar;
+        return list.Count == 0 ? null : list;
     }
 
     internal const string Grammar = "--where needs \"<field> <op> <value>\", where <op> is =, !=, ~, has or exists, for example --where \"Flags has Unique\"";
@@ -186,9 +212,9 @@ internal static class FindWhere
 
     /// <summary>Checks every filter against the record type's class before any plugin is read: each path part names a
     /// member, "has" goes on flags or a list, and a flag name is one of its enum's names. Returns the refusal, or null.</summary>
-    internal static string? Check(string sig, List<Filter> filters)
+    internal static string? Check(string sig, List<Filter> filters, string opt = "--where")
     {
-        if (!Types.Value.TryGetValue(sig, out var tt)) return $"--where can't read the fields of {sig} records (Mutagen has no record class for it); --editorid-match still works on them";
+        if (!Types.Value.TryGetValue(sig, out var tt)) return $"{opt} can't read the fields of {sig} records (Mutagen has no record class for it); --editorid-match still works on them";
         foreach (var f in filters)
         {
             var props = SigFields(sig, tt.Class);
@@ -214,6 +240,7 @@ internal static class FindWhere
                     return $"{string.Join(".", f.Path[..(i + 1)])} is {Kind(below)} and has no parts: leave out \".{string.Join(".", f.Path[(i + 1)..])}\"";
                 props = Members(below);
             }
+            f.Many = viaList || ListType(declared, out _);
             if (f.Op != Op.Has) continue;
             if (ListType(declared, out _)) continue;
             if (IsFlags(declared))
@@ -234,6 +261,11 @@ internal static class FindWhere
         /// <summary>With --plugin, the plugin's file name (an archive: each of its loaded plugins): only the records they
         /// hold (new or overridden) are listed (code review 0.27.0 round 4: an archive's every plugin, not its last).</summary>
         public IReadOnlyList<string>? PluginNames { get; init; }
+        /// <summary>0.31.0, --fields: the fields printed for every listed record (checked by Check, so Many is set).</summary>
+        public List<Filter> Fields { get; init; } = [];
+        /// <summary>0.31.0, --tsv: a tab-separated table on standard output; the heading, notes and RESULT line go to
+        /// standard error.</summary>
+        public bool Tsv { get; init; }
     }
 
     sealed class Hit
@@ -242,6 +274,9 @@ internal static class FindWhere
         public required List<(PluginInfo Plugin, IMajorRecordGetter Rec)> Copies;
         public (PluginInfo Plugin, IMajorRecordGetter Rec) Winner => Copies[^1];
         public List<(string Field, string Text)> Shown = new();
+        /// <summary>--fields and, for --tsv, the --where fields: every value reached, as text, uncut; null when the
+        /// record's class has no such field.</summary>
+        public List<(Filter F, List<string>? Texts)> Exported = new();
     }
 
     /// <summary>The scan and the output. cantWhy is set when the run stops with exit 2.</summary>
@@ -421,19 +456,50 @@ internal static class FindWhere
         }
         hits = hits.OrderBy(h => h.Winner.Plugin.Index).ThenBy(h => h.Key.ToString(), StringComparer.Ordinal).ToList();
         var listed = q.Max == 0 ? hits : hits.Take(q.Max).ToList();
+        // 0.31.0, --fields and --tsv: every value of each column, uncut, with each link's EditorID (a link to any record
+        // type reads the load order's EditorIDs once, on the first such link)
+        string FullLink(IFormLinkGetter l) => LinkEid(l) is { } e ? $"{SafeText.OneLine(e)} [{l.FormKey}]" : $"[{l.FormKey}]";
+        // (a --tsv column the five fixed ones already hold, EditorID or Name, isn't repeated)
+        var columns = (q.Tsv ? q.Filters.Concat(q.Fields).Where(f => !TsvFixed.Contains(f.Field, StringComparer.OrdinalIgnoreCase)) : q.Fields)
+            .DistinctBy(f => f.Field, StringComparer.OrdinalIgnoreCase).ToList();
         foreach (var h in listed)
+        {
             foreach (var f in q.Filters) h.Shown.Add((f.Field, Show(Values(f, h.Copies) ?? [], Link)));
-        Log.Write($"where: {tested} record(s) tested, {hits.Count} match, {listed.Count} listed, {sw.Elapsed.TotalSeconds:F1} s");
+            foreach (var f in columns) h.Exported.Add((f, Values(f, h.Copies) is { } vals ? ExportTexts(vals, FullLink) : null));
+        }
+        Log.Write($"where: {tested} record(s) tested, {hits.Count} match, {listed.Count} listed{(columns.Count > 0 ? $", {columns.Count} field(s) each" : "")}, {sw.Elapsed.TotalSeconds:F1} s");
 
         var what = Describe(q);
+        var whatSp = what.Length > 0 ? " " + what : "";
+        var heading = $"sf-mod-check {version} find: every {q.Type ?? "record"}{whatSp} in {lo.Plugins.Count} plugins ({SafeText.OneLine(lo.OrderSource)})";
+        var countLine = $"{hits.Count} record{(hits.Count == 1 ? "" : "s")} match{(hits.Count == 1 ? "es" : "")}";
+        var resultLine = hits.Count == 0
+            ? $"RESULT: NOT FOUND (no {q.Type ?? "record"}{whatSp} in {lo.Plugins.Count} plugins)"
+            : $"RESULT: FOUND {hits.Count} record{(hits.Count == 1 ? "" : "s")}{(listed.Count < hits.Count ? $", {listed.Count} listed" : "")} ({sw.Elapsed.TotalSeconds:F0} s)";
+        var moreLine = $"... and {hits.Count - listed.Count} more (--max 0 lists them all)";
         resultPrinted = true;
         if (q.Json)
         {
             Console.WriteLine(Json(version, q, lo, listed, hits.Count, unread));
         }
+        else if (q.Tsv)
+        {
+            // the table alone on standard output, so it can go straight to a file; everything else on standard error
+            if (!q.Quiet) Console.Error.WriteLine(heading);
+            Console.WriteLine(string.Join("\t", TsvFixed.Concat(columns.Select(f => f.Field))));
+            foreach (var h in listed)
+            {
+                var row = new List<string?> { h.Key.ToString(), WinningEditorId(h.Copies), NameOfHit(h), TypeOf(h.Winner.Rec), h.Winner.Plugin.FileName };
+                row.AddRange(h.Exported.Select(e => e.Texts is { } t ? string.Join("; ", t) : null));
+                Console.WriteLine(string.Join("\t", row.Select(TsvCell)));
+            }
+            if (hits.Count > listed.Count) Console.Error.WriteLine(moreLine);
+            Console.Error.WriteLine(countLine);
+            Console.Error.WriteLine(resultLine);
+        }
         else
         {
-            if (!q.Quiet) Console.WriteLine($"sf-mod-check {version} find: every {q.Type ?? "record"} {what} in {lo.Plugins.Count} plugins ({SafeText.OneLine(lo.OrderSource)})");
+            if (!q.Quiet) Console.WriteLine(heading);
             foreach (var h in listed)
             {
                 var (wp, rec) = h.Winner;
@@ -441,13 +507,13 @@ internal static class FindWhere
                 var eid = WinningEditorId(h.Copies);
                 Console.WriteLine($"{(string.IsNullOrEmpty(eid) ? "(no EditorID)" : SafeText.OneLine(eid))} [{h.Key}]{(name != null ? $" \"{name}\"" : "")} ({TypeOf(rec)}, winner {SafeText.OneLine(wp.FileName)})");
                 foreach (var (f, t) in h.Shown) Console.WriteLine($"  {f}: {t}");
+                // --fields that a --where hasn't already printed, as --where prints its fields (at most 10 values each)
+                foreach (var f in q.Fields.Where(f => !h.Shown.Any(s => s.Field.Equals(f.Field, StringComparison.OrdinalIgnoreCase))))
+                    Console.WriteLine($"  {f.Field}: {Show(Values(f, h.Copies) ?? [], FullLink)}");
             }
-            if (hits.Count > listed.Count)
-                Console.WriteLine($"... and {hits.Count - listed.Count} more (--max 0 lists them all)");
-            Console.WriteLine($"{hits.Count} record{(hits.Count == 1 ? "" : "s")} match{(hits.Count == 1 ? "es" : "")}");
-            Console.WriteLine(hits.Count == 0
-                ? $"RESULT: NOT FOUND (no {q.Type ?? "record"} {what} in {lo.Plugins.Count} plugins)"
-                : $"RESULT: FOUND {hits.Count} record{(hits.Count == 1 ? "" : "s")}{(listed.Count < hits.Count ? $", {listed.Count} listed" : "")} ({sw.Elapsed.TotalSeconds:F0} s)");
+            if (hits.Count > listed.Count) Console.WriteLine(moreLine);
+            Console.WriteLine(countLine);
+            Console.WriteLine(resultLine);
         }
         Log.Write($"result: {(hits.Count == 0 ? "not found, exit code 1" : $"found {hits.Count}, exit code 0")}, {sw.Elapsed.TotalSeconds:F1} s");
         return hits.Count == 0 ? 1 : 0;
@@ -719,6 +785,49 @@ internal static class FindWhere
         return texts.Count > 10 ? $"{shown}; ... ({texts.Count} in all)" : shown;
     }
 
+    /// <summary>0.31.0, --fields: each value reached (lists opened) as plain text, uncut: text without quotes, a link as
+    /// "EditorID [FormKey]", flags by name, numbers as written, true or false; empty text and null links are left out.</summary>
+    internal static List<string> ExportTexts(List<object?> values, Func<IFormLinkGetter, string> link)
+    {
+        var texts = new List<string>();
+        foreach (var v in Flat(values))
+        {
+            if (v == null || Empty(v) && v is not Enum && !IsNumber(v) && v is not bool) continue;
+            string? t;
+            try
+            {
+                t = v switch
+                {
+                    Enum e => EnumText(e),
+                    bool b => b ? "true" : "false",
+                    ITranslatedStringGetter ts => ts.String,
+                    string s => s,
+                    IAssetLinkGetter al => al.GivenPath,
+                    IFormLinkGetter fl => link(fl),
+                    _ when IsNumber(v) => Convert.ToString(v, CultureInfo.InvariantCulture),
+                    _ => FindTree.LeafText(v, link, out _) ?? FieldCompare.Dump(v),
+                };
+            }
+            catch (Exception e) when (Fatal.Recoverable(e)) { t = $"(unreadable: {e.GetType().Name})"; }
+            if (!string.IsNullOrEmpty(t)) texts.Add(t);
+        }
+        return texts;
+    }
+
+    /// <summary>0.31.0: one --tsv cell. Tabs, line breaks and other control or direction characters are written as
+    /// escapes (\t, \n, ‮), so a value can't add a column or a row; text that a spreadsheet would run as a formula
+    /// (starting with =, +, -, @) gets a leading ' unless it is a number.</summary>
+    /// <summary>The first five --tsv columns, in order.</summary>
+    static readonly string[] TsvFixed = ["FormKey", "EditorID", "Name", "Type", "Winner"];
+
+    internal static string TsvCell(string? s)
+    {
+        if (string.IsNullOrEmpty(s)) return "";
+        s = SafeText.OneLine(s)!;
+        if (s[0] is '=' or '+' or '-' or '@' && !double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out _)) s = "'" + s;
+        return s;
+    }
+
     static string Json(string version, Query q, LoadOrderSetup lo, List<Hit> listed, int total, List<string> unread)
     {
         var root = new JsonObject
@@ -734,7 +843,7 @@ internal static class FindWhere
             {
                 var fields = new JsonObject();
                 foreach (var (f, t) in h.Shown) if (!fields.ContainsKey(f)) fields[f] = t;
-                return (JsonNode)new JsonObject
+                var o = new JsonObject
                 {
                     ["formKey"] = h.Key.ToString(),
                     ["editorId"] = WinningEditorId(h.Copies),
@@ -743,12 +852,26 @@ internal static class FindWhere
                     ["winner"] = h.Winner.Plugin.FileName,
                     ["fields"] = fields,
                 };
+                if (q.Fields.Count > 0)
+                {
+                    // 0.31.0, --fields: a list (or a path through one) is an array of texts, any other field one text or
+                    // null; a record whose class has no such field gives null
+                    var values = new JsonObject();
+                    foreach (var (f, texts) in h.Exported)
+                        values[f.Field] = texts == null ? null
+                            : f.Many ? new JsonArray(texts.Select(t => (JsonNode)t).ToArray())
+                            : texts.Count == 0 ? null : (JsonNode)string.Join("; ", texts);
+                    o["values"] = values;
+                }
+                return (JsonNode)o;
             }).ToArray()),
             ["listed"] = listed.Count,
             ["total"] = total,
             ["unread"] = new JsonArray(unread.Select(u => (JsonNode)u).ToArray()),
             ["result"] = total == 0 ? "not found" : "found",
         };
+        // 0.31.0, --fields only, so the --where object keeps its keys: the field names asked for
+        if (q.Fields.Count > 0) root["exportFields"] = new JsonArray(q.Fields.Select(f => (JsonNode)f.Field).ToArray());
         return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 }

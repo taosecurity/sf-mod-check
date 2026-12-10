@@ -477,7 +477,7 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     `raw diff: N overrides compared, I identical, D differ (records per subrecord type: ...)`. `--json`: each match
     gains `rawDiff` (`status` is `identical`, `differs`, `adds`, `no-base` or `not-compared`; `changes` holds `kind`,
     `signature`, `oldOffset`, `newOffset`, `oldSize`, `newSize`, `firstDifference`, `bytesDiffering`); a listing
-    gains `rawDiffSummary`. Refused with `--where` and `--editorid-match` (exit 2).
+    gains `rawDiffSummary`. Refused with `--where`, `--editorid-match` and `--fields` (exit 2).
     `--navmesh` (0.31.0) reads a navmesh (NAVM) or navmesh info map (NAVI) raw (the winning copy, or with the `--plugin`
     listing the plugin's own copy; in a listing only navmesh records get a block, in a lookup any other record gets one
     `navmesh (<plugin>): not shown: ...` line, exit 0):
@@ -496,7 +496,7 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     (at byte <k>)`. No coordinates or raw bytes. The listing adds `navmesh: N navmeshes read (F fit the known layout;
     V vertices, T triangles); M navmesh info maps (E entries, G fit)` before RESULT. `--json`: each match gains
     `navmesh` (`kind` `NVNM` or `NAVI`; NAVI `entries` up to 5,000 with `navmesh`, `fits`, counts, `island`, parent);
-    a listing gains `navmeshSummary`. Refused with `--where` and `--editorid-match` (exit 2).
+    a listing gains `navmeshSummary`. Refused with `--where`, `--editorid-match` and `--fields` (exit 2).
     Since 0.30.0, when `--full` text stops at 2,000 lines, its last line says to use `--json --full` for the whole
     record, or `--stages` for a quest.
 
@@ -522,7 +522,7 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     (`for log entry n, which stage n doesn't have`, or `a second fragment for log entry n`); a fragment of a stage the quest lacks never runs and is left
     out. Calls in other scripts (aliases, scenes, other quests) are not followed. `--full`, `--versions`, `--refs`
     and `--layout` still add their blocks. Refused with exit 2 and `RESULT: CANNOT CHECK (...)`: a record that isn't
-    a quest, `--type` other than QUST, `--plugin` with no record, `--where` and `--editorid-match`. With `--json` each
+    a quest, `--type` other than QUST, `--plugin` with no record, `--where`, `--editorid-match` and `--fields`. With `--json` each
     match gains `stages` (section 6).
 
     Masters are looked for in the plugin's own folder, then each `--masters-dir` in order, then `--data` (Steam's
@@ -748,6 +748,21 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     `Female, Unique, 0x2000010`. `--editorid-match <regex>` keeps records whose EditorID matches a .NET regular
     expression (letter case ignored); without `--type` it searches every type. There is no query language. With `--plugin`, only the
     records that plugin holds (new or overridden) are listed. `--max` (default 100; 0 = all). Exit 0 = found, 1 = none, 2 = couldn't run. `--json` has `tool`, `version`, `query` (null here), `type`, `where` (each filter's `field`, `op` and `value`), `editorIdMatch`, `loadOrder`, `matches` (each with `formKey`, `editorId`, `name`, `type`, `winner` and `fields`), `listed`, `total`, `unread` and `result`.
+
+    Bulk field export (0.31.0): `--fields "<field>,<field>,..."` (needs `--type`; repeatable; the names and dotted paths
+    `--where` takes, refused the same way when unknown) prints those fields of every listed record's winning copy, in one
+    load. With no `--where` or `--editorid-match` it lists every record of the type. An export lists every record unless
+    `--max` is given. Use it instead of one `find --full` per record:
+
+        sf-mod-check find --type MISC --fields "Name,Value,Keywords" --json
+        sf-mod-check find --type PNDT --fields "Name,Keywords" --tsv > planets.tsv
+
+    `--tsv` prints a tab-separated table on stdout (header `FormKey`, `EditorID`, `Name`, `Type`, `Winner`, then each
+    `--where` and `--fields` field; list entries joined with `; `; values uncut; tab and line break escaped as `\t` and
+    `\n`; text starting with `=`, `+`, `-` or `@` that isn't a number gets a leading `'`), and the heading, notes and
+    RESULT line on stderr. Goes with `--where`, `--editorid-match` or `--fields`; refused with `--json` (exit 2). With
+    `--json`, the object gains `exportFields` and each match `values`: a list field (or a path through a list) as an
+    array of texts, any other field as one text or `null`; a link is `EditorID [FormKey]`. One `--type` per run.
 
 30. Find which archive or loose file holds a game file (0.27.0). Read only:
 
