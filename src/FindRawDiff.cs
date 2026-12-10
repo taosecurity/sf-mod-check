@@ -129,6 +129,9 @@ public static class RawDiffs
             var old = a[pair];
             var x = Data(oldBody, old.Offset, old.Size);
             var y = Data(newBody, nw.Offset, nw.Size);
+            // past MaxLcsCells the middle pairs by type alone, so a pair can be identical; it is not a change
+            // (with the common-subsequence pass a stretch never holds an identical pair: the pass would have taken it)
+            if (x.SequenceEqual(y)) continue;
             int common = Math.Min(x.Length, y.Length);
             long first = common;
             for (int k = 0; k < common; k++) if (x[k] != y[k]) { first = k; break; }

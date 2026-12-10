@@ -2615,6 +2615,11 @@ Things found and left alone, because they need an unusual file or setup and no w
 - A FormID past the master list is read as the plugin's own record, as xEdit and Mutagen read it. How the game handles it is not proven, so `check` gives a WARNING. `diff`, `edit`'s proof, NAVI traversals, `conflict`, `find` and `cell` don't treat such a record specially.
 - How the game merges the repeated fields of a partial form (flag 0x4000) is not proven. `triage` lays the n-th field of a type in the partial copy over the n-th of that type in the mod's base copy.
 - The `.rar` test uses a zip with a `.rar` name; no real `.rar` file is tested.
+- `release --profile creations` reads the format of `.wem` files in a console archive only. `.bnk` sound banks there are logged, not checked, because which bank formats a console can't play isn't proven.
+- `edit --drop-master` tests a field's unread values together. When one of them sits in bytes Mutagen reads as a number, a second one in the same field that sits in bytes Mutagen skips isn't counted. No real plugin with such a field is known.
+- `diff` reads each pair of plugins a second time to list moved references, and keeps every placed reference's position while it does. A diff of two builds of a large master uses noticeably more time and memory than in 0.30.0.
+- For a bare plugin, `triage` lists the `Scripts` folder beside it and follows linked folders inside it, unlike the rest of `triage`. A link loop there ends that listing with a logged error.
+- In `--editorid-exceptions`, a line that is only `*` excepts every EditorID, and text before a `*` keeps any spaces in it.
 
 ## Build from source
 

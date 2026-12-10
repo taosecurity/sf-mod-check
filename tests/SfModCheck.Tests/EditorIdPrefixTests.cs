@@ -199,4 +199,24 @@ public class EditorIdPrefixTests
         Assert.Contains("--log is the same file as the --editorid-exceptions file", stdout);
         Assert.Equal(before, File.ReadAllBytes(ex));
     }
+
+    // 0.31.0 code review round 1: the same guard for release's --accept-file (the log wiped the user's accept list)
+    [Fact]
+    public void Release_log_never_writes_over_an_accept_file()
+    {
+        using var s = new Sandbox();
+        var accepts = Path.Combine(s.Sub("lists"), "accepts.txt");
+        File.WriteAllText(accepts, "# known findings\nscript-missing:PfxAcc.esm:PfxAcc:Toggle\n");
+        var before = File.ReadAllBytes(accepts);
+        var mod = Plugin.New("PfxAcc.esm", PluginStyle.Light, "test", "no masters");
+        mod.Keywords.AddNew("ABC_Keyword");
+        var dir = s.Sub("plugin");
+        using (var g = new GameData(dir)) PluginWriter.Write(mod, dir, g, new WriteOptions { GapCheck = false });
+        var p = Path.Combine(dir, "PfxAcc.esm");
+        var (code, stdout, err) = ExeTests.RunSplit("release", p, "--data", s.Sub("data"), "--accept-file", accepts, "--log", accepts);
+        Assert.Equal(2, code);
+        Assert.Contains("the --accept-file file", err);
+        Assert.Contains("--log is the same file as the --accept-file file", stdout);
+        Assert.Equal(before, File.ReadAllBytes(accepts));
+    }
 }

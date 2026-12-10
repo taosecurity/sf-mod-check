@@ -195,6 +195,22 @@ public class FindRawDiffTests
     }
 
     [Fact]
+    public void Past_the_pairing_limit_identical_subrecords_are_not_listed_as_changed()
+    {
+        // 2,100 repeated subrecords a side, first and last edited: the middle is past MaxLcsCells, so pairing goes by
+        // type alone, and the 2,098 identical ones in between must not show as "changed ... 0 differ"
+        const int count = 2100;
+        Assert.True((long)count * count > RawDiffs.MaxLcsCells);
+        (string, byte[]) Entry(int i, byte last) => S("NVMI", (byte)(i & 0xFF), (byte)(i >> 8), 0, last);
+        var old = Body(Enumerable.Range(0, count).Select(i => Entry(i, 0)).ToArray());
+        var nw = Body(Enumerable.Range(0, count).Select(i => Entry(i, (byte)(i == 0 || i == count - 1 ? 1 : 0))).ToArray());
+        var d = new RawDiff { Plugin = "Made.esm", Against = "Base.esm" };
+        Assert.True(RawDiffs.Compare(d, old, nw));
+        var got = d.Changes.Select(c => $"{c.Kind} {c.Sig} {c.OldOffset} {c.BytesDiffering}").ToList();
+        Assert.Equal(["changed NVMI 0 1", $"changed NVMI {(count - 1) * 10} 1"], got);
+    }
+
+    [Fact]
     public void Identical_bodies_have_no_changes_and_a_damaged_body_is_not_compared()
     {
         var body = Body(S("EDID", 65, 0), S("DATA", 1, 2, 3));

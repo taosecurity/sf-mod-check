@@ -59,6 +59,8 @@ public sealed class ReleaseOptions
     public bool SizeTotal { get; set; }
     /// <summary>--accept and --accept-file entries: known findings that print as ACCEPTED and don't count (ReleaseAccept).</summary>
     public List<AcceptEntry> Accept { get; } = new();
+    /// <summary>The --accept-file paths, which --log must not write over (0.31.0 code review).</summary>
+    public List<string> AcceptFiles { get; } = new();
     /// <summary>--editorid-prefix and --editorid-exceptions (0.31.0): passed to each plugin's check (EditorIdPrefix.cs).</summary>
     public string? EditorIdPrefix { get; set; }
     public EditorIdExceptions? EditorIdExceptions { get; set; }
@@ -242,7 +244,8 @@ public static class ReleaseCommand
                 case "--accept-file":
                     if (Value(ref i, "a text file of --accept entries (one per line)") is not { } af) return BadArgs();
                     if (ReleaseAccept.ReadFile(af, out var afError) is not { } entries) { Console.Error.WriteLine(afError); return BadArgs(); }
-                    o.Accept.AddRange(entries); break;
+                    o.Accept.AddRange(entries);
+                    o.AcceptFiles.Add(af); break;
                 case "--editorid-prefix":   // 0.31.0
                     if (Value(ref i, "the prefix every new record's EditorID starts with") is not { } pre) return BadArgs();
                     if (EditorIdPrefix.BadPrefix(pre) is { } badPre) { Console.Error.WriteLine(badPre); return BadArgs(); }
@@ -305,8 +308,9 @@ public static class ReleaseCommand
         }
         if (!quiet) Console.Error.WriteLine(byline);
         if (verbose) Log.ToStderr();
-        // 0.31.0 bug hunt: the log never goes over the --editorid-exceptions file the run reads
-        if (logFile != null && Log.ToFile(logFile, EditorIdPrefix.KeepFromLog(o.EditorIdExceptions)) is { } logError) return CantRun(Log.FailWhy, logError);
+        // 0.31.0 bug hunt and code review: the log never goes over the --editorid-exceptions or an --accept-file file the run reads
+        var keep = EditorIdPrefix.KeepFromLog(o.EditorIdExceptions).Concat(o.AcceptFiles.Select(f => (f, "the --accept-file file"))).ToArray();
+        if (logFile != null && Log.ToFile(logFile, keep) is { } logError) return CantRun(Log.FailWhy, logError);
         Log.Write($"sf-mod-check {version} release on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}, .NET {Environment.Version}");
         Log.Write($"arguments: {string.Join(" ", a.Select(x => x.Contains(' ') ? $"\"{x}\"" : x))}");
         Log.Write($"profile: {o.Profile}");
