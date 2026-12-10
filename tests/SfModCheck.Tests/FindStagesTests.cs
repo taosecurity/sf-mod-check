@@ -546,6 +546,35 @@ public class FindStagesTests
         Assert.Contains("\"CompleteAllObjectives()\"", stdout);
     }
 
+    /// <summary>0.31.0 (0.30.0 review leftover): SqLoc.esm is localized and its strings files are damaged, so its log
+    /// entry and objective texts can't be read (a missing strings file reads as no text, not as unreadable). 0.30.0 printed the "(unreadable: ...)" marker in quotes, like real text;
+    /// now it is printed bare.</summary>
+    [Fact]
+    public void Stages_prints_an_unreadable_text_marker_bare_not_in_quotes()
+    {
+        using var box = new Sandbox();
+        var data = box.Sub("Data");
+        var b = Plugin.New("SqLoc.esm", PluginStyle.Full, "test", "made-up localized quest", localized: true);
+        var q = b.Quests.AddNew("SQ_LocQuest");
+        var st = new QuestStage { Index = 10 };
+        st.LogEntries.Add(new QuestLogEntry { Entry = Localized.Text("Made-up localized entry.") });
+        q.Stages.Add(st);
+        q.Objectives.Add(new QuestObjective { Index = 10, DisplayText = Localized.Text("Made-up localized objective.") });
+        using (var g = new GameData(data)) PluginWriter.Write(b, data, g, NoGap);
+        var strings = Path.Combine(data, "Strings");
+        Assert.True(Directory.Exists(strings), "the localized plugin wrote no Strings folder");
+        foreach (var f in Directory.GetFiles(strings)) File.WriteAllBytes(f, [0xFF, 0xFF, 0xFF, 0x7F, 0x10, 0x00, 0x00, 0x00]);   // damaged
+        var txt = Path.Combine(box.Dir, "Plugins.txt");
+        File.WriteAllLines(txt, ["*SqLoc.esm"]);
+
+        var (code, stdout, stderr) = ExeTests.RunSplit(["find", "SQ_LocQuest", "--stages", "--data", data, "--plugins", txt]);
+        Assert.True(code == 0, stdout + stderr);
+        var text = Norm(stdout);
+        Assert.True(System.Text.RegularExpressions.Regex.IsMatch(text, @"\n      log entry 0: \(unreadable: [A-Za-z]+\)\n"), text);
+        Assert.True(System.Text.RegularExpressions.Regex.IsMatch(text, @"\n    objective 10: \(unreadable: [A-Za-z]+\)\n"), text);
+        Assert.DoesNotContain("\"(unreadable", text);
+    }
+
     [Fact]
     public void Stages_refuses_another_record_type_with_exit_2()
     {

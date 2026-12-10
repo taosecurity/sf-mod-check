@@ -359,11 +359,13 @@ public static class PatchCommand
             if (oldPath != null && evidence is null)
             {
                 cantWhy = $"{(named ? "--name " + name : $"the patch's default name {name}")} is another mod in the load order";
-                // code review 0.30.0: never suggest the name just refused, and say when it is the default name
-                var other = name.Equals(DefaultName, StringComparison.OrdinalIgnoreCase) ? "ConflictPatch-MyLoadOrder.esm" : DefaultName;
+                // code review 0.30.0: never suggest the name just refused, and say when it is the default name;
+                // 0.31.0 (0.30.0 review leftover): nor a name the load order or the Data folders already hold
+                var other = FreeName(name, order.Listed.Concat(order.TurnedOff), input.AssetDirs.ToList());
                 Console.Error.WriteLine($"{(named ? "--name " + name : $"The patch's default name {name}")}: your load order already has a plugin of that name ({oldPath}), " +
                                         $"and it is not a patch made by sf-mod-check (its header's author is not \"{PatchAuthor}\"). " +
-                                        $"The patch would leave that mod out and take its name. Pick another name, for example --name {other}.");
+                                        $"The patch would leave that mod out and take its name. Pick another name{(other != null ? $", for example --name {other}" : "")}. " +
+                                        "If it is your own patch saved again in another program (the Creation Kit can rewrite the author), delete or move that file and run again.");
                 Log.Write($"--name {name} refused: {oldPath} is not an sf-mod-check patch");
                 return 2;
             }
@@ -2142,6 +2144,17 @@ public static class PatchCommand
 
     /// <summary>The TES4 author (CNAM) every patch is written with.</summary>
     public const string PatchAuthor = "sf-mod-check patch";
+
+    /// <summary>A patch name to suggest instead of the refused one (0.31.0): ConflictPatch.esm, then
+    /// ConflictPatch-MyLoadOrder.esm, -MyLoadOrder2.esm and so on, the first that is neither refused, nor in the load
+    /// order (listed or turned off), nor a plugin file in the searched folders; null when none of the first 100 is free.</summary>
+    internal static string? FreeName(string refused, IEnumerable<string> inOrder, IReadOnlyList<string> dirs)
+    {
+        var taken = new HashSet<string>(inOrder.Select(n => n.Trim()), StringComparer.OrdinalIgnoreCase) { refused };
+        var candidates = new[] { DefaultName, "ConflictPatch-MyLoadOrder.esm" }
+            .Concat(Enumerable.Range(2, 98).Select(i => $"ConflictPatch-MyLoadOrder{i}.esm"));
+        return candidates.FirstOrDefault(c => !taken.Contains(c) && GapCheck.Find(c, dirs) == null);
+    }
 
     /// <summary>Why the plugin at path is an older sf-mod-check patch (its header's author is
     /// <see cref="PatchAuthor"/>), or null when it is not (0.30.0, A2).

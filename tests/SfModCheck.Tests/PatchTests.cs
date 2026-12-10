@@ -495,6 +495,30 @@ public class PatchTests
         Assert.False(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")));
     }
 
+    // 0.31.0 (0.30.0 review leftovers): the suggested name is one the load order doesn't already hold (0.30.0 suggested
+    // ConflictPatch-MyLoadOrder.esm although another mod had that name too), and the refusal says what to do when the
+    // plugin is the user's own patch saved again in another program
+    [Fact]
+    public void The_refusal_suggests_a_free_name_and_says_what_to_do_with_a_resaved_patch()
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
+        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
+        game.Mod("ConflictPatch.esm", (m, b) => Misc(m, b).Weight = 99);              // someone else's mods of both names
+        game.Mod("ConflictPatch-MyLoadOrder.esm", (m, b) => Misc(m, b).Weight = 98);
+        var (code, stdout, stderr) = ExeTests.RunSplit("patch", "--data", game.Data,
+            "--plugins", game.Txt("Base.esm", "ModA.esm", "ModB.esm", "ConflictPatch.esm", "ConflictPatch-MyLoadOrder.esm"), "--out", game.Out);
+        Assert.True(code == 2, stdout + stderr);
+        Assert.Contains("for example --name ConflictPatch-MyLoadOrder2.esm.", stderr);
+        Assert.DoesNotContain("--name ConflictPatch-MyLoadOrder.esm", stderr);
+        Assert.Contains("If it is your own patch saved again in another program (the Creation Kit can rewrite the author), delete or move that file and run again.", stderr);
+        Assert.False(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")));
+
+        // a free name is never one a plugin file in the Data folder holds, listed or not
+        Assert.Equal("ConflictPatch-MyLoadOrder2.esm", PatchCommand.FreeName("ConflictPatch.esm", [], [game.Data]));
+        Assert.Equal("ConflictPatch.esm", PatchCommand.FreeName("MyMod.esm", ["ModA.esm"], [game.Out]));
+    }
+
     // code review 0.30.0 round 3: a plugin of that name whose header can't be read (another program holds it locked) is
     // not called another mod's: the run stops and says the file can't be read
     [Fact]

@@ -359,7 +359,9 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     <Patch.esm>` (default `ConflictPatch.esm`); since 0.30.0 a `--name` that is another mod in the load order (not an
     older patch: its author isn't `sf-mod-check patch`) is refused with
     exit 2 and `RESULT: CANNOT BUILD (--name <name> is another mod in the load order)` (with no `--name`: `the
-    patch's default name ConflictPatch.esm is another mod ...`), so ask the user for another name; one whose header
+    patch's default name ConflictPatch.esm is another mod ...`), so ask the user for another name (the message
+    suggests a free one), or whether it is their own patch saved again in another program, which they delete or
+    move; one whose header
     can't be read stops with exit 2 and `RESULT: CANNOT BUILD (the plugin <name> in the load order can't be read)`,
     so ask the user to close the program that has it open or to replace a damaged copy. Run it again after any of the patch's masters is added, removed or
     updated. `--include-official` (off by default; not with `--only`) also restores changes one official plugin loses

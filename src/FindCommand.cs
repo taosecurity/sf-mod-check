@@ -597,7 +597,8 @@ public static class FindCommand
         : $"memory passed {RecordRefs.MemoryLimit / 1e9:F1} GB while reading links in {SafeText.OneLine(pluginMode)} and its masters, " +
           "which is already the smallest set --refs reads; close other programs and try again, or look the links up with sf-mod-check conflict on the plugin";
 
-    /// <summary>--stages (0.30.0): finds a quest's fragment scripts as the game does: loose files, then every general
+    /// <summary>--stages (0.30.0): finds a quest's fragment scripts: loose files first (as `ba2 find` marks them; the
+    /// game does so only when an INI sets bInvalidateOlderFiles=1, the usual loose-file setup), then every general
     /// archive of the load order, last-loaded first (code review 0.30.0: another mod's archive that replaces the script
     /// wins, as in the game, even when it is no master of the quest's plugin). The script index is built only when a
     /// quest has fragments, once per run; if it can't be built, each fragment says why.</summary>

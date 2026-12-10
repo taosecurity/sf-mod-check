@@ -387,7 +387,10 @@ public static class FindStages
     }
 
     static string Flags(List<string> f) => f.Count == 0 ? "" : $" [{string.Join(", ", f)}]";
-    static string Quote(string s) => "\"" + s + "\"";
+    // 0.31.0 (0.30.0 review leftover): Text's "(unreadable: X)" marker is printed bare, not in quotes like real text
+    static string Quote(string s) => IsUnreadableMark(s) ? s : "\"" + s + "\"";
+    static bool IsUnreadableMark(string s) =>
+        s.StartsWith("(unreadable: ", StringComparison.Ordinal) && s.EndsWith(')') && s[13..^1].All(char.IsAsciiLetter) && s.Length > 14;
 
     /// <summary>The text view, indented under the record's heading.</summary>
     public static List<string> Lines(QuestStagesInfo info)
