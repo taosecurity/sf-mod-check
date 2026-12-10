@@ -744,6 +744,8 @@ so the game plays them silent, and everything `check` finds in each plugin.
                                 [--profile basic|house|creations] [--creations-master <plugin>]... [--size-total]
                                 [--tested <zip|ba2>]... [--stage <folder>]
                                 [--accept <rule>:<plugin>:<detail>]... [--accept-file <file>]...
+                                [--editorid-prefix <prefix> [--editorid-exceptions <file>]]
+                                [--moved-since <older build> [--moved-as-problem]]
                                 [--quiet] [--verbose] [--log <file>]
 
 - `<zip>`: the release zip. Give an add-on's zip together with its main mod's zip, so the add-on's plugin finds
@@ -873,6 +875,7 @@ texture, `.mesh` geometry or sound shows the same way, as a WARNING line that na
 | `master`, `one-plugin`, `script-source`, `root-md`, `private-file` | house only | A `BlueprintShips` master; more than one plugin in a zip; `.psc` sources in the zip; a root `.md` such as `README.md` with no mod name in it (it overwrites another mod's copy in Data; use `README-<ModName>.md`); a file such as `PERMISSION.md` that should never ship. |
 | `not-a-zip` | never (NOTE) | 0.15.0: an input that is a folder or the run's loose files, not a zip, so the zip-only rules `one-plugin` and `root-md` were skipped. Run `release` on the zip you upload to check them. |
 | `tested` | basic, house | 0.15.0, with `--tested`: a compiled script that can't be read for the comparison (PROBLEM), or a `--tested` zip or `.ba2` that can't be read (one PROBLEM, and nothing is compared). A script that differs from the tested build, is missing now or is new since the test, a plugin that differs, and a plugin with no namesake in the tested zip are REVIEW lines; a script the same as the tested build and a byte-identical plugin are NOTE lines. |
+| `moved-ref` | with `--moved-as-problem` (else WARNING) | 0.31.0, with `--moved-since <older build>` (a plugin, a `.zip`, `.7z` or `.rar`, or a folder): a persistent reference the plugin adds kept its FormID but moved since the older build's plugin of the same file name (by more than 0.01 m, a rotation axis by more than 0.01 radians, or to another cell). A save that has seen the reference keeps its old place, so the move does nothing for players who already have the mod: give the reference a new FormID, or test on a character that never loaded the mod. Each plugin's counts are a NOTE; a plugin the older build lacks is a NOTE; an older build that can't be read is one finding at the same level. Example: `sf-mod-check release MyMod-1.1.0.zip --moved-since MyMod-1.0.0.zip`. |
 | `stage` | basic, house | 0.15.0, with `--stage`: a staged file in none of the release's archives and not loose in the zip (PROBLEM; the game won't see it). A file in an archive that isn't staged is a REVIEW line; a stage that matches is one NOTE. |
 | `accept` | never (WARNING) | 0.15.2: an `--accept` or `--accept-file` entry that matched no finding. Check the rule, the plugin's file name and the detail against the finding, or remove the entry. |
 | `papyrus-lint` | never | Lint findings (WARNING only). A NOTE when a zip or `--psc` folder holds no sources, and when `--psc` or `--psc-import` is given without `--papyrus` and `--ck-sources`. |
@@ -2010,7 +2013,10 @@ Run it when a mod you use or build on has a new version, to see what changed bet
 
 For each plugin the report counts the records added, removed, changed and renumbered per record type, split into the
 plugin's own records and its overrides of master records, lists the changed records with the fields that differ, and
-lists the renumbered records (same type and EditorID, new FormID) with their old and new FormIDs.
+lists the renumbered records (same type and EditorID, new FormID) with their old and new FormIDs. Since 0.31.0 it
+also lists, under "persistent references moved", each persistent reference the plugin adds that kept its FormID but
+moved (more than 0.01 m, a rotation by more than 0.01 radians, or to another cell): a save that has seen it keeps
+its old place, so give it a new FormID (`release --moved-since` runs the same check before a release).
 A record whose bytes differ but whose fields are all equal (padding bytes, a condition's among them, field order, -0
 and +0, as a resave in the Creation Kit or xEdit leaves them) is counted as noise. Noise is no difference: it is shown, but it never makes the
 result DIFFERENCES.

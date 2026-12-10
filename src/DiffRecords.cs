@@ -231,6 +231,11 @@ public sealed class PluginDiff
     public DiffDetails Details { get; set; } = new();
     /// <summary>Own records with a new FormID: same type and EditorID, one removed and one added.</summary>
     public List<(RecKey OldKey, RecKey NewKey, RecInfo Old, RecInfo New)> Renumbered { get; } = [];
+    /// <summary>(0.31.0) Own persistent references that kept their FormID but moved (MovedRefs), each with its report
+    /// line; null when they weren't read (MovedNote says why).</summary>
+    public MovedResult? Moved { get; set; }
+    public List<string> MovedLines { get; } = [];
+    public string? MovedNote { get; set; }
 
     public bool Differences => Header.Any(h => h.Real) || Types.Values.Any(t => t.Own.Any || t.Overrides.Any);
 

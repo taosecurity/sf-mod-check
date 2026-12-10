@@ -617,6 +617,7 @@ public static class DiffCommand
                                      $"{d.Details.BaseSwaps.Count} base-object swaps; EditorIDs read from {(d.Details.Names.Read.Count == 0 ? "no master" : string.Join(", ", d.Details.Names.Read.Select(r => r.Master)))}" +
                                      (d.Details.Names.MissingMasters.Count > 0 ? $"; masters not found for EditorIDs: {string.Join(", ", d.Details.Names.MissingMasters)}" : "") +
                                      (d.Details.Names.DamagedMasters.Count > 0 ? $"; damaged masters (some EditorIDs missing): {string.Join(", ", d.Details.Names.DamagedMasters)}" : ""));
+                MovedRefs.Fill(d, pp.Name, System.IO.Path.GetFileName(oldIn.Path.TrimEnd('\\', '/')), oldHeaders, newHeaders);
                 report.Plugins.Add(new(pp, d.Differences ? "changed" : "same", d));
                 var own = d.Total(true); var ovr = d.Total(false);
                 SfModCheck.Log.Write($"{pp.Name}: {(d.Differences ? "changed" : "same")}; own records {own.Added} added, {own.Removed} removed, {own.Changed} changed, " +
@@ -856,6 +857,16 @@ public sealed class DiffReport
                 sb.AppendLine($"    {orec.Sig} {orec.EditorId}: {ok.Show(pp.Name)} -> {nk.Show(pp.Name)}");
             if (!all && d.Renumbered.Count > ChangedShown) sb.AppendLine($"    ... and {d.Renumbered.Count - ChangedShown:N0} more (--all or --json lists them all)");
         }
+        // 0.31.0: a save that has seen a persistent reference keeps its old place, so each move is listed on its own
+        if (d.MovedNote != null) sb.AppendLine($"  note: moved persistent references not checked: {d.MovedNote}");
+        if (d.MovedLines.Count > 0)
+        {
+            sb.AppendLine($"  persistent references moved ({d.MovedLines.Count:N0}; same FormID, new place):");
+            foreach (var l in all ? d.MovedLines : d.MovedLines.Take(ChangedShown)) sb.AppendLine($"    {l}");
+            if (!all && d.MovedLines.Count > ChangedShown) sb.AppendLine($"    ... and {d.MovedLines.Count - ChangedShown:N0} more (--all or --json lists them all)");
+        }
+        if (d.Moved is { NotRead: > 0 } mr)
+            sb.AppendLine($"  note: {Plural(mr.NotRead, "persistent reference")} not checked for a move (its position couldn't be read in one version).");
     }
 
     /// <summary>How many changed records the text report lists per plugin (--all and the JSON list all).</summary>
@@ -917,6 +928,10 @@ public sealed class DiffReport
                 {
                     ["type"] = r.Old.Sig, ["editor_id"] = r.Old.EditorId, ["old_key"] = r.OldKey.Show(pp.Name), ["new_key"] = r.NewKey.Show(pp.Name),
                 }).ToArray()),
+                // 0.31.0: own persistent references that kept their FormID but moved
+                ["moved_references"] = d.Moved is { } mv ? MovedRefs.Json(mv, pp.Name) : null,
+                ["moved_not_read"] = d.Moved?.NotRead ?? 0,
+                ["moved_not_checked"] = d.MovedNote,
             };
             d.Details.Json(po, pp.Name);
             plugins.Add(po);

@@ -302,6 +302,15 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
 
         sf-mod-check release MyMod-1.0.0.zip --editorid-prefix Abc --editorid-exceptions keep-names.txt
 
+    `--moved-since <older build>` (0.31.0; a plugin, a .zip, .7z or .rar, or a folder) compares each plugin with the
+    older build's plugin of the same file name and lists every own persistent reference that kept its FormID but
+    moved (more than 0.01 m, a rotation axis by more than 0.01 radians, or to another cell) as a `WARNING [moved-ref]`
+    line, because a save that has seen the reference keeps its old place. `--moved-as-problem` makes them PROBLEMs.
+    Each plugin gets a NOTE with the counts; a plugin the older build lacks is a NOTE. Tell the user to give a moved
+    reference a new FormID, or to test on a character that never loaded the mod.
+
+        sf-mod-check release MyMod-1.1.0.zip --moved-since MyMod-1.0.0.zip --moved-as-problem
+
 14. Look over a downloaded mod before installing it (0.8.0). The report goes next to the download unless `--out` is
     given; open the `.html` file:
 
@@ -374,7 +383,9 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     or script name, an input, or a path inside an input folder, and they must be different files. The report groups placed objects by cell and lists leveled-list
     entries added and removed and base-object swaps. For two mods it also compares the loose files (SHA-256), each
     archive's files (paired by name, hashed as stored) and changed scripts (objects, states and functions by name,
-    never code); any file difference counts as a difference. Long text lists are cut short; `--all` lists everything (the JSON
+    never code); any file difference counts as a difference. Since 0.31.0 each plugin's own persistent references that
+    kept their FormID but moved are listed under "persistent references moved" (a save that has seen one keeps its old
+    place). Long text lists are cut short; `--all` lists everything (the JSON
     always does):
 
         sf-mod-check diff OldCopy\SomeMod.esm SomeMod.esm --all --out diff.txt
@@ -850,6 +861,11 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
       these lines under each changed record (`--all` shows them all).
     - `renumbered`: each own record that kept its type and EditorID under a new FormID: `type`, `editor_id`,
       `old_key`, `new_key`.
+    - (0.31.0) `moved_references`: each own persistent reference that kept its FormID but moved: `key`, `type`,
+      `editor_id`, `old_cell`, `new_cell`, `old_position`, `new_position`, `old_rotation`, `new_rotation` (each
+      `[x, y, z]`, rotation in radians), `distance`, `rotation_changed`, `cell_changed`; null when the plugin couldn't
+      be read for it (`moved_not_checked` says why). `moved_not_read` counts the persistent references whose position
+      couldn't be read in one version.
     - `cells`: each `cell` (key), `editor_id`, `added`, `removed`, `changed` and `moved_out` (each an object of counts
       keyed by record type, such as `{"REFR": 3}`), and `records` (each `change` added, removed, changed or moved
       out, `key`, `type`, `editor_id`, `moved_from`, `moved_to`).

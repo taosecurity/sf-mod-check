@@ -1,0 +1,165 @@
+// Moved persistent references (0.31.0, plan step 5): diff lists them always, release --moved-since makes each a
+// WARNING (or a PROBLEM with --moved-as-problem). Made-up plugins only.
+using System.IO.Compression;
+using System.Text.Json.Nodes;
+using BuildKit;
+using Mutagen.Bethesda;
+using Mutagen.Bethesda.Plugins;
+using Mutagen.Bethesda.Starfield;
+using Noggog;
+using SfModCheck;
+using Xunit;
+
+namespace SfModCheck.Tests;
+
+public class MovedRefsTests
+{
+    const int Persistent = 0x400;
+
+    static PlacedObject Ref(StarfieldMod mod, uint id, MiscItem baseObj, P3Float pos, P3Float rot, bool persistent, string? edid = null) =>
+        new(new FormKey(mod.ModKey, id), StarfieldRelease.Starfield)
+        {
+            Base = baseObj.ToLink<IPlaceableObjectGetter>(), Position = pos, Rotation = rot,
+            MajorRecordFlagsRaw = persistent ? Persistent : 0, EditorID = edid,
+        };
+
+    /// <summary>MvMod.esm, version 1 or 2, in folder sub. Version 2 moves 822 (5 m), 823 (to cell B), 824 (rotated),
+    /// and the temporary 825; it nudges 821 by less than the tolerance, turns 820 by a full circle, drops 826.</summary>
+    static string Build(Sandbox s, string sub, bool v2, string name = "MvMod.esm") =>
+        DiffCommandTests.Build(s, sub, name, PluginStyle.Full, (mod, _) =>
+        {
+            var misc = mod.MiscItems.AddNew(new FormKey(mod.ModKey, 0x801));
+            misc.EditorID = "MV_Misc";
+            var ca = new Cell(new FormKey(mod.ModKey, 0x810), StarfieldRelease.Starfield) { EditorID = "MV_CellA" };
+            var cb = new Cell(new FormKey(mod.ModKey, 0x811), StarfieldRelease.Starfield) { EditorID = "MV_CellB" };
+            var zero = new P3Float(0, 0, 0);
+            ca.Persistent.Add(Ref(mod, 0x820, misc, new P3Float(1, 2, 3), v2 ? new P3Float(0, 0, 6.2831855f) : zero, true));
+            ca.Persistent.Add(Ref(mod, 0x821, misc, new P3Float(v2 ? 10.005f : 10, 0, 0), zero, true));
+            ca.Persistent.Add(Ref(mod, 0x822, misc, new P3Float(v2 ? 5 : 0, 0, 0), zero, true, "MV_Moved"));
+            (v2 ? cb : ca).Persistent.Add(Ref(mod, 0x823, misc, new P3Float(7, 7, 7), zero, true, "MV_NewCell"));
+            ca.Persistent.Add(Ref(mod, 0x824, misc, new P3Float(3, 3, 3), new P3Float(0, 0, v2 ? 0.5f : 0), true));
+            ca.Temporary.Add(Ref(mod, 0x825, misc, new P3Float(v2 ? 50 : 0, 0, 0), zero, false));
+            if (!v2) ca.Persistent.Add(Ref(mod, 0x826, misc, new P3Float(0, 0, 0), zero, true));
+            mod.Cells.Add(new CellBlock { SubBlocks = new ExtendedList<CellSubBlock> { new CellSubBlock { Cells = new ExtendedList<Cell> { ca, cb } } } });
+        });
+
+    [Fact]
+    public void Persistent_references_that_moved_turned_or_changed_cell_are_listed_and_nothing_else()
+    {
+        using var s = new Sandbox();
+        var o = MovedRefs.Read(Build(s, "v1", false), _ => null, out var e1);
+        var n = MovedRefs.Read(Build(s, "v2", true), _ => null, out var e2);
+        Assert.Null(e1); Assert.Null(e2);
+        var r = MovedRefs.Compare(o!, n!);
+        Assert.Equal([0x822u, 0x823u, 0x824u], r.Moved.Select(m => m.Local));
+        Assert.Equal(5, r.Compared);   // 820 to 824; the temporary 825 and the dropped 826 aren't compared
+        Assert.Equal(0, r.NotRead);
+        var moved = r.Moved[0];
+        Assert.Equal("MV_Moved", moved.EditorId);
+        Assert.Equal(5, moved.Distance, 3);
+        Assert.False(moved.RotationChanged || moved.CellChanged);
+        Assert.True(r.Moved[1].CellChanged);
+        Assert.True(r.Moved[2].RotationChanged);
+        var line = MovedRefs.Line(r.Moved[1], "MvMod.esm", "old.zip", o!, n!);
+        Assert.Contains("persistent reference 000823 MV_NewCell (REFR) moved since old.zip", line);
+        Assert.Contains("cell MV_CellA [000810:MvMod.esm] -> MV_CellB [000811:MvMod.esm]", line);
+        Assert.EndsWith(MovedRefs.Advice, line);
+    }
+
+    [Theory]
+    [InlineData(0f, 6.2831855f, false)]    // a full turn is the same angle
+    [InlineData(-3.14159f, 3.14159f, false)]
+    [InlineData(0f, 0.005f, false)]        // under the tolerance
+    [InlineData(0f, 0.02f, true)]
+    [InlineData(0.1f, 6.2f, true)]         // 0.18 rad apart across the wrap
+    public void Angles_wrap_at_a_full_turn(float a, float b, bool changed) =>
+        Assert.Equal(changed, MovedRefs.AngleDiff(a, b) > MovedRefs.RotationTolerance);
+
+    [Fact]
+    public void Diff_lists_moved_references_in_text_and_json()
+    {
+        using var s = new Sandbox();
+        var a = Build(s, "v1", false);
+        var b = Build(s, "v2", true);
+        var data = s.Sub("data");
+        var (code, stdout, _) = ExeTests.RunSplit("diff", a, b, "--data", data, "--quiet");
+        Assert.Equal(1, code);
+        Assert.Contains("persistent references moved (3; same FormID, new place):", stdout);
+        Assert.Contains("persistent reference 000822 MV_Moved (REFR) moved since MvMod.esm: (0.00, 0.00, 0.00) -> (5.00, 0.00, 0.00), 5.00 m. A save", stdout);
+        Assert.DoesNotContain("000825", stdout.Split("persistent references moved")[1]);
+        var json = Path.Combine(s.Dir, "d.json");
+        (code, _, _) = ExeTests.RunSplit("diff", a, b, "--data", data, "--quiet", "--json", "--out", json);
+        Assert.Equal(1, code);
+        var p = JsonNode.Parse(File.ReadAllText(json))!["plugins"]![0]!;
+        var moved = p["moved_references"]!.AsArray();
+        Assert.Equal(["000822:MvMod.esm", "000823:MvMod.esm", "000824:MvMod.esm"], moved.Select(m => (string)m!["key"]!));
+        Assert.Equal(5.0, (double)moved[0]!["distance"]!, 3);
+        Assert.True((bool)moved[1]!["cell_changed"]!);
+        Assert.Equal("000811:MvMod.esm", (string)moved[1]!["new_cell"]!);
+        Assert.True((bool)moved[2]!["rotation_changed"]!);
+        Assert.Equal(0, (int)p["moved_not_read"]!);
+    }
+
+    [Fact]
+    public void Release_moved_since_warns_or_fails_and_reads_a_zip_or_a_plugin()
+    {
+        using var s = new Sandbox();
+        var data = s.Sub("Data");
+        var old = Build(s, "old", false);
+        var oldZip = Path.Combine(s.Dir, "MvMod-1.0.zip");
+        ZipFile.CreateFromDirectory(Path.GetDirectoryName(old)!, oldZip);
+        var pkg = Path.GetDirectoryName(Build(s, "MvMod", true))!;
+        Build(s, "MvMod", false, "MvOther.esm");   // a second plugin the older build doesn't have
+
+        foreach (var since in new[] { old, oldZip })
+        {
+            var f = MovedRefs.Release(ReleaseNeedsTests.Context(s, pkg, data, o => o.MovedSince = since)).ToList();
+            var list = ReleaseNeedsTests.List(f);
+            Assert.Equal(3, f.Count(x => x.Level == Level.Warning && x.Rule == MovedRefs.Rule));
+            Assert.Contains(f, x => x.Level == Level.Warning && x.Text.StartsWith("MvMod.esm: persistent reference 000822 MV_Moved (REFR) moved since " + Path.GetFileName(since)));
+            Assert.Contains(f, x => x.Level == Level.Note && x.Text == $"MvMod.esm: 5 persistent references compared with {Path.GetFileName(since)}, 3 moved");
+            Assert.Contains(f, x => x.Level == Level.Note && x.Text.StartsWith("MvOther.esm: not in the older build"));
+            Assert.DoesNotContain(f, x => x.Level == Level.Problem);
+            Directory.Delete(Path.Combine(s.Dir, "zips"), true);
+            Directory.Delete(Path.Combine(s.Dir, "work"), true);
+        }
+
+        var strict = MovedRefs.Release(ReleaseNeedsTests.Context(s, pkg, data, o => { o.MovedSince = old; o.MovedAsProblem = true; })).ToList();
+        Assert.Equal(3, strict.Count(x => x.Level == Level.Problem && x.Rule == MovedRefs.Rule));
+        Directory.Delete(Path.Combine(s.Dir, "zips"), true);
+        Directory.Delete(Path.Combine(s.Dir, "work"), true);
+
+        // without the option, nothing runs
+        Assert.Empty(MovedRefs.Release(ReleaseNeedsTests.Context(s, pkg, data)));
+    }
+
+    [Fact]
+    public void Release_exe_fails_with_moved_as_problem_and_refuses_bad_option_values()
+    {
+        using var s = new Sandbox();
+        var data = s.Sub("Data");
+        var old = Build(s, "old", false);
+        var pkg = Path.GetDirectoryName(Build(s, "MvMod", true))!;
+        var zip = Path.Combine(s.Dir, "MvMod-1.1.zip");
+        ZipFile.CreateFromDirectory(pkg, zip);
+
+        var (code, stdout, _) = ExeTests.RunSplit("release", zip, "--data", data, "--quiet", "--moved-since", old);
+        Assert.Contains("WARNING  [moved-ref] MvMod.esm: persistent reference 000822 MV_Moved", stdout);
+        Assert.DoesNotContain("PROBLEM  [moved-ref]", stdout);
+        (code, stdout, _) = ExeTests.RunSplit("release", zip, "--data", data, "--quiet", "--moved-since", old, "--moved-as-problem");
+        Assert.Equal(1, code);
+        Assert.Contains("PROBLEM  [moved-ref] MvMod.esm: persistent reference 000822 MV_Moved", stdout);
+
+        string err;
+        (code, stdout, err) = ExeTests.RunSplit("release", zip, "--moved-as-problem");
+        Assert.Equal(2, code);
+        Assert.Contains("works only with --moved-since", err);
+        (code, _, err) = ExeTests.RunSplit("release", zip, "--moved-since", old, "--moved-since", old);
+        Assert.Equal(2, code);
+        Assert.Contains("--moved-since is given twice", err);
+        (code, stdout, err) = ExeTests.RunSplit("release", zip, "--data", data, "--moved-since", Path.Combine(s.Dir, "nope.zip"));
+        Assert.Equal(2, code);
+        Assert.Contains("RESULT: CANNOT CHECK", stdout);
+        Assert.Contains("can't use --moved-since", stdout + err);
+    }
+}

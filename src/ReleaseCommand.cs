@@ -62,6 +62,10 @@ public sealed class ReleaseOptions
     /// <summary>--editorid-prefix and --editorid-exceptions (0.31.0): passed to each plugin's check (EditorIdPrefix.cs).</summary>
     public string? EditorIdPrefix { get; set; }
     public EditorIdExceptions? EditorIdExceptions { get; set; }
+    /// <summary>--moved-since (0.31.0): an older build (plugin, archive or folder); each plugin's persistent references
+    /// that kept their FormID but moved are WARNINGs, or PROBLEMs with --moved-as-problem (MovedRefs.cs).</summary>
+    public string? MovedSince { get; set; }
+    public bool MovedAsProblem { get; set; }
 }
 
 /// <summary>One input: an unpacked zip, a folder used in place, or the run's loose .ba2 and plugin files.</summary>
@@ -101,10 +105,15 @@ public static class ReleaseCommand
         "                          [--tested <zip|ba2>]... [--stage <folder>]\n" +
         "                          [--accept <rule>:<plugin>:<detail>]... [--accept-file <file>]...\n" +
         "                          [--editorid-prefix <prefix> [--editorid-exceptions <file>]]\n" +
+        "                          [--moved-since <older build> [--moved-as-problem]]\n" +
         "                          [--quiet] [--verbose] [--log <file>]\n" +
         "  --editorid-prefix (0.31.0): each plugin's new records (not overrides) whose EditorID doesn't start with the prefix\n" +
         "  are a PROBLEM; --editorid-exceptions names a file of EditorIDs that keep their names (one per line, Name* for a\n" +
         "  prefix, # for a comment); a line that matches no record is a WARNING.\n" +
+        "  --moved-since (0.31.0): an older build of the mod (a plugin, a .zip, .7z or .rar, or a folder); each plugin's own\n" +
+        "  persistent references that kept their FormID but moved (more than 0.01 m, a rotation by more than 0.01 radians,\n" +
+        "  or to another cell) are a WARNING (moved-ref), because a save that has seen one keeps its old place;\n" +
+        "  --moved-as-problem makes them a PROBLEM.\n" +
         "  Sound rules (0.23.0): sound-event-missing (WARNING) a record names a Wwise event that no loaded sound bank holds,\n" +
         "  so the sound is silent; sound-bank-manifest-missing (WARNING) a bank of the mod's own has no <bank id>.json beside\n" +
         "  it; sound-bank-name and music-track-silent (NOTE). --accept takes sound-event-missing and\n" +
@@ -128,7 +137,7 @@ public static class ReleaseCommand
 
     /// <summary>The steps, in report order. Tests can swap them.</summary>
     public static List<Func<ReleaseContext, IEnumerable<ReleaseFinding>>> Steps { get; } =
-        [ReleaseRules.Run, ReleaseVoice.Run, ReleaseNeeds.Run, GapCheck.Run, ReleaseTested.Run, ReleaseLint.Run, ReleaseCreations.Run];
+        [ReleaseRules.Run, ReleaseVoice.Run, ReleaseNeeds.Run, GapCheck.Run, ReleaseTested.Run, MovedRefs.Release, ReleaseLint.Run, ReleaseCreations.Run];
 
     public static int Run(string[] a, string version, string byline)
     {
@@ -242,6 +251,15 @@ public static class ReleaseCommand
                     if (Value(ref i, "a text file of EditorIDs that keep their names") is not { } exf) return BadArgs();
                     if (EditorIdPrefix.Read(exf, out var exError) is not { } ex) { Console.Error.WriteLine(exError); return BadArgs(); }
                     o.EditorIdExceptions = ex; break;
+                case "--moved-since":   // 0.31.0
+                    if (Value(ref i, "the older build of the mod (a plugin, a .zip, .7z or .rar, or a folder)") is not { } ms) return BadArgs();
+                    if (o.MovedSince != null)
+                    {
+                        Console.Error.WriteLine("--moved-since is given twice: give the one older build to compare with (the build players have now)");
+                        return BadArgs();
+                    }
+                    o.MovedSince = ms; break;
+                case "--moved-as-problem": o.MovedAsProblem = true; break;
                 case "--log":
                     if (Value(ref i, "a file name") is not { } lf) return BadArgs();
                     logFile = lf; break;
@@ -273,6 +291,11 @@ public static class ReleaseCommand
         if (o.EditorIdExceptions != null && o.EditorIdPrefix == null)
         {
             Console.Error.WriteLine("--editorid-exceptions works only with --editorid-prefix (it lists the records that keep a name without the prefix); add --editorid-prefix <prefix> or leave it out");
+            return BadArgs();
+        }
+        if (o.MovedAsProblem && o.MovedSince == null)
+        {
+            Console.Error.WriteLine("--moved-as-problem works only with --moved-since (it makes the moved references that check finds a PROBLEM); add --moved-since <older build> or leave it out");
             return BadArgs();
         }
         if (o.SizeTotal && o.Profile != "creations")
@@ -346,6 +369,20 @@ public static class ReleaseCommand
                 return CantRun($"--tested {Path.GetFileName(full)} is inside the game install",
                     $"won't use --tested {full}: it is inside the game's install folder. Give the copy of the tested build from your build or download folder.");
             Log.Write($"tested: {Log.Describe(full)}");
+        }
+        if (o.MovedSince != null)
+        {
+            var full = Path.GetFullPath(o.MovedSince);
+            if (!File.Exists(full) && !Directory.Exists(full))
+                return CantRun($"--moved-since {Path.GetFileName(full.TrimEnd('\\', '/'))}: no such file or folder",
+                    $"can't use --moved-since {full}: no such file or folder. Give the older build of the mod (a plugin, a .zip, .7z or .rar, or a folder); a path with spaces needs quotes around it.");
+            if (DiffCommand.KindOf(full) == null)
+                return CantRun($"--moved-since {Path.GetFileName(full)} is not a plugin, archive or folder",
+                    $"can't use --moved-since {full}: give the older build as a plugin (.esm .esp .esl), a .zip, .7z or .rar download, or a folder.");
+            if (InsideGameInstall(Directory.Exists(full) ? full.TrimEnd('\\', '/') + Path.DirectorySeparatorChar : full, o.DataDir))
+                return CantRun($"--moved-since {Path.GetFileName(full.TrimEnd('\\', '/'))} is inside the game install",
+                    $"won't use --moved-since {full}: it is inside the game's install folder. Give a copy of the older build from your build or download folder.");
+            Log.Write($"moved-since: {(Directory.Exists(full) ? full : Log.Describe(full))}{(o.MovedAsProblem ? " (moved references are a PROBLEM)" : "")}");
         }
         if (o.Stage != null)
         {
