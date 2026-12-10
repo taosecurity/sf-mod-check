@@ -2149,6 +2149,11 @@ lists the renumbered records (same type and EditorID, new FormID) with their old
 also lists, under "persistent references moved", each persistent reference the plugin adds that kept its FormID but
 moved (more than 0.01 m, a rotation by more than 0.01 radians, or to another cell): a save that has seen it keeps
 its old place, so give it a new FormID (`release --moved-since` runs the same check before a release).
+Example, made-up mod `MvMod.esm` in two versions, where `diff` lists a reference moved 5 m and `release` fails on it:
+
+    sf-mod-check release MvMod-1.1.0.zip --moved-since MvMod-1.0.0.zip --moved-as-problem
+    PROBLEM  [moved-ref] MvMod.esm: persistent reference 000822 MV_Moved (REFR) moved since MvMod.esm: (0.00, 0.00, 0.00) -> (5.00, 0.00, 0.00), 5.00 m. A save ...
+
 A record whose bytes differ but whose fields are all equal (padding bytes, a condition's among them, field order, -0
 and +0, as a resave in the Creation Kit or xEdit leaves them) is counted as noise. Noise is no difference: it is shown, but it never makes the
 result DIFFERENCES.
@@ -2408,6 +2413,12 @@ Each finding names its check in brackets.
   rest, `#` starts a comment anywhere on a line, UTF-8 with or without a BOM. A line that matches no record the plugin
   adds is a WARNING. The file is read only when you name it. A line before RESULT gives the counts. It is a check
   only: nothing is renamed.
+  Example, made-up mod `Camp.esm` whose records should all start with `Cp_`, and `keep.txt` holding the line `Old_*`:
+
+      sf-mod-check check Camp.esm --editorid-prefix Cp_ --editorid-exceptions keep.txt
+      ERROR [editorid-prefix] Lantern_Misc [MISC:000803:Camp.esm]: new record whose EditorID doesn't start with Cp_: rename it, or list it in the exceptions file (keep.txt) if another author made it
+      editorid-prefix: 1 of 3 new records start with Cp_; 1 excepted (keep.txt), 1 to rename, 0 without an EditorID
+
 - **itm**: an override identical to the master version it overrides ("identical to master", ITM), one WARNING each,
   and the count in the summary line. Fields are compared by value, so field order and unread padding don't count. A
   parent kept only because it holds the plugin's child records (a cell with placed references, a quest with dialogue)

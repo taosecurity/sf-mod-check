@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.31.0 (unreleased)
+
+### What's new
+
+- **`check` and `release` take `--editorid-prefix <prefix>` and `--editorid-exceptions <file>`.** Every record the plugin adds (not an override) whose EditorID doesn't start with the prefix (letter case counts) is one ERROR `[editorid-prefix]`; records with no EditorID are only counted, and one line before RESULT gives the counts. In `release` each such record is a `plugin-check` PROBLEM in every profile, each plugin's counts are a NOTE, and an exceptions line that matches no record in any plugin of the run is a WARNING. The exceptions file is read only when you name it: one EditorID per line, a line ending in `*` covers every EditorID that starts with the rest, `#` starts a comment, UTF-8 with or without a BOM. `--editorid-exceptions` without `--editorid-prefix`, an empty prefix or one with spaces, and a missing or non-UTF-8 file stop the run with exit 2. README "What it checks" and AGENTS.md say more.
+- **`release --moved-since <older build>` finds moved persistent references.** A persistent reference the plugin adds that kept its FormID but moved since the older build (a plugin, a `.zip`, `.7z` or `.rar`, or a folder), by more than 0.01 m, a rotation axis by more than 0.01 radians, or to another cell, is a WARNING `[moved-ref]` (a PROBLEM with `--moved-as-problem`). A save that has seen the reference keeps its old place, so the move does nothing for players who already have the mod: give the reference a new FormID. Each plugin's counts are a NOTE. `diff` now always lists these references under "persistent references moved" and in `--json` as `moved_references` (schema number unchanged).
+- **`find --raw-diff` compares each override with the copy it overrides, subrecord by subrecord, from the bytes.** It names which subrecords were added, removed or changed (no values are printed) and works on records Mutagen can't read. With `--plugin` it covers every override in a plugin. README "Look up a record" has an Example.
+- **`find --navmesh` reads NAVM and NAVI records from the bytes.** Navmeshes (vertices, triangles, info maps, and the NAVI map's entries) are counted and checked against the known layout; a subrecord that doesn't fit is named with its byte. Deleted navmeshes are counted as deleted, not as unreadable. `--json` has `navmeshSummary`.
+- **`find --type <SIG> --fields "<a,b,...>"` exports chosen fields of every record of one type, and `--tsv` prints a table.** The field names and the check are those of `--where`; without `--max` every record is listed. `--tsv` writes the table to stdout and the heading and RESULT line to stderr; cells are escaped, and text that starts with `=`, `+`, `-` or `@` gets a leading `'` so a spreadsheet won't run it. An asked-for field named `FormKey`, `Type` or `Winner` gets its own column headed `<name> (field)`. `--json` gains `exportFields` and each match's `values`. README "Export chosen fields" has an Example.
+
+### Fixes
+
+- **`creations-audio` no longer warns "PC-format audio" on every console archive with sound.** A console archive's `.wem` headers are read: Wwise Vorbis warns, Opus passes, any other tag or an unreadable entry is a NOTE ("not checked"), and `.bnk` files are only logged. A console archive with no sound while its PC archive has some warns. A PC archive's sound warns only when it has neither an `_xbox` nor a `_ps` copy.
+- **`triage` on a bare plugin looks up its attached scripts in the `Scripts` folder beside it.** They were all reported missing. They're found by name only (never opened, since a real Data folder holds any mod's scripts) and a NOTE says to give the folder or download.
+- **`edit --drop-master` no longer refuses a plugin on look-alike values.** Script text, numbers and navmesh triangles that happened to hold a dropped master's FormID counted as uses. A hit that Mutagen reads as data no longer counts; values in bytes Mutagen keeps raw (REFL and PTCL data, for example) still do, so such a plugin is still refused, with the field named.
+- **`release --dmmdeps` counts a material in a loaded material database as found.** DMMDeps looks for `.mat` files, but the game's materials live in `.cdb` databases, so each vanilla material was a PROBLEM "found nowhere". With a database read, one NOTE per plugin gives the count; without one every path stays a PROBLEM.
+- **`--log` never writes over a load order** (a `Plugins.txt`, whatever its name, by its lines) **or over `patch check`'s manifest and `patch-sources.json`.** A refused `--log` names its reason on the RESULT line.
+- **`patch --name` suggests a free name** when yours is another mod in the load order, and says what to do with your own patch saved again in another program.
+- **`find --stages` prints an unreadable text's marker bare**, not in quotes like real text.
+
+### Example
+
+Made-up mod `Camp.esm` (README "Export chosen fields"):
+
+    sf-mod-check find --type MISC --editorid-match "^Camp" --fields "Value,Weight,Keywords" --tsv --quiet > camp-items.tsv
+
+The table, with tabs between the columns, has a row for each matching MISC record with its FormKey, EditorID, Name, Type, Winner and the three fields.
+
 ## 0.30.0 (2026-12-04)
 
 ### Changes you may notice
