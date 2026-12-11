@@ -2147,7 +2147,8 @@ One NOTE per text file that differs says what changed and what names it; the oth
 type. What triage can't trace is named, not guessed: sounds (played by ID through the sound banks), textures (named
 by materials), materials and `.mesh` files (named by models), interface files, and models placed through other
 models. The search reads about 2.5 GB of plugins, so it adds 10 to 20 seconds when the mod replaces any game file.
-It is evidence to read: no new LOOKs. Example (Airlock Replacement Overhaul 8.83, a run on 2026-12-10):
+It is evidence to read: no new LOOKs. Example (a mod that replaces the game's airlock door graphs, a run on
+2026-12-10):
 
     NOTE  ...\specialhybridopenclose01.agx: compared with the game's copy (in Starfield - Animations.ba2), the mod's
           copy adds 2 lines and removes 2 lines (...). Named by 12 records (8 DOOR in Starfield.esm; 2 DOOR in

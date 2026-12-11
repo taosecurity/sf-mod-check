@@ -1,22 +1,51 @@
 # Changelog
 
-## 0.32.0 (unreleased)
+## 0.32.0 (2026-12-11)
+
+Three wrong answers in `find` are fixed, and `triage` gains two new sections: what a mod's replaced game files change and what names them, and the mod's menu files.
+
+### Fixes: three wrong answers in 0.31.1
+
+DLC and update plugins (and some mods) override records as partial forms, which hold only the fields they change; the game keeps the earlier copy's value for the rest. A new test runs every `find` option that reads record fields against a made-up partial form, and it found three options that read only the winning copy. Each now takes a field the partial copy leaves out from the newest earlier copy that holds it, as the game does.
+
+- **`find` showed a record with no name and almost no fields when a DLC overrides it as a partial form.** You met this on any lookup of such a record, for example `find COM_Companion_SarahMorgan` with Shattered Space or Terran Armada installed: 0.31.1 printed the quest with no name and two fields, with no aliases, stages or quest type. Shattered Space and Terran Armada ship partial copies of many vanilla records, so this hit a lot of lookups. The heading, the fields block and `--json` (`name`, `editorId`, `fields`, `entries`) now show the values the game uses, and a new `partial form:` line names the plugin they came from (`--json`: `winnerPartial`, `fieldsFrom`). Every other `find` option prints the same heading, so they show the name again too.
+- **`find --full` left out every field a partial winning copy leaves out.** The full tree now holds the game's values in the same way.
+- **`find --navmesh` said "the record has no NVNM subrecord" for a partial navmesh with no geometry** (and "0 entries" for a partial navmesh info map with none), though the game keeps the earlier copy's. It now reads the earlier copy and says so in a `note:` line (`--json`: `partialWinner`).
+
+`--layout` and `--raw-diff` still show the copy as the file stores it, as their help says, and the `partial form:` line tells you that copy is partial.
 
 ### What's new
 
 - **`triage` shows what each replaced game file changes and what in the game names it.** The Replaces vanilla section used to say only that a mod file replaces one of the game's. Now it reads the game's copy from the game's archive and compares the two: for a file that reads as plain text (`.agx` graphs, `.afx`, `.xtbl`, animation lists), the lines the mod adds and removes, with line numbers (cut at 200 lines per file, with a count of the rest); for a binary file, both sizes and whether it is the same. It lists the records of the game's official masters and of the mod's own plugins that name the file (a door's animation graph, a model path, a script), the game's animation files and the mod's own files that name it, and for an animation list the graph it belongs to and the records that name that graph. What it can't trace (sounds by ID, textures through materials) is named, not guessed. Three new tables in the text, JSON and HTML reports; no new LOOKs. README "Look over a downloaded mod" says more.
 - **`triage` reads a mod's menu files (`.swf` and `.gfx`).** A new section, "Menu files (SWF)", shown only when the mod ships one, loose or in its own archive. Each file is unpacked (stored plain, zlib-compressed or LZMA-compressed) with sf-mod-check's own reader and compared with the game's copy at the same path: the same bytes, the same once unpacked, or how many bytes differ (and where, when the size is the same); the frame rate and SWF version of both; and the class, symbol, imported-file and string names one copy has and the other lacks (up to 200 per side, with a count of the rest). It also lists the network names each file holds (`URLLoader`, `URLRequest`, `URLStream`, `Socket`, `XMLSocket`, `NetConnection`, `navigateToURL` and the like, web addresses, and the UseNetwork flag), each with whether the game's copy has it too. A file with no game copy is called a new menu, and its classes and symbols are listed. Three new tables; a LOOK only for network names the game's copy lacks and for a file that can't be read as a menu file. It adds well under a second.
 
-### Fixes
+### Other fixes
 
-- **`find` shows a partial form's values as the game uses them.** DLC and update plugins (and some mods) override records as partial forms, which hold only the fields they change; the game keeps the earlier copy's value for the rest. `find` read only the winning copy, so for such a record it showed no name (or "(no EditorID)"), and its fields block, `--full` tree and `--json` lacked every field the partial copy leaves out. Now each of those comes from the newest earlier copy that holds it, and a `partial form:` line names where they came from (`--json`: `winnerPartial`, `fieldsFrom`). `--navmesh` on a partial navmesh with no geometry (or a partial navmesh info map with no entries) said "the record has no NVNM subrecord"; it now reads the earlier copy and says so. A new test runs every `find` option that reads record fields against a made-up partial winner, so a new option can't miss this again.
 - **`check --ini` with a file that isn't there stops with exit 2** and names it. It used to skip it with only a log line and report OK, so a mistyped INI name checked the assets without that INI's archives.
 - **`find --stages` no longer stops on a FormKey reused as another record type** under a partial quest (an InvalidCastException, exit 2); the other copy is skipped.
 - **A persistent flag flip plus a move to another cell is listed again** by `release --moved-since` and `diff`. 0.31.1 ignored the cell whenever the flag flipped; now only when one build has the reference under a world's persistent cell, where the flag alone puts it.
 
 ### Example
 
-Airlock Replacement Overhaul 8.83, which a by-hand diff on 2026-11-26 found changes `AnimSpeed` in two shared door graphs:
+`find COM_Companion_SarahMorgan` with Shattered Space and Terran Armada (SFBGS050.esm) loaded:
+
+    0.31.1:  COM_Companion_SarahMorgan [009E99:Starfield.esm] QUST
+               winner: SFBGS050.esm (Terran Armada DLC)
+               fields:
+                 QuestSubGroupTriggerSpecs: {AllRecordTypes=(4 entries), TriggeringRecordTypes=(3 entries)}
+                 VirtualMachineAdapter: {Fragments=(13 entries), ...}
+    0.32.0:  COM_Companion_SarahMorgan [009E99:Starfield.esm] QUST "Companion - Sarah Morgan"
+               winner: SFBGS050.esm (Terran Armada DLC)
+               partial form: the winning copy in SFBGS050.esm (Terran Armada DLC) is a partial form (flag 0x4000)
+                 that holds only the fields it changes; the game keeps the earlier copy's value for the rest, so
+                 find shows those from Starfield.esm
+               fields:
+                 DialogConditions: (1 entry)
+                 Aliases: (5 entries)
+                 ...
+                 QuestType: QuestTypeActivities [0475F8:Starfield.esm]
+
+A mod that replaces the game's airlock door graphs, which a by-hand diff on 2026-11-26 found changes `AnimSpeed` in two shared door graphs:
 
     0.31.1:  NOTE  meshes\: 2 .agx files under meshes\ that replace the game's own (...): the game uses these copies instead
     0.32.0:  ...\simpleopenclose_base01.agx | removed | 294 | <prop> <type>1</type> <value>AnimSpeed</value> </prop>
@@ -24,7 +53,7 @@ Airlock Replacement Overhaul 8.83, which a by-hand diff on 2026-11-26 found chan
              NOTE  ...\simpleopenclose_base01.agx: ... adds 2 lines and removes 2 lines (...). 3 of the game's
                    animation files name it (...\containercapacity.agx, ...\simpleopenclose01.agx, ...)
 
-A mod that ships an edited copy of the game's mission menu (a run on 2026-12-10), which needed two one-off scripts the day before:
+A mod that ships an edited copy of the game's mission menu (a run on 2026-12-10):
 
     0.31.1:  NOTE  data\...- main.ba2: holds 2 .swf files under interface\ that replace the game's own (...)
     0.32.0:  NOTE  data\...- main.ba2: interface\missionmenu.swf: a menu file (SWF version 12, stored zlib-compressed,
