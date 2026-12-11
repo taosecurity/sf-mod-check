@@ -145,6 +145,8 @@ public static class TriageReach
             try { CompareOne(c, cmp, archives); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
             {
+                // 0.32.0 code review: a copy that can't be read is not compared, whatever CompareOne had set
+                cmp.Compared = cmp.Same = cmp.TextDiffers = false;
                 cmp.Outcome = $"not compared: {SafeText.OneLine(e.Message)}";
             }
             Log.Write($"triage reach: {h.Path} ({(h.Loose ? "loose" : h.ModFile)} vs {h.GameArchive}): {cmp.Outcome}");
@@ -397,7 +399,10 @@ public static class TriageReach
     // ---------------------------------------------------------------- the search
 
     /// <summary>Finds the needles (lower case, backslashes, at least 3 characters) in a text, case ignored, whole names
-    /// only, once per needle per text.</summary>
+    /// only, once per needle per text. A name after ':' is another script's (a namespace), so it never counts; a path
+    /// (Kind.Path, its top folder left out) after a slash counts only when that folder is the replaced file's own top
+    /// folder ("meshes\setdressing\door.nif" for "setdressing\door.nif", not "weapons\door.nif" for "door.nif";
+    /// 0.32.0 code review).</summary>
     sealed class Finder
     {
         readonly SearchValues<string>? values;
@@ -406,11 +411,16 @@ public static class TriageReach
         // short list per match, not every needle
         readonly Dictionary<string, List<string>> byStart = new(StringComparer.Ordinal);
         public readonly List<Needle> Needles;
+        // the top folders a path needle may follow ("meshes"), for texts that only path needles have
+        readonly Dictionary<string, HashSet<string>> pathTops = new(StringComparer.OrdinalIgnoreCase);
 
         public Finder(List<Needle> needles)
         {
             Needles = needles;
             byText = needles.GroupBy(n => n.Text, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+            foreach (var (text, list) in byText)
+                if (list.All(n => n.Kind == Kind.Path))
+                    pathTops[text] = list.Select(n => n.Owner.IndexOf('\\') is var k and > 0 ? n.Owner[..k] : "").ToHashSet(StringComparer.OrdinalIgnoreCase);
             values = byText.Count == 0 ? null : SearchValues.Create(byText.Keys.ToArray(), StringComparison.OrdinalIgnoreCase);
             foreach (var t in byText.Keys)
             {
@@ -447,10 +457,16 @@ public static class TriageReach
             return found;
         }
 
-        static bool Whole(ReadOnlySpan<char> s, int i, string t)
+        bool Whole(ReadOnlySpan<char> s, int i, string t)
         {
             if (t[0] == '>') return true;   // an XML value: its own < > are the bounds
-            if (i > 0 && (char.IsAsciiLetterOrDigit(s[i - 1]) || s[i - 1] is '_' or '-' or '.')) return false;
+            if (i > 0 && (char.IsAsciiLetterOrDigit(s[i - 1]) || s[i - 1] is '_' or '-' or '.' or ':')) return false;
+            if (i > 0 && s[i - 1] is '\\' or '/' && pathTops.TryGetValue(t, out var tops))
+            {
+                int start = i - 1;
+                while (start > 0 && (char.IsAsciiLetterOrDigit(s[start - 1]) || s[start - 1] is '_' or '-' or '.' or ' ')) start--;
+                if (!tops.Contains(s[start..(i - 1)].ToString())) return false;
+            }
             int end = i + t.Length;
             if (end < s.Length && (char.IsAsciiLetterOrDigit(s[end]) || s[end] == '_')) return false;
             return true;

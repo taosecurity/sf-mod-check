@@ -257,6 +257,52 @@ public class TriageReachTests
         Assert.DoesNotContain(c.Report.Tables, t => t.Title == TriageReach.CompareTable);
     }
 
+    [Fact]
+    public void A_mod_copy_that_wont_unpack_is_not_compared_and_not_counted_as_different()
+    {
+        // 0.32.0 code review: CompareOne set Compared before reading the mod's copy, so a damaged entry was counted
+        // "different" in the NOTEs while the table said "not compared"
+        using var s = new Sandbox();
+        var data = Game(s);
+        var mod = s.Sub("Mod");
+        Put(mod, "Mod.esm", Plugin());
+        Put(mod, "Mod - Main.ba2", Ba2CommandTests.Gnrl((_, size) => size + 5, (Graph, Encoding.UTF8.GetBytes(GraphText("7")), Ba2CommandTests.Pack.Zlib)));
+        var c = Context(s, mod, data);
+        var f = Run(c);
+        var row = Assert.Single(Rows(c, TriageReach.CompareTable));
+        Assert.StartsWith("not compared: it unpacks to", row[5]);
+        Note(f, "", "compared 0 of the 1 replaced files with the game's copies (0 the same, 0 different, 1 not compared)");
+        Assert.DoesNotContain(f, x => x.Text.Contains("it differs", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_path_or_script_name_counts_only_as_a_whole_name_of_the_same_folder_or_namespace()
+    {
+        // 0.32.0 code review: a needle after a backslash or ':' matched the end of another path or script name
+        using var s = new Sandbox();
+        var data = Game(s);
+        const string topNif = "meshes\\thing02.nif", script = "scripts\\testscript.pex";
+        File.WriteAllBytes(Path.Combine(data, "Starfield - Misc.ba2"), Ba2CommandTests.Gnrl(
+            (topNif, [0x42, 0x54, 0x00, 0x01], Ba2CommandTests.Pack.Stored),
+            (script, [0xFA, 0x57, 0xC0, 0xDE, 0x01], Ba2CommandTests.Pack.Stored)));
+        File.WriteAllBytes(Path.Combine(data, "Starfield.esm"), Plugin(
+            new Rec("STAT", 0x00002001, "TopNif", [("MODL", "Thing02.nif")]),
+            new Rec("STAT", 0x00002002, "TopNifWithFolder", [("MODL", "Data\\Meshes\\Thing02.nif")]),
+            new Rec("STAT", 0x00002003, "WeaponNif", [("MODL", "Weapons\\Thing02.nif")]),
+            new Rec("ACTI", 0x00002004, "PlainScript", [("VMAD", "TestScript")]),
+            new Rec("ACTI", 0x00002005, "OtherNamespace", [("VMAD", "Other:TestScript")])));
+        var mod = s.Sub("Mod");
+        Put(mod, topNif, [0x42, 0x54, 0x00, 0x02, 0x02]);
+        Put(mod, script, [0xFA, 0x57, 0xC0, 0xDE, 0x02, 0x02]);
+        var c = Context(s, mod, data);
+        Run(c);
+        var names = Rows(c, TriageReach.NamesTable).Select(r => string.Join("|", r)).ToList();
+        Assert.Contains($"{topNif}|TopNif [STAT:00002001]|Starfield.esm|names the path (MODL)", names);
+        Assert.Contains($"{topNif}|TopNifWithFolder [STAT:00002002]|Starfield.esm|names the path (MODL)", names);
+        Assert.Contains($"{script}|PlainScript [ACTI:00002004]|Starfield.esm|attaches the script (VMAD)", names);
+        Assert.DoesNotContain(names, n => n.Contains("WeaponNif", StringComparison.Ordinal) || n.Contains("OtherNamespace", StringComparison.Ordinal));
+    }
+
     // ---- the pieces
 
     [Fact]

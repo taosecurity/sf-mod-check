@@ -1124,11 +1124,13 @@ public static class FindCommand
     }
 
     /// <summary>0.32.0: the record's name as the game shows it: the newest copy's that has one, back to the newest
-    /// copy that is not a partial form (a partial form without a name keeps the earlier one).</summary>
+    /// copy that is not a partial form (a partial form without a name keeps the earlier one). A copy of another record
+    /// class stops the walk, as in GameValue (0.32.0 code review).</summary>
     internal static string? GameName(List<(PluginInfo Plugin, IMajorRecordGetter Rec)> copies)
     {
         for (int i = copies.Count - 1; i >= 0; i--)
         {
+            if (copies[i].Rec.GetType() != copies[^1].Rec.GetType()) return null;   // a FormKey reused as another type
             if (NameOf(copies[i].Rec) is { } n) return n;
             if (!FieldCompare.IsPartial(copies[i].Rec)) return null;
         }
@@ -1141,6 +1143,7 @@ public static class FindCommand
     {
         for (int i = copies.Count - 1; i >= 0; i--)
         {
+            if (copies[i].Rec.GetType() != copies[^1].Rec.GetType()) return null;   // a FormKey reused as another type
             if (copies[i].Rec.EditorID is { Length: > 0 } e) return e;
             if (!FieldCompare.IsPartial(copies[i].Rec)) return null;
         }

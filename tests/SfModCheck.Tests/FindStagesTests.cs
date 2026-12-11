@@ -681,6 +681,37 @@ public class FindStagesTests
     }
 
     [Fact]
+    public void A_partial_winner_with_no_name_never_shows_the_name_of_another_record_type()
+    {
+        // 0.32.0 code review: GameName and GameEditorId walked back past a copy of another record type, so the heading
+        // showed the MISC's name and EditorID for a partial quest that holds neither
+        using var box = new Sandbox();
+        var data = box.Sub("Data");
+        var b = Plugin.New("RnBase.esm", PluginStyle.Full, "test", "made-up base");
+        var misc = b.MiscItems.AddNew("RN_MiscEdid");
+        misc.Name = "Made Up Misc Name";
+        using (var g = new GameData(data)) PluginWriter.Write(b, data, g, NoGap);
+        using (var g = new GameData(data))
+        {
+            g.Open("RnBase.esm");
+            var p = Plugin.New("RnQuest.esm", PluginStyle.Light, "test", "made-up reused FormKey");
+            p.Quests.Add(new Quest(misc.FormKey, StarfieldRelease.Starfield) { MajorRecordFlagsRaw = SfModCheck.Conflict.FieldCompare.PartialFormFlag });
+            PluginWriter.Write(p, data, g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName("RnBase.esm")] });
+        }
+        var txt = Path.Combine(box.Dir, "Plugins.txt");
+        File.WriteAllLines(txt, ["*RnBase.esm", "*RnQuest.esm"]);
+        foreach (var json in new[] { false, true })
+        {
+            string[] args = ["find", misc.FormKey.ToString(), "--data", data, "--plugins", txt];
+            var (code, stdout, stderr) = ExeTests.RunSplit(json ? [.. args, "--json"] : args);
+            Assert.True(code == 0, stdout + stderr);
+            Assert.Contains("RnQuest.esm", stdout);
+            Assert.DoesNotContain("RN_MiscEdid", stdout);
+            Assert.DoesNotContain("Made Up Misc Name", stdout);
+        }
+    }
+
+    [Fact]
     public void Stages_refuses_another_record_type_with_exit_2()
     {
         using var game = new Game();
