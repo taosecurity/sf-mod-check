@@ -77,7 +77,8 @@ public static class FindCommand
         "            and their traversals and links. Values show only when a subrecord fits the known layout to its last\n" +
         "            byte; otherwise it says where it stops. No coordinates or raw bytes are printed. --json adds \"navmesh\"\n" +
         "            (each NVMI entry, up to 5,000), and \"navmeshSummary\" to a listing.\n" +
-        "  --stages  for a quest (QUST): its stages from the winning copy (a partial copy's missing parts from the newest copy that holds them), each with its flags and log entries (text, note and\n" +
+        "  --stages  for a quest (QUST): its stages from the winning copy (when that copy is a partial form, each part it\n" +
+        "            lacks from the newest copy that holds it), each with its flags and log entries (text, note and\n" +
         "            conditions), then its objectives (display text, flags, targets); --json adds it as \"stages\". It\n" +
         "            replaces the fields block. A log entry's stage fragment is read from its compiled script (loose\n" +
         "            files, then the archives): the stages it sets and the objectives it shows, completes or fails, when\n" +
