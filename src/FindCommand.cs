@@ -1111,7 +1111,7 @@ public static class FindCommand
     /// --versions read it); with none, the winning copy's own value. A copy of another record class (a FormKey reused as
     /// another type) stops the walk. from, when given, gets the index of the copy the value came from. 0.32.0 code review:
     /// a nullable field (an optional subrecord) counts as left out only when it is null, so a partial copy that sets it to
-    /// 0 or false shows that value, not the earlier copy's.</summary>
+    /// 0 or false shows that value, not the earlier copy's. The header flags are always the winning copy's.</summary>
     internal static object? GameValue(List<(PluginInfo Plugin, IMajorRecordGetter Rec)> copies, System.Reflection.PropertyInfo p, HashSet<int>? from)
     {
         var winner = copies[^1].Rec;
@@ -1119,6 +1119,9 @@ public static class FindCommand
         {
             var r = copies[i].Rec;
             if (r.GetType() != winner.GetType()) break;
+            // the record header (its flags) is the winning copy's own; a partial form's header isn't a field it leaves
+            // out (0.32.0 code review)
+            if (p.Name == "MajorRecordFlagsRaw") break;
             bool provides;
             object? v;
             if (Nullable.GetUnderlyingType(p.PropertyType) != null)

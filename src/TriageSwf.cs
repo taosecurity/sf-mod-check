@@ -85,7 +85,9 @@ public static class TriageSwf
                     unread++;
                     var why = SafeText.OneLine(e.Message) ?? "";
                     files.Add(src.Path, src.ModFile, "?", "", "", "", "", "", "", $"not read: {why}", "", "", "", "");
-                    Look(src.ModFile, $"{prefix}couldn't be read as a menu file ({why}); the game may not load it either");
+                    // triage's own size limit says nothing about the file (0.32.0 code review): a NOTE, not a LOOK
+                    if (SwfLimit.Is(e)) Note(src.ModFile, $"{prefix}not read as a menu file: {why}, triage's own limit (this says nothing about the file itself)");
+                    else Look(src.ModFile, $"{prefix}couldn't be read as a menu file ({why}); the game may not load it either");
                     Log.Write($"triage swf: {src.Path} ({(src.Loose ? "loose" : src.ModFile)}): not read: {why}");
                     continue;
                 }
@@ -229,12 +231,12 @@ public static class TriageSwf
         {
             var full = c.Full(src.ModFile);
             var len = new FileInfo(full).Length;
-            if (len > MaxFileBytes) throw new InvalidDataException($"larger than {MaxFileBytes >> 20:N0} MB");
+            if (len > MaxFileBytes) throw SwfLimit.Error($"larger than {MaxFileBytes >> 20:N0} MB");
             return File.ReadAllBytes(full);
         }
         var a = Open(c.Full(src.ModFile), open) ?? throw new InvalidDataException("its archive can't be read");
         if (!a.Items.TryGetValue(src.Path, out var it)) throw new InvalidDataException("its archive doesn't list it");
-        if (it.Size > MaxFileBytes) throw new InvalidDataException($"larger than {MaxFileBytes >> 20:N0} MB");
+        if (it.Size > MaxFileBytes) throw SwfLimit.Error($"larger than {MaxFileBytes >> 20:N0} MB");
         return Ba2Command.EntryBytes(a.Stream, a.Index, it, MaxFileBytes);
     }
 

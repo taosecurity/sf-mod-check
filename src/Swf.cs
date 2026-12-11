@@ -58,7 +58,7 @@ public sealed class SwfFile
         b.Length >= 8 && Signatures.Contains(Encoding.ASCII.GetString(b[..3]));
 
     /// <summary>Reads a menu file. Throws InvalidDataException when it isn't one, or when it unpacks to more than
-    /// maxUnpacked bytes or can't be unpacked.</summary>
+    /// maxUnpacked bytes or can't be unpacked (marked by SwfLimit when its header gives a size over maxUnpacked).</summary>
     public static SwfFile Read(byte[] file, long maxUnpacked)
     {
         if (file.Length < 8) throw new InvalidDataException("too short for a SWF header (8 bytes)");
@@ -67,7 +67,7 @@ public sealed class SwfFile
         var version = file[3];
         long declared = BitConverter.ToUInt32(file, 4);
         if (declared < 8) throw new InvalidDataException($"its header gives a length of {declared} bytes, less than the header itself");
-        if (declared > maxUnpacked) throw new InvalidDataException($"its header gives an unpacked size of {declared:N0} bytes, more than the {maxUnpacked:N0} read");
+        if (declared > maxUnpacked) throw SwfLimit.Error($"its header gives an unpacked size of {declared:N0} bytes, more than the {maxUnpacked:N0} read");
         byte[] unpacked;
         switch (sig)
         {
@@ -451,4 +451,13 @@ public sealed class SwfFile
     }
 
     public static readonly string[] NameKinds = ["class", "symbol", "imported file", "string"];
+}
+
+/// <summary>0.32.0 code review: a menu file not read only because of the reader's own size limit (not a damaged file) is an
+/// InvalidDataException marked in its Data.</summary>
+public static class SwfLimit
+{
+    const string Key = "sf-mod-check.swf-limit";
+    public static InvalidDataException Error(string message) { var e = new InvalidDataException(message); e.Data[Key] = true; return e; }
+    public static bool Is(Exception e) => e.Data.Contains(Key);
 }

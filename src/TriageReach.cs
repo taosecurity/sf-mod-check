@@ -545,8 +545,9 @@ public static class TriageReach
                     {
                         var field = "?";
                         char[] fb = [];
+                        // the first subrecord holding it as a whole name (0.32.0 code review: not "bigdoor.nif" for "door.nif")
                         foreach (var (type, data) in fields)
-                            if (AsText(data, ref fb).IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0) { field = type; break; }
+                            if (finder.Find(AsText(data, ref fb)) is { } inField && inField.Contains(t)) { field = type; break; }
                         // a record attaches a script only through its script data (VMAD); a script name elsewhere (a
                         // word such as "Game" or "Debug" in a description) is not an attachment (0.32.0 code review)
                         bool? inVmad = null;

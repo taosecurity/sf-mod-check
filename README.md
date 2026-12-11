@@ -2181,9 +2181,9 @@ The game's copy is the one at the same path in the game's archives. Three tables
   themselves.
 
 A LOOK means the mod's copy names network calls the game's copy doesn't (or a new menu names any) or that a file can't
-be read as a menu file; the rest are NOTEs. Names are evidence, not a decompile: a name in the code doesn't prove the
-code runs. The section takes well under a second. Example (a mod shipping the game's mission menu with a small edit,
-a run on 2026-12-10):
+be read as a menu file (one over the 64 MB limit is a NOTE that says so); the rest are NOTEs. Names are evidence, not
+a decompile: a name in the code doesn't prove the code runs. The section takes well under a second. Example (a mod
+shipping the game's mission menu with a small edit, a run on 2026-12-10):
 
     NOTE  data\...- main.ba2: interface\missionmenu.swf: a menu file (SWF version 12, stored zlib-compressed, 786,169
           bytes unpacked, 30 frames a second). Compared unpacked with the game's copy (...): the same size, and 8

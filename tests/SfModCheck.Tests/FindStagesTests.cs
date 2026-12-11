@@ -783,6 +783,34 @@ public class FindStagesTests
     }
 
     [Fact]
+    public void A_partial_winner_shows_its_own_header_flags_not_the_earlier_copys()
+    {
+        // 0.32.0 code review: GameValue walked back for MajorRecordFlagsRaw too, so a partial winner (flags 0x4000 only,
+        // shown as 0) showed the earlier copy's header flags
+        using var box = new Sandbox();
+        var data = box.Sub("Data");
+        var b = Plugin.New("RfBase.esm", PluginStyle.Full, "test", "made-up base");
+        var loc = b.Locations.AddNew("RF_Loc");
+        loc.MajorRecordFlagsRaw = 0x00000800;
+        loc.ActorFadeMult = 2.5f;
+        using (var g = new GameData(data)) PluginWriter.Write(b, data, g, NoGap);
+        using (var g = new GameData(data))
+        {
+            g.Open("RfBase.esm");
+            var p = Plugin.New("RfTop.esm", PluginStyle.Light, "test", "made-up partial copy");
+            p.Locations.Add(new Location(loc.FormKey, StarfieldRelease.Starfield) { EditorID = "RF_Loc", MajorRecordFlagsRaw = SfModCheck.Conflict.FieldCompare.PartialFormFlag });
+            PluginWriter.Write(p, data, g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName("RfBase.esm")] });
+        }
+        var txt = Path.Combine(box.Dir, "Plugins.txt");
+        File.WriteAllLines(txt, ["*RfBase.esm", "*RfTop.esm"]);
+        var (code, stdout, stderr) = ExeTests.RunSplit(["find", "RF_Loc", "--data", data, "--plugins", txt]);
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("  winner: RfTop.esm", stdout);
+        Assert.Contains("ActorFadeMult: 2.5", stdout);   // a field the partial copy leaves out still comes from the base
+        Assert.DoesNotContain("MajorRecordFlagsRaw", stdout);
+    }
+
+    [Fact]
     public void Stages_refuses_another_record_type_with_exit_2()
     {
         using var game = new Game();

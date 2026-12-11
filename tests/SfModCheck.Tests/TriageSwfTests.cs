@@ -352,6 +352,15 @@ public class TriageSwfTests
         var c = Context(s, mod, data);
         var f = Run(c);
         One(f, TriageLevel.Look, "interface\\broken.swf", "couldn't be read as a menu file (it doesn't start with a SWF signature");
+
+        // 0.32.0 code review: a file over triage's own size limit is a NOTE that says so, not a LOOK
+        using var s3 = new Sandbox();
+        var data3 = Game(s3);
+        var mod3 = s3.Sub("Mod");
+        Put(mod3, "interface\\big.swf", [(byte)'F', (byte)'W', (byte)'S', 12, 0xFF, 0xFF, 0xFF, 0x7F, 0, 0, 0, 0]);
+        var f3 = Run(Context(s3, mod3, data3));
+        One(f3, TriageLevel.Note, "interface\\big.swf", "not read as a menu file: its header gives an unpacked size of");
+        Assert.DoesNotContain(f3, x => x.Level == TriageLevel.Look && x.File == "interface\\big.swf");
         Assert.StartsWith("not read: ", Assert.Single(Rows(c, TriageSwf.FilesTable))[9]);
 
         using var s2 = new Sandbox();
