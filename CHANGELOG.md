@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.31.1 (unreleased)
+## 0.31.1 (2026-12-10)
 
 A fix release for two wrong answers found in a full review of 0.31.0.
 
