@@ -5,8 +5,8 @@
 // the reason. It writes <out>\<mod>-triage.html, .txt and .json and nothing else (an archive is unpacked into a temp
 // folder that is always removed). It never uploads anything and never runs the mod's code.
 // Exit 0 = report written, 2 = bad input or setup. There is no "fail" exit.
-// The sections live in TriageFiles.cs (files, replaces vanilla), TriagePlugins.cs, TriageScripts.cs and
-// TriageBinaries.cs; the report writer in TriageReport.cs.
+// The sections live in TriageFiles.cs (files, replaces vanilla), TriageSwf.cs (menu files, 0.32.0), TriagePlugins.cs,
+// TriageScripts.cs and TriageBinaries.cs; the report writer in TriageReport.cs.
 using System.Diagnostics.CodeAnalysis;
 using SharpCompress.Archives;
 using SharpCompress.Common;
@@ -43,7 +43,11 @@ public static class TriageSections
     public const string Plugins = "Plugins";
     public const string Scripts = "Scripts";
     public const string Binaries = "Binaries";
-    public static readonly string[] Order = [Files, ReplacesVanilla, Plugins, Scripts, Binaries];
+    /// <summary>0.32.0: shown only when the mod ships a menu file (OnlyWhenUsed).</summary>
+    public const string MenuFiles = "Menu files (SWF)";
+    public static readonly string[] Order = [Files, ReplacesVanilla, MenuFiles, Plugins, Scripts, Binaries];
+    /// <summary>Sections the report shows only when they have a finding or a table.</summary>
+    public static readonly string[] OnlyWhenUsed = [MenuFiles];
 }
 
 public enum TriageInputKind { Zip, SevenZip, Rar, Folder, Plugin }
@@ -280,6 +284,7 @@ public static class TriageCommand
     public static List<(string Name, Func<TriageContext, IEnumerable<TriageFinding>> Run)> Sections { get; } =
     [
         ("Files", TriageFiles.Run),
+        (TriageSections.MenuFiles, TriageSwf.Run),
         ("Plugins", TriagePlugins.Run),
         ("Scripts", TriageScripts.Run),
         ("Binaries", TriageBinaries.Run),

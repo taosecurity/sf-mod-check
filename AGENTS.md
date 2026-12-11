@@ -339,6 +339,15 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     models aren't traced, so "no record names it" there doesn't mean nothing uses it. The search reads the official
     masters raw and adds 10 to 20 seconds.
 
+    Since 0.32.0 a mod that ships `.swf` or `.gfx` menu files also gets the section "Menu files (SWF)". Read the
+    tables "Menu files read" (stored how, version, frame rate, and against the game's copy at the same path: same
+    bytes, same when unpacked, differs with the bytes that differ, new, or not compared), "Names only one copy has"
+    (class, symbol, imported file and string names, up to 200 per file and side) and "Network names in menu files"
+    (`URLLoader`, `Socket`, `navigateToURL`, web addresses, the UseNetwork flag, each with "In the game's copy"). Use
+    them instead of extracting the SWFs and diffing strings by hand. A network name the game's copy has too is the
+    game's own (the main and mission menus hold `URLLoader` and `URLRequest`); one it lacks is a LOOK worth reading,
+    not proof of network use. The names come from the code's constant pool, not a decompile.
+
 15. Build a conflict patch (0.9.0). The user added two mods and `conflict` says one undoes part of the other: build a
     patch for the conflicts that involve them, read the report, check the patch, then have the user install it with
     their mod manager at the end of the load order:

@@ -59,9 +59,10 @@ public sealed class TriageReport
         return t;
     }
 
-    /// <summary>Section names in report order: the known ones first, then any other a section used.</summary>
+    /// <summary>Section names in report order: the known ones first (an OnlyWhenUsed one only when it has a finding or a
+    /// table), then any other a section used.</summary>
     IEnumerable<string> SectionsUsed() =>
-        TriageSections.Order.Concat(Findings.Select(f => f.Section).Concat(Tables.Select(t => t.Section))
+        TriageSections.Order.Where(s => !TriageSections.OnlyWhenUsed.Contains(s) || Findings.Any(f => f.Section == s) || Tables.Any(t => t.Section == s)).Concat(Findings.Select(f => f.Section).Concat(Tables.Select(t => t.Section))
             .Where(s => !TriageSections.Order.Contains(s)).Distinct());
 
     IEnumerable<TriageFinding> Ordered(string section) =>

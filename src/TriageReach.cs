@@ -693,7 +693,7 @@ public static class TriageReach
             ".mat" => "materials are named by models and the game's materials database, which triage doesn't search in the game's archives",
             ".mesh" => "a .mesh file is named by .nif models, which triage doesn't search in the game's archives",
             ".nif" => "other models and pack-ins that include a model aren't searched",
-            ".swf" or ".gfx" => "an interface file is loaded by the game's code by name, which triage doesn't trace",
+            ".swf" or ".gfx" => $"an interface file is loaded by the game's code by name, which triage doesn't trace (the section \"{TriageSections.MenuFiles}\" compares it unpacked)",
             _ => null,
         };
     }

@@ -2081,6 +2081,7 @@ setup or an error that stops the run. There is no "fail" exit.
 |---|---|---|
 | Files | every file with its size and SHA-256 (a skipped file is listed with "link" or "same name" in place of its size, and a file whose hash couldn't be read with "?"); each `.ba2`'s contents; version numbers in names; which archives load with which plugin; archives inside the mod (not opened); FOMOD installers; files outside the usual Data layout | an archive no plugin loads; an archive that can't be read; a file name (loose, or inside one of the mod's archives) with a character outside plain ASCII, or a loose path inside Data over 200 characters (the `release` rule `file-name`, since 0.15.0; up to 5 named, then one LOOK counts the rest) |
 | Replaces vanilla | loose files and archive entries whose path is also in the game's own archives; since 0.32.0, for each one, how it differs from the game's copy (the lines added and removed in a text file) and the records and files that name it | the mod replaces a game script (every quest and mod that uses it gets the mod's copy); a plugin or archive with the game's own name |
+| Menu files (SWF) | since 0.32.0, only when the mod ships a `.swf` or `.gfx` (loose or in its own archive): each one unpacked, its version and frame rate, and, against the game's copy at the same path, whether it is the same, how many bytes differ, and the class, symbol and string names one copy has and the other lacks; the network names it holds | network names (such as `URLLoader`, `Socket`, `navigateToURL`, a web address) the game's copy doesn't have, or any in a new menu; a file that can't be read as a menu file |
 | Plugins | masters (missing, unused), light/medium/full flag, FormID range, text that isn't valid UTF-8; records added, overridden and deleted by type and origin; changed fields in official records; ONAM; attached scripts; `check`'s own findings | a missing master; ITMs; deleted official records; official changes the mod undoes (it overrides a record a later official master changed, without that master); temporary references missing from ONAM; scripts that aren't there; `check` ERRORs |
 | Scripts | each `.pex` (loose or in an archive) read from its bytecode: name, parent, every function it calls, whether it logs with `Debug.Trace` | console commands; INI changes; calls to scripts in neither the mod nor the game; timers that restart themselves or start from frequent events; `GetFormFromFile` or text naming another mod's plugin; file paths that run or point outside Data |
 | Binaries | each `.dll`, `.exe` and `.asi` read from its bytes: machine, build time, PDB path, ASLR/DEP/CFG, imports grouped by what they allow, exports, SFSE plugin data (game versions, Address Library or signature scanning), signature | network, process-creation and memory-injection imports; URLs and IP addresses in its strings; an SFSE DLL without `SFSEPlugin_Version`; a DLL named like a Windows DLL the game would load instead |
@@ -2142,6 +2143,42 @@ It is evidence to read: no new LOOKs. Example (Airlock Replacement Overhaul 8.83
     NOTE  ...\specialhybridopenclose01.agx: compared with the game's copy (in Starfield - Animations.ba2), the mod's
           copy adds 2 lines and removes 2 lines (...). Named by 12 records (8 DOOR in Starfield.esm; 2 DOOR in
           SFBGS00D.esm; 2 FURN in SFBGS050.esm), for example GenAirlock_Main_DoorA01_Inv [DOOR:00017629], ...
+
+**Menu files (since 0.32.0).** The section "Menu files (SWF)" appears only when the mod ships a `.swf` or `.gfx`
+file (Scaleform's name for the same format), loose or in one of its own archives. sf-mod-check reads each one with
+its own reader: stored plain (`FWS`, `GFX`), zlib-compressed (`CWS`, `CFX`) or LZMA-compressed (`ZWS`), up to 64 MB
+unpacked and 200 files. It reads the header (version, frame rate) and the tags that name things: the class names and
+the constant-pool strings of the ActionScript 3 code (`DoABC`), the `SymbolClass` and `ExportAssets` names, the files
+and names `ImportAssets` brings in, and the `FileAttributes` UseNetwork flag. ActionScript 2 code (`DoAction`) is
+named but not read.
+
+The game's copy is the one at the same path in the game's archives. Three tables hold the evidence:
+
+- "Menu files read": how each file is stored, its version, unpacked size and frame rate, the game's archive, unpacked
+  size and frame rate, and the outcome: `same bytes`; `same when unpacked` (only the way it is stored differs);
+  `differs`, with the bytes that differ (their count and the first and last offset when the size is the same; both
+  sizes otherwise); `new` (no game file has the path); or `not compared` with the reason. It also counts the names
+  each copy has that the other lacks, and lists the network names.
+- "Names only one copy has": each class, symbol, imported file and string one copy has and the other lacks, up to 200
+  per file and side (names that look like identifiers first), and one more row counting the rest. For a new menu,
+  its classes, symbols and imported files.
+- "Network names in menu files": `URLLoader`, `URLRequest`, `URLStream`, `sendToURL`, `navigateToURL`, `Socket`,
+  `SecureSocket`, `XMLSocket`, `DatagramSocket`, `ServerSocket`, `NetConnection`, `NetStream`, `LocalConnection`,
+  `FileReference`, `FileReferenceList` and `loadPolicyFile` (a whole string of the code, or its last part after `.`
+  or `:`, so `flash.net.URLLoader` counts); web addresses (`http://`, `https://`, `ftp://`, `rtmp://`, `rtmps://`,
+  `ws://`, `wss://`), but not the namespace names every ActionScript 3 file holds; and the UseNetwork flag. Each row
+  says whether the game's copy has it too. The game's own main and mission menus hold `URLLoader` and `URLRequest`
+  themselves.
+
+A LOOK means the mod's copy names network calls the game's copy doesn't (or a new menu names any) or that a file can't
+be read as a menu file; the rest are NOTEs. Names are evidence, not a decompile: a name in the code doesn't prove the
+code runs. The section takes well under a second. Example (a mod shipping the game's mission menu with a small edit,
+a run on 2026-12-10):
+
+    NOTE  data\...- main.ba2: interface\missionmenu.swf: a menu file (SWF version 12, stored zlib-compressed, 786,169
+          bytes unpacked, 30 frames a second). Compared unpacked with the game's copy (...): the same size, and 8
+          bytes differ, from offset 737,719 to 737,726. Its class, symbol and string names are the same as the
+          game's copy's. Network names: URLLoader, URLRequest, which the game's copy has too.
 
 What it can't see: names a DLL looks up while it runs, what a script does with values it computes, records nothing
 uses, and files behind a link (symlink or junction) inside a mod folder or beside a plugin: triage never follows one,
