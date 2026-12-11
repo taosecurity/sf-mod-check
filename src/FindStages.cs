@@ -103,16 +103,21 @@ public static class FindStages
             // 0.32.0: quest copies only (a FormKey reused as another record type is no copy of the quest)
             Overrides = copies.Take(copies.Count - 1).Where(c => c.Rec is IQuestGetter).Select(c => c.Plugin.FileName).ToList(),
             WinnerPartial = FieldCompare.IsPartial(copies[^1].Rec),
-            NoFullCopy = copies.Where(c => c.Rec is IQuestGetter).All(c => FieldCompare.IsPartial(c.Rec)),
         };
         // the newest copy that is not partial or holds the part; with none, the winner (the part then reads as empty).
-        // 0.32.0: a copy of another record type (a FormKey reused as another type under a partial quest winner) is
-        // skipped; 0.31.1 cast it to a quest and the run stopped with an InvalidCastException.
+        // 0.32.0: a copy of another record type (a FormKey reused as another type under a partial quest winner) stops the
+        // walk, as it does for find's fields (FindCommand.GameValue, code review); 0.31.1 cast it to a quest and the run
+        // stopped with an InvalidCastException.
+        int start = 0;
+        for (var i = copies.Count - 1; i >= 0; i--)
+            if (copies[i].Rec is not IQuestGetter) { start = i + 1; break; }
+        info.NoFullCopy = copies.Skip(start).All(c => FieldCompare.IsPartial(c.Rec));
+        if (start > 0) Log.Write($"stages: {copies[start - 1].Plugin.FileName}'s copy is not a quest, so the copies before it are not read");
         IQuestGetter From(Func<IQuestGetter, bool> holds, out string plugin)
         {
-            for (var i = copies.Count - 1; i >= 0; i--)
+            for (var i = copies.Count - 1; i >= start; i--)
             {
-                if (copies[i].Rec is not IQuestGetter c) { Log.Write($"stages: {copies[i].Plugin.FileName}'s copy is not a quest, so it is skipped"); continue; }
+                var c = (IQuestGetter)copies[i].Rec;
                 if (!FieldCompare.IsPartial(c) || holds(c)) { plugin = copies[i].Plugin.FileName; return c; }
             }
             plugin = winner.FileName;

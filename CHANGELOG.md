@@ -22,7 +22,7 @@ DLC and update plugins (and some mods) override records as partial forms, which 
 ### Other fixes
 
 - **`check --ini` with a file that isn't there stops with exit 2** and names it. It used to skip it with only a log line and report OK, so a mistyped INI name checked the assets without that INI's archives.
-- **`find --stages` no longer stops on a FormKey reused as another record type** under a partial quest (an InvalidCastException, exit 2); the other copy is skipped.
+- **`find --stages` no longer stops on a FormKey reused as another record type** under a partial quest (an InvalidCastException, exit 2); the walk back for stages, objectives and script data stops at that copy, as it does for the fields.
 - **A persistent flag flip plus a move to another cell is listed again** by `release --moved-since` and `diff`. 0.31.1 ignored the cell whenever the flag flipped; now only when the reference stays in the same world and one build has it under that world's persistent cell, where the flag alone puts it. A flip plus a move into an interior or another world is listed.
 
 ### Example

@@ -1109,7 +1109,9 @@ public static class FindCommand
     /// holds only the fields it changes, and the game keeps the earlier copy's value for the rest, so the value comes
     /// from the newest copy that is not a partial form or holds the field (FieldCompare.Provides, as find --where and
     /// --versions read it); with none, the winning copy's own value. A copy of another record class (a FormKey reused as
-    /// another type) stops the walk. from, when given, gets the index of the copy the value came from.</summary>
+    /// another type) stops the walk. from, when given, gets the index of the copy the value came from. 0.32.0 code review:
+    /// a nullable field (an optional subrecord) counts as left out only when it is null, so a partial copy that sets it to
+    /// 0 or false shows that value, not the earlier copy's.</summary>
     internal static object? GameValue(List<(PluginInfo Plugin, IMajorRecordGetter Rec)> copies, System.Reflection.PropertyInfo p, HashSet<int>? from)
     {
         var winner = copies[^1].Rec;
@@ -1117,7 +1119,15 @@ public static class FindCommand
         {
             var r = copies[i].Rec;
             if (r.GetType() != winner.GetType()) break;
-            if (FieldCompare.Provides(r, p, out var v)) { from?.Add(i); return v; }
+            bool provides;
+            object? v;
+            if (Nullable.GetUnderlyingType(p.PropertyType) != null)
+            {
+                v = FieldCompare.Get(p, r);
+                provides = v != null || !FieldCompare.IsPartial(r);
+            }
+            else provides = FieldCompare.Provides(r, p, out v);
+            if (provides) { from?.Add(i); return v; }
         }
         from?.Add(copies.Count - 1);
         return FieldCompare.Get(p, winner);
@@ -1340,7 +1350,11 @@ public static class FindCommand
             Console.WriteLine($"  partial form: the winning copy in {LoadOrderSetup.Display(winner.FileName)} is a partial form (flag 0x4000) that holds only " +
                               "the fields it changes; the game keeps the earlier copy's value for the rest" +
                               (m.FieldsFrom.Count > 0 ? $", so find shows those from {string.Join(", ", m.FieldsFrom.Select(f => SafeText.OneLine(f)))}"
-                                                      : ", and no earlier copy of them is loaded"));
+                               // 0.32.0 code review: an earlier copy may be loaded and hold none of the fields left out, or
+                               // be another record type, where the walk stops (GameValue)
+                               : m.Copies.Count < 2 ? ", and no earlier copy of them is loaded"
+                               : m.Copies[^2].Rec.GetType() == rec.GetType() ? ", and no earlier copy holds a field it leaves out"
+                               : $", and the copy before it, in {SafeText.OneLine(m.Copies[^2].Plugin.FileName)}, is another record type, so find shows only the winning copy's own values"));
         if (m.Tree != null)
         {
             // --full (0.20.0) replaces the fields block

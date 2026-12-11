@@ -712,6 +712,77 @@ public class FindStagesTests
     }
 
     [Fact]
+    public void Stages_and_fields_both_stop_at_a_copy_of_another_record_type()
+    {
+        // 0.32.0 code review: FindStages.From went past a copy of another type to an older quest copy while the fields
+        // stopped there, so one output mixed copies. Base quest with 2 stages, then the FormKey as a MISC, then a partial
+        // quest winner: the stages, like the fields, don't reach past the MISC.
+        using var box = new Sandbox();
+        var data = box.Sub("Data");
+        var b = Plugin.New("RsBase.esm", PluginStyle.Full, "test", "made-up base");
+        var quest = b.Quests.AddNew("RS_Quest");
+        quest.Name = "Made Up Quest";
+        quest.Stages.Add(new QuestStage { Index = 10 });
+        quest.Stages.Add(new QuestStage { Index = 20 });
+        using (var g = new GameData(data)) PluginWriter.Write(b, data, g, NoGap);
+        var masters = new[] { ModKey.FromFileName("RsBase.esm") };
+        using (var g = new GameData(data))
+        {
+            g.Open("RsBase.esm");
+            var mid = Plugin.New("RsMid.esm", PluginStyle.Light, "test", "made-up reused FormKey");
+            mid.MiscItems.Add(new MiscItem(quest.FormKey, StarfieldRelease.Starfield) { EditorID = "RS_Misc" });
+            PluginWriter.Write(mid, data, g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [.. masters] });
+        }
+        using (var g = new GameData(data))
+        {
+            g.Open("RsBase.esm");
+            var top = Plugin.New("RsTop.esm", PluginStyle.Light, "test", "made-up partial quest");
+            top.Quests.Add(new Quest(quest.FormKey, StarfieldRelease.Starfield) { EditorID = "RS_Quest", MajorRecordFlagsRaw = SfModCheck.Conflict.FieldCompare.PartialFormFlag });
+            PluginWriter.Write(top, data, g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [.. masters] });
+        }
+        var txt = Path.Combine(box.Dir, "Plugins.txt");
+        File.WriteAllLines(txt, ["*RsBase.esm", "*RsMid.esm", "*RsTop.esm"]);
+        var (code, stdout, stderr) = ExeTests.RunSplit(["find", quest.FormKey.ToString(), "--stages", "--data", data, "--plugins", txt]);
+        Assert.True(code == 0, stdout + stderr);
+        var text = Norm(stdout);
+        Assert.Contains("  winner: RsTop.esm", text);
+        Assert.Contains("  stages: 0 ", text);
+        Assert.DoesNotContain("Made Up Quest", text);
+        // the partial form line says why no earlier value is shown
+        (code, stdout, stderr) = ExeTests.RunSplit(["find", quest.FormKey.ToString(), "--data", data, "--plugins", txt]);
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("and the copy before it, in RsMid.esm, is another record type, so find shows only the winning copy's own values", stdout);
+        Assert.DoesNotContain("no earlier copy of them is loaded", stdout);
+    }
+
+    [Fact]
+    public void A_partial_copy_that_sets_an_optional_field_to_zero_shows_zero()
+    {
+        // 0.32.0 code review: GameValue counted a nullable field set to 0 as left out and showed the earlier copy's
+        // value. RZ_Loc: a location with ActorFadeMult 2.5, then a partial copy (LCTN partials are real in SFBGS050.esm)
+        // that sets it to 0.
+        using var box = new Sandbox();
+        var data = box.Sub("Data");
+        var b = Plugin.New("RzBase.esm", PluginStyle.Full, "test", "made-up base");
+        var loc = b.Locations.AddNew("RZ_Loc");
+        loc.ActorFadeMult = 2.5f;
+        using (var g = new GameData(data)) PluginWriter.Write(b, data, g, NoGap);
+        using (var g = new GameData(data))
+        {
+            g.Open("RzBase.esm");
+            var p = Plugin.New("RzTop.esm", PluginStyle.Light, "test", "made-up partial copies");
+            p.Locations.Add(new Location(loc.FormKey, StarfieldRelease.Starfield) { EditorID = "RZ_Loc", ActorFadeMult = 0f, MajorRecordFlagsRaw = SfModCheck.Conflict.FieldCompare.PartialFormFlag });
+            PluginWriter.Write(p, data, g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName("RzBase.esm")] });
+        }
+        var txt = Path.Combine(box.Dir, "Plugins.txt");
+        File.WriteAllLines(txt, ["*RzBase.esm", "*RzTop.esm"]);
+        var (code, stdout, stderr) = ExeTests.RunSplit(["find", "RZ_Loc", "--data", data, "--plugins", txt]);
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("  winner: RzTop.esm", stdout);
+        Assert.DoesNotContain("2.5", stdout);
+    }
+
+    [Fact]
     public void Stages_refuses_another_record_type_with_exit_2()
     {
         using var game = new Game();
