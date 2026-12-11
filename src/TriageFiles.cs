@@ -7,7 +7,7 @@
 // paths come from VanillaIndex (below), built from the official archives' name tables and cached under
 // LearnedCache.Root\vanilla-index, keyed by each archive's name, size and modified time, so a game update rebuilds it.
 // A replaced vanilla script is a LOOK; other replaced files are NOTEs, one per folder and file type, with every file in
-// the table.
+// the table. Since 0.32.0 TriageReach.cs compares each replaced file with the game's copy and lists what names it.
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -524,6 +524,9 @@ public static class TriageFiles
                        $"{n:N0} {type} {where} that {(n == 1 ? "replaces" : "replace")} the game's own ({examples}): " +
                        $"the game uses {(n == 1 ? "this copy" : "these copies")} instead" + (n > 1 ? " (all are in the table)" : ""));
         }
+
+        // 0.32.0: what each replaced file changes and what in the game names it (TriageReach.cs)
+        TriageReach.Run(c, hits, index, Note);
     }
 
     static string TopFolder(string p) { var i = p.IndexOf('\\'); return i < 0 ? "" : p[..i]; }

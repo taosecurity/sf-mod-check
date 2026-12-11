@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.32.0 (unreleased)
+
+### What's new
+
+- **`triage` shows what each replaced game file changes and what in the game names it.** The Replaces vanilla section used to say only that a mod file replaces one of the game's. Now it reads the game's copy from the game's archive and compares the two: for a file that reads as plain text (`.agx` graphs, `.afx`, `.xtbl`, animation lists), the lines the mod adds and removes, with line numbers (cut at 200 lines per file, with a count of the rest); for a binary file, both sizes and whether it is the same. It lists the records of the game's official masters and of the mod's own plugins that name the file (a door's animation graph, a model path, a script), the game's animation files and the mod's own files that name it, and for an animation list the graph it belongs to and the records that name that graph. What it can't trace (sounds by ID, textures through materials) is named, not guessed. Three new tables in the text, JSON and HTML reports; no new LOOKs. README "Look over a downloaded mod" says more.
+
+### Example
+
+Airlock Replacement Overhaul 8.83, which a by-hand diff on 2026-11-26 found changes `AnimSpeed` in two shared door graphs:
+
+    0.31.1:  NOTE  meshes\: 2 .agx files under meshes\ that replace the game's own (...): the game uses these copies instead
+    0.32.0:  ...\simpleopenclose_base01.agx | removed | 294 | <prop> <type>1</type> <value>AnimSpeed</value> </prop>
+             ...\simpleopenclose_base01.agx | added   | 294 | <prop> <type>1</type> <value>3</value> </prop>
+             NOTE  ...\simpleopenclose_base01.agx: ... adds 2 lines and removes 2 lines (...). 3 of the game's
+                   animation files name it (...\containercapacity.agx, ...\simpleopenclose01.agx, ...)
+
+
 ## 0.31.1 (2026-12-10)
 
 A fix release for two wrong answers found in a full review of 0.31.0.

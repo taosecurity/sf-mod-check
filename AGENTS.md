@@ -328,6 +328,17 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     the Files and Replaces vanilla sections are the ones to read. When the input and the current folder are both inside
     the game's install, triage writes nothing there and asks for `--out` (exit 2).
 
+    Since 0.32.0 the Replaces vanilla section also says what each replaced game file changes and what names it. Read
+    the tables "Replaced files compared with the game's copy" (same bytes, same text, text differs with the lines
+    added and removed, differs, or not compared with the reason), "Lines the mod adds and removes" (cut at 200 lines
+    per file; a `cut` row counts the rest) and "Records and files that name the replaced files" (records of the
+    game's official masters and the mod's own plugins, with the field; the game's animation files and the mod's own
+    files; at most 50 rows per file). In the JSON they are in `tables` under the same titles. Use them instead of
+    `ba2 extract` plus a hand diff. Report what they show as reach ("12 doors use this graph"), not as harm, and pass
+    on the "Not traced" sentences as they are: sounds (by ID), textures (through materials), `.mesh` files and other
+    models aren't traced, so "no record names it" there doesn't mean nothing uses it. The search reads the official
+    masters raw and adds 10 to 20 seconds.
+
 15. Build a conflict patch (0.9.0). The user added two mods and `conflict` says one undoes part of the other: build a
     patch for the conflicts that involve them, read the report, check the patch, then have the user install it with
     their mod manager at the end of the load order:

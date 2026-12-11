@@ -2080,7 +2080,7 @@ setup or an error that stops the run. There is no "fail" exit.
 | Section | What it lists | LOOK when |
 |---|---|---|
 | Files | every file with its size and SHA-256 (a skipped file is listed with "link" or "same name" in place of its size, and a file whose hash couldn't be read with "?"); each `.ba2`'s contents; version numbers in names; which archives load with which plugin; archives inside the mod (not opened); FOMOD installers; files outside the usual Data layout | an archive no plugin loads; an archive that can't be read; a file name (loose, or inside one of the mod's archives) with a character outside plain ASCII, or a loose path inside Data over 200 characters (the `release` rule `file-name`, since 0.15.0; up to 5 named, then one LOOK counts the rest) |
-| Replaces vanilla | loose files and archive entries whose path is also in the game's own archives | the mod replaces a game script (every quest and mod that uses it gets the mod's copy); a plugin or archive with the game's own name |
+| Replaces vanilla | loose files and archive entries whose path is also in the game's own archives; since 0.32.0, for each one, how it differs from the game's copy (the lines added and removed in a text file) and the records and files that name it | the mod replaces a game script (every quest and mod that uses it gets the mod's copy); a plugin or archive with the game's own name |
 | Plugins | masters (missing, unused), light/medium/full flag, FormID range, text that isn't valid UTF-8; records added, overridden and deleted by type and origin; changed fields in official records; ONAM; attached scripts; `check`'s own findings | a missing master; ITMs; deleted official records; official changes the mod undoes (it overrides a record a later official master changed, without that master); temporary references missing from ONAM; scripts that aren't there; `check` ERRORs |
 | Scripts | each `.pex` (loose or in an archive) read from its bytecode: name, parent, every function it calls, whether it logs with `Debug.Trace` | console commands; INI changes; calls to scripts in neither the mod nor the game; timers that restart themselves or start from frequent events; `GetFormFromFile` or text naming another mod's plugin; file paths that run or point outside Data |
 | Binaries | each `.dll`, `.exe` and `.asi` read from its bytes: machine, build time, PDB path, ASLR/DEP/CFG, imports grouped by what they allow, exports, SFSE plugin data (game versions, Address Library or signature scanning), signature | network, process-creation and memory-injection imports; URLs and IP addresses in its strings; an SFSE DLL without `SFSEPlugin_Version`; a DLL named like a Windows DLL the game would load instead |
@@ -2111,6 +2111,37 @@ fields differ only in their translations. Limits: at most 200 rows per record (a
 of the two translation kinds, so those rows never crowd out a real change, even inside the same field) and 10,000 in the report (real changes first), and each value up to 2,000 characters; each cut says how much it left out. A list of more than 2,000 entries with no key to match them by, whose length changed, gets one `changed` row that says so. Records
 in cells and worldspaces (placed objects, navmeshes) are compared raw, so they are named only by field type, in the
 first table.
+
+**What replaced game files change and reach (since 0.32.0).** For each file the mod replaces, the Replaces vanilla
+section reads the game's own copy from the game's archive and compares the two. Three tables hold the evidence:
+
+- "Replaced files compared with the game's copy": both sizes and the outcome: `same bytes`; `same text` (only line
+  endings or a byte-order mark differ); `text differs`, with the number of lines added and removed; `differs` (a
+  binary file); or `not compared` with the reason (the game's copy is in a texture archive, which triage doesn't
+  unpack; a file over 512 MB; more than 2,000 replaced files).
+- "Lines the mod adds and removes": for a file that reads as plain text (valid UTF-8 with no control characters
+  other than tabs and line breaks, up to 16 MB, whatever its extension, so `.agx` graphs, `.afx`, `.xtbl` and the
+  animation lists are diffed, and a binary `.txt` isn't), each added or removed line with its line number (in the
+  mod's copy for an added line, in the game's for a removed one). Each file is cut at 200 lines, and one more row
+  counts the rest. When the two copies differ in more than 2,000 lines, the lines are compared as sets, and the
+  Compared column says so.
+- "Records and files that name the replaced files": every record of the game's official masters (Starfield.esm, the
+  DLC and Creations masters in Data, not the `BlueprintShips-*.esm` blueprint files) and of the mod's own plugins
+  whose fields name the file's path (as records store it, without its first folder: a door's `ANAM` graph
+  `AnimTextData\Tables\Graphs\...agx`, a model path), or a script by its script name. It also lists the game's
+  animation files (`meshes\animtextdata\`) and the mod's own files that name it, and for an `.agx` graph the other
+  graphs that embed it by name. An animation list (`animationfiledata\<number>.txt`), which the game finds by the
+  number in its name, is traced through the graph it names. At most 50 rows per file.
+
+One NOTE per text file that differs says what changed and what names it; the other files get one NOTE per folder and
+type. What triage can't trace is named, not guessed: sounds (played by ID through the sound banks), textures (named
+by materials), materials and `.mesh` files (named by models), interface files, and models placed through other
+models. The search reads about 2.5 GB of plugins, so it adds 10 to 20 seconds when the mod replaces any game file.
+It is evidence to read: no new LOOKs. Example (Airlock Replacement Overhaul 8.83, a run on 2026-12-10):
+
+    NOTE  ...\specialhybridopenclose01.agx: compared with the game's copy (in Starfield - Animations.ba2), the mod's
+          copy adds 2 lines and removes 2 lines (...). Named by 12 records (8 DOOR in Starfield.esm; 2 DOOR in
+          SFBGS00D.esm; 2 FURN in SFBGS050.esm), for example GenAirlock_Main_DoorA01_Inv [DOOR:00017629], ...
 
 What it can't see: names a DLL looks up while it runs, what a script does with values it computes, records nothing
 uses, and files behind a link (symlink or junction) inside a mod folder or beside a plugin: triage never follows one,
