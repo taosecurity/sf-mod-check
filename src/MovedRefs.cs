@@ -3,17 +3,18 @@
 // a later build that moves it (and keeps its FormID) has no effect on that save. This compares a plugin's own placed
 // references with an older build of the same plugin and lists each persistent one that kept its FormID but moved:
 // its position by more than 0.01, a rotation axis by more than 0.01 radians (angles wrap at 2 pi), or to another cell
-// (except when the persistent flag differs and one build has it under a world's persistent cell: the flag alone moves an
-// exterior reference to the world's persistent cell).
+// (except when the persistent flag differs, both builds put it in the same world and one has it under that world's
+// persistent cell: the flag alone moves an exterior reference to the world's persistent cell).
 // Read only: one header walk per plugin; only the placed records' bodies (and own cells' EditorIDs) are read.
 // Used by diff (always on) and by release --moved-since (WARNING, or PROBLEM with --moved-as-problem).
 using System.Text.Json.Nodes;
 
 namespace SfModCheck;
 
-/// <summary>Where one placed reference is in one build: header flags, the cell it sits under (null = none), and its
-/// DATA position and rotation (null when DATA couldn't be read).</summary>
-public sealed record RefPlace(string Sig, uint Flags, RecKey? Cell, float[]? Position, float[]? Rotation, string? EditorId)
+/// <summary>Where one placed reference is in one build: header flags, the cell it sits under (null = none), its
+/// DATA position and rotation (null when DATA couldn't be read), and the world it sits under (null for an interior
+/// reference; 0.32.0 code review).</summary>
+public sealed record RefPlace(string Sig, uint Flags, RecKey? Cell, float[]? Position, float[]? Rotation, string? EditorId, RecKey? World = null)
 {
     public bool Persistent => (Flags & MovedRefs.PersistentFlag) != 0;
     public bool Deleted => (Flags & SfModCheck.Flags.Deleted) != 0;
@@ -96,7 +97,8 @@ public static class MovedRefs
                 }
             }
             RecKey? cell = w.CurrentCell is { } c ? KeyOf(c) : null;
-            places.Refs.TryAdd(key.Local, new RefPlace(string.Intern(rec.Sig), rec.Flags, cell, pos, rot, edid));
+            RecKey? world = w.CurrentWorld is { } wf ? KeyOf(wf) : null;
+            places.Refs.TryAdd(key.Local, new RefPlace(string.Intern(rec.Sig), rec.Flags, cell, pos, rot, edid, world));
         };
         w.Walk();
         if (w.StoppedEarly != null) { error = $"{System.IO.Path.GetFileName(path)} can't be read to the end ({w.StoppedEarly})"; return null; }
@@ -128,8 +130,9 @@ public static class MovedRefs
             // A persistent exterior reference sits under the world's persistent cell, so turning the flag on or off changes
             // its cell even when it stays put (Round 5 B3): then only its position and rotation count. 0.32.0 (V review of
             // 0.31.1): only when one side's cell is a world's persistent cell, so a flip plus a move to another cell (an
-            // interior one, at the same coordinates) is still listed.
-            bool flipIntoWorld = o.Persistent != n.Persistent
+            // interior one, at the same coordinates) is still listed. 0.32.0 code review: and only when both builds put it
+            // in the same world, so a flip plus a move into an interior or another world is listed too.
+            bool flipIntoWorld = o.Persistent != n.Persistent && o.World is { } ow && ow == n.World
                 && (o.Cell is { } oc && oldB.WorldPersistentCells.Contains(oc) || n.Cell is { } nc && newB.WorldPersistentCells.Contains(nc));
             bool cellChanged = !flipIntoWorld && o.Cell != n.Cell;
             if (dist > PositionTolerance || rotChanged || cellChanged || double.IsNaN(dist))

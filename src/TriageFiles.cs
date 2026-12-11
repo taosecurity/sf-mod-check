@@ -525,8 +525,14 @@ public static class TriageFiles
                        $"the game uses {(n == 1 ? "this copy" : "these copies")} instead" + (n > 1 ? " (all are in the table)" : ""));
         }
 
-        // 0.32.0: what each replaced file changes and what in the game names it (TriageReach.cs)
-        TriageReach.Run(c, hits, index, Note);
+        // 0.32.0: what each replaced file changes and what in the game names it (TriageReach.cs). A failure there never
+        // costs the section's other findings (0.32.0 code review).
+        try { TriageReach.Run(c, hits, index, Note); }
+        catch (Exception e) when (Fatal.Recoverable(e))
+        {
+            Log.Write($"triage reach: stopped: {e}");
+            Note("", $"Comparing the replaced files with the game's copies stopped early ({e.GetType().Name}: {SafeText.OneLine(e.Message)}); the rest of this section is complete.");
+        }
     }
 
     static string TopFolder(string p) { var i = p.IndexOf('\\'); return i < 0 ? "" : p[..i]; }

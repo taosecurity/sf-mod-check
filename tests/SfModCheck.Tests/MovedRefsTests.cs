@@ -242,6 +242,38 @@ public class MovedRefsTests
         Assert.Contains("cell MF_CellA [000810:MvFlip.esm] -> MF_CellB [000811:MvFlip.esm]", MovedRefs.Line(m, "MvFlip.esm", "old.zip", o!, n));
     }
 
+    /// <summary>0.32.0 code review: a reference persistent under a world's persistent cell in version 1 and temporary in
+    /// an interior cell at the same coordinates in version 2 moved out of the world. The flip alone doesn't excuse that
+    /// cell change, because the two builds put the reference in different places (a world, then no world).</summary>
+    [Fact]
+    public void A_flag_flip_with_a_move_out_of_the_world_into_an_interior_is_listed()
+    {
+        using var s = new Sandbox();
+        string Out(string sub, bool v2) =>
+            DiffCommandTests.Build(s, sub, "MvOut.esm", PluginStyle.Full, (mod, _) =>
+            {
+                var misc = mod.MiscItems.AddNew(new FormKey(mod.ModKey, 0x801));
+                misc.EditorID = "MO_Misc";
+                var world = mod.Worldspaces.AddNew(new FormKey(mod.ModKey, 0x810));
+                world.EditorID = "MO_World";
+                var top = new Cell(new FormKey(mod.ModKey, 0x811), StarfieldRelease.Starfield) { EditorID = "MO_Persistent" };
+                var inside = new Cell(new FormKey(mod.ModKey, 0x812), StarfieldRelease.Starfield) { EditorID = "MO_Inside", Flags = Cell.Flag.IsInteriorCell };
+                var r = Ref(mod, 0x830, misc, new P3Float(4, 4, 4), new P3Float(0, 0, 0), !v2, "MO_FlipAndOut");
+                if (v2) inside.Temporary.Add(r); else top.Persistent.Add(r);
+                world.TopCell = top;
+                mod.Cells.Add(new CellBlock { SubBlocks = new ExtendedList<CellSubBlock> { new CellSubBlock { Cells = new ExtendedList<Cell> { inside } } } });
+            });
+        var o = MovedRefs.Read(Out("o1", false), _ => null, out var e1);
+        var n = MovedRefs.Read(Out("o2", true), _ => null, out var e2);
+        Assert.Null(e1); Assert.Null(e2);
+        Assert.Equal(new RecKey("", 0x810), o!.Refs[0x830].World);
+        Assert.Null(n!.Refs[0x830].World);
+        var m = Assert.Single(MovedRefs.Compare(o, n).Moved);
+        Assert.Equal(0x830u, m.Local);
+        Assert.True(m.CellChanged);
+        Assert.Equal(0, m.Distance, 3);
+    }
+
     [Fact]
     public void Release_moved_as_problem_passes_a_flag_flip_at_the_same_place()
     {

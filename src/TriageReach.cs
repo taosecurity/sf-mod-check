@@ -594,7 +594,14 @@ public static class TriageReach
             if (g.Type != "GNRL") continue;
             var mine = g.Items.Where(it => it.Name.StartsWith("meshes\\animtextdata\\", StringComparison.Ordinal) && it.Size <= MaxSearchFileBytes).ToList();
             if (mine.Count == 0) continue;
-            using var stream = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16);
+            FileStream stream;
+            try { stream = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                unread.Add($"{a}: {SafeText.OneLine(e.Message)}");
+                continue;
+            }
+            using var _ = stream;
             foreach (var it in mine)
             {
                 byte[] bytes;

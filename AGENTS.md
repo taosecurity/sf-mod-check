@@ -305,7 +305,7 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
 
     `--moved-since <older build>` (0.31.0; a plugin, a .zip, .7z or .rar, or a folder) compares each plugin with the
     older build's plugin of the same file name and lists every own persistent reference that kept its FormID but
-    moved (more than 0.01 m, a rotation axis by more than 0.01 radians, or to another cell, except when the persistent flag flipped and one build has it under a world's persistent cell) as a `WARNING [moved-ref]`
+    moved (more than 0.01 m, a rotation axis by more than 0.01 radians, or to another cell, except when the persistent flag flipped, the reference stays in the same world and one build has it under that world's persistent cell) as a `WARNING [moved-ref]`
     line, because a save that has seen the reference keeps its old place. `--moved-as-problem` makes them PROBLEMs.
     Each plugin gets a NOTE with the counts; a plugin the older build lacks is a NOTE; when no release plugin pairs with the older build (0.31.1) it is one finding at the requested level. Tell the user to give a moved
     reference a new FormID, or to test on a character that never loaded the mod.

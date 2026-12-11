@@ -79,8 +79,8 @@ public static class DiffCommand
         "         loose files (by SHA-256), each archive's files (paired by name) and the objects, states and functions of\n" +
         "         changed scripts (.pex; names only, never code).\n" +
         "         Always listed: \"persistent references moved\", each persistent reference the plugin adds that kept its\n" +
-        "         FormID but moved (by more than 0.01 m or 0.01 radians, or to another cell when the persistent flag is the\n" +
-        "         same in both versions); a save that has seen one keeps its old place.\n" +
+        "         FormID but moved (by more than 0.01 m or 0.01 radians, or to another cell, unless only the persistent flag\n" +
+        "         flipped within one world); a save that has seen one keeps its old place.\n" +
         "         --data      the game's Data folder, for the EditorIDs of records in the masters (default: Steam's usual folder)\n" +
         "         --json      the report as JSON instead of text (always complete); on stdout the RESULT line follows\n" +
         "                     the JSON, so use --out for a file that holds only the JSON\n" +
