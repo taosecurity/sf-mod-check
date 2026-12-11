@@ -239,7 +239,7 @@ program, `.ini` or loose asset name, a link to one, an existing file whose first
 (a colon in the name) and a folder are refused with exit 2. Since 0.31.0 it also never writes over a load order (an
 existing file whose lines are all plugin names, `*` marks and `#` comments, as in `Plugins.txt`, whatever its name) or,
 for `patch check`, the `--manifest` file or the patch's own `patch-sources.json`, or for `check` and `release`, the
-`--editorid-exceptions` file, and the RESULT line names the reason
+`--editorid-exceptions` file (and, since 0.31.1, an `--ini` file of `check` or `conflict`), and the RESULT line names the reason
 (`RESULT: CANNOT CHECK (--log names a load order)`; before, every refusal read "the log file can't be written"). Give
 it a `.txt` name such as `sf-mod-check-log.txt`.
 
@@ -888,7 +888,7 @@ texture, `.mesh` geometry or sound shows the same way, as a WARNING line that na
 | `master`, `one-plugin`, `script-source`, `root-md`, `private-file` | house only | A `BlueprintShips` master; more than one plugin in a zip; `.psc` sources in the zip; a root `.md` such as `README.md` with no mod name in it (it overwrites another mod's copy in Data; use `README-<ModName>.md`); a file such as `PERMISSION.md` that should never ship. |
 | `not-a-zip` | never (NOTE) | 0.15.0: an input that is a folder or the run's loose files, not a zip, so the zip-only rules `one-plugin` and `root-md` were skipped. Run `release` on the zip you upload to check them. |
 | `tested` | basic, house | 0.15.0, with `--tested`: a compiled script that can't be read for the comparison (PROBLEM), or a `--tested` zip or `.ba2` that can't be read (one PROBLEM, and nothing is compared). A script that differs from the tested build, is missing now or is new since the test, a plugin that differs, and a plugin with no namesake in the tested zip are REVIEW lines; a script the same as the tested build and a byte-identical plugin are NOTE lines. |
-| `moved-ref` | with `--moved-as-problem` (else WARNING) | 0.31.0, with `--moved-since <older build>` (a plugin, a `.zip`, `.7z` or `.rar`, or a folder): a persistent reference the plugin adds kept its FormID but moved since the older build's plugin of the same file name (by more than 0.01 m, a rotation axis by more than 0.01 radians, or to another cell). A save that has seen the reference keeps its old place, so the move does nothing for players who already have the mod: give the reference a new FormID, or test on a character that never loaded the mod. Each plugin's counts are a NOTE; a plugin the older build lacks is a NOTE; an older build that can't be read is one finding at the same level. Example: `sf-mod-check release MyMod-1.1.0.zip --moved-since MyMod-1.0.0.zip`. |
+| `moved-ref` | with `--moved-as-problem` (else WARNING) | 0.31.0, with `--moved-since <older build>` (a plugin, a `.zip`, `.7z` or `.rar`, or a folder): a persistent reference the plugin adds kept its FormID but moved since the older build's plugin of the same file name (by more than 0.01 m, a rotation axis by more than 0.01 radians, or to another cell when the persistent flag is the same in both builds). A save that has seen the reference keeps its old place, so the move does nothing for players who already have the mod: give the reference a new FormID, or test on a character that never loaded the mod. Each plugin's counts are a NOTE; a plugin the older build lacks is a NOTE; when no release plugin has a plugin of the same name in the older build (0.31.1), that is one finding at the same level, since no check ran; an older build that can't be read is one finding at the same level. Example: `sf-mod-check release MyMod-1.1.0.zip --moved-since MyMod-1.0.0.zip`. |
 | `stage` | basic, house | 0.15.0, with `--stage`: a staged file in none of the release's archives and not loose in the zip (PROBLEM; the game won't see it). A file in an archive that isn't staged is a REVIEW line; a stage that matches is one NOTE. |
 | `accept` | never (WARNING) | 0.15.2: an `--accept` or `--accept-file` entry that matched no finding. Check the rule, the plugin's file name and the detail against the finding, or remove the entry. |
 | `papyrus-lint` | never | Lint findings (WARNING only). A NOTE when a zip or `--psc` folder holds no sources, and when `--psc` or `--psc-import` is given without `--papyrus` and `--ck-sources`. |
@@ -1142,7 +1142,10 @@ It takes one quest, given as for `find` (an EditorID, a FormKey or a console For
 `--plugin`. In place of `fields:` it prints:
 
 - `stages: n (from the winning copy in <plugin>[, which overrides <plugins>])`: every stage of the copy the game
-  uses, with its index and flags by name (`RunOnStart`, for example).
+  uses, with its index and flags by name (`RunOnStart`, for example). Since 0.31.1, when the winning copy is a
+  partial form (a DLC copy that holds only some fields) the stages, the objectives and the script data each come from
+  the newest copy that holds them, and the text names it: `stages: 26 (from Starfield.esm: the winning copy in
+  SFBGS050.esm is a partial form that holds no stages; ...)`.
 - Under each stage, its log entries, numbered from 0 in the order the stage holds them: the flags, the text (or
   `(no text)`), the note, and each condition in `find`'s usual form. A stage with none says `(no log entries)`.
 - Under a log entry with a script fragment (the code the stage runs), a `fragment <script>.<function>:` line with what
@@ -1179,6 +1182,7 @@ refused with exit 2 (the reason on stderr, then `RESULT: CANNOT CHECK (...)`) wh
 names a quest and a record of another type, only the quest is shown.
 
 With `--json`, each match keeps its usual keys and adds `stages`: `source` (the plugin of the winning copy),
+`winnerPartial`, `stagesFrom`, `objectivesFrom` and `scriptsFrom` (0.31.1: the plugin each part was read from),
 `overrides` (the plugins it overrides), `stages` (each `index`, `flags`, `logEntries` and `otherFragments`), and
 `objectives` (each `index`, `flags`, `text`, `targets` and `setBy`). A log entry has `number`, `flags`, `text`,
 `note`, `conditions` and `fragment` (null when it has none). A fragment has `script`, `function`, `logEntry`,
@@ -2149,7 +2153,7 @@ For each plugin the report counts the records added, removed, changed and renumb
 plugin's own records and its overrides of master records, lists the changed records with the fields that differ, and
 lists the renumbered records (same type and EditorID, new FormID) with their old and new FormIDs. Since 0.31.0 it
 also lists, under "persistent references moved", each persistent reference the plugin adds that kept its FormID but
-moved (more than 0.01 m, a rotation by more than 0.01 radians, or to another cell): a save that has seen it keeps
+moved (more than 0.01 m, a rotation by more than 0.01 radians, or to another cell when the persistent flag is the same in both versions): a save that has seen it keeps
 its old place, so give it a new FormID (`release --moved-since` runs the same check before a release).
 Example, made-up mod `MvMod.esm` in two versions, where `diff` lists a reference moved 5 m and `release` fails on it:
 

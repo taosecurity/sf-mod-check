@@ -24,6 +24,10 @@ public static class Log
     /// ("--log names a load order") for a refused name, else "the log file can't be written".</summary>
     public static string FailWhy { get; private set; } = "the log file can't be written";
 
+    /// <summary>The --ini files of check and conflict, for <see cref="ToFile"/>'s list of files the log never goes over
+    /// (0.31.1, next step 8).</summary>
+    public static (string Path, string What)[] KeepInis(IEnumerable<string> inis) => inis.Select(i => (i, "the --ini file")).ToArray();
+
     /// <summary>Opens the log file (overwrites it). Returns an error text naming the file and the fix, or null.
     /// Refuses what <see cref="OutGuard.Problem"/> refuses (0.29.0; it refused only .esm .esp .esl .ba2 and a file that
     /// starts like a plugin before), so a mistyped --log can't overwrite a mod.</summary>

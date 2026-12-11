@@ -305,9 +305,9 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
 
     `--moved-since <older build>` (0.31.0; a plugin, a .zip, .7z or .rar, or a folder) compares each plugin with the
     older build's plugin of the same file name and lists every own persistent reference that kept its FormID but
-    moved (more than 0.01 m, a rotation axis by more than 0.01 radians, or to another cell) as a `WARNING [moved-ref]`
+    moved (more than 0.01 m, a rotation axis by more than 0.01 radians, or to another cell when the persistent flag is the same in both builds) as a `WARNING [moved-ref]`
     line, because a save that has seen the reference keeps its old place. `--moved-as-problem` makes them PROBLEMs.
-    Each plugin gets a NOTE with the counts; a plugin the older build lacks is a NOTE. Tell the user to give a moved
+    Each plugin gets a NOTE with the counts; a plugin the older build lacks is a NOTE; when no release plugin pairs with the older build (0.31.1) it is one finding at the requested level. Tell the user to give a moved
     reference a new FormID, or to test on a character that never loaded the mod.
 
         sf-mod-check release MyMod-1.1.0.zip --moved-since MyMod-1.0.0.zip --moved-as-problem
@@ -510,7 +510,7 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
         sf-mod-check find MyQuest --stages
         sf-mod-check find MyQuest --stages --json
 
-    In place of `fields:` it prints `stages: n (from the winning copy in <plugin>[, which overrides <plugins>])`,
+    In place of `fields:` it prints `stages: n (from the winning copy in <plugin>[, which overrides <plugins>])` (0.31.1: when the winning copy is a partial form, the stages, objectives and script data come from the newest copy that holds them and the text names it; `--json` `stages` adds `winnerPartial`, `stagesFrom`, `objectivesFrom`, `scriptsFrom`),
     each stage (index, flags) with its log entries (numbered from 0 in the stage: flags, text, note, conditions),
     then `objectives: n`, each with its flags, display text, targets (alias, flags, keyword, conditions) and
     `changed by stage n (log entry n): shows it` lines in stage order. A log entry with a stage fragment gets a
@@ -796,7 +796,7 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     `patch-sources.json`, the `--manifest` file, the load order's `Plugins.txt` and the `--log` file, with the reason on the
     RESULT line. Since 0.31.0 `--log` also refuses an existing load order (a file whose lines are all plugin names, `*`
     marks and `#` comments, as in `Plugins.txt`) and, for `patch check`, the `--manifest` file and the patch's
-    `patch-sources.json`; every `--log` refusal names its reason on the RESULT line (`CANNOT CHECK (--log names a load
+    `patch-sources.json`; since 0.31.1 `check` and `conflict` also refuse an `--ini` file; every `--log` refusal names its reason on the RESULT line (`CANNOT CHECK (--log names a load
     order)`). `check` names a master loop in one ERROR: `A.esm and B.esm list each other as masters (a master loop)`,
     `master X.esm lists itself as a master` or `the masters form a loop: A.esm needs B.esm needs C.esm needs A.esm`.
 31. Read the text a player will see in a mod (0.28.0), for example in an audit or evaluation, without the mod's download

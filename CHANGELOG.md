@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.31.1 (unreleased)
+
+A fix release for two wrong answers found in a full review of 0.31.0.
+
+### Fixes
+
+- **`find --stages` no longer lists 0 stages for a quest a DLC overrides with a partial form.** Shattered Space and SFBGS050 carry partial copies of six vanilla quests (four are companion quests). 0.31.0 read only the winning copy, so it printed no stages and no objectives and said the fragments never run. Now the stages, the objectives and the script data each come from the newest copy that holds them, as the game merges a partial form, and the text and `--json` (`stagesFrom`, `objectivesFrom`, `scriptsFrom`, `winnerPartial`) name where each came from.
+- **A persistent flag turned on or off is no longer a moved reference.** `release --moved-since` and `diff` listed a reference whose flag flipped at the same spot as "0.00 m; cell X -> persistent cell", which is a FAIL with `--moved-as-problem` whose advice (a new FormID) was wrong. A cell change now counts only when the flag is the same in both builds; a flip plus a real move is still listed.
+- **`release --moved-since` says so when no check ran.** When no release plugin has a plugin of the same file name in the older build, it is one finding at the requested level (WARNING, or PROBLEM with `--moved-as-problem`), not only a NOTE.
+- **`check` and `conflict` never write `--log` over an `--ini` file**, whatever its name (exit 2, the RESULT line names the reason).
+- **`find --raw-diff` prints a record type tag safely.** A control character in the record type on the `header type` line is escaped like the other tags.
+
+### Example
+
+`find COM_Companion_SarahMorgan --stages` with Shattered Space and SFBGS050 loaded:
+
+    0.31.0:  stages: 0 (from the winning copy in SFBGS050.esm, which overrides Starfield.esm, ShatteredSpace.esm)
+    0.31.1:  stages: 26 (from Starfield.esm: the winning copy in SFBGS050.esm is a partial form that holds no stages; SFBGS050.esm overrides Starfield.esm, ShatteredSpace.esm)
+             objectives: 1 (from Starfield.esm: the winning copy holds no objectives)
+
+
 ## 0.31.0 (2026-12-10)
 
 ### What's new

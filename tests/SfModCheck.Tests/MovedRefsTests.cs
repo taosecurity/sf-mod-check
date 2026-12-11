@@ -162,4 +162,82 @@ public class MovedRefsTests
         Assert.Contains("RESULT: CANNOT CHECK", stdout);
         Assert.Contains("can't use --moved-since", stdout + err);
     }
+
+    /// <summary>PfMod.esm (Round 5 B3): a worldspace with its persistent cell (0x811) and one exterior cell (0x812). The
+    /// Creation Kit stores a persistent exterior reference under the persistent cell, so turning the flag on or off
+    /// changes the cell a reference sits under even when it stays put. Version 2 makes 820 persistent at the same place,
+    /// makes 821 persistent and moves it 5 m, and makes the persistent 822 temporary at the same place.</summary>
+    static string BuildWorld(Sandbox s, string sub, bool v2) =>
+        DiffCommandTests.Build(s, sub, "PfMod.esm", PluginStyle.Full, (mod, _) =>
+        {
+            var misc = mod.MiscItems.AddNew(new FormKey(mod.ModKey, 0x801));
+            misc.EditorID = "PF_Misc";
+            var world = mod.Worldspaces.AddNew(new FormKey(mod.ModKey, 0x810));
+            world.EditorID = "PF_World";
+            var top = new Cell(new FormKey(mod.ModKey, 0x811), StarfieldRelease.Starfield) { EditorID = "PF_Persistent" };
+            var ext = new Cell(new FormKey(mod.ModKey, 0x812), StarfieldRelease.Starfield) { EditorID = "PF_Exterior", Grid = new CellGrid { Point = new P2Int(0, 0) } };
+            var zero = new P3Float(0, 0, 0);
+            void Put(PlacedObject r, bool persistent) => (persistent ? top.Persistent : ext.Temporary).Add(r);
+            Put(Ref(mod, 0x820, misc, new P3Float(100, 200, 10), zero, v2, "PF_FlagOnly"), v2);
+            Put(Ref(mod, 0x821, misc, new P3Float(v2 ? 105 : 100, 0, 0), zero, v2, "PF_FlagAndMove"), v2);
+            Put(Ref(mod, 0x822, misc, new P3Float(300, 0, 0), zero, !v2, "PF_FlagOff"), !v2);
+            world.TopCell = top;
+            world.SubCells.Add(new WorldspaceBlock
+            {
+                BlockNumberX = 0, BlockNumberY = 0, GroupType = GroupTypeEnum.ExteriorCellBlock,
+                Items = new ExtendedList<WorldspaceSubBlock> { new WorldspaceSubBlock { BlockNumberX = 0, BlockNumberY = 0, GroupType = GroupTypeEnum.ExteriorCellSubBlock, Items = new ExtendedList<Cell> { ext } } },
+            });
+        });
+
+    [Fact]
+    public void A_persistent_flag_flip_at_the_same_place_is_not_a_move_but_a_flip_with_a_move_is()
+    {
+        using var s = new Sandbox();
+        var o = MovedRefs.Read(BuildWorld(s, "v1", false), _ => null, out var e1);
+        var n = MovedRefs.Read(BuildWorld(s, "v2", true), _ => null, out var e2);
+        Assert.Null(e1); Assert.Null(e2);
+        // the walk really does see the flip as a cell change (else this test proves nothing)
+        Assert.NotEqual(o!.Refs[0x820].Cell, n!.Refs[0x820].Cell);
+        var r = MovedRefs.Compare(o, n);
+        Assert.Equal(3, r.Compared);
+        Assert.Equal([0x821u], r.Moved.Select(m => m.Local));
+        Assert.Equal(5, r.Moved[0].Distance, 3);
+        Assert.False(r.Moved[0].CellChanged);
+        var line = MovedRefs.Line(r.Moved[0], "PfMod.esm", "old.zip", o, n);
+        Assert.Contains("persistent reference 000821 PF_FlagAndMove (REFR) moved since old.zip: (100.00, 0.00, 0.00) -> (105.00, 0.00, 0.00), 5.00 m. A save", line);
+    }
+
+    [Fact]
+    public void Release_moved_as_problem_passes_a_flag_flip_at_the_same_place()
+    {
+        using var s = new Sandbox();
+        var data = s.Sub("Data");
+        var old = BuildWorld(s, "old", false);
+        var pkg = Path.GetDirectoryName(BuildWorld(s, "PfMod", true))!;
+        var f = MovedRefs.Release(ReleaseNeedsTests.Context(s, pkg, data, o => { o.MovedSince = old; o.MovedAsProblem = true; })).ToList();
+        var problems = f.Where(x => x.Level == Level.Problem).ToList();
+        Assert.True(problems.Count == 1, ReleaseNeedsTests.List(f));
+        Assert.StartsWith("PfMod.esm: persistent reference 000821 PF_FlagAndMove", problems[0].Text);
+        Assert.Contains(f, x => x.Level == Level.Note && x.Text == "PfMod.esm: 3 persistent references compared with PfMod.esm, 1 moved");
+    }
+
+    [Fact]
+    public void Release_moved_since_with_no_plugin_of_the_same_name_says_no_check_ran_at_the_requested_level()
+    {
+        using var s = new Sandbox();
+        var data = s.Sub("Data");
+        var old = Build(s, "old", false, "MvOld.esm");   // renamed since: nothing pairs
+        var pkg = Path.GetDirectoryName(Build(s, "MvMod", true))!;
+        foreach (var strict in new[] { false, true })
+        {
+            var f = MovedRefs.Release(ReleaseNeedsTests.Context(s, pkg, data, o => { o.MovedSince = old; o.MovedAsProblem = strict; })).ToList();
+            var level = strict ? Level.Problem : Level.Warning;
+            var hits = f.Where(x => x.Level == level && x.Rule == MovedRefs.Rule).ToList();
+            Assert.True(hits.Count == 1, ReleaseNeedsTests.List(f));
+            Assert.Contains("no release plugin has a plugin of the same file name in the older build MvOld.esm, so no moved-reference check ran", hits[0].Text);
+            Assert.Contains(f, x => x.Level == Level.Note && x.Text.StartsWith("MvMod.esm: not in the older build"));
+            Directory.Delete(Path.Combine(s.Dir, "zips"), true);
+            Directory.Delete(Path.Combine(s.Dir, "work"), true);
+        }
+    }
 }

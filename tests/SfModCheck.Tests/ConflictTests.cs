@@ -925,6 +925,31 @@ public partial class ConflictTests
         Assert.DoesNotContain("report cleanup:", logText);
     }
 
+    // 0.31.1 (next step 8): check and conflict never write the log over an --ini file the run reads. A name ending .ini
+    // was already refused by OutGuard's extension list, so the INI here is a .txt (any name works with --ini).
+    [Fact]
+    public void Check_and_conflict_never_write_the_log_over_an_ini_file()
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, open) => Misc(m, open("Base.esm")).Value = 10);
+        var ini = Path.Combine(game.Sub("inis"), "MyCustom.txt");
+        File.WriteAllText(ini, "[Archive]\nbInvalidateOlderFiles=1\n");
+        var before = File.ReadAllBytes(ini);
+        var txt = Path.Combine(game.Dir, "Plugins.txt");
+        File.WriteAllLines(txt, new[] { "*Base.esm", "*ModA.esm" });
+        var (code, stdout, err) = ExeTests.RunSplit("conflict", "--data", game.Data, "--plugins", txt, "--out", Path.Combine(game.Dir, "report"),
+            "--quiet", "--ini", ini, "--log", ini);
+        Assert.Equal(2, code);
+        Assert.Contains("the --ini file", err);
+        Assert.Contains("RESULT: CANNOT CHECK (--log is the same file as the --ini file)", stdout);
+        Assert.Equal(before, File.ReadAllBytes(ini));
+        (code, stdout, err) = ExeTests.RunSplit("check", Path.Combine(game.Data, "ModA.esm"), "--data", game.Data, "--ini", ini, "--log", ini);
+        Assert.Equal(2, code);
+        Assert.Contains("the --ini file", err);
+        Assert.Contains("RESULT: CANNOT CHECK (--log is the same file as the --ini file)", stdout);
+        Assert.Equal(before, File.ReadAllBytes(ini));
+    }
+
     // Code review 0.5.3: the record-type pass's first holder (ModT) isn't the real one when an earlier plugin it couldn't
     // read (ModP) holds the FormID first; ModA and ModB's versions used to be dropped silently as "another type".
     [Fact]

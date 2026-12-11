@@ -224,6 +224,28 @@ public class FindRawDiffTests
         Assert.Contains("Made.esm's copy can't be split into subrecords (DATA at offset 8 says 3 bytes", d.Problem);
     }
 
+    // 0.31.1 (next step 9): the type tags in find --raw-diff's text. A subrecord tag was already shown with any byte
+    // outside letters, digits and '_' as '?' (RecordLayouts.Printable, 0.22.0), but the record type on the "header type"
+    // line came raw from the record header, so a control character there (an escape sequence, a newline) could fake or
+    // hide a line. Every tag in the text now goes through SafeText.OneLine.
+    [Fact]
+    public void A_control_character_in_a_type_tag_is_never_printed_raw()
+    {
+        var old = Body(S("EDID", 65, 0), S("X\u001b[2", 1));
+        var nw = Body(S("EDID", 65, 0), S("X\u001b[2", 2), S("A\nB\r", 3));
+        var d = new RawDiff { Plugin = "Made.esm", Against = "Base.esm", Status = "differs" };
+        Assert.True(RawDiffs.Compare(d, old, nw));
+        RawDiffs.CompareHeader(d, new RecordLayout { Plugin = "Base.esm", Sig = "MISC" }, new RecordLayout { Plugin = "Made.esm", Sig = "M\u001b\n\u0085" });
+        var text = string.Join("\n", RawDiffs.Lines(d)) + "\n" + RawDiffs.SummaryLine(RawDiffs.Summarize([d]));
+        // ordinal checks: xUnit's string Contains compares by culture, which ignores a control character
+        bool Has(string part) => text.Contains(part, StringComparison.Ordinal);
+        Assert.False(text.Contains('\u001b') || text.Contains('\r') || text.Contains('\u0085'), text);
+        Assert.Equal(5, text.Split('\n').Length);                                   // 4 raw diff lines and the summary
+        Assert.True(Has("    header   type MISC -> M\\u001b\\n\\u0085"), text);
+        Assert.True(Has("    changed  X??2  at") && Has("    added    A?B?  at"), text);
+        Assert.True(Has("records per subrecord type: (header) 1, A?B? 1, X??2 1"), text);
+    }
+
     [Fact]
     public void Header_flags_other_than_compressed_and_form_version_count()
     {

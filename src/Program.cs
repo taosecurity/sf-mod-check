@@ -291,8 +291,9 @@ int CheckLogged(string[] a, out bool resultPrinted, out string cantWhy)
     }
     if (!quiet) Console.Error.WriteLine(Byline);
     if (verbose) Log.ToStderr();
-    // 0.31.0 bug hunt: the log never goes over the --editorid-exceptions file the run reads
-    if (logFile != null && Log.ToFile(logFile, EditorIdPrefix.KeepFromLog(o.EditorIdExceptions)) is { } logError) { Console.Error.WriteLine(logError); cantWhy = Log.FailWhy; return 2; }
+    // 0.31.0 bug hunt: the log never goes over the --editorid-exceptions file the run reads; 0.31.1 (next step 8): nor
+    // over an --ini file (a name ending .ini was refused already; this catches any other name and a link)
+    if (logFile != null && Log.ToFile(logFile, EditorIdPrefix.KeepFromLog(o.EditorIdExceptions).Concat(Log.KeepInis(o.Inis)).ToArray()) is { } logError) { Console.Error.WriteLine(logError); cantWhy = Log.FailWhy; return 2; }
     Log.Write($"sf-mod-check {Version} on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}, .NET {Environment.Version}");
     Log.Write($"arguments: {string.Join(" ", a.Select(x => x.Contains(' ') ? $"\"{x}\"" : x))}");
     Log.Write($"working folder: {Environment.CurrentDirectory}");

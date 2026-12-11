@@ -2,7 +2,8 @@
 // A save that has seen a persistent reference keeps the place the reference had in the build the save was made with, so
 // a later build that moves it (and keeps its FormID) has no effect on that save. This compares a plugin's own placed
 // references with an older build of the same plugin and lists each persistent one that kept its FormID but moved:
-// its position by more than 0.01, a rotation axis by more than 0.01 radians (angles wrap at 2 pi), or to another cell.
+// its position by more than 0.01, a rotation axis by more than 0.01 radians (angles wrap at 2 pi), or to another cell
+// (only when the persistent flag is the same in both builds: the flag alone moves an exterior reference to the world's persistent cell).
 // Read only: one header walk per plugin; only the placed records' bodies (and own cells' EditorIDs) are read.
 // Used by diff (always on) and by release --moved-since (WARNING, or PROBLEM with --moved-as-problem).
 using System.Text.Json.Nodes;
@@ -119,7 +120,9 @@ public static class MovedRefs
             compared++;
             double dist = Math.Sqrt(Enumerable.Range(0, 3).Sum(i => Math.Pow((double)n.Position[i] - o.Position[i], 2)));
             bool rotChanged = Enumerable.Range(0, 3).Any(i => AngleDiff(o.Rotation[i], n.Rotation[i]) > RotationTolerance);
-            bool cellChanged = o.Cell != n.Cell;
+            // A persistent exterior reference sits under the world's persistent cell, so turning the flag on or off changes
+            // its cell even when it stays put (Round 5 B3): then only its position and rotation count.
+            bool cellChanged = o.Persistent == n.Persistent && o.Cell != n.Cell;
             if (dist > PositionTolerance || rotChanged || cellChanged || double.IsNaN(dist))
                 moved.Add(new MovedRef(local, n.Sig, n.EditorId ?? o.EditorId, o, n, dist, rotChanged, cellChanged));
         }
@@ -128,7 +131,8 @@ public static class MovedRefs
 
     /// <summary>release --moved-since: each release plugin against the older build's plugin of the same file name. One
     /// finding per moved reference (WARNING, or PROBLEM with --moved-as-problem) and one NOTE per plugin with the counts.
-    /// An older build that can't be read is a finding at the same level: the check was asked for and didn't run.</summary>
+    /// An older build that can't be read, or one where no release plugin has a same-named partner, is a finding at the
+    /// same level: the check was asked for and didn't run.</summary>
     public static IEnumerable<ReleaseFinding> Release(ReleaseContext c)
     {
         if (c.Options.MovedSince is not { } since) return [];
@@ -171,6 +175,7 @@ public static class MovedRefs
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"moved-since: master {name} can't be read: {e.Message}"); }
             return cache[name] = h ?? oldLook(name);
         }
+        int paired = 0;
         foreach (var plugin in c.AllPlugins)
         {
             var name = System.IO.Path.GetFileName(plugin);
@@ -179,6 +184,7 @@ public static class MovedRefs
                 findings.Add(new(Level.Note, Rule, $"{name}: not in the older build {SafeText.OneLine(oldName)}, so its references weren't checked for moves"));
                 continue;
             }
+            paired++;
             RefPlaces? o, n;
             string? err;
             try
@@ -198,6 +204,13 @@ public static class MovedRefs
             findings.Add(new(Level.Note, Rule, $"{name}: {r.Compared:N0} persistent reference{(r.Compared == 1 ? "" : "s")} compared with {SafeText.OneLine(oldName)}, " +
                                                $"{r.Moved.Count:N0} moved" + (r.NotRead > 0 ? $"; {r.NotRead:N0} not checked (a position couldn't be read)" : "")));
             Log.Write($"moved-since: {name}: {r.Compared} compared, {r.Moved.Count} moved, {r.NotRead} not read");
+        }
+        // The check was asked for and nothing could be compared (Round 5 B2): say so at the requested level, not only in NOTEs.
+        if (paired == 0)
+        {
+            Log.Write("moved-since: no release plugin pairs with the older build, so no moved-reference check ran");
+            findings.Add(new(level, Rule, $"no release plugin has a plugin of the same file name in the older build {SafeText.OneLine(oldName)}, so no moved-reference check ran " +
+                                          "(--moved-since pairs plugins by file name; give it the build players have now)"));
         }
         return findings;
     }

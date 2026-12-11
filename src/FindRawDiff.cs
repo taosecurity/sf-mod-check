@@ -200,13 +200,15 @@ public static class RawDiffs
             yield return head + $"identical byte for byte ({d.Subrecords:N0} subrecord{(d.Subrecords == 1 ? "" : "s")})";
         else
         {
-            var sigs = d.Changes.Select(c => c.Sig).Distinct().ToList();
+            // 0.31.1 (next step 9): every tag the text prints goes through SafeText.OneLine. Subrecord tags are already
+            // Printable ('?' for odd bytes); the record type on the header line came raw. JSON keeps the tag (its writer escapes it)
+            var sigs = d.Changes.Select(c => SafeText.OneLine(c.Sig)).Distinct().ToList();
             yield return head + $"{d.Changes.Count:N0} subrecord change{(d.Changes.Count == 1 ? "" : "s")}" +
                          (d.Header.Count > 0 ? $" and {d.Header.Count} header change{(d.Header.Count == 1 ? "" : "s")}" : "") +
                          $" ({d.BaseSubrecords:N0} subrecord{(d.BaseSubrecords == 1 ? "" : "s")} -> {d.Subrecords:N0})" +
                          (sigs.Count > 0 ? $": {string.Join(", ", sigs.Take(12))}{(sigs.Count > 12 ? ", ..." : "")}" : "");
         }
-        foreach (var (f, o, n) in d.Header) yield return $"    header   {f} {o} -> {n}";
+        foreach (var (f, o, n) in d.Header) yield return $"    header   {f} {SafeText.OneLine(o)} -> {SafeText.OneLine(n)}";
         foreach (var c in d.Changes.Take(MaxText)) yield return "    " + ChangeText(c);
         if (d.Changes.Count > MaxText) yield return $"    ... and {d.Changes.Count - MaxText:N0} more changes (--json lists up to {MaxJson:N0})";
         if (d.Note != null) yield return $"    note: {d.Note}";
@@ -214,9 +216,9 @@ public static class RawDiffs
 
     static string ChangeText(RawChange c) => c.Kind switch
     {
-        "added" => $"added    {c.Sig}  at {c.NewOffset}, {c.NewSize:N0} bytes",
-        "removed" => $"removed  {c.Sig}  at {c.OldOffset}, {c.OldSize:N0} bytes",
-        _ => $"changed  {c.Sig}  at {c.OldOffset} -> {c.NewOffset}, " +
+        "added" => $"added    {SafeText.OneLine(c.Sig)}  at {c.NewOffset}, {c.NewSize:N0} bytes",
+        "removed" => $"removed  {SafeText.OneLine(c.Sig)}  at {c.OldOffset}, {c.OldSize:N0} bytes",
+        _ => $"changed  {SafeText.OneLine(c.Sig)}  at {c.OldOffset} -> {c.NewOffset}, " +
              (c.OldSize == c.NewSize ? $"{c.NewSize:N0} bytes, {c.BytesDiffering:N0} differ from byte {c.FirstDifference}"
                                      : $"{c.OldSize:N0} -> {c.NewSize:N0} bytes, differ from byte {c.FirstDifference}"),
     };
@@ -257,7 +259,7 @@ public static class RawDiffs
 
     public static string SummaryLine(Summary s) =>
         $"raw diff: {s.Compared:N0} override{(s.Compared == 1 ? "" : "s")} compared, {s.Identical:N0} identical, {s.Differ:N0} differ" +
-        (s.BySig.Count > 0 ? $" (records per subrecord type: {string.Join(", ", s.BySig.Select(x => $"{x.Sig} {x.Records}"))})" : "") +
+        (s.BySig.Count > 0 ? $" (records per subrecord type: {string.Join(", ", s.BySig.Select(x => $"{SafeText.OneLine(x.Sig)} {x.Records}"))})" : "") +
         (s.Adds > 0 ? $"; {s.Adds:N0} new record{(s.Adds == 1 ? "" : "s")}" : "") +
         (s.NoBase > 0 ? $"; {s.NoBase:N0} with no earlier copy loaded" : "") +
         (s.NotCompared > 0 ? $"; {s.NotCompared:N0} couldn't be compared" : "");

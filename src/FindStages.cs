@@ -1,4 +1,5 @@
-// sf-mod-check find --stages (0.30.0): a quest's (QUST) stages as the game reads them from the winning copy. For each
+// sf-mod-check find --stages (0.30.0): a quest's (QUST) stages as the game reads them from the winning copy (0.31.1: or,
+// when the winner is a partial form, from the newest copy that holds them; see Build). For each
 // stage: its index and flags, and its log entries in order (the entry's number in the stage, its flags, its text, its
 // note and its conditions through find's condition printer). Then the quest's objectives: index, flags, display text and
 // targets (alias and conditions). Everything comes from the record and, for a log entry with a stage fragment, from the
@@ -66,30 +67,61 @@ public sealed record ObjectiveInfo(int Index, List<string> Flags, string? Text, 
     public List<ObjectiveSetter> SetBy = new();
 }
 
-/// <summary>What --stages shows for one quest. Source: the plugin whose copy is shown (the winner); Overrides: the
-/// earlier plugins with a copy, in load order (empty when only one plugin has the quest).</summary>
+/// <summary>What --stages shows for one quest. Source: the winning copy's plugin; Overrides: the earlier plugins with a
+/// copy, in load order (empty when only one plugin has the quest). 0.31.1 (Round 5 C1): a partial form (flag 0x4000)
+/// holds only some fields and the game takes the rest from the copy before it, so StagesFrom, ObjectivesFrom and
+/// ScriptsFrom name the plugin each part was read from (the newest copy that is not partial or holds that part;
+/// ScriptsFrom is null when no copy has script data). WinnerPartial: the winning copy is a partial form;
+/// NoFullCopy: every loaded copy is a partial form (so a part none of them holds reads as empty).</summary>
 public sealed class QuestStagesInfo
 {
     public required string Source;
     public List<string> Overrides = new();
+    public bool WinnerPartial;
+    public string StagesFrom = "", ObjectivesFrom = "";
+    public string? ScriptsFrom;
+    public bool NoFullCopy;
     public List<StageInfo> Stages = new();
     public List<ObjectiveInfo> Objectives = new();
 }
 
 public static class FindStages
 {
-    /// <summary>The view of the winning copy of a quest. copies: every copy in load order (the last one wins). scripts:
-    /// finds a compiled script by name (QuestStages.ScriptSource.Get), or null when scripts can't be looked up.</summary>
+    /// <summary>The quest as the game reads it. copies: every copy in load order (the last one wins). scripts: finds a
+    /// compiled script by name (QuestStages.ScriptSource.Get), or null when scripts can't be looked up. 0.31.1 (Round 5
+    /// C1): the stages, the objectives and the script data each come from the newest copy that is not a partial form
+    /// or holds that part. 0.31.0 read them from the winning copy only, so a partial winner (SFBGS050.esm and
+    /// ShatteredSpace.esm hold partial copies of vanilla companion quests with only the EditorID and script data) showed
+    /// 0 stages and 0 objectives, and the log said the real stages' fragments never run.</summary>
     public static QuestStagesInfo Build(IReadOnlyList<(PluginInfo Plugin, IMajorRecordGetter Rec)> copies, Func<IFormLinkGetter, string> link,
         Func<string, (PexFile? Pex, string? Problem)>? scripts = null)
     {
-        var (winner, rec) = copies[^1];
-        var q = (IQuestGetter)rec;
+        var winner = copies[^1].Plugin;
         var info = new QuestStagesInfo
         {
             Source = winner.FileName,
             Overrides = copies.Take(copies.Count - 1).Select(c => c.Plugin.FileName).ToList(),
+            WinnerPartial = FieldCompare.IsPartial(copies[^1].Rec),
+            NoFullCopy = copies.All(c => FieldCompare.IsPartial(c.Rec)),
         };
+        // the newest copy that is not partial or holds the part; with none, the winner (the part then reads as empty)
+        IQuestGetter From(Func<IQuestGetter, bool> holds, out string plugin)
+        {
+            for (var i = copies.Count - 1; i >= 0; i--)
+            {
+                var c = (IQuestGetter)copies[i].Rec;
+                if (!FieldCompare.IsPartial(c) || holds(c)) { plugin = copies[i].Plugin.FileName; return c; }
+            }
+            plugin = winner.FileName;
+            return (IQuestGetter)copies[^1].Rec;
+        }
+        var q = From(c => c.Stages.Count > 0, out info.StagesFrom);
+        var qo = From(c => c.Objectives.Count > 0, out info.ObjectivesFrom);
+        var qs = From(c => c.VirtualMachineAdapter != null, out var scriptsFrom);
+        if (qs.VirtualMachineAdapter != null) info.ScriptsFrom = scriptsFrom;
+        if (info.StagesFrom != winner.FileName || info.ObjectivesFrom != winner.FileName || info.ScriptsFrom is { } sf && sf != winner.FileName)
+            Log.Write($"stages: the winning copy in {winner.FileName} is a partial form: stages from {info.StagesFrom}, objectives from " +
+                      $"{info.ObjectivesFrom}, script data from {info.ScriptsFrom ?? "no copy"}");
         foreach (var s in q.Stages)
         {
             var entries = new List<StageLogEntry>();
@@ -106,7 +138,7 @@ public static class FindStages
             }
             info.Stages.Add(new StageInfo(s.Index, FlagNames(s.Flags), entries));
         }
-        foreach (var o in q.Objectives)
+        foreach (var o in qo.Objectives)
         {
             var targets = new List<ObjectiveTarget>();
             foreach (var t in o.Targets)
@@ -121,8 +153,8 @@ public static class FindStages
             }
             info.Objectives.Add(new ObjectiveInfo(o.Index, FlagNames(o.Flags), Text(() => o.DisplayText?.String), targets));
         }
-        if (q.VirtualMachineAdapter is { Fragments.Count: > 0 } qa)
-            ReadFragments(info, q, qa, scripts ?? (_ => (null, "scripts weren't looked up")), link);
+        if (qs.VirtualMachineAdapter is { Fragments.Count: > 0 } qa)
+            ReadFragments(info, qs, qa, scripts ?? (_ => (null, "scripts weren't looked up")), link);
         return info;
     }
 
@@ -395,11 +427,21 @@ public static class FindStages
     /// <summary>The text view, indented under the record's heading.</summary>
     public static List<string> Lines(QuestStagesInfo info)
     {
+        var overrides = string.Join(", ", info.Overrides);
         var lines = new List<string>
         {
-            $"  stages: {info.Stages.Count} (from the winning copy in {info.Source}" +
-            (info.Overrides.Count > 0 ? $", which overrides {string.Join(", ", info.Overrides)})" : ")"),
+            // 0.31.1 (Round 5 C1): name the copy the stages were read from when the partial winner doesn't hold them
+            info.StagesFrom == "" || info.StagesFrom == info.Source && !(info.WinnerPartial && info.Stages.Count == 0)
+                ? $"  stages: {info.Stages.Count} (from the winning copy in {info.Source}" + (info.Overrides.Count > 0 ? $", which overrides {overrides})" : ")")
+                : info.StagesFrom != info.Source
+                    ? $"  stages: {info.Stages.Count} (from {info.StagesFrom}: the winning copy in {info.Source} is a partial form that holds no stages; " +
+                      $"{info.Source} overrides {overrides})"
+                    : $"  stages: 0 (the winning copy in {info.Source} is a partial form that holds no stages, and " +
+                      (info.Overrides.Count > 0 ? $"the copies it overrides ({overrides}) are partial forms too)" : "no full copy of the quest is loaded)"),
         };
+        // the script data came from another copy than the stages (a partial winner that holds only script data)
+        if (info.ScriptsFrom is { } sf && info.StagesFrom != "" && sf != info.StagesFrom)
+            lines.Add($"  stage fragments: from the script data in {sf}{(sf == info.Source ? " (the winning copy)" : "")}");
         var objectives = info.Objectives.Select(o => o.Index).ToHashSet();
         foreach (var s in info.Stages)
         {
@@ -418,7 +460,8 @@ public static class FindStages
                         ? $"(a second fragment for log entry {f.LogEntry})"   // code review 0.30.0: the entry exists
                         : $"(for log entry {f.LogEntry}, which stage {s.Index} doesn't have)"), f, objectives, "      ");
         }
-        lines.Add($"  objectives: {info.Objectives.Count}");
+        lines.Add($"  objectives: {info.Objectives.Count}" +
+            (info.ObjectivesFrom != "" && info.ObjectivesFrom != info.Source ? $" (from {info.ObjectivesFrom}: the winning copy holds no objectives)" : ""));
         foreach (var o in info.Objectives)
         {
             lines.Add($"    objective {o.Index}{Flags(o.Flags)}: {(o.Text != null ? Quote(o.Text) : "(no text)")}");
@@ -454,6 +497,11 @@ public static class FindStages
     {
         ["source"] = info.Source,
         ["overrides"] = Strings(info.Overrides),
+        // 0.31.1 (Round 5 C1): where each part was read from when the winner is a partial form
+        ["winnerPartial"] = info.WinnerPartial,
+        ["stagesFrom"] = info.StagesFrom,
+        ["objectivesFrom"] = info.ObjectivesFrom,
+        ["scriptsFrom"] = info.ScriptsFrom,
         ["stages"] = new JsonArray(info.Stages.Select(s => (JsonNode)new JsonObject
         {
             ["index"] = s.Index,

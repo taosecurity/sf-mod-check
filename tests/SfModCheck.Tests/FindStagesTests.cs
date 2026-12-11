@@ -575,6 +575,82 @@ public class FindStagesTests
         Assert.DoesNotContain("\"(unreadable", text);
     }
 
+    /// <summary>0.31.1 (Round 5 C1): SpBase.esm (full) has SP_Quest with stages 10 and 20, objective 10 and script data
+    /// with a fragment for stage 10 (in SP:QF_PartQuest, a script that isn't there). SpPartial.esm overrides it with a
+    /// partial form (flag 0x4000) that holds no stages and no objectives, only script data with fragments for stages 10
+    /// and 20, as SFBGS050.esm and ShatteredSpace.esm do for vanilla companion quests. The game takes the stages and the
+    /// objective from SpBase.esm and the script data from SpPartial.esm. 0.31.0 read only the winning copy: it printed
+    /// "stages: 0" and "objectives: 0", and the log said both fragments "never run".</summary>
+    [Fact]
+    public void Stages_of_a_partial_winning_copy_come_from_the_newest_copy_that_holds_them()
+    {
+        using var box = new Sandbox();
+        var data = box.Sub("Data");
+        var b = Plugin.New("SpBase.esm", PluginStyle.Full, "test", "made-up base");
+        var quest = b.Quests.AddNew("SP_Quest");
+        foreach (var s in new[] { 10, 20 })
+        {
+            var st = new QuestStage { Index = (ushort)s };
+            st.LogEntries.Add(new QuestLogEntry { Entry = $"Made-up partial stage {s}." });
+            quest.Stages.Add(st);
+        }
+        quest.Objectives.Add(new QuestObjective { Index = 10, DisplayText = "Made-up partial objective." });
+        quest.VirtualMachineAdapter = new QuestAdapter { Script = new ScriptEntry { Name = "SP:QF_PartQuest" } };
+        quest.VirtualMachineAdapter.Fragments.Add(new QuestScriptFragment { Stage = 10, StageIndex = 0, ScriptName = "SP:QF_PartQuest", FragmentName = "Fragment_Stage_0010_Item_00" });
+        using (var g = new GameData(data)) PluginWriter.Write(b, data, g, NoGap);
+        using (var g = new GameData(data))
+        {
+            var p = Plugin.New("SpPartial.esm", PluginStyle.Light, "test", "made-up partial update");
+            var q = p.Quests.GetOrAddAsOverride(g.Open("SpBase.esm").Quests.First());
+            q.DialogTopics.Clear(); q.Scenes.Clear();
+            q.Stages.Clear();
+            q.Objectives.Clear();
+            q.VirtualMachineAdapter!.Fragments.Add(new QuestScriptFragment { Stage = 20, StageIndex = 0, ScriptName = "SP:QF_PartQuest", FragmentName = "Fragment_Stage_0020_Item_00" });
+            q.MajorRecordFlagsRaw |= 0x4000;
+            PluginWriter.Write(p, data, g, NoGap);
+        }
+        var txt = Path.Combine(box.Dir, "Plugins.txt");
+        File.WriteAllLines(txt, ["*SpBase.esm", "*SpPartial.esm"]);
+        var log = Path.Combine(box.Dir, "stages.log");
+
+        var (code, stdout, stderr) = ExeTests.RunSplit(["find", "SP_Quest", "--stages", "--data", data, "--plugins", txt, "--log", log]);
+        Assert.True(code == 0, stdout + stderr);
+        var text = Norm(stdout);
+        Assert.Contains("  winner: SpPartial.esm", text);
+        Assert.Contains("  stages: 2 (from SpBase.esm: the winning copy in SpPartial.esm is a partial form that holds no stages; " +
+                        "SpPartial.esm overrides SpBase.esm)\n", text);
+        Assert.Contains("  stage fragments: from the script data in SpPartial.esm (the winning copy)\n", text);
+        Assert.Contains("    stage 10\n      log entry 0: \"Made-up partial stage 10.\"\n" +
+                        "        fragment SP:QF_PartQuest.Fragment_Stage_0010_Item_00: can't be read: the script SP:QF_PartQuest was not found\n", text);
+        Assert.Contains("    stage 20\n      log entry 0: \"Made-up partial stage 20.\"\n" +
+                        "        fragment SP:QF_PartQuest.Fragment_Stage_0020_Item_00: can't be read: the script SP:QF_PartQuest was not found\n", text);
+        Assert.Contains("  objectives: 1 (from SpBase.esm: the winning copy holds no objectives)\n" +
+                        "    objective 10: \"Made-up partial objective.\"\n", text);
+        var logText = File.ReadAllText(log);
+        Assert.DoesNotContain("never runs", logText);
+        Assert.Contains("stages: the winning copy in SpPartial.esm is a partial form: stages from SpBase.esm, objectives from SpBase.esm, " +
+                        "script data from SpPartial.esm", logText);
+
+        (code, stdout, stderr) = ExeTests.RunSplit(["find", "SP_Quest", "--stages", "--json", "--data", data, "--plugins", txt]);
+        Assert.True(code == 0, stdout + stderr);
+        using (var doc = JsonDocument.Parse(stdout))
+        {
+            var st = doc.RootElement.GetProperty("matches")[0].GetProperty("stages");
+            Assert.Equal("SpPartial.esm", st.GetProperty("source").GetString());
+            Assert.True(st.GetProperty("winnerPartial").GetBoolean());
+            Assert.Equal("SpBase.esm", st.GetProperty("stagesFrom").GetString());
+            Assert.Equal("SpBase.esm", st.GetProperty("objectivesFrom").GetString());
+            Assert.Equal("SpPartial.esm", st.GetProperty("scriptsFrom").GetString());
+            Assert.Equal(2, st.GetProperty("stages").GetArrayLength());
+            Assert.Equal(1, st.GetProperty("objectives").GetArrayLength());
+        }
+
+        // the partial update checked on its own (--plugin loads its master too): the stages still come from the master
+        (code, stdout, stderr) = ExeTests.RunSplit(["find", "SP_Quest", "--stages", "--plugin", Path.Combine(data, "SpPartial.esm"), "--data", data]);
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("  stages: 2 (from SpBase.esm: the winning copy in SpPartial.esm is a partial form that holds no stages; ", Norm(stdout));
+    }
+
     [Fact]
     public void Stages_refuses_another_record_type_with_exit_2()
     {

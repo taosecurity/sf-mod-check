@@ -77,7 +77,7 @@ public static class FindCommand
         "            and their traversals and links. Values show only when a subrecord fits the known layout to its last\n" +
         "            byte; otherwise it says where it stops. No coordinates or raw bytes are printed. --json adds \"navmesh\"\n" +
         "            (each NVMI entry, up to 5,000), and \"navmeshSummary\" to a listing.\n" +
-        "  --stages  for a quest (QUST): its stages from the winning copy, each with its flags and log entries (text, note and\n" +
+        "  --stages  for a quest (QUST): its stages from the winning copy (a partial copy's missing parts from the newest copy that holds them), each with its flags and log entries (text, note and\n" +
         "            conditions), then its objectives (display text, flags, targets); --json adds it as \"stages\". It\n" +
         "            replaces the fields block. A log entry's stage fragment is read from its compiled script (loose\n" +
         "            files, then the archives): the stages it sets and the objectives it shows, completes or fails, when\n" +
@@ -645,7 +645,7 @@ public static class FindCommand
                 Analyzer.Where = $"reading the stages of {m.Key} from {m.Winner.Plugin.FileName}";
                 m.Stages = FindStages.Build(m.Copies, Link, stageScripts);
                 Log.Write($"stages: {m.Key}: {m.Stages.Stages.Count} stage(s), {m.Stages.Stages.Sum(s => s.LogEntries.Count)} log entries, " +
-                          $"{m.Stages.Objectives.Count} objective(s), from {m.Stages.Source}");
+                          $"{m.Stages.Objectives.Count} objective(s), from {m.Stages.StagesFrom}");
             }
             if (!full) continue;
             // 0.20.0: --full, every nested value as a tree (FindTree.cs)
