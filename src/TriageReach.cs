@@ -547,10 +547,18 @@ public static class TriageReach
                         char[] fb = [];
                         foreach (var (type, data) in fields)
                             if (AsText(data, ref fb).IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0) { field = type; break; }
+                        // a record attaches a script only through its script data (VMAD); a script name elsewhere (a
+                        // word such as "Game" or "Debug" in a description) is not an attachment (0.32.0 code review)
+                        bool? inVmad = null;
                         foreach (var nd in finder.Of(t))
                         {
+                            if (nd.Kind == Kind.Script)
+                            {
+                                inVmad ??= fields.Any(x => x.Type == "VMAD" && finder.Find(AsText(x.Data, ref fb)) is { } h && h.Contains(t));
+                                if (inVmad == false) continue;
+                            }
                             hits++;
-                            var how = nd.Kind == Kind.Graph ? $"through the graph {nd.Via} ({field})" : nd.Kind == Kind.Script ? $"attaches the script ({field})" : $"names the path ({field})";
+                            var how = nd.Kind == Kind.Graph ? $"through the graph {nd.Via} ({field})" : nd.Kind == Kind.Script ? "attaches the script (VMAD)" : $"names the path ({field})";
                             names.Add(new Name(nd.Owner, label, name, how, true, name, rec.Sig));
                         }
                     }

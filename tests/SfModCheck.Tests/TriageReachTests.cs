@@ -290,7 +290,8 @@ public class TriageReachTests
             new Rec("STAT", 0x00002002, "TopNifWithFolder", [("MODL", "Data\\Meshes\\Thing02.nif")]),
             new Rec("STAT", 0x00002003, "WeaponNif", [("MODL", "Weapons\\Thing02.nif")]),
             new Rec("ACTI", 0x00002004, "PlainScript", [("VMAD", "TestScript")]),
-            new Rec("ACTI", 0x00002005, "OtherNamespace", [("VMAD", "Other:TestScript")])));
+            new Rec("ACTI", 0x00002005, "OtherNamespace", [("VMAD", "Other:TestScript")]),
+            new Rec("BOOK", 0x00002006, "WordInText", [("DESC", "a page about the TestScript and more")])));
         var mod = s.Sub("Mod");
         Put(mod, topNif, [0x42, 0x54, 0x00, 0x02, 0x02]);
         Put(mod, script, [0xFA, 0x57, 0xC0, 0xDE, 0x02, 0x02]);
@@ -301,6 +302,8 @@ public class TriageReachTests
         Assert.Contains($"{topNif}|TopNifWithFolder [STAT:00002002]|Starfield.esm|names the path (MODL)", names);
         Assert.Contains($"{script}|PlainScript [ACTI:00002004]|Starfield.esm|attaches the script (VMAD)", names);
         Assert.DoesNotContain(names, n => n.Contains("WeaponNif", StringComparison.Ordinal) || n.Contains("OtherNamespace", StringComparison.Ordinal));
+        // 0.32.0 code review, round 3: a script name in other text (DESC) is not an attachment
+        Assert.DoesNotContain(names, n => n.Contains("WordInText", StringComparison.Ordinal));
     }
 
     // ---- the pieces
