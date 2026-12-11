@@ -85,8 +85,9 @@ public static class TriageSwf
                     unread++;
                     var why = SafeText.OneLine(e.Message) ?? "";
                     files.Add(src.Path, src.ModFile, "?", "", "", "", "", "", "", $"not read: {why}", "", "", "", "");
-                    // triage's own size limit says nothing about the file (0.32.0 code review): a NOTE, not a LOOK
-                    if (SwfLimit.Is(e)) Note(src.ModFile, $"{prefix}not read as a menu file: {why}, triage's own limit (this says nothing about the file itself)");
+                    // over triage's own size limit (0.32.0 code review): still a LOOK, since its names and network calls
+                    // weren't checked (a header can claim any size), but without the claim that the game may not load it
+                    if (SwfLimit.Is(e)) Look(src.ModFile, $"{prefix}wasn't read as a menu file ({why}, triage's own limit), so its names and network calls weren't checked");
                     else Look(src.ModFile, $"{prefix}couldn't be read as a menu file ({why}); the game may not load it either");
                     Log.Write($"triage swf: {src.Path} ({(src.Loose ? "loose" : src.ModFile)}): not read: {why}");
                     continue;
