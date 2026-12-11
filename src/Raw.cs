@@ -261,6 +261,10 @@ public sealed class RawWalker
     /// world-children group's label), or null for a record outside any worldspace, such as an interior cell's (0.26.0, summary).</summary>
     public uint? CurrentWorld { get; private set; }
 
+    /// <summary>While OnRecord runs: the type of the group the record sits in directly, or null at the top level
+    /// (0.32.0, MovedRefs: a CELL directly in a type 1 world-children group is that world's persistent cell).</summary>
+    public int? CurrentGroupType { get; private set; }
+
     static uint? WorldOf(Ctx? c)
     {
         for (; c != null; c = c.Parent)
@@ -320,6 +324,7 @@ public sealed class RawWalker
             {
                 CurrentCell = CellOf(ctx);
                 CurrentWorld = WorldOf(ctx);
+                CurrentGroupType = ctx?.Type;
                 OnRecord(rec);
             }
             if (deep) Fields(rec);

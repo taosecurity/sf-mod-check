@@ -3,7 +3,8 @@
 // a later build that moves it (and keeps its FormID) has no effect on that save. This compares a plugin's own placed
 // references with an older build of the same plugin and lists each persistent one that kept its FormID but moved:
 // its position by more than 0.01, a rotation axis by more than 0.01 radians (angles wrap at 2 pi), or to another cell
-// (only when the persistent flag is the same in both builds: the flag alone moves an exterior reference to the world's persistent cell).
+// (except when the persistent flag differs and one build has it under a world's persistent cell: the flag alone moves an
+// exterior reference to the world's persistent cell).
 // Read only: one header walk per plugin; only the placed records' bodies (and own cells' EditorIDs) are read.
 // Used by diff (always on) and by release --moved-since (WARNING, or PROBLEM with --moved-as-problem).
 using System.Text.Json.Nodes;
@@ -24,6 +25,9 @@ public sealed class RefPlaces
     public required string Path { get; init; }
     public Dictionary<uint, RefPlace> Refs { get; } = [];
     public Dictionary<uint, string> CellNames { get; } = [];
+    /// <summary>0.32.0: the worlds' persistent cells the plugin holds (its own or a master's, each a CELL directly in a
+    /// world-children group).</summary>
+    public HashSet<RecKey> WorldPersistentCells { get; } = [];
 }
 
 /// <summary>One reference that moved between two builds.</summary>
@@ -67,6 +71,7 @@ public static class MovedRefs
         {
             bool placed = PlacedTypes.Contains(rec.Sig);
             if (!placed && rec.Sig != "CELL") return;
+            if (rec.Sig == "CELL" && w.CurrentGroupType == 1 && KeyOf(rec.FormId) is { } pc) places.WorldPersistentCells.Add(pc);
             if (KeyOf(rec.FormId) is not { Own: true } key) return;
             byte[]? body = Body(f, rec);
             if (rec.Sig == "CELL")
@@ -121,8 +126,12 @@ public static class MovedRefs
             double dist = Math.Sqrt(Enumerable.Range(0, 3).Sum(i => Math.Pow((double)n.Position[i] - o.Position[i], 2)));
             bool rotChanged = Enumerable.Range(0, 3).Any(i => AngleDiff(o.Rotation[i], n.Rotation[i]) > RotationTolerance);
             // A persistent exterior reference sits under the world's persistent cell, so turning the flag on or off changes
-            // its cell even when it stays put (Round 5 B3): then only its position and rotation count.
-            bool cellChanged = o.Persistent == n.Persistent && o.Cell != n.Cell;
+            // its cell even when it stays put (Round 5 B3): then only its position and rotation count. 0.32.0 (V review of
+            // 0.31.1): only when one side's cell is a world's persistent cell, so a flip plus a move to another cell (an
+            // interior one, at the same coordinates) is still listed.
+            bool flipIntoWorld = o.Persistent != n.Persistent
+                && (o.Cell is { } oc && oldB.WorldPersistentCells.Contains(oc) || n.Cell is { } nc && newB.WorldPersistentCells.Contains(nc));
+            bool cellChanged = !flipIntoWorld && o.Cell != n.Cell;
             if (dist > PositionTolerance || rotChanged || cellChanged || double.IsNaN(dist))
                 moved.Add(new MovedRef(local, n.Sig, n.EditorId ?? o.EditorId, o, n, dist, rotChanged, cellChanged));
         }

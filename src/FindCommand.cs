@@ -549,7 +549,7 @@ public static class FindCommand
             FillFields(matches, lo, full, input.Plugin != null ? Path.GetFileName(input.Plugin) : null, stages ? FragmentScripts(lo, input) : null);
             if (layout) FillLayout(matches, lo);
             if (rawDiff) FillRawDiff(matches, lo, m => m.Copies.Count - 1);
-            if (navmesh) FillNavmesh(matches, lo, m => m.Copies.Count - 1);
+            if (navmesh) FillNavmesh(matches, lo, m => m.Copies.Count - 1, lookup: true);
             if (versions) FillVersions(matches, lo);
             if (refs)
             {
@@ -639,7 +639,13 @@ public static class FindCommand
         string Link(IFormLinkGetter link) => LinkText(link, idCache);
         foreach (var m in matches)
         {
-            (m.Fields, m.Entries) = FieldsOf(m.Winner.Rec, Link);
+            // 0.32.0 (partial-winner guard): a partial winning copy's left-out fields come from the earlier copies
+            var from = new HashSet<int>();
+            (m.Fields, m.Entries) = FieldsOf(m.Winner.Rec, p => GameValue(m.Copies, p, from), Link);
+            m.FieldsFrom = from.Where(i => i != m.Copies.Count - 1).Order().Select(i => m.Copies[i].Plugin.FileName).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (FieldCompare.IsPartial(m.Winner.Rec))
+                Log.Write($"fields: {m.Key}: the winning copy in {m.Winner.Plugin.FileName} is a partial form; fields it leaves out from " +
+                          (m.FieldsFrom.Count > 0 ? string.Join(", ", m.FieldsFrom) : "no earlier copy"));
             if (stages && m.Winner.Rec is IQuestGetter)
             {
                 // 0.30.0: --stages (FindStages.cs)
@@ -652,7 +658,7 @@ public static class FindCommand
             // 0.20.0: --full, every nested value as a tree (FindTree.cs)
             var sw = Stopwatch.StartNew();
             Analyzer.Where = $"building the --full tree of {m.Key} from {m.Winner.Plugin.FileName}";
-            (m.Tree, m.TreeNotShown) = FindTree.Build(m.Winner.Rec, Link);
+            (m.Tree, m.TreeNotShown) = FindTree.Build(m.Winner.Rec, Link, p => GameValue(m.Copies, p, null));
             Log.Write($"full: {m.Key}: {Count(m.Tree)} nodes, {m.TreeNotShown} not shown, {sw.Elapsed.TotalSeconds:F1} s");
             // 0.22.0: a topic's lines (its INFO children are records of their own, so they aren't in the tree)
             if (m.Winner.Rec is IDialogTopicGetter)
@@ -754,7 +760,7 @@ public static class FindCommand
 
     /// <summary>--navmesh (0.31.0, FindNavmesh.cs): the copy at thisCopy(m) of each navmesh (NAVM) or navmesh info map
     /// (NAVI) read raw; other records get a one-line "not a navmesh". Each plugin's file is walked once.</summary>
-    static void FillNavmesh(List<Match> matches, LoadOrderSetup lo, Func<Match, int> thisCopy)
+    static void FillNavmesh(List<Match> matches, LoadOrderSetup lo, Func<Match, int> thisCopy, bool lookup)
     {
         if (matches.Count == 0) return;
         var (files, masterLists) = PatchSources.Styles(lo);
@@ -794,6 +800,33 @@ public static class FindCommand
                            : v.Navi is { } a ? $"NAVI {a.Entries.Count} entries, {a.Entries.Count(e => e.Fits)} fit" : v.Problem ?? v.NotNavmesh ?? ""));
             }
             Log.Write($"navmesh: {p.FileName}: {ms.Count} record(s) read in one pass, {sw.Elapsed.TotalSeconds:F1} s");
+        }
+        if (!lookup) return;
+        // 0.32.0 (partial-winner guard): a partial winning copy (flag 0x4000) with no NVNM (or no NVMI entries) keeps the
+        // earlier copy's in game, so the newest earlier copy that is not a partial form or holds them is read instead. A
+        // --plugin listing shows the listed plugin's own copy, as it says, so it isn't changed.
+        foreach (var m in matches)
+        {
+            int i = thisCopy(m);
+            if (m.Navmesh is not { } v || !FieldCompare.IsPartial(m.Copies[i].Rec) || !Navmeshes.LacksData(v)) continue;
+            for (int j = i - 1; j >= 0; j--)
+            {
+                var (p, rec) = m.Copies[j];
+                if (rec.GetType() != m.Copies[i].Rec.GetType()) break;
+                var masters = masterLists.GetValueOrDefault(p.FileName) ?? [];
+                var lay = RecordLayouts.ReadMany(p, [m.Key], files, masters, 0, keepBody: true)[m.Key];
+                var self = files.TryGetValue(p.FileName, out var me) ? me.Style : Style.Full;
+                var ids = new Navmeshes.Ids(new IdMap(p.FileName, self, masters.Select(x => (x, files.TryGetValue(x, out var y) ? y.Style : Style.Full))), files);
+                NavmeshView earlier;
+                try { earlier = Navmeshes.View(lay, ids); }
+                catch (Exception e) when (Fatal.Recoverable(e)) { earlier = new NavmeshView { Plugin = p.FileName, Sig = m.Type, Problem = $"can't be read ({e.GetType().Name})" }; }
+                lay.Body = null;
+                if (FieldCompare.IsPartial(rec) && Navmeshes.LacksData(earlier)) continue;
+                earlier.PartialWinner = m.Copies[i].Plugin.FileName;
+                m.Navmesh = earlier;
+                Log.Write($"navmesh: {m.Key}: the copy in {earlier.PartialWinner} is a partial form with no {(m.Type == "NAVI" ? "NVMI entries" : "NVNM")}, so {p.FileName}'s copy was read");
+                break;
+            }
         }
     }
 
@@ -892,7 +925,7 @@ public static class FindCommand
             // 0.31.0: as --raw-diff, the listed plugin's own copy; only navmesh records get a block in a listing
             var own = targets.Select(t => t.Index).ToHashSet();
             var navs = matches.Where(m => m.Type is "NAVM" or "NAVI").ToList();
-            FillNavmesh(navs, lo, m => Math.Max(0, m.Copies.FindIndex(c => own.Contains(c.Plugin.Index))));
+            FillNavmesh(navs, lo, m => Math.Max(0, m.Copies.FindIndex(c => own.Contains(c.Plugin.Index))), lookup: false);
             navSummary = Navmeshes.Summarize(navs.Select(m => m.Navmesh!));
         }
 
@@ -975,6 +1008,9 @@ public static class FindCommand
         public NavmeshView? Navmesh;
         /// <summary>--stages (0.30.0): the quest's stages and objectives, or null without --stages.</summary>
         public QuestStagesInfo? Stages;
+        /// <summary>0.32.0: the earlier plugins whose copies gave the fields a partial winning copy leaves out (empty when
+        /// the winner is a full copy).</summary>
+        public List<string> FieldsFrom = new();
     }
 
     /// <summary>The plugin a console FormID points at, by the load order's runtime index: full plugins 00 to FC, medium
@@ -1069,6 +1105,48 @@ public static class FindCommand
         catch (Exception e) when (Fatal.Recoverable(e)) { return null; }
     }
 
+    /// <summary>0.32.0 (partial-winner guard): a top-level field as the game uses it. A partial form (record flag 0x4000)
+    /// holds only the fields it changes, and the game keeps the earlier copy's value for the rest, so the value comes
+    /// from the newest copy that is not a partial form or holds the field (FieldCompare.Provides, as find --where and
+    /// --versions read it); with none, the winning copy's own value. A copy of another record class (a FormKey reused as
+    /// another type) stops the walk. from, when given, gets the index of the copy the value came from.</summary>
+    internal static object? GameValue(List<(PluginInfo Plugin, IMajorRecordGetter Rec)> copies, System.Reflection.PropertyInfo p, HashSet<int>? from)
+    {
+        var winner = copies[^1].Rec;
+        for (int i = copies.Count - 1; i >= 0; i--)
+        {
+            var r = copies[i].Rec;
+            if (r.GetType() != winner.GetType()) break;
+            if (FieldCompare.Provides(r, p, out var v)) { from?.Add(i); return v; }
+        }
+        from?.Add(copies.Count - 1);
+        return FieldCompare.Get(p, winner);
+    }
+
+    /// <summary>0.32.0: the record's name as the game shows it: the newest copy's that has one, back to the newest
+    /// copy that is not a partial form (a partial form without a name keeps the earlier one).</summary>
+    internal static string? GameName(List<(PluginInfo Plugin, IMajorRecordGetter Rec)> copies)
+    {
+        for (int i = copies.Count - 1; i >= 0; i--)
+        {
+            if (NameOf(copies[i].Rec) is { } n) return n;
+            if (!FieldCompare.IsPartial(copies[i].Rec)) return null;
+        }
+        return null;
+    }
+
+    /// <summary>0.32.0: the record's EditorID as the game uses it (as GameName: a partial form without one keeps the
+    /// earlier one).</summary>
+    internal static string? GameEditorId(List<(PluginInfo Plugin, IMajorRecordGetter Rec)> copies)
+    {
+        for (int i = copies.Count - 1; i >= 0; i--)
+        {
+            if (copies[i].Rec.EditorID is { Length: > 0 } e) return e;
+            if (!FieldCompare.IsPartial(copies[i].Rec)) return null;
+        }
+        return null;
+    }
+
     static string Quote(string s) => "\"" + SafeText.OneLine(s) + "\"";
 
     /// <summary>A link as "EditorID [FormKey]" (the EditorID from the load order, when the link names a record type).</summary>
@@ -1088,8 +1166,10 @@ public static class FindCommand
     /// <summary>The winning copy's top-level fields as text: strings, numbers, enums and flags as they are, links as
     /// "EditorID [FormKey]", lists as their count; empty values are left out. Child records (a cell's references,
     /// a quest's topics) are records of their own and aren't listed. 0.16.1: a list's entries, one string each
-    /// (conditions as ConditionText, others through Value one level down), at most MaxEntries per list.</summary>
-    static (List<(string, string)>, Dictionary<string, (List<string>, int)>) FieldsOf(IMajorRecordGetter rec, Func<IFormLinkGetter, string> link)
+    /// (conditions as ConditionText, others through Value one level down), at most MaxEntries per list. 0.32.0: get
+    /// reads each field (GameValue, so a partial winning copy's left-out fields come from the earlier copy).</summary>
+    static (List<(string, string)>, Dictionary<string, (List<string>, int)>) FieldsOf(IMajorRecordGetter rec,
+        Func<System.Reflection.PropertyInfo, object?> get, Func<IFormLinkGetter, string> link)
     {
         var lines = new List<(string, string)>();
         var entries = new Dictionary<string, (List<string>, int)>();
@@ -1099,7 +1179,7 @@ public static class FindCommand
             string? text;
             try
             {
-                var v = FieldCompare.Get(p, rec);
+                var v = get(p);
                 text = Value(v, link, 0);
                 if (text != null && IsList(v))
                 {
@@ -1243,14 +1323,21 @@ public static class FindCommand
     static void PrintFields(Match m)
     {
         var (winner, rec) = m.Winner;
-        var name = NameOf(rec);
+        // 0.32.0 (partial-winner guard): a partial winning copy without a name or EditorID keeps the earlier copy's
+        var name = GameName(m.Copies);
+        var eid = GameEditorId(m.Copies);
         Console.WriteLine();
-        Console.WriteLine($"{(string.IsNullOrEmpty(rec.EditorID) ? "(no EditorID)" : SafeText.OneLine(rec.EditorID))} [{m.Key}] {m.Type}{(name != null ? $" \"{name}\"" : "")}");
+        Console.WriteLine($"{(string.IsNullOrEmpty(eid) ? "(no EditorID)" : SafeText.OneLine(eid))} [{m.Key}] {m.Type}{(name != null ? $" \"{name}\"" : "")}");
         Console.WriteLine($"  defined in: {LoadOrderSetup.Display(m.Key.ModKey.FileName)}");
         Console.WriteLine($"  winner: {LoadOrderSetup.Display(winner.FileName)}");
         var others = m.Copies.Take(m.Copies.Count - 1).Select(c => c.Plugin.FileName)
             .Where(f => !f.Equals(m.Key.ModKey.FileName, StringComparison.OrdinalIgnoreCase)).ToList();
         if (others.Count > 0) Console.WriteLine($"  also in: {string.Join(", ", others)}");
+        if (FieldCompare.IsPartial(rec))
+            Console.WriteLine($"  partial form: the winning copy in {LoadOrderSetup.Display(winner.FileName)} is a partial form (flag 0x4000) that holds only " +
+                              "the fields it changes; the game keeps the earlier copy's value for the rest" +
+                              (m.FieldsFrom.Count > 0 ? $", so find shows those from {string.Join(", ", m.FieldsFrom.Select(f => SafeText.OneLine(f)))}"
+                                                      : ", and no earlier copy of them is loaded"));
         if (m.Tree != null)
         {
             // --full (0.20.0) replaces the fields block
@@ -1291,15 +1378,21 @@ public static class FindCommand
                 var o = new JsonObject
                 {
                     ["formKey"] = m.Key.ToString(),
-                    ["editorId"] = m.Winner.Rec.EditorID,
+                    ["editorId"] = GameEditorId(m.Copies),   // 0.32.0: a partial winner keeps the earlier EditorID and name
                     ["type"] = m.Type,
-                    ["name"] = NameOf(m.Winner.Rec),
+                    ["name"] = GameName(m.Copies),
                     ["definedIn"] = m.Key.ModKey.FileName.String,
                     ["winner"] = m.Winner.Plugin.FileName,
                     ["plugins"] = new JsonArray(m.Copies.Select(c => (JsonNode)c.Plugin.FileName).ToArray()),
                     ["fields"] = fields,
                     ["entries"] = entries,
                 };
+                if (FieldCompare.IsPartial(m.Winner.Rec))
+                {
+                    // 0.32.0 (partial-winner guard): only for a partial winner, so other JSON is unchanged
+                    o["winnerPartial"] = true;
+                    o["fieldsFrom"] = new JsonArray(m.FieldsFrom.Select(f => (JsonNode)f).ToArray());
+                }
                 if (m.Tree != null)
                 {
                     // --full (0.20.0): only with the flag, so the JSON without it is unchanged

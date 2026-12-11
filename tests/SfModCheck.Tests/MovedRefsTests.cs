@@ -207,6 +207,41 @@ public class MovedRefsTests
         Assert.Contains("persistent reference 000821 PF_FlagAndMove (REFR) moved since old.zip: (100.00, 0.00, 0.00) -> (105.00, 0.00, 0.00), 5.00 m. A save", line);
     }
 
+    /// <summary>0.32.0 (V review of 0.31.1): the walk knows a world's persistent cell (PfMod.esm's 0x811, not its
+    /// exterior cell 0x812), and a persistent flag flip skips the cell test only when one side's cell is such a cell. In
+    /// MvFlip.esm (two interior cells) version 2 makes the temporary 830 in cell A persistent in cell B at the same
+    /// coordinates: a real move to another cell, which 0.31.1 left out because the flag had changed.</summary>
+    [Fact]
+    public void A_flag_flip_with_a_move_to_another_interior_cell_is_listed_and_the_world_persistent_cell_is_known()
+    {
+        using var s = new Sandbox();
+        var w = MovedRefs.Read(BuildWorld(s, "w1", false), _ => null, out var we);
+        Assert.Null(we);
+        Assert.Equal([new RecKey("", 0x811)], w!.WorldPersistentCells);
+
+        string Flip(string sub, bool v2) =>
+            DiffCommandTests.Build(s, sub, "MvFlip.esm", PluginStyle.Full, (mod, _) =>
+            {
+                var misc = mod.MiscItems.AddNew(new FormKey(mod.ModKey, 0x801));
+                misc.EditorID = "MF_Misc";
+                var ca = new Cell(new FormKey(mod.ModKey, 0x810), StarfieldRelease.Starfield) { EditorID = "MF_CellA", Flags = Cell.Flag.IsInteriorCell };
+                var cb = new Cell(new FormKey(mod.ModKey, 0x811), StarfieldRelease.Starfield) { EditorID = "MF_CellB", Flags = Cell.Flag.IsInteriorCell };
+                var r = Ref(mod, 0x830, misc, new P3Float(4, 4, 4), new P3Float(0, 0, 0), v2, "MF_FlipAndCell");
+                if (v2) cb.Persistent.Add(r); else ca.Temporary.Add(r);
+                mod.Cells.Add(new CellBlock { SubBlocks = new ExtendedList<CellSubBlock> { new CellSubBlock { Cells = new ExtendedList<Cell> { ca, cb } } } });
+            });
+        var o = MovedRefs.Read(Flip("f1", false), _ => null, out var e1);
+        var n = MovedRefs.Read(Flip("f2", true), _ => null, out var e2);
+        Assert.Null(e1); Assert.Null(e2);
+        Assert.Empty(n!.WorldPersistentCells);
+        var r = MovedRefs.Compare(o!, n);
+        var m = Assert.Single(r.Moved);
+        Assert.Equal(0x830u, m.Local);
+        Assert.True(m.CellChanged);
+        Assert.Equal(0, m.Distance, 3);
+        Assert.Contains("cell MF_CellA [000810:MvFlip.esm] -> MF_CellB [000811:MvFlip.esm]", MovedRefs.Line(m, "MvFlip.esm", "old.zip", o!, n));
+    }
+
     [Fact]
     public void Release_moved_as_problem_passes_a_flag_flip_at_the_same_place()
     {

@@ -68,7 +68,7 @@ public sealed record ObjectiveInfo(int Index, List<string> Flags, string? Text, 
 }
 
 /// <summary>What --stages shows for one quest. Source: the winning copy's plugin; Overrides: the earlier plugins with a
-/// copy, in load order (empty when only one plugin has the quest). 0.31.1 (Round 5 C1): a partial form (flag 0x4000)
+/// copy of the quest (0.32.0: a copy of another record type left out), in load order (empty when only one plugin has the quest). 0.31.1 (Round 5 C1): a partial form (flag 0x4000)
 /// holds only some fields and the game takes the rest from the copy before it, so StagesFrom, ObjectivesFrom and
 /// ScriptsFrom name the plugin each part was read from (the newest copy that is not partial or holds that part;
 /// ScriptsFrom is null when no copy has script data). WinnerPartial: the winning copy is a partial form;
@@ -100,16 +100,19 @@ public static class FindStages
         var info = new QuestStagesInfo
         {
             Source = winner.FileName,
-            Overrides = copies.Take(copies.Count - 1).Select(c => c.Plugin.FileName).ToList(),
+            // 0.32.0: quest copies only (a FormKey reused as another record type is no copy of the quest)
+            Overrides = copies.Take(copies.Count - 1).Where(c => c.Rec is IQuestGetter).Select(c => c.Plugin.FileName).ToList(),
             WinnerPartial = FieldCompare.IsPartial(copies[^1].Rec),
-            NoFullCopy = copies.All(c => FieldCompare.IsPartial(c.Rec)),
+            NoFullCopy = copies.Where(c => c.Rec is IQuestGetter).All(c => FieldCompare.IsPartial(c.Rec)),
         };
-        // the newest copy that is not partial or holds the part; with none, the winner (the part then reads as empty)
+        // the newest copy that is not partial or holds the part; with none, the winner (the part then reads as empty).
+        // 0.32.0: a copy of another record type (a FormKey reused as another type under a partial quest winner) is
+        // skipped; 0.31.1 cast it to a quest and the run stopped with an InvalidCastException.
         IQuestGetter From(Func<IQuestGetter, bool> holds, out string plugin)
         {
             for (var i = copies.Count - 1; i >= 0; i--)
             {
-                var c = (IQuestGetter)copies[i].Rec;
+                if (copies[i].Rec is not IQuestGetter c) { Log.Write($"stages: {copies[i].Plugin.FileName}'s copy is not a quest, so it is skipped"); continue; }
                 if (!FieldCompare.IsPartial(c) || holds(c)) { plugin = copies[i].Plugin.FileName; return c; }
             }
             plugin = winner.FileName;

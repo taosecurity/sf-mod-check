@@ -79,6 +79,11 @@ public sealed class NavmeshView
     /// (real-data run, plan step 10: 169 of one Creation's 1,102 navmeshes).</summary>
     public bool Deleted;
     public string? Problem;
+    /// <summary>0.32.0 (partial-winner guard): the plugin whose partial winning copy (flag 0x4000) holds no NVNM (or no
+    /// NVMI entries), so this earlier copy, which the game keeps, was read instead; null when the copy read is the winner.</summary>
+    public string? PartialWinner;
+    /// <summary>0.32.0: a navmesh whose record was read in full and holds no NVNM.</summary>
+    public bool NoNvnm;
 }
 
 public static class Navmeshes
@@ -353,6 +358,7 @@ public static class Navmeshes
         if (nvnm == null)
         {
             v.Problem = why != null ? $"no NVNM subrecord was found before a bad spot ({why})" : "the record has no NVNM subrecord";
+            v.NoNvnm = why == null;
             return v;
         }
         v.Nvnm = ReadNvnm(lay.Body.AsSpan((int)nvnm.Offset + 6, (int)nvnm.Size), ids);
@@ -372,7 +378,19 @@ public static class Navmeshes
 
     static string N(long? n) => n?.ToString("N0", CultureInfo.InvariantCulture) ?? "?";
 
+    /// <summary>0.32.0: the copy holds none of the data --navmesh reads (a navmesh with no NVNM, a navmesh info map with
+    /// no NVMI entries), so under a partial form the game keeps an earlier copy's.</summary>
+    public static bool LacksData(NavmeshView v) => v.NoNvnm || v.Navi is { Entries.Count: 0 };
+
     public static IEnumerable<string> Lines(NavmeshView v)
+    {
+        foreach (var l in Body(v)) yield return l;
+        if (v.PartialWinner != null)
+            yield return $"    note: the winning copy in {SafeText.OneLine(v.PartialWinner)} is a partial form with no " +
+                         $"{(v.Sig == "NAVI" ? "NVMI entries" : "NVNM")}, so the game keeps this earlier copy's";
+    }
+
+    static IEnumerable<string> Body(NavmeshView v)
     {
         var who = SafeText.OneLine(v.Plugin);
         if (v.NotNavmesh != null) { yield return $"  navmesh ({who}): {v.NotNavmesh}"; yield break; }
@@ -449,6 +467,7 @@ public static class Navmeshes
     public static JsonObject Json(NavmeshView v)
     {
         var o = new JsonObject { ["plugin"] = v.Plugin, ["signature"] = v.Sig };
+        if (v.PartialWinner != null) o["partialWinner"] = v.PartialWinner;   // 0.32.0: only when an earlier copy was read
         if (v.NotNavmesh != null) o["notNavmesh"] = v.NotNavmesh;
         if (v.Deleted) o["deleted"] = true;
         if (v.Nvnm is { } n)

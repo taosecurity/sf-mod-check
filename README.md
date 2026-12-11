@@ -213,7 +213,8 @@ Coming from sfmodcheck 0.7.0 or older: the package has a new name, so remove the
   still count and one `WARNING assets` line says the scripts, models, materials, textures and sounds weren't checked.
 - `--ini <file>`: also read this INI's `[Archive]` lists for the archives the game loads, after `Starfield.ini` in the
   game folder and `StarfieldCustom.ini` in `Documents\My Games\Starfield`; can be given more than once. Use it for an
-  install whose INIs are elsewhere.
+  install whose INIs are elsewhere. Since 0.32.0, an `--ini` file that isn't there stops `check` with exit 2 (the
+  RESULT line names it); the two default INIs are still skipped quietly when missing.
 - `--language <code>`: the voice language whose archives count (`<plugin> - Voices_<code>.ba2`; default `en`;
   the game's codes are en, de, fr, es, it, ja, pl, ptbr and zhhans).
 - `--verbose`: print the troubleshooting log on stderr (lines start with `log: `). See below.
@@ -888,7 +889,7 @@ texture, `.mesh` geometry or sound shows the same way, as a WARNING line that na
 | `master`, `one-plugin`, `script-source`, `root-md`, `private-file` | house only | A `BlueprintShips` master; more than one plugin in a zip; `.psc` sources in the zip; a root `.md` such as `README.md` with no mod name in it (it overwrites another mod's copy in Data; use `README-<ModName>.md`); a file such as `PERMISSION.md` that should never ship. |
 | `not-a-zip` | never (NOTE) | 0.15.0: an input that is a folder or the run's loose files, not a zip, so the zip-only rules `one-plugin` and `root-md` were skipped. Run `release` on the zip you upload to check them. |
 | `tested` | basic, house | 0.15.0, with `--tested`: a compiled script that can't be read for the comparison (PROBLEM), or a `--tested` zip or `.ba2` that can't be read (one PROBLEM, and nothing is compared). A script that differs from the tested build, is missing now or is new since the test, a plugin that differs, and a plugin with no namesake in the tested zip are REVIEW lines; a script the same as the tested build and a byte-identical plugin are NOTE lines. |
-| `moved-ref` | with `--moved-as-problem` (else WARNING) | 0.31.0, with `--moved-since <older build>` (a plugin, a `.zip`, `.7z` or `.rar`, or a folder): a persistent reference the plugin adds kept its FormID but moved since the older build's plugin of the same file name (by more than 0.01 m, a rotation axis by more than 0.01 radians, or to another cell when the persistent flag is the same in both builds). A save that has seen the reference keeps its old place, so the move does nothing for players who already have the mod: give the reference a new FormID, or test on a character that never loaded the mod. Each plugin's counts are a NOTE; a plugin the older build lacks is a NOTE; when no release plugin has a plugin of the same name in the older build (0.31.1), that is one finding at the same level, since no check ran; an older build that can't be read is one finding at the same level. Example: `sf-mod-check release MyMod-1.1.0.zip --moved-since MyMod-1.0.0.zip`. |
+| `moved-ref` | with `--moved-as-problem` (else WARNING) | 0.31.0, with `--moved-since <older build>` (a plugin, a `.zip`, `.7z` or `.rar`, or a folder): a persistent reference the plugin adds kept its FormID but moved since the older build's plugin of the same file name (by more than 0.01 m, a rotation axis by more than 0.01 radians, or to another cell, except when the persistent flag flipped and one build has it under a world's persistent cell, where the flag alone puts an exterior reference). A save that has seen the reference keeps its old place, so the move does nothing for players who already have the mod: give the reference a new FormID, or test on a character that never loaded the mod. Each plugin's counts are a NOTE; a plugin the older build lacks is a NOTE; when no release plugin has a plugin of the same name in the older build (0.31.1), that is one finding at the same level, since no check ran; an older build that can't be read is one finding at the same level. Example: `sf-mod-check release MyMod-1.1.0.zip --moved-since MyMod-1.0.0.zip`. |
 | `stage` | basic, house | 0.15.0, with `--stage`: a staged file in none of the release's archives and not loose in the zip (PROBLEM; the game won't see it). A file in an archive that isn't staged is a REVIEW line; a stage that matches is one NOTE. |
 | `accept` | never (WARNING) | 0.15.2: an `--accept` or `--accept-file` entry that matched no finding. Check the rule, the plugin's file name and the detail against the finding, or remove the entry. |
 | `papyrus-lint` | never | Lint findings (WARNING only). A NOTE when a zip or `--psc` folder holds no sources, and when `--psc` or `--psc-import` is given without `--papyrus` and `--ck-sources`. |
@@ -1054,7 +1055,10 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
   layout to its last byte; otherwise it says "doesn't fit the known layout", the reason and the byte where it
   stopped, so a changed layout shows up as that line, not as wrong numbers. FormIDs show as FormKeys read through the
   plugin's own master list. It never prints coordinates, triangle or grid contents, or raw bytes (`--layout` shows a
-  preview). A navmesh copy marked deleted (how a plugin removes a master's navmesh) says "deleted" instead. The
+  preview). A navmesh copy marked deleted (how a plugin removes a master's navmesh) says "deleted" instead. Since
+  0.32.0, in a lookup, a winning copy that is a partial form with no NVNM (or, for a navmesh info map, no NVMI
+  entries) is read from the newest earlier copy that holds them, which the game keeps, with a `note:` line naming the
+  partial copy (`--json`: `partialWinner`). The
   `--plugin` listing ends with one count line, which counts deleted navmeshes on their own. With `--json` each match has `navmesh` (`kind` `NVNM`:
   `size`, `fits`, `version`, `cellCrc`, `parentWorld` or `parentCell` (each `formKey` and `stored`), `gridX`,
   `gridY`, `counts`, `edgeLinksByFile`, `doorLinksByFile`, `parts`, or `problem` and `stopsAt`; `kind` `NAVI`:
@@ -1122,6 +1126,11 @@ Fields nested deeper than a list's entries show one level down, cut at 200 chara
 quest's dialogue are records of their own and aren't listed under their parent (a whole-plugin listing lists them as
 records). The last line is `RESULT: FOUND n record(s)` or, after a `HINT:` line that says what was searched,
 `RESULT: NOT FOUND (...)`. Two records can share an EditorID; then both are printed.
+
+Since 0.32.0, when the winning copy is a [partial form](#words-used-here) (it holds only the fields it changes;
+DLC and update plugins ship many), each field it leaves out comes from the newest earlier copy that holds it, as the
+game merges them, and so do the name and EditorID in the heading and `--full`'s tree. A `partial form:` line under
+the heading names the plugins those values came from (`--json`: `winnerPartial` and `fieldsFrom`, only on such a match).
 
 Exit codes: 0 found, 1 not found (with `--plugin` and no record: the plugin holds no records, or none of that
 `--type`), 2 couldn't run (a bad option, no load order, a missing folder or master). An EditorID search reads every
@@ -2221,7 +2230,7 @@ For each plugin the report counts the records added, removed, changed and renumb
 plugin's own records and its overrides of master records, lists the changed records with the fields that differ, and
 lists the renumbered records (same type and EditorID, new FormID) with their old and new FormIDs. Since 0.31.0 it
 also lists, under "persistent references moved", each persistent reference the plugin adds that kept its FormID but
-moved (more than 0.01 m, a rotation by more than 0.01 radians, or to another cell when the persistent flag is the same in both versions): a save that has seen it keeps
+moved (more than 0.01 m, a rotation by more than 0.01 radians, or to another cell, except when the persistent flag flipped and one version has it under a world's persistent cell): a save that has seen it keeps
 its old place, so give it a new FormID (`release --moved-since` runs the same check before a release).
 Example, made-up mod `MvMod.esm` in two versions, where `diff` lists a reference moved 5 m and `release` fails on it:
 

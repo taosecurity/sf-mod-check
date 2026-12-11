@@ -305,7 +305,7 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
 
     `--moved-since <older build>` (0.31.0; a plugin, a .zip, .7z or .rar, or a folder) compares each plugin with the
     older build's plugin of the same file name and lists every own persistent reference that kept its FormID but
-    moved (more than 0.01 m, a rotation axis by more than 0.01 radians, or to another cell when the persistent flag is the same in both builds) as a `WARNING [moved-ref]`
+    moved (more than 0.01 m, a rotation axis by more than 0.01 radians, or to another cell, except when the persistent flag flipped and one build has it under a world's persistent cell) as a `WARNING [moved-ref]`
     line, because a save that has seen the reference keeps its old place. `--moved-as-problem` makes them PROBLEMs.
     Each plugin gets a NOTE with the counts; a plugin the older build lacks is a NOTE; when no release plugin pairs with the older build (0.31.1) it is one finding at the requested level. Tell the user to give a moved
     reference a new FormID, or to test on a character that never loaded the mod.
@@ -520,7 +520,10 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
     V vertices, T triangles); M navmesh info maps (E entries, G fit)[; U couldn't be read][; D deleted (no data)]`
     before RESULT; a copy marked deleted prints `deleted (the record is marked deleted, so it has no navmesh data)`. `--json`: each match gains
     `navmesh` (`kind` `NVNM` or `NAVI`; NAVI `entries` up to 5,000 with `navmesh`, `fits`, counts, `island`, parent);
-    a deleted copy has `deleted: true`; a listing gains `navmeshSummary` (with `unread` and `deleted`). Refused with `--where`, `--editorid-match` and `--fields` (exit 2).
+    a deleted copy has `deleted: true`; a listing gains `navmeshSummary` (with `unread` and `deleted`). Since 0.32.0, in a
+    lookup, a partial winning copy with no NVNM (or no NVMI entries) is read from the newest earlier copy that holds them,
+    with a `note: the winning copy in <plugin> is a partial form with no NVNM, so the game keeps this earlier copy's` line
+    (`--json`: `partialWinner`). Refused with `--where`, `--editorid-match` and `--fields` (exit 2).
     Since 0.30.0, when `--full` text stops at 2,000 lines, its last line says to use `--json --full` for the whole
     record, or `--stages` for a quest.
 
@@ -899,7 +902,10 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
   object instead: {`tool`, `version`, `query`, `type`, `loadOrder` {`source`, `plugins`}, `matches` [{`formKey`,
   `editorId`, `type`, `name`, `definedIn`, `winner`, `plugins`, `fields`, and since 0.16.1 `entries` {field name:
   [entry text, at most 50]}}], `result` (`found`, `not found`, `cannot run`), and `hint` or `error`}; keys are only
-  ever added. With `--plugin` and no record (0.16.1), the text lists every record (at most `--max`), then
+  ever added. Since 0.32.0, when the winning copy is a partial form (flag 0x4000), the name, EditorID, `fields`,
+  `entries` and `--full`'s tree take each value it leaves out from the newest earlier copy that holds it, a
+  `partial form:` line under the heading names those plugins, and the match gains `winnerPartial: true` and
+  `fieldsFrom` (the plugins). With `--plugin` and no record (0.16.1), the text lists every record (at most `--max`), then
   `... and n more records (...)` when some were left out, then `<plugin> holds n records: n new, n overrides; by
   type: ...`, then `RESULT: FOUND n record(s) in <plugin>[, n listed] (n s)`; the JSON adds `plugin`, `total`,
   `listed` and `byType`, and `query` is null. Exit codes: 0 = found, 1 = not found (or a plugin with no records of

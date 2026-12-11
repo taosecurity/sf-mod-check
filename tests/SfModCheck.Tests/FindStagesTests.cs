@@ -651,6 +651,35 @@ public class FindStagesTests
         Assert.Contains("  stages: 2 (from SpBase.esm: the winning copy in SpPartial.esm is a partial form that holds no stages; ", Norm(stdout));
     }
 
+    /// <summary>0.32.0 (next step "From the 0.31.1 relay baton"): RqBase.esm holds misc item RQ_Misc; RqQuest.esm
+    /// reuses its FormKey for a partial quest (flag 0x4000) with no stages. 0.31.1 cast every earlier copy to a quest
+    /// while looking for the stages, so the run stopped with an InvalidCastException (exit 2); the misc copy is now
+    /// skipped and isn't named as a copy of the quest.</summary>
+    [Fact]
+    public void Stages_skips_an_earlier_copy_of_another_record_type_under_a_partial_quest_winner()
+    {
+        using var box = new Sandbox();
+        var data = box.Sub("Data");
+        var b = Plugin.New("RqBase.esm", PluginStyle.Full, "test", "made-up base");
+        var misc = b.MiscItems.AddNew("RQ_Misc");
+        using (var g = new GameData(data)) PluginWriter.Write(b, data, g, NoGap);
+        using (var g = new GameData(data))
+        {
+            g.Open("RqBase.esm");   // the writer needs the master loaded to number the FormIDs
+            var p = Plugin.New("RqQuest.esm", PluginStyle.Light, "test", "made-up reused FormKey");
+            p.Quests.Add(new Quest(misc.FormKey, StarfieldRelease.Starfield) { EditorID = "RQ_Reused", MajorRecordFlagsRaw = SfModCheck.Conflict.FieldCompare.PartialFormFlag });
+            PluginWriter.Write(p, data, g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName("RqBase.esm")] });
+        }
+        var txt = Path.Combine(box.Dir, "Plugins.txt");
+        File.WriteAllLines(txt, ["*RqBase.esm", "*RqQuest.esm"]);
+        var (code, stdout, stderr) = ExeTests.RunSplit(["find", misc.FormKey.ToString(), "--stages", "--data", data, "--plugins", txt]);
+        Assert.True(code == 0, stdout + stderr);
+        var text = Norm(stdout);
+        Assert.Contains("  winner: RqQuest.esm", text);
+        Assert.Contains("  stages: 0 (the winning copy in RqQuest.esm is a partial form that holds no stages, and no full copy of the quest is loaded)\n", text);
+        Assert.Contains("RESULT: FOUND 1 record", text);
+    }
+
     [Fact]
     public void Stages_refuses_another_record_type_with_exit_2()
     {

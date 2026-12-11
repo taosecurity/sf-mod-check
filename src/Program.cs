@@ -328,6 +328,18 @@ int CheckLogged(string[] a, out bool resultPrinted, out string cantWhy)
             cantWhy = $"the --masters-dir folder {Path.GetFullPath(md)} doesn't exist";
             return 2;
         }
+    // 0.32.0 (next step "From the 0.31.1 relay baton"): an --ini file given by hand that isn't there stops the run; 0.31.1
+    // skipped it with only a log line, so a mistyped name checked the assets without the INI's archives and said OK
+    foreach (var ini in o.Inis)
+        if (!File.Exists(ini))
+        {
+            var full = Path.GetFullPath(ini);
+            var why = Directory.Exists(full) ? "that is a folder, not an INI file" : "no such file";
+            Console.Error.WriteLine($"can't use --ini {SafeText.OneLine(full)}: {why}. Check the path (a path with spaces needs quotes around it), or leave out --ini.");
+            Log.Write($"stopped: --ini {full}: {why}");
+            cantWhy = $"the --ini file {SafeText.OneLine(Path.GetFileName(full))}: {why}";
+            return 2;
+        }
     if (!dataGiven && !Directory.Exists(o.DataDir))
     {
         Console.WriteLine($"RESULT: CANNOT CHECK {SafeText.OneLine(Path.GetFileName(plugin))} (no Data folder: Steam's usual folder {o.DataDir} doesn't exist; give --data)");

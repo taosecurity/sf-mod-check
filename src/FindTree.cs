@@ -35,8 +35,11 @@ internal static class FindTree
     sealed class Budget { public int Left; public int NotShown; }
 
     /// <summary>The record's tree: its top-level fields (as find's fields block, EditorID and Name in the heading, child
-    /// records left out) and everything below them. NotShown counts the nodes past the node cap.</summary>
-    public static (List<TreeNode> Nodes, int NotShown) Build(IMajorRecordGetter rec, Func<IFormLinkGetter, string> link)
+    /// records left out) and everything below them. NotShown counts the nodes past the node cap. 0.32.0 (partial-winner
+    /// guard): get reads a top-level field (find passes FindCommand.GameValue, so a partial winning copy's left-out
+    /// fields come from the earlier copy); without it, the record's own value.</summary>
+    public static (List<TreeNode> Nodes, int NotShown) Build(IMajorRecordGetter rec, Func<IFormLinkGetter, string> link,
+                                                             Func<System.Reflection.PropertyInfo, object?>? get = null)
     {
         var b = new Budget { Left = MaxNodes };
         var nodes = new List<TreeNode>();
@@ -45,7 +48,7 @@ internal static class FindTree
         {
             if (p.Name is "EditorID" or "Name" || DeepCompare.IsPadding(t, p.Name)) continue;
             object? v;
-            try { v = FieldCompare.Get(p, rec); }
+            try { v = get != null ? get(p) : FieldCompare.Get(p, rec); }
             catch (Exception e) when (Fatal.Recoverable(e)) { Add(nodes, new TreeNode { Name = p.Name, Text = $"(unreadable: {e.GetType().Name})" }, b); continue; }
             Walk(p.Name, v, link, 0, false, b, nodes);
         }
