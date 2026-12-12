@@ -24,7 +24,9 @@ public sealed record Finding(string Severity, string Check, string Text);
 public sealed class Options
 {
     public required string Plugin;
-    public string DataDir = Cli.SteamData;
+    public string DataDir = DataFolder.Default;
+    /// <summary>0.33.0: DataDir is the plugin's own folder (no Data folder was found), which is never mirrored.</summary>
+    public bool DataIsOwnFolder;
     /// <summary>Searched for masters before the Data folder (by default the plugin's own folder).</summary>
     public List<string> MastersDirs = new();
     /// <summary>Most lines printed per check (the counts in RESULT are always complete).</summary>
@@ -91,13 +93,19 @@ public static class Checker
     public static List<string> MasterDirs(Options o) =>
         o.MastersDirs.Count > 0 ? o.MastersDirs.ToList() : [Path.GetDirectoryName(Path.GetFullPath(o.Plugin))!];
 
+    /// <summary>The folder the Data folder's plugins are read from (0.33.0: the mirror's copy when it is on; the
+    /// plugin's own folder, when it stands in for Data, is never mirrored).</summary>
+    public static string PluginDir(Options o) => o.DataIsOwnFolder ? o.DataDir : DataFolder.Plugins(o.DataDir);
+
     public static Result Run(Options o)
     {
         var sw = Stopwatch.StartNew();
         var r = new Result();
         void Add(string sev, string check, string text) => r.Findings.Add(new(sev, check, text));
+        // 0.33.0: a plugin given in the Data folder is read from the mirror's copy, and masters come from the copy
+        if (!o.DataIsOwnFolder) o.Plugin = DataFolder.PluginPath(o.Plugin, o.DataDir);
         var self = Path.GetFileName(o.Plugin);
-        using var game = new GameData(o.DataDir, MasterDirs(o));
+        using var game = DataFolder.MastersFor(PluginDir(o), MasterDirs(o));
 
         var h = RawHeader.Read(o.Plugin);
         if (h == null) { Log.Write("plugin header: none (the file doesn't start with TES4)"); Add("ERROR", "structure", "not a plugin: the file does not start with a TES4 header"); return Done(); }
@@ -306,7 +314,7 @@ public static class Checker
         public bool Deleted;
     }
 
-    static void LinkPass(Options o, GameData game, string self, Dictionary<string, Style> styleOf, Dictionary<string, RawHeader?> headers, Result r, Action<string, string, string> add,
+    static void LinkPass(Options o, MasterSet game, string self, Dictionary<string, Style> styleOf, Dictionary<string, RawHeader?> headers, Result r, Action<string, string, string> add,
         List<(string Rec, string What, uint Fid, (string, uint)? Key)> navKeys, Stopwatch sw)
     {
         IModGetter mod;
@@ -406,7 +414,7 @@ public static class Checker
             if (!asked)
             {
                 asked = true;
-                try { learned = LearnedCache.Scenes(o.DataDir); }
+                try { learned = LearnedCache.Scenes(PluginDir(o)); }
                 catch (Exception e) when (Fatal.Recoverable(e)) { learnFailed = $"{e.GetType().Name}: {e.Message}"; Log.Write($"scene-quirks: couldn't learn the official scene list: {e}"); }
                 if (learned == null && learnFailed == "") Log.Write($"scene-quirks: no official masters in {o.DataDir}, so no learned list" +
                     (o.UseBuiltInSceneQuirks && Rules.HaveBuiltInSceneQuirks ? " (the built-in list fills in)" : "; official scenes are not checked"));
@@ -615,8 +623,9 @@ public static class Checker
         // without it, a script in the plugin's own "<plugin> - Main.ba2" was a false ERROR, while release read the same
         // files); the masters' archives keep the masters' search order, --masters-dir then Data (code review round 1:
         // a stale master archive beside the plugin must not win over the --masters-dir build). Build drops repeats.
-        var assetDirs = MasterDirs(o).Append(o.DataDir).ToList();
-        var ownDir = Path.GetDirectoryName(Path.GetFullPath(o.Plugin))!;
+        // 0.33.0: a folder of the mirror's copy stands for its Data folder here (archives and loose files stay there)
+        var assetDirs = MasterDirs(o).Select(DataFolder.ForAssets).Append(o.DataDir).ToList();
+        var ownDir = DataFolder.AssetDirOf(o.Plugin);
         var assetPlugins = game.LoadOrder.Select(m => m.ModKey.FileName.String).Append(self).ToList();
         // A folder that can't be listed (or another recoverable error) costs only this step, not the checks above
         // (code review 0.6.0, as conflict mode since 2026-11-18): one WARNING says the assets weren't checked.
@@ -703,7 +712,7 @@ public static class Checker
     public static void LearnLinkTypes(string dataDir, string outPath)
     {
         var sw = Stopwatch.StartNew();
-        using var game = new GameData(dataDir);
+        using var game = DataFolder.MastersFor(dataDir);
         foreach (var n in OfficialMasters(dataDir)) game.Open(n);
         var files = game.LoadOrder.Select(m => m.ModKey.FileName.String).ToList();
         var fileIdx = files.Select((f, i) => (f, i)).ToDictionary(x => x.f, x => x.i, StringComparer.OrdinalIgnoreCase);

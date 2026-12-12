@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.33.0
+
+`sf-mod-check` can now read plugins from a copy of your Data folder, so Vortex or another mod manager can change mods while a long run works.
+
+### What's new
+
+- **`SFMODCHECK_MIRROR` makes every command read plugins from a copy.** Set the environment variable to a folder (outside the Data folder) and each run first brings a copy of the Data folder's plugins (`.esm`, `.esp` and `.esl` at its top) up to date there, then reads from the copy. The Data folder is touched only for that quick copy, so a mod manager can rename, replace or delete a mod's plugin while `conflict`, `triage` or `check` is still running; until now it failed with "used by another process" (or sf-mod-check failed to open a plugin the manager was changing). Archives, loose files, INIs and text strings are still read from the Data folder, and a plugin you name by hand inside the Data folder is read from its copy. Unset, nothing changes.
+- **How the copy works.** One subfolder per Data folder (a hash of its path, with a `source.txt`). A plugin is copied again when its size or modified time differs, the copy takes the plugin's modified time, and a copy whose plugin is gone is deleted. The first run copies about 3.5 GB (the base game and its DLC) and prints progress; later runs copy only what changed. One summary line on stderr (not with `--quiet`) and in the log says what was copied.
+- **A plugin that can't be copied** (another program holds it open) is tried 3 times over about 5 seconds; then the run reads the older copy and warns, naming the plugin, or with no older copy warns and goes on without it. A lock file keeps two runs from copying at once: the second waits 10 seconds, then reads the copy as it is (with a warning) if every plugin has one, else waits up to 15 minutes for the first run.
+- **A bad value stops the run:** a path that isn't a usable folder, or a folder inside the Data folder, stops with exit 2; the first prints `RESULT: CANNOT CHECK (SFMODCHECK_MIRROR is not a usable folder path)`.
+- The README and AGENTS.md describe it next to the caches.
+
+### Example
+
+`sf-mod-check conflict` on a Data folder of 161 plugins (3.45 GB), `SFMODCHECK_MIRROR` set, the first run (a run of 73 seconds in all; the plugins were already in the system's file cache, so a first copy from disk takes longer):
+
+    mirror: copying 161 plugins (3.45 GB) from <Data> to <mirror>\28e32af0c87c; later runs copy only what changed
+    mirror: 100% done, 3.45 GB copied in 1.2 s
+    mirror <mirror>\28e32af0c87c: 161 copied, 3 removed, 0 unchanged (source <Data>)
+
+A later run with one plugin held open by another program (that plugin was changed since the copy):
+
+    warning: mirror: can't copy <name>.esm from <Data> (The process cannot access the file '<Data>\<name>.esm' because it is being used by another process); this run reads the older copy, modified 2026-08-24 15:49:20 UTC
+    mirror <mirror>\28e32af0c87c: 0 copied, 0 removed, 160 unchanged, 1 not updated (older copy used) (source <Data>)
+
+Renaming a loaded plugin in the Data folder 12 seconds into the same `conflict` run:
+
+    0.32.0 (no copy):     mv MyMod.esm MyMod.esm.renamed  ->  Device or resource busy
+    0.33.0 (copy on):     mv MyMod.esm MyMod.esm.renamed  ->  done; the run went on and finished, exit 0
+
 ## 0.32.0 (2026-12-11)
 
 Three wrong answers in `find` are fixed, and `triage` gains two new sections: what a mod's replaced game files change and what names them, and the mod's menu files.

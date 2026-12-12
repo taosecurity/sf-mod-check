@@ -108,7 +108,8 @@ path, such as `C:\Tools\sf-mod-check\sf-mod-check.exe --version`, when the folde
 
 The examples below are written for PowerShell or cmd. In Git Bash, put Windows paths in single quotes so the
 backslashes stay as they are. The first `check` also writes small caches (section 6, "Caches";
-`SFMODCHECK_CACHE_DIR` moves them).
+`SFMODCHECK_CACHE_DIR` moves them). A mod manager that changes mods during a long run can be kept out of its way
+with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
 
 ## 5. Common tasks
 
@@ -1055,6 +1056,20 @@ backslashes stay as they are. The first `check` also writes small caches (sectio
   name; the masters' EditorIDs, the learned list of official scenes and triage's index of the game's archive file
   names; rebuilt by themselves after a game update). The environment variable
   `SFMODCHECK_CACHE_DIR` moves them. Deleting the folder is safe.
+- **Data-folder copy (0.33.0):** set the environment variable `SFMODCHECK_MIRROR` to a folder outside the Data
+  folder (there is no command-line option) and every command reads plugins (`.esm`, `.esp`, `.esl` at the top of the
+  Data folder) from a copy it brings up to date first, so a mod manager can rename or replace mods while the run works.
+  Archives, loose files, INIs and text strings are still read from the Data folder. One subfolder per Data folder
+  (a hash of its path, with `source.txt`). Example: `$env:SFMODCHECK_MIRROR = "D:\Modding\DataMirror"; sf-mod-check conflict`.
+  stderr (not with `--quiet`) and the log carry one summary line: `mirror <folder>: 2 copied, 1 removed, 159 unchanged
+  (source <Data>)`. The first run copies about 3.5 GB (base game and DLC) and prints progress; later runs copy only
+  plugins whose size or time changed. A plugin that can't be copied (held open by another program) is tried 3 times
+  over about 5 s, then the older copy is read with a warning naming the plugin (always shown, even with `--quiet`),
+  or, with no older copy, left out with a warning. A lock file keeps two runs from copying at once: a second run
+  waits 10 s, then reads the copy as it is (warning) if every plugin has a copy, else waits up to 15 min. A plugin
+  path given inside the Data folder is read from its copy. A value that isn't a usable folder path, or a folder inside
+  the Data folder, stops the run: exit 2, `RESULT: CANNOT CHECK (SFMODCHECK_MIRROR is not a usable folder path)` for
+  the first. Unset or empty: nothing changes. Delete the folder to start over.
 
 ## 7. Limits
 

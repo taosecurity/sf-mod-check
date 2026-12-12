@@ -56,7 +56,7 @@ public sealed class TriageOptions
 {
     public string Input { get; set; } = "";
     /// <summary>The game's Data folder (from --game, or Steam's usual one).</summary>
-    public string DataDir { get; set; } = Cli.SteamData;
+    public string DataDir { get; set; } = DataFolder.Default;
     public bool GameGiven { get; set; }
     public string? Out { get; set; }
     public string? Manalyze { get; set; }
@@ -79,6 +79,9 @@ public sealed class TriageContext
     public required string DataDir { get; init; }
     /// <summary>The game install folder (the one above Data), or null when the Data folder has no parent.</summary>
     public string? GameDir => Path.GetDirectoryName(Path.GetFullPath(DataDir).TrimEnd('\\', '/'));
+    /// <summary>0.33.0: the folder the game's plugins are read from: the mirror's copy (SFMODCHECK_MIRROR, made the
+    /// first time it is asked for), else DataDir. Archives and loose files stay in DataDir.</summary>
+    public string PluginDir => DataFolder.Plugins(DataDir);
     /// <summary>True when the Data folder holds Starfield.esm. The run sets it from the one check the report header
     /// also shows, so the two can't disagree when the file changes during the run (0.8.0 follow-up); without that it is
     /// worked out once, thread-safe (it is read per file).</summary>
@@ -135,12 +138,17 @@ public sealed class TriageContext
     }
 
     /// <summary>The full path of a file in the game's Data folder, its name matched ignoring case; null when none.</summary>
-    public string? DataFind(string fileName)
+    public string? DataFind(string fileName) => Find(DataDir, fileName);
+
+    /// <summary>0.33.0: as DataFind, for a plugin: looked for where the game's plugins are read from (PluginDir).</summary>
+    public string? PluginFind(string fileName) => Find(PluginDir, fileName);
+
+    static string? Find(string dir, string fileName)
     {
-        var direct = Path.Combine(DataDir, fileName);
+        var direct = Path.Combine(dir, fileName);
         if (File.Exists(direct)) return direct;
         if (OperatingSystem.IsWindows()) return null;
-        try { return Directory.EnumerateFiles(DataDir).FirstOrDefault(f => string.Equals(Path.GetFileName(f), fileName, StringComparison.OrdinalIgnoreCase)); }
+        try { return Directory.EnumerateFiles(dir).FirstOrDefault(f => string.Equals(Path.GetFileName(f), fileName, StringComparison.OrdinalIgnoreCase)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 

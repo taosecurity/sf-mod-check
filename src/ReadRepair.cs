@@ -64,6 +64,7 @@ public static class ReadRepair
     {
         var key = ModKey.FromFileName(Path.GetFileName(path));
         warnings = new();
+        param = DataFolder.ReadParams(path, param);   // 0.33.0: a mirror copy's text comes from its Data folder
         Plan? plan = null;
         try { plan = Scan(path); }
         catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"read repair: {path}: scan stopped ({e.GetType().Name}: {e.Message}); opened as it is"); }

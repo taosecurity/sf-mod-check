@@ -271,7 +271,7 @@ public static class Rules
     public static void LearnConditions(string dataDir, string outPath)
     {
         var sw = Stopwatch.StartNew();
-        using var game = new GameData(dataDir);
+        using var game = DataFolder.MastersFor(dataDir);
         foreach (var n in Checker.OfficialMasters(dataDir)) game.Open(n);
         var counts = new Dictionary<(int, int), (long Uses, long Empty)>();
         var names = new Dictionary<int, string>();
@@ -319,7 +319,7 @@ public static class Rules
     public static void LearnConditionFunctions(string dataDir, string outPath)
     {
         var sw = Stopwatch.StartNew();
-        using var game = new GameData(dataDir);
+        using var game = DataFolder.MastersFor(dataDir);
         foreach (var n in Checker.OfficialMasters(dataDir)) game.Open(n);
         var counts = new SortedDictionary<int, long>();
         var where = new Dictionary<int, SortedSet<string>>();
@@ -456,7 +456,7 @@ public static class Rules
     /// flags: "FormKey EditorID: first finding".</summary>
     public static List<string> LearnSceneQuirkLines(string dataDir)
     {
-        using var game = new GameData(dataDir);
+        using var game = DataFolder.MastersFor(dataDir);
         foreach (var n in Checker.OfficialMasters(dataDir)) game.Open(n);
         var lines = new List<string>();
         foreach (var mod in game.LoadOrder)

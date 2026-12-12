@@ -133,31 +133,35 @@ public static class EditProof
 
     /// <summary>Refuses or applies the plan, writes the result to a temporary file, proves it and keeps it at --out only
     /// when every proof passes. Throws EditRefusedException for a refusal (nothing is written then).</summary>
-    public static EditOutcome Run(string input, string? outPath, EditPlan plan, string dataDir, IReadOnlyList<string> mastersDirs)
+    public static EditOutcome Run(string input, string? outPath, EditPlan plan, string dataDir, IReadOnlyList<string> mastersDirs, bool dataIsOwnFolder = false)
     {
         var inFull = CheckInput(input);
         var outFull = CheckOut(outPath, inFull);
         var name = Path.GetFileName(inFull);
         var outName = Path.GetFileName(outFull);
-        CheckOutName(inFull, outName, plan);
-        var dirs = MasterDirs(inFull, mastersDirs, dataDir);
+        // 0.33.0: an input in the Data folder is read from the mirror's copy, and masters come from the copy (the
+        // input and --out checks above keep the real path); the plugin's own folder is never mirrored
+        var pluginDir = dataIsOwnFolder ? dataDir : DataFolder.Plugins(dataDir);
+        var readFrom = dataIsOwnFolder ? inFull : DataFolder.PluginPath(inFull, dataDir);
+        CheckOutName(readFrom, outName, plan);
+        var dirs = MasterDirs(readFrom, mastersDirs, pluginDir);
         var find = MasterFinder(dirs);
-        var bytes = File.ReadAllBytes(inFull);
-        var result = PluginEdit.Apply(bytes, name, m => find(m) is { } p ? RawHeader.Read(p)?.Style : null, plan, inFull, find);
+        var bytes = File.ReadAllBytes(readFrom);
+        var result = PluginEdit.Apply(bytes, name, m => find(m) is { } p ? RawHeader.Read(p)?.Style : null, plan, readFrom, find);
 
         // the input's side of gap and check first: if they can't run, nothing is written
         // check searches these before the Data folder (it adds the Data folder itself)
-        var masterOnly = mastersDirs.Count > 0 ? mastersDirs.Select(Path.GetFullPath).ToList() : [Path.GetDirectoryName(inFull)!];
+        var masterOnly = mastersDirs.Count > 0 ? mastersDirs.Select(Path.GetFullPath).ToList() : [Path.GetDirectoryName(readFrom)!];
         GapCheck.Result gapIn;
-        try { gapIn = GapCheck.Check(inFull, dirs); }
+        try { gapIn = GapCheck.Check(readFrom, dirs); }
         catch (GapCheck.MasterNotFoundException e)
         {
             throw new EditRefusedException($"The proof can't run: {e.Message}.", "Give the folder that holds it with --masters-dir, or --data for the game's Data folder.");
         }
-        var checkIn = CheckErrors(inFull, dataDir, masterOnly);
+        var checkIn = CheckErrors(readFrom, dataDir, masterOnly, dataIsOwnFolder);
 
         var written = CorruptForTest?.Invoke((byte[])result.Output.Clone()) ?? result.Output;
-        var outcome = new EditOutcome { Input = inFull, Out = outFull, Edit = result, Warnings = NameWarnings(inFull, outName) };
+        var outcome = new EditOutcome { Input = inFull, Out = outFull, Edit = result, Warnings = NameWarnings(readFrom, outName) };
         foreach (var nw in outcome.Warnings) Log.Write($"edit: WARNING: {nw}");
         // 0.28.0: the temporary file has --out's name, so gap and check prove the file under the name it is kept as
         var tmp = PluginEdit.WriteTemp(outFull, outName, written);
@@ -167,13 +171,13 @@ public static class EditProof
             // temporary copy under the input's name (its own new folder), deleted as soon as the diff is done
             outcome.Proof.Add(Guard("diff", () =>
             {
-                if (outName.Equals(name, PathCase)) return DiffProof(inFull, tmp, plan, result, find);
+                if (outName.Equals(name, PathCase)) return DiffProof(readFrom, tmp, plan, result, find);
                 var asInput = PluginEdit.WriteTemp(outFull, name, written);
-                try { return DiffProof(inFull, asInput, plan, result, find); }
+                try { return DiffProof(readFrom, asInput, plan, result, find); }
                 finally { PluginEdit.DeleteTemp(asInput); }
             }));
             outcome.Proof.Add(Guard("gap", () => GapProof(gapIn, tmp, dirs, name, outName, result.Remap)));
-            outcome.Proof.Add(Guard("check", () => CheckProof(checkIn, tmp, dataDir, masterOnly, name, outName, result.Remap)));
+            outcome.Proof.Add(Guard("check", () => CheckProof(checkIn, tmp, dataDir, dataIsOwnFolder, masterOnly, name, outName, result.Remap)));
             foreach (var p in outcome.Proof) Log.Write($"edit: proof {p.Name}: {(p.Passed ? "passed" : "FAILED")}: {p.Reason}");
             if (outcome.Failed == null)
             {
@@ -394,7 +398,7 @@ public static class EditProof
         var archives = new List<string>();
         try
         {
-            if (Path.GetDirectoryName(inFull) is { } dir)
+            if (DataFolder.AssetDirOf(inFull) is { } dir)   // 0.33.0: a mirror copy's archives are in its Data folder
                 archives = Directory.EnumerateFiles(dir, "*.ba2")
                     .Select(Path.GetFileName).OfType<string>()
                     .Where(f => f.StartsWith(stem + " - ", PathCase))
@@ -444,13 +448,13 @@ public static class EditProof
         return new("gap", true, $"no new loss ({after.Errors.Count} error(s) and {after.Warnings.Count} warning(s), all in the input too)");
     }
 
-    static List<string> CheckErrors(string plugin, string dataDir, List<string> mastersDirs) =>
-        Checker.Run(new Options { Plugin = plugin, DataDir = dataDir, MastersDirs = mastersDirs, NoAssets = true, MaxPerCheck = int.MaxValue })
+    static List<string> CheckErrors(string plugin, string dataDir, List<string> mastersDirs, bool own) =>
+        Checker.Run(new Options { Plugin = plugin, DataDir = dataDir, DataIsOwnFolder = own, MastersDirs = mastersDirs, NoAssets = true, MaxPerCheck = int.MaxValue })
             .Findings.Where(f => f.Severity == "ERROR").Select(f => f.Check + ": " + f.Text).ToList();
 
-    static ProofResult CheckProof(List<string> before, string tmp, string dataDir, List<string> mastersDirs, string name, string outName, Func<uint, uint>? remap)
+    static ProofResult CheckProof(List<string> before, string tmp, string dataDir, bool own, List<string> mastersDirs, string name, string outName, Func<uint, uint>? remap)
     {
-        var after = CheckErrors(tmp, dataDir, mastersDirs);
+        var after = CheckErrors(tmp, dataDir, mastersDirs, own);
         var known = KnownIn(before, name, outName, remap);
         foreach (var e in after)
             if (!known(e))

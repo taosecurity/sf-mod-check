@@ -2613,6 +2613,30 @@ filter.
   folder to clear them. Set the environment variable `SFMODCHECK_CACHE_DIR` to keep them somewhere else (for example
   next to the exe for a portable copy).
 
+## Read plugins from a copy: `SFMODCHECK_MIRROR`
+
+A mod manager such as Vortex can change mods while a long sf-mod-check run reads the Data folder: it may fail to rename a mod's plugin, or sf-mod-check may fail to open one. Since 0.33.0 you can avoid this. Set the environment variable `SFMODCHECK_MIRROR` to a folder, and sf-mod-check keeps a copy of the Data folder's plugins there, brings it up to date at the start of each run, and reads plugins from the copy. The Data folder is touched only for the quick copy at the start.
+
+    setx SFMODCHECK_MIRROR "D:\Modding\DataMirror"
+
+`setx` takes effect in new windows. To try it for one run in PowerShell:
+
+    $env:SFMODCHECK_MIRROR = "D:\Modding\DataMirror"
+    sf-mod-check conflict --data "C:\Games\Starfield\Data"
+
+What the run prints on stderr (unless `--quiet`), and writes to the log:
+
+    mirror D:\Modding\DataMirror\37586acd9e74: 2 copied, 1 removed, 159 unchanged (source C:\Games\Starfield\Data)
+
+- **What is copied:** the plugins at the top of the Data folder (`.esm`, `.esp` and `.esl`). A plugin is copied again when its size or modified time differs, and a copy whose plugin is gone is deleted. Each Data folder gets its own subfolder of the mirror folder, named from a hash of its path, with a `source.txt` that says which folder it copies.
+- **What stays live:** archives (`.ba2`), loose files, INIs and the text strings of localized plugins are still read from the Data folder, so a mod manager can change those while a run works.
+- **The first run:** the base game and its DLC come to about 3.5 GB (161 plugins in one install), so the first run takes longer and prints progress when more than 200 MB is to be copied. Later runs copy only what changed.
+- **The lock:** the copy has a lock file, so two runs don't copy at once. A second run waits up to 10 seconds, then reads the copy as it is, with a warning, if every plugin has a copy. If a plugin has none yet, it waits (a line every 30 seconds) for the first run, up to 15 minutes.
+- **A plugin that can't be copied** (another program holds it open): sf-mod-check tries 3 times over about 5 seconds, then reads the older copy and warns, naming the plugin and the copy's date. With no older copy, it warns and goes on without that plugin. `--quiet` hides progress and the summary, not these warnings.
+- **The folder:** it must be outside the Data folder; sf-mod-check refuses a folder that overlaps it. A value that isn't a usable folder path stops the run with exit 2 and `RESULT: CANNOT CHECK (SFMODCHECK_MIRROR is not a usable folder path)`.
+- **A plugin you name by hand** inside the Data folder, such as `sf-mod-check check C:\Games\Starfield\Data\MyMod.esm`, is read from its copy.
+- **Turn it off:** `setx SFMODCHECK_MIRROR ""` in a new window (or clear the variable in the system settings), and `$env:SFMODCHECK_MIRROR = $null` for one PowerShell window. You can delete the mirror folder at any time; the next run copies again.
+
 ## Traps (wrong answers with no error)
 
 - **A master changed kind** (full, medium or light) after the plugin was built: its FormIDs then point at other

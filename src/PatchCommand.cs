@@ -343,7 +343,7 @@ public static class PatchCommand
             // 0.30.0 (Round 4 A2): only an older patch is left out and replaced. A listed plugin of that name made by
             // anything else is another mod, so --name is refused rather than dropping that mod from the analysis.
             // code review 0.30.0 round 3: found the way Plugins.txt matches it, ignoring letter case on every system
-            var oldPath = GapCheck.Find(name, input.AssetDirs.ToList());
+            var oldPath = GapCheck.Find(name, input.OverDirs.Append(input.PluginDir).ToList());   // 0.33.0: plugins from the mirror's copy when on
             string? unreadable = null;
             var evidence = oldPath == null ? null : OldPatchEvidence(oldPath, out unreadable);
             if (oldPath != null && evidence is null && unreadable != null)
@@ -485,7 +485,7 @@ public static class PatchCommand
             }
 
             Analyzer.Where = $"writing {patchPath}";
-            var masters = WritePatch(plan, lo, dataDir, overDirs, outDir, name);
+            var masters = WritePatch(plan, lo, input.PluginDir, overDirs, outDir, name);   // 0.33.0: masters from the mirror's copy when on
             File.WriteAllLines(withPatchTxt, withoutPatch.Append("*" + name));
             Analyzer.Where = $"reading {patchPath} back";
             var mismatches = ReadBack(patchPath, plan, lo);

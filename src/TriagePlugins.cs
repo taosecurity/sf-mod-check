@@ -103,7 +103,7 @@ public static class TriagePlugins
         {
             if (byName.TryGetValue(name, out var p)) return p.Full;
             if (!GameData.IsPlainPluginName(name)) return null;   // a name from the file: never a path (BuildKit's rule)
-            return c.DataFind(name);   // ignoring case on Linux too (review of the Linux fix)
+            return c.PluginFind(name);   // ignoring case on Linux too (review of the Linux fix); 0.33.0: the mirror's copy when on
         }
         if (!c.HasGame)
             Note("", $"no game found ({c.DataDir} has no Starfield.esm), so the plugins weren't compared with the game: ITMs, official " +
@@ -433,7 +433,7 @@ public static class TriagePlugins
         {
             // the assets step is left out: scripts are checked below against the mod and the game's own archives only
             var data = Directory.Exists(c.DataDir) ? c.DataDir : dirs[0];
-            r = Checker.Run(new Options { Plugin = p.Full, DataDir = data, MastersDirs = dirs, NoAssets = true });
+            r = Checker.Run(new Options { Plugin = p.Full, DataDir = data, DataIsOwnFolder = data != c.DataDir, MastersDirs = dirs, NoAssets = true });
         }
         catch (Exception e) when (Fatal.Recoverable(e))
         {
@@ -521,7 +521,7 @@ public static class TriagePlugins
         Log.Write($"triage plugins: load order from {c.DataDir} and {extra}: {string.Join(", ", listed)}");
 
         LoadOrderSetup lo;
-        try { lo = LoadOrderSetup.Build(c.DataDir, txt, extra); }
+        try { lo = LoadOrderSetup.Build(c.DataDir, LoadOrderSetup.ReadPluginsTxt(txt), [extra], null, c.PluginDir); }   // 0.33.0: the mirror's copy when on
         catch (Exception e) when (Fatal.Recoverable(e))
         {
             note("", $"the game's plugins couldn't be loaded ({e.GetType().Name}: {SafeText.OneLine(e.Message)}), so nothing was compared with them");

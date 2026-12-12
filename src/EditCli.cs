@@ -17,7 +17,7 @@ public sealed class EditArgs
     public string Input = "";
     public string? Out;
     public EditPlan Plan = new();
-    public string DataDir = Cli.SteamData;
+    public string DataDir = DataFolder.Default;
     public bool DataGiven;
     public List<string> MastersDirs = [];
     public bool Json, Quiet, Verbose;
@@ -309,7 +309,7 @@ public static class EditCommand
 
         var sw = System.Diagnostics.Stopwatch.StartNew();
         EditOutcome outcome;
-        try { outcome = EditProof.Run(o.Input, o.Out, o.Plan, dataDir, o.MastersDirs); }
+        try { outcome = EditProof.Run(o.Input, o.Out, o.Plan, dataDir, o.MastersDirs, dataIsOwnFolder: dataDir != o.DataDir); }
         catch (EditRefusedException r)
         {
             inShown = SafeFullPath(o.Input); outShown = o.Out != null ? SafeFullPath(o.Out) : "";

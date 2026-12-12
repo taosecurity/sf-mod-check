@@ -82,18 +82,18 @@ public static class ReleaseNeeds
             var mastersMissing = false;
             try
             {
-                using var game = new GameData(data, pluginDirs.Concat(c.Options.MastersDirs));
+                using var game = DataFolder.MastersFor(c.PluginDir, pluginDirs.Concat(c.Options.MastersDirs));   // 0.33.0: masters from the mirror's copy when on
                 foreach (var m in GameData.HeaderMasters(path)) mastersMissing |= game.TryOpen(m) == null;
                 // The index of the zips' own files: loose files under each zip's root and the archives named after any
                 // zip plugin or its masters. Built once (the zips are the same for every plugin).
                 index ??= BuildIndex(c, plugins.Select(p => p.Path), findings);
                 foreach (var m in game.LoadOrder)
-                    if (game.Locate(m.ModKey.FileName) is { } mp && Path.GetDirectoryName(Path.GetFullPath(mp))!.Equals(data.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+                    if (game.Locate(m.ModKey.FileName) is { } mp && Path.GetDirectoryName(Path.GetFullPath(mp))!.Equals(Path.GetFullPath(c.PluginDir).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
                         external.AddDataPlugin(m.ModKey.FileName);
                 // With a master missing Mutagen can't place the plugin's FormIDs, but script names don't need them: the
                 // plugin is read on its own then (the plugin check reports the missing master).
                 using var mod = mastersMissing
-                    ? StarfieldMod.CreateFromBinaryOverlay(path, StarfieldRelease.Starfield, new BinaryReadParameters { MasterFlagsLookup = StandIns(game, path) })
+                    ? DataFolder.Open(path, new BinaryReadParameters { MasterFlagsLookup = StandIns(game, path) })
                     : game.OpenPlugin(path);
                 if (mastersMissing) Log.Write($"needs: {name}: a master is missing, so the plugin is read without its masters (script names only matter here)");
                 foreach (var rec in mod.EnumerateMajorRecords())
@@ -288,7 +288,7 @@ public static class ReleaseNeeds
 
     /// <summary>Master styles for reading a plugin whose masters aren't all installed: the opened ones as they are, a
     /// missing one as a full master (its FormIDs may then be placed wrong, which the script names don't care about).</summary>
-    static LoadOrder<IModMasterStyledGetter> StandIns(GameData game, string path)
+    static LoadOrder<IModMasterStyledGetter> StandIns(MasterSet game, string path)
     {
         var opened = game.LoadOrder.ToDictionary(m => m.ModKey.FileName.String, m => (IModMasterStyledGetter)m, StringComparer.OrdinalIgnoreCase);
         var list = new List<IModMasterStyledGetter>(game.LoadOrder);

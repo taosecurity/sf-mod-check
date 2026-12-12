@@ -354,7 +354,7 @@ public static class SummaryCommand
         foreach (var m in ix.Header.Masters)
         {
             if (!byName.TryGetValue(m, out var mp)) { s.Masters.Add((m, null, "not found")); continue; }
-            var where = archiveName != null && fromArchive.Contains(m) ? $"in {archiveName}" : $"in {Path.GetDirectoryName(mp.Path)}";
+            var where = archiveName != null && fromArchive.Contains(m) ? $"in {archiveName}" : $"in {DataFolder.ForAssets(Path.GetDirectoryName(mp.Path)!)}";   // 0.33.0: the Data folder, not its copy
             s.Masters.Add((m, ix.MasterStyles.TryGetValue(m, out var st) ? st : null, where));
         }
         // 0.29.0 (PMTW6 row 19): a record whose master index is past the end of the master list is counted as new, as

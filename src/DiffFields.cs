@@ -72,7 +72,7 @@ public static class DiffFields
         IStarfieldModDisposableGetter mod;
         try
         {
-            mod = StarfieldMod.CreateFromBinaryOverlay(ix.Path, StarfieldRelease.Starfield, new BinaryReadParameters { MasterFlagsLookup = Styles(ix) });
+            mod = DataFolder.Open(ix.Path, new BinaryReadParameters { MasterFlagsLookup = Styles(ix) });   // 0.33.0: a mirror copy's text from its Data folder
         }
         catch (Exception e) when (Fatal.Recoverable(e))
         {

@@ -136,8 +136,11 @@ public class LoadOrderSetup
     /// <param name="order">the load order as a list (null: every plugin in Data, alphabetical, as a guess)</param>
     /// <param name="paths">0.26.0 (more than one --plugin): the file each listed name is read from, which wins over
     /// Data and overDirs (a folder given for one input may hold an older copy of another input's plugin)</param>
-    public static LoadOrderSetup Build(string dataDir, PluginOrder? order, IReadOnlyList<string> overDirs, IReadOnlyDictionary<string, string>? paths = null)
+    /// <param name="pluginDir">0.33.0: the folder Data's plugins are read from (the mirror's copy; null: dataDir)</param>
+    public static LoadOrderSetup Build(string dataDir, PluginOrder? order, IReadOnlyList<string> overDirs, IReadOnlyDictionary<string, string>? paths = null,
+        string? pluginDir = null)
     {
+        dataDir = pluginDir ?? dataDir;   // below, only plugins are read from it
         var setup = new LoadOrderSetup();
         List<string> listed;
         var turnedOff = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -277,7 +280,7 @@ public class LoadOrderSetup
                 var param = new BinaryReadParameters { MasterFlagsLookup = new LoadOrder<IModMasterStyledGetter>(opened.Values.Select(p => (IModMasterStyledGetter)p.Mod)) };
                 // 0.29.0: a mod with a layout Mutagen can't read is read from a repaired copy (ReadRepair); Bethesda's
                 // own files are read as they are (they don't have those layouts, and Starfield.esm is too big to scan)
-                mod = IsOfficial(name) ? StarfieldMod.CreateFromBinaryOverlay(path, StarfieldRelease.Starfield, param)
+                mod = IsOfficial(name) ? SfModCheck.DataFolder.Open(path, param)
                     : SfModCheck.ReadRepair.Open(path, param, out readWarnings);
             }
             catch (Exception e) when (Fatal.Recoverable(e))   // a damaged plugin is skipped, not the whole run (0.5.0)

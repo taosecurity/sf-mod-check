@@ -191,13 +191,14 @@ public static class PatchCheck
                 $"{manifestPath} describes {SafeText.OneLine(man.Patch.Name)}, not {Path.GetFileName(patch)}. Give the patch it describes, or that patch's manifest with --manifest.");
 
         var dataWhy = dataDir != null ? "from --data" : "Steam's usual folder (no --data given)";
-        dataDir ??= Cli.SteamData;
+        dataDir ??= DataFolder.Default;
         if (!Directory.Exists(dataDir))
             return Cant($"the Data folder {Path.GetFullPath(dataDir)} doesn't exist",
                 $"can't find the game's Data folder: {Path.GetFullPath(dataDir)} doesn't exist ({dataWhy}). Run again with " +
                 "--data \"<the game's Data folder>\" (Game Pass: ...\\Starfield\\Content\\Data; a path with spaces needs quotes).");
         dataDir = Path.GetFullPath(dataDir);
         Log.Write($"Data folder: {dataDir}: {dataWhy}");
+        var pluginDir = DataFolder.Plugins(dataDir);   // 0.33.0: the mirror's copy when on
         string pluginsWhy;
         if (pluginsTxt != null) pluginsWhy = "from --plugins";
         else if (File.Exists(PatchCommand.GamePluginsTxt())) { pluginsTxt = PatchCommand.GamePluginsTxt(); pluginsWhy = "the game's own Plugins.txt (no --plugins given)"; }
@@ -225,7 +226,7 @@ public static class PatchCheck
         try
         {
             listed = File.ReadAllLines(pluginsTxt).Select(l => l.Trim()).Where(l => l.StartsWith('*')).Select(l => l[1..].Trim()).ToList();
-            lo = LoadOrderSetup.Build(dataDir, pluginsTxt, extraDir);
+            lo = LoadOrderSetup.Build(dataDir, LoadOrderSetup.ReadPluginsTxt(pluginsTxt), extraDir is null ? [] : [extraDir], null, pluginDir);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
@@ -236,7 +237,7 @@ public static class PatchCheck
         {
             if (!quiet) Console.Error.WriteLine($"Loaded {lo.Plugins.Count} plugins ({lo.Problems.Count} load-order problems) in {sw.Elapsed.TotalSeconds:F0} s");
             foreach (var p in lo.Problems) Log.Write($"load-order problem: {p}");
-            var report = Check(man, keys, Path.GetFileName(patch), lo, listed, dataDir, extraDir);
+            var report = Check(man, keys, Path.GetFileName(patch), lo, listed, pluginDir, extraDir);
             foreach (var f in report.Findings) Console.WriteLine($"{f.Level} [{f.Rule}] {SafeText.OneLine(f.Text)}");   // 0.29.0: plugin names and EditorIDs from the load order
             Console.WriteLine(report.Result);
             WriteJson(json, report);

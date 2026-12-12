@@ -460,7 +460,7 @@ public static class PluginEdit
             // inside the try: a master name Mutagen can't take (no plugin extension, listed twice) is a refusal (0.28.0 code review round 1)
             styles = new LoadOrder<IModMasterStyledGetter>(h.Masters.Select(m =>
                 (IModMasterStyledGetter)new KeyedMasterStyle(ModKey.FromFileName(m), MutagenStyle(masterStyle(m) ?? Style.Full))));
-            using var mod = StarfieldMod.CreateFromBinaryOverlay(inputPath, StarfieldRelease.Starfield, new BinaryReadParameters { MasterFlagsLookup = styles });
+            using var mod = DataFolder.Open(inputPath, new BinaryReadParameters { MasterFlagsLookup = styles });   // 0.33.0: a mirror copy's text from its Data folder
             void Add(FormKey fk)
             {
                 var file = fk.ModKey == mod.ModKey ? selfName : fk.ModKey.FileName.String;

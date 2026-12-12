@@ -62,7 +62,7 @@ public static class GapCheck
     public static IEnumerable<ReleaseFinding> Run(ReleaseContext c)
     {
         var dirs = c.AllPlugins.Select(p => Path.GetDirectoryName(Path.GetFullPath(p))!)
-            .Concat(c.Options.MastersDirs).Append(c.DataDir)
+            .Concat(c.Options.MastersDirs).Append(c.PluginDir)   // 0.33.0: the mirror's copy when on
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         Log.Write($"gap check: masters searched in {string.Join(" | ", dirs)}");
         var findings = new List<ReleaseFinding>();
@@ -106,7 +106,7 @@ public static class GapCheck
             Console.Error.WriteLine("usage: sf-mod-check --gap-check <plugin> [--data <Data folder>] [--masters-dir <dir>] [--quiet]");
             return 2;
         }
-        string data = SfModCheck.Cli.SteamData;
+        string data = DataFolder.Default;
         string? mdir = null;
         bool quiet = false;
         for (int i = 1; i < a.Length; i++)
@@ -119,7 +119,7 @@ public static class GapCheck
             else if (a[i] == "--quiet") quiet = true;
         }
         Result r;
-        try { r = Check(a[0], mdir == null ? [data] : [mdir, data]); }
+        try { r = Check(a[0], mdir == null ? [DataFolder.Plugins(data)] : [mdir, DataFolder.Plugins(data)]); }
         catch (MasterNotFoundException e) { Console.WriteLine(e.Message); return 1; }
         catch (Exception e) when (Fatal.Recoverable(e)) { Console.Error.WriteLine($"can't check {a[0]}: {e.Message}"); return 2; }
         var lines = r.Lines();
@@ -170,7 +170,7 @@ public static class GapCheck
 
     static int CommandLogged(string[] a, string version, string byline)
     {
-        string data = SfModCheck.Cli.SteamData;
+        string data = DataFolder.Default;
         var mastersDirs = new List<string>();
         string? plugin = null, logFile = null;
         bool quiet = false, verbose = false;
@@ -222,8 +222,8 @@ public static class GapCheck
                 $"{plugin} doesn't exist. Give the path of a plugin (.esm, .esp or .esl), with quotes around it if it has spaces.");
         foreach (var m in mastersDirs.Where(m => !Directory.Exists(m)))
             return CantCheck("a --masters-dir folder doesn't exist", $"--masters-dir {m} doesn't exist. Give a folder that holds the plugin's masters.");
-        var full = Path.GetFullPath(plugin);
-        var dirs = new[] { Path.GetDirectoryName(full)! }.Concat(mastersDirs.Select(Path.GetFullPath)).Append(data)
+        var full = DataFolder.PluginPath(Path.GetFullPath(plugin), data);   // 0.33.0: a plugin in the Data folder is read from the mirror's copy
+        var dirs = new[] { Path.GetDirectoryName(full)! }.Concat(mastersDirs.Select(Path.GetFullPath)).Append(DataFolder.Plugins(data))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         Log.Write($"gap check {Log.Describe(full)}: masters searched in {string.Join(" | ", dirs)}");
         Result r;

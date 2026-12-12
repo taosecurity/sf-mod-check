@@ -46,7 +46,7 @@ public static class ReleaseVoice
         var o = new List<ReleaseFinding>();
         var plugins = c.Packages.SelectMany(p => p.Plugins.Select(x => (Package: p, Path: x))).ToList();
         if (plugins.Count == 0) return o;
-        var data = Path.GetFullPath(c.DataDir);
+        var data = Path.GetFullPath(c.PluginDir);   // 0.33.0: plugins from the mirror's copy when on
         var dirs = c.Packages.SelectMany(p => p.Plugins).Select(p => Path.GetDirectoryName(Path.GetFullPath(p))!)
             .Distinct(StringComparer.OrdinalIgnoreCase).Concat(c.Options.MastersDirs).ToList();
         foreach (var (pkg, path) in plugins)
@@ -198,7 +198,7 @@ public static class ReleaseVoice
     /// their subject conditions name; null when a master isn't installed (the plugin's own FormIDs can't be placed then).</summary>
     internal static List<Line>? Lines(string path, string data, IEnumerable<string> dirs)
     {
-        using var game = new GameData(data, dirs);
+        using var game = DataFolder.MastersFor(data, dirs);
         var name = Path.GetFileName(path);
         foreach (var m in GameData.HeaderMasters(path))
             if (game.TryOpen(m) == null) { Log.Write($"voice: {name}: master {m} isn't installed, so the voice check is skipped"); return null; }

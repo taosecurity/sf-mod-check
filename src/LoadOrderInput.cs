@@ -14,6 +14,9 @@ public sealed class LoadOrderInput : IDisposable
     /// <summary>The Plugins.txt the order comes from (with --mo2: the profile's plugins.txt).</summary>
     public string? PluginsTxt { get; private set; }
     public string DataDir { get; private set; } = "";
+    /// <summary>0.33.0: the folder Data's plugins are read from: the mirror's copy (SFMODCHECK_MIRROR), else DataDir.
+    /// DataDir stays the real folder, for archives, loose files, INIs and text strings.</summary>
+    public string PluginDir { get; private set; } = "";
     /// <summary>The --extra-data folder (after Resolve, for an archive: the folder its plugins were unpacked to).</summary>
     public string? ExtraDir { get; private set; }
     /// <summary>0.18.0: the --data and --extra-data the user gave, as text to add to a rerun command line (empty when neither was given).</summary>
@@ -266,16 +269,18 @@ public sealed class LoadOrderInput : IDisposable
 
         var gameData = Mo2?.GamePath is { } gp ? Path.Combine(gp, "Data") : null;
         string data, dataWhy;
+        var ownFolder = false;
         if (dataOption != null) { data = dataOption; dataWhy = "from --data"; }
         else if (gameData != null && Directory.Exists(gameData)) { data = gameData; dataWhy = "MO2's gamePath (no --data given)"; }
         else
         {
-            data = Cli.SteamData;
+            data = DataFolder.Default;
             dataWhy = gameData != null ? $"Steam's usual folder (no --data given; MO2's gamePath has no {gameData})" : "Steam's usual folder (no --data given)";
             // --plugin with every master in the plugin's folder or a --masters-dir needs no game folder.
             if (Plugin != null && !Directory.Exists(data) && Path.GetDirectoryName(Path.GetFullPath(Plugin)) is { } own && Directory.Exists(own))
             {
                 data = own;
+                ownFolder = true;
                 dataWhy = $"the plugin's own folder (no --data given and no {Cli.SteamData})";
             }
         }
@@ -288,6 +293,8 @@ public sealed class LoadOrderInput : IDisposable
         Log.Write($"Data folder: {DataDir}: {dataWhy}; Starfield.esm {(TriageCommand.HasStarfield(DataDir) ? "found there" : "NOT there")}");
         if (!TriageCommand.HasStarfield(DataDir) && Plugin == null)
             Console.Error.WriteLine($"note: no Starfield.esm in {DataDir}. If that isn't your game's Data folder, run again with --data \"<the game's Data folder>\".");
+        // 0.33.0: the mirror's copy is brought up to date here (the plugin's own folder is never mirrored)
+        PluginDir = ownFolder ? DataDir : DataFolder.Plugins(DataDir);
 
         if (Many) return ResolveMany(out cantWhy);
         if (Plugin != null) return ResolvePlugin(out cantWhy);
@@ -386,10 +393,12 @@ public sealed class LoadOrderInput : IDisposable
         if (!File.Exists(full))
             return Stop(out cantWhy, $"the plugin {full} doesn't exist",
                 $"can't read {PluginWord()} {full}: that file doesn't exist. Check the path (a path with spaces needs quotes).", $"--plugin {full} doesn't exist");
-        Plugin = full;
+        // 0.33.0: a plugin given in the Data folder is read from the mirror's copy
+        if (MapToCopy(full, out cantWhy) is not { } mapped) return false;
+        Plugin = full = mapped;
         if (!CheckMastersDirs(out cantWhy)) return false;
         var dirs = new List<string> { Path.GetDirectoryName(full)! };
-        foreach (var d in MastersDirs.Append(DataDir))
+        foreach (var d in MastersDirs.Append(PluginDir))
             if (!dirs.Contains(d, StringComparer.OrdinalIgnoreCase)) dirs.Add(d);
         string? Locate(string name) => dirs.Select(d => Path.Combine(d, name)).FirstOrDefault(File.Exists);
         // 0.26.0: an archive's plugins are all the input, in alphabetical order, so one that is another's master comes first
@@ -478,7 +487,7 @@ public sealed class LoadOrderInput : IDisposable
                                         (positionalPlugin || WholeArchive ? "" : $", and {SafeText.OneLine(last)}, the last in load order, is the one --plugin names"));
         }
         single = new(new(order, new(StringComparer.OrdinalIgnoreCase), source, Exact: true),
-                     dirs.Take(dirs.Count - (dirs[^1].Equals(DataDir, StringComparison.OrdinalIgnoreCase) ? 1 : 0)).ToList());
+                     dirs.Take(dirs.Count - (dirs[^1].Equals(PluginDir, StringComparison.OrdinalIgnoreCase) ? 1 : 0)).ToList());
         Log.Write($"load order (--plugin): {string.Join(", ", order)}; masters looked up in {string.Join(", ", dirs)}");
         return true;
     }
@@ -575,6 +584,13 @@ public sealed class LoadOrderInput : IDisposable
     bool ResolveMany(out string cantWhy)
     {
         if (!CheckMastersDirs(out cantWhy)) return false;
+        // 0.33.0: an input given in the Data folder is read from the mirror's copy
+        for (int i = 0; i < manyInputs.Count; i++)
+            if (manyInputs[i] is var (inp, fold, ps) && !ArchiveInput.IsArchive(inp) && ps.Count == 1)
+            {
+                if (MapToCopy(Path.Combine(fold, ps[0]), out cantWhy) is not { } mapped) return false;
+                manyInputs[i] = (inp, Path.GetDirectoryName(mapped)!, ps);
+            }
         var order = new List<string>();
         var kept = new List<(string Input, string Folder, List<string> Plugins)>();
         // a master that is one of the inputs' own plugins is read from that input (code review round 3): an older copy
@@ -584,7 +600,7 @@ public sealed class LoadOrderInput : IDisposable
         foreach (var (input, folder, plugins) in manyInputs)
         {
             var dirs = new List<string> { folder };
-            foreach (var d in manyInputs.Select(m => m.Folder).Concat(MastersDirs).Append(DataDir))
+            foreach (var d in manyInputs.Select(m => m.Folder).Concat(MastersDirs).Append(PluginDir))
                 if (!dirs.Contains(d, StringComparer.OrdinalIgnoreCase)) dirs.Add(d);
             string? Locate(string name) => given.TryGetValue(name, out var g) ? g : dirs.Select(d => Path.Combine(d, name)).FirstOrDefault(File.Exists);
             var mine = new List<string>();
@@ -654,7 +670,21 @@ public sealed class LoadOrderInput : IDisposable
         (ExtraDir is null ? [] : new[] { ExtraDir }).Concat(Mo2?.ModDirs ?? []).ToList();
 
     /// <summary>Folders searched for archives and loose files, first match wins: OverDirs, then Data.</summary>
-    public List<string> AssetDirs => OverDirs.Append(DataDir).ToList();
+    public List<string> AssetDirs => OverDirs.Select(DataFolder.ForAssets).Append(DataDir).ToList();   // 0.33.0: a copy's folder stands for Data
+
+    /// <summary>0.33.0: a plugin given by hand: its copy's path when it sits in the mirrored Data folder (null, with the
+    /// run stopped, when it couldn't be copied), else full itself.</summary>
+    string? MapToCopy(string full, out string cantWhy)
+    {
+        cantWhy = "";
+        if (PluginDir == DataDir) return full;
+        var mapped = DataFolder.PluginPath(full, DataDir);
+        if (mapped == full || File.Exists(mapped)) return mapped;
+        Stop(out cantWhy, $"{Path.GetFileName(full)} has no copy in the SFMODCHECK_MIRROR folder",
+            $"can't read {SafeText.OneLine(full)}: it couldn't be copied to {Path.GetDirectoryName(mapped)} (see the warning above). Try again once nothing else is changing the Data folder.",
+            $"{full} has no copy at {mapped}");
+        return null;
+    }
 
     /// <summary>The load order as a list (after Resolve).</summary>
     public LoadOrderSetup.PluginOrder Order()
@@ -675,7 +705,7 @@ public sealed class LoadOrderInput : IDisposable
     /// older copy). The MO2 profile's problems are added to the load-order problems.</summary>
     public LoadOrderSetup Build(LoadOrderSetup.PluginOrder? order = null)
     {
-        var lo = LoadOrderSetup.Build(DataDir, order ?? Order(), OverDirs, manyPaths);
+        var lo = LoadOrderSetup.Build(DataDir, order ?? Order(), OverDirs, manyPaths, PluginDir);
         foreach (var p in Mo2?.Problems ?? []) lo.AddProblem(p);
         if (tempDir != null) built.Add(lo);   // closed by Dispose, so the temp folder can be deleted
         return lo;

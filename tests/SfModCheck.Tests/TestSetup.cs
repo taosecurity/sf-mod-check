@@ -26,6 +26,9 @@ static class TestSetup
     internal static void Init()
     {
         PointCaches(RunDir);
+        // 0.33.0: a house-wide SFMODCHECK_MIRROR never reaches a test, in process or in a started exe
+        Environment.SetEnvironmentVariable("SFMODCHECK_MIRROR", null);
+        DataFolder.Reset();
         AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Directory.Delete(RunDir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } };
     }
 

@@ -82,6 +82,7 @@ public class ArchiveInputTests
             var psi = File.Exists(exe) ? new ProcessStartInfo(exe) : new ProcessStartInfo("dotnet") { ArgumentList = { Path.Combine(dir, "sf-mod-check.dll") } };
             foreach (var a in args) psi.ArgumentList.Add(a);
             psi.Environment["SFMODCHECK_CACHE_DIR"] = Path.Combine(TestSetup.RunDir, "exe-cache");
+            psi.Environment.Remove("SFMODCHECK_MIRROR");   // 0.33.0: never the house Data-folder copy
             psi.Environment["TMP"] = psi.Environment["TEMP"] = psi.Environment["TMPDIR"] = Tmp;
             psi.RedirectStandardOutput = psi.RedirectStandardError = true;
             psi.UseShellExecute = false;

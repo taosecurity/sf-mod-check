@@ -36,7 +36,7 @@ public sealed record ReleaseFinding(Level Level, string Rule, string Text, RuleK
 public sealed class ReleaseOptions
 {
     public List<string> Zips { get; } = new();
-    public string DataDir { get; set; } = Cli.SteamData;
+    public string DataDir { get; set; } = DataFolder.Default;
     public bool DataGiven { get; set; }
     public List<string> MastersDirs { get; } = new();
     /// <summary>Archives of the mod this one patches: the scripts, models, materials, textures and sounds in them count as present.</summary>
@@ -95,6 +95,8 @@ public sealed class ReleaseContext
     /// <summary>A temp folder steps may write scratch files into (removed at the end).</summary>
     public required string Work { get; init; }
     public string DataDir => Options.DataDir;
+    /// <summary>0.33.0: the folder the Data folder's plugins are read from (the mirror's copy when on, made the first time it is asked for).</summary>
+    public string PluginDir => DataFolder.Plugins(Options.DataDir);
     public IEnumerable<string> AllPlugins => Packages.SelectMany(p => p.Plugins);
 }
 

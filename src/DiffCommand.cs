@@ -18,7 +18,7 @@ public sealed class DiffOptions
     public string Old { get; set; } = "";
     public string New { get; set; } = "";
     /// <summary>The game's Data folder (for master EditorIDs), from --data or Steam's usual one.</summary>
-    public string DataDir { get; set; } = Cli.SteamData;
+    public string DataDir { get; set; } = DataFolder.Default;
     public bool DataGiven { get; set; }
     public bool Json { get; set; }
     public string? Out { get; set; }
@@ -555,6 +555,7 @@ public static class DiffCommand
         if (CheckInputs(o, out var oldKind, out var newKind) is { } inputError) return CantRun("bad input; see the message above", inputError);
         var hasGame = TriageCommand.HasStarfield(o.DataDir);
         SfModCheck.Log.Write($"Data folder: {System.IO.Path.GetFullPath(o.DataDir)} ({(o.DataGiven ? "from --data" : "Steam's usual folder")}; Starfield.esm {(hasGame ? "found" : "NOT found")})");
+        var pluginData = DataFolder.Plugins(o.DataDir);   // 0.33.0: masters (and a plugin given there) from the mirror's copy when on
 
         var work = Directory.CreateTempSubdirectory("sf-mod-check-diff-").FullName;
         SfModCheck.Log.Write($"work folder: {work}");
@@ -565,7 +566,7 @@ public static class DiffCommand
             foreach (var (input, sub) in new[] { (oldIn, "old"), (newIn, "new") })
             {
                 SfModCheck.Log.Write($"{sub} input: {input.Kind} {SfModCheck.Log.Describe(input.Path)}");
-                try { Gather(input, System.IO.Path.Combine(work, sub), o.DataDir); }
+                try { Gather(input, System.IO.Path.Combine(work, sub), o.DataDir, pluginData); }
                 catch (Exception e) when (TriageCommand.IsFileSystem(e) || e is InvalidDataException or SharpCompress.Common.InvalidFormatException
                                               or SharpCompress.Common.ArchiveException or NotSupportedException or IOException or UnauthorizedAccessException)
                 {
@@ -586,9 +587,9 @@ public static class DiffCommand
             foreach (var pp in pairing.Paired)
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
-                var oldIx = RecordIndex.Build(oldIn.Full(pp.OldRel!), MasterLookup(oldIn, o.DataDir, "old"), out var oldErr);
+                var oldIx = RecordIndex.Build(oldIn.Full(pp.OldRel!), MasterLookup(oldIn, pluginData, "old"), out var oldErr);
                 if (oldIx == null) return CantRun($"{pp.Name} can't be read", $"can't compare {pp.Name}: {oldErr}");
-                var newIx = RecordIndex.Build(newIn.Full(pp.NewRel!), MasterLookup(newIn, o.DataDir, "new"), out var newErr);
+                var newIx = RecordIndex.Build(newIn.Full(pp.NewRel!), MasterLookup(newIn, pluginData, "new"), out var newErr);
                 if (newIx == null) return CantRun($"{pp.Name} can't be read", $"can't compare {pp.Name}: {newErr}");
                 foreach (var (ix, sub) in new[] { (oldIx, "old"), (newIx, "new") })
                 {
@@ -613,8 +614,8 @@ public static class DiffCommand
                 foreach (var c in d.Noise)
                     SfModCheck.Log.Write($"{pp.Name}: noise {c.Old.Sig} {c.Key.Show(pp.Name)} {c.New.EditorId ?? "(no EditorID)"}: the bytes differ, every field is equal");
                 d.Details = DiffDetails.Build(d);
-                var newPaths = MasterPaths(newIn, o.DataDir); var oldPaths = MasterPaths(oldIn, o.DataDir);
-                var oldHeaders = MasterLookup(oldIn, o.DataDir, "old"); var newHeaders = MasterLookup(newIn, o.DataDir, "new");
+                var newPaths = MasterPaths(newIn, pluginData); var oldPaths = MasterPaths(oldIn, pluginData);
+                var oldHeaders = MasterLookup(oldIn, pluginData, "old"); var newHeaders = MasterLookup(newIn, pluginData, "new");
                 d.Details.Names = DiffNames.Resolve(d, d.Details.Keys(), m => newPaths(m) ?? oldPaths(m), m => newHeaders(m) ?? oldHeaders(m));
                 SfModCheck.Log.Write($"{pp.Name}: details: {d.Details.Cells.Count} cells with changes, {d.Details.LeveledLists.Count} leveled lists with changed entries, " +
                                      $"{d.Details.BaseSwaps.Count} base-object swaps; EditorIDs read from {(d.Details.Names.Read.Count == 0 ? "no master" : string.Join(", ", d.Details.Names.Read.Select(r => r.Master)))}" +
@@ -663,14 +664,16 @@ public static class DiffCommand
 
     /// <summary>Fills an input's Root, Files, Skipped and Full: a plugin is itself alone; an archive is unpacked into dest
     /// with triage's guards; a folder is read where it is, links never followed.</summary>
-    public static void Gather(DiffInput input, string dest, string dataDir)
+    /// <param name="pluginData">0.33.0: the folder dataDir's plugins are read from (the mirror's copy; null: dataDir)</param>
+    public static void Gather(DiffInput input, string dest, string dataDir, string? pluginData = null)
     {
         if (input.Kind == TriageInputKind.Plugin)
         {
-            input.Root = System.IO.Path.GetDirectoryName(input.Path)!;
+            // 0.33.0: a plugin given in the Data folder is read from the mirror's copy (its masters too: same folder)
+            var path = pluginData == null ? input.Path : DataFolder.PluginPath(input.Path, dataDir);
+            input.Root = System.IO.Path.GetDirectoryName(path)!;
             var name = System.IO.Path.GetFileName(input.Path);
             input.Files = [name];
-            var path = input.Path;
             input.Full = _ => path;
             return;
         }

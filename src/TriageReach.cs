@@ -492,10 +492,11 @@ public static class TriageReach
         var list = new List<(string, string, bool)>();
         try
         {
-            foreach (var n in Checker.OfficialMasters(c.DataDir)
+            var pluginDir = c.PluginDir;   // 0.33.0: the mirror's copy when on
+            foreach (var n in Checker.OfficialMasters(pluginDir)
                          .Where(n => !n.StartsWith("BlueprintShips-", StringComparison.OrdinalIgnoreCase))
                          .OrderBy(n => n.Equals("Starfield.esm", StringComparison.OrdinalIgnoreCase) ? 0 : 1).ThenBy(n => n, StringComparer.OrdinalIgnoreCase))
-                list.Add((n, Path.Combine(c.DataDir, n), false));
+                list.Add((n, Path.Combine(pluginDir, n), false));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"triage reach: the game's plugins can't be listed: {e.Message}"); }
         foreach (var rel in c.Files.Where(f => RelPath.Extension(f) is ".esm" or ".esp" or ".esl"))

@@ -39,7 +39,6 @@ using SfModCheck;
 var Version = ProgramVersion.Current;
 // Attribution (the author's request, 2026-11-11): stderr at the start of a check (not with --quiet), and --version.
 var Byline = "sf-mod-check " + Version + " by Richard Bejtlich - GPL-3.0 - https://github.com/taosecurity/sf-mod-check";
-const string DefaultData = Cli.SteamData;
 const string Usage =
     "usage: sf-mod-check check <plugin> [--data <Data folder>] [--masters-dir <folder>]... [--max <lines per check>] [--quiet] [--no-hints]\n" +
     "                                 [--no-assets] [--ini <file>]... [--language <code>] [--verbose] [--log <file>]\n" +
@@ -95,6 +94,27 @@ int Dispatch(string[] args)
             return 2;
         }
     }
+    // 0.33.0: SFMODCHECK_MIRROR turns on the Data-folder copy (DataMirror.cs, DataFolder.cs): plugins are read from an
+    // up-to-date copy there, made the first time a command reads the Data folder's plugins.
+    if (Environment.GetEnvironmentVariable("SFMODCHECK_MIRROR") is { Length: > 0 } mirror)
+    {
+        string? bad = null;
+        try
+        {
+            var full = Path.GetFullPath(mirror);
+            if (File.Exists(full)) bad = "that is a file, not a folder";
+            else DataFolder.MirrorRoot = full;
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { bad = e.Message; }
+        if (bad != null)
+        {
+            Console.Error.WriteLine($"SFMODCHECK_MIRROR is not a usable folder path (\"{SafeText.OneLine(mirror)}\": {bad}). Fix or clear that environment variable.");
+            Console.WriteLine("RESULT: CANNOT CHECK (SFMODCHECK_MIRROR is not a usable folder path)");
+            return 2;
+        }
+        // every command spells it --quiet, and no option takes a value starting with "--" (Cli.Value)
+        DataFolder.Quiet = args.Contains("--quiet");
+    }
     if (args.Length == 1 && args[0] == "--version")
     {
         Console.WriteLine(Byline);
@@ -105,25 +125,25 @@ int Dispatch(string[] args)
 
     if (args.Length >= 2 && args[0] == "--learn-scene-quirks")
     {
-        Rules.LearnSceneQuirks(args.Length > 2 ? args[2] : DefaultData, args[1]);
+        Rules.LearnSceneQuirks(LearnData(args), args[1]);
         return 0;
     }
 
     if (args.Length >= 2 && args[0] == "--learn-conditions")
     {
-        Rules.LearnConditions(args.Length > 2 ? args[2] : DefaultData, args[1]);
+        Rules.LearnConditions(LearnData(args), args[1]);
         return 0;
     }
 
     if (args.Length >= 2 && args[0] == "--learn-condition-functions")
     {
-        Rules.LearnConditionFunctions(args.Length > 2 ? args[2] : DefaultData, args[1]);
+        Rules.LearnConditionFunctions(LearnData(args), args[1]);
         return 0;
     }
 
     if (args.Length >= 2 && args[0] == "--learn-required-fields")
     {
-        RequiredFields.Learn(args.Length > 2 ? args[2] : DefaultData, args[1]);
+        RequiredFields.Learn(LearnData(args), args[1]);
         return 0;
     }
 
@@ -148,7 +168,7 @@ int Dispatch(string[] args)
 
     if (args.Length >= 2 && args[0] == "--learn-link-types")
     {
-        Checker.LearnLinkTypes(args.Length > 2 ? args[2] : DefaultData, args[1]);
+        Checker.LearnLinkTypes(LearnData(args), args[1]);
         return 0;
     }
 
@@ -175,6 +195,9 @@ int Dispatch(string[] args)
     var rest = args.Length > 0 && args[0] == "check" ? args.Skip(1).ToArray() : args;
     return Check(rest);
 }
+
+// The learn modes' Data folder (the third argument, else Steam's usual folder), as the folder its plugins come from.
+string LearnData(string[] a) => DataFolder.Plugins(a.Length > 2 ? a[2] : DataFolder.Default);
 
 int Check(string[] a)
 {
@@ -360,6 +383,19 @@ int CheckLogged(string[] a, out bool resultPrinted, out string cantWhy)
     }
     var hasStarfield = TriageCommand.HasStarfield(o.DataDir);
     Log.Write($"Data folder: {Path.GetFullPath(o.DataDir)}: {dataWhy}; Starfield.esm {(hasStarfield ? "found there" : "NOT there")}");
+    // 0.33.0: a plugin in the Data folder is read from the mirror's copy; the plugin's own folder is never mirrored
+    if (dataNote != "") o.DataIsOwnFolder = true;
+    else if (DataFolder.PluginPath(plugin, o.DataDir) is var mapped && mapped != plugin)
+    {
+        if (!File.Exists(mapped))
+        {
+            cantWhy = $"{Path.GetFileName(plugin)} has no copy in the SFMODCHECK_MIRROR folder";
+            Console.Error.WriteLine($"can't check {Path.GetFullPath(plugin)}: it couldn't be copied to {Path.GetDirectoryName(mapped)} (see the warning above). Try again once nothing else is changing the Data folder.");
+            Log.Write($"stopped: {plugin} has no copy at {mapped}");
+            return 2;
+        }
+        o.Plugin = plugin = mapped;
+    }
     var masterDirs = Checker.MasterDirs(o);
     Log.Write($"masters are looked for in: {string.Join(", ", masterDirs.Select(Path.GetFullPath))} ({(o.MastersDirs.Count > 0 ? "--masters-dir" : "the plugin's own folder")}), then the Data folder");
     Log.Write($"cache folder: {LearnedCache.Root}{(Environment.GetEnvironmentVariable("SFMODCHECK_CACHE_DIR") is { Length: > 0 } ? " (from SFMODCHECK_CACHE_DIR)" : "")}");
