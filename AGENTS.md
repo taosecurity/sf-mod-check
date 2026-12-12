@@ -1067,9 +1067,12 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   over about 5 s, then the older copy is read with a warning naming the plugin (always shown, even with `--quiet`),
   or, with no older copy, left out with a warning. A lock file keeps two runs from copying at once: a second run
   waits 10 s, then reads the copy as it is (warning) if every plugin has a copy, else waits up to 15 min. A plugin
-  path given inside the Data folder is read from its copy. A value that isn't a usable folder path, or a folder inside
-  the Data folder, stops the run: exit 2, `RESULT: CANNOT CHECK (SFMODCHECK_MIRROR is not a usable folder path)` for
-  the first. Unset or empty: nothing changes. Delete the folder to start over.
+  path given inside the Data folder is read from its copy (no copy made: the run stops and says why). A value that
+  isn't a usable folder path, a folder inside the Data folder or one that holds it, or a folder that can't be created
+  or written, stops every command: exit 2, `RESULT: CANNOT CHECK (SFMODCHECK_MIRROR is not a usable folder path)` for
+  the first. Not mirrored: with no `--data` and no game in Steam's usual folder, a plugin's own folder that holds
+  `Starfield.esm` is used as the Data folder and read live; give `--data` to use the copy. Unset or empty: nothing
+  changes. Delete the folder to start over.
 
 ## 7. Limits
 

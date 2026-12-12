@@ -670,7 +670,7 @@ public static class DiffCommand
         if (input.Kind == TriageInputKind.Plugin)
         {
             // 0.33.0: a plugin given in the Data folder is read from the mirror's copy (its masters too: same folder)
-            var path = pluginData == null ? input.Path : DataFolder.PluginPath(input.Path, dataDir);
+            var path = pluginData == null ? input.Path : DataFolder.CopyPath(input.Path, dataDir);
             input.Root = System.IO.Path.GetDirectoryName(path)!;
             var name = System.IO.Path.GetFileName(input.Path);
             input.Files = [name];

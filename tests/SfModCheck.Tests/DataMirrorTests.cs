@@ -351,13 +351,13 @@ public class DataMirrorTests
         var data = s.Sub("Data");
         Put(Path.Combine(data, "A.esm"), "a", T0);
         var inside = Path.Combine(data, "Mirror");
-        var e1 = Assert.Throws<IOException>(() => DataMirror.Sync(data, inside, true, Fast(new StringWriter())));
+        var e1 = Assert.Throws<MirrorException>(() => DataMirror.Sync(data, inside, true, Fast(new StringWriter())));
         Assert.Contains("SFMODCHECK_MIRROR", e1.Message);
         Assert.Contains("overlap", e1.Message);
         Assert.False(Directory.Exists(inside));
-        Assert.Throws<IOException>(() => DataMirror.Sync(data, data, true, Fast(new StringWriter())));
+        Assert.Throws<MirrorException>(() => DataMirror.Sync(data, data, true, Fast(new StringWriter())));
         // a mirror folder that holds the Data folder is refused too
-        Assert.Throws<IOException>(() => DataMirror.Sync(data, s.Dir, true, Fast(new StringWriter())));
+        Assert.Throws<MirrorException>(() => DataMirror.Sync(data, s.Dir, true, Fast(new StringWriter())));
         Assert.Equal(["A.esm"], Directory.GetFiles(data).Select(f => Path.GetFileName(f)!).ToArray());
     }
 
@@ -424,6 +424,93 @@ public class DataMirrorTests
         Assert.DoesNotContain("Lucky Rock", o2);
         var (c3, o3, e3) = Run(null, "text", plugin, "--data", data, "--quiet");
         Assert.True(c3 == 0 && o3.Contains("Lucky Rock"), o3 + e3);   // without the mirror the live plugin is read
+    }
+
+    // code review round 1 (0.33.0): triage caught the sync's overlap error as an unreadable file and went on without
+    // the game's plugins; a mirror that can't be used must stop every command with exit 2
+    [Fact]
+    public void A_mirror_that_overlaps_the_Data_folder_stops_triage_with_exit_2()
+    {
+        using var s = new Sandbox();
+        var data = s.Sub("Game\\Data");
+        using (var g = new GameData(data)) PluginWriter.Write(BuildKit.Plugin.New("Starfield.esm", PluginStyle.Full, "test", "made-up base game"), data, g, NoGap);
+        var mod = s.Sub("mod");
+        var m = BuildKit.Plugin.New("Mod.esm", PluginStyle.Full, "test", "made-up mod");
+        m.MiscItems.AddNew("L_Rock").Name = Localized.Text("Lucky Rock");
+        using (var g = new GameData(data)) PluginWriter.Write(m, mod, g, NoGap);
+        var out_ = Path.Combine(s.Dir, "triage");
+        var (code, stdout, stderr) = Run(s.Dir, "triage", mod, "--game", Path.GetDirectoryName(data)!, "--out", out_, "--quiet");
+        Assert.True(code == 2, $"exit {code}\n{stdout}{stderr}");
+        Assert.Contains("overlap", stdout + stderr);
+        Assert.Equal(["Starfield.esm"], Directory.GetFiles(data).Select(f => Path.GetFileName(f)!).ToArray());
+    }
+
+    [Fact]
+    public void A_failed_sync_is_remembered_and_raised_again_as_a_MirrorException()
+    {
+        using var s = new Sandbox();
+        var data = s.Sub("Data");
+        Put(Path.Combine(data, "A.esm"), "a", new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc));
+        var before = DataMirror.Settings;
+        DataMirror.Settings = Fast(new StringWriter());
+        try
+        {
+            DataFolder.Reset(s.Dir, quiet: true);   // holds the Data folder: refused
+            var e1 = Assert.Throws<MirrorException>(() => DataFolder.Plugins(data));
+            var e2 = Assert.Throws<MirrorException>(() => DataFolder.Plugins(data));
+            Assert.Contains("overlap", e2.Message);
+            Assert.Equal(e1.Message, e2.Message);
+            Assert.Empty(DataFolder.Results);
+        }
+        finally
+        {
+            DataFolder.Reset();
+            DataMirror.Settings = before;
+        }
+    }
+
+    // code review round 1 (0.33.0): edit, diff and gap read a Data plugin's copy without checking it was made, and
+    // stopped on a bare "could not find file" for a path in the mirror folder
+    [Fact]
+    public void Edit_diff_and_gap_say_why_when_a_Data_plugin_has_no_copy()
+    {
+        using var s = new Sandbox();
+        var data = s.Sub("Data");
+        var mirror = Path.Combine(s.Dir, "Mirror");
+        using (var g = new GameData(data)) PluginWriter.Write(BuildKit.Plugin.New("Starfield.esm", PluginStyle.Full, "test", "made-up base game"), data, g, NoGap);
+        using (var g = new GameData(data)) PluginWriter.Write(BuildKit.Plugin.New("Mod.esm", PluginStyle.Full, "test", "made-up mod"), data, g, NoGap);
+        var plugin = Path.Combine(data, "Mod.esm");
+        var before = DataMirror.Settings;
+        DataMirror.Settings = Fast(new StringWriter());
+        try
+        {
+            DataFolder.Reset(mirror, quiet: true);
+            var folder = DataFolder.Plugins(data);
+            File.Delete(Path.Combine(folder, "Mod.esm"));   // as when the plugin was held open during the first sync
+            void Says(Exception e)
+            {
+                Assert.IsType<FileNotFoundException>(e);
+                Assert.Contains("Mod.esm couldn't be copied to the SFMODCHECK_MIRROR folder", e.Message);
+            }
+            Says(Assert.ThrowsAny<Exception>(() => EditProof.Run(plugin, Path.Combine(s.Dir, "Out.esm"), new EditPlan { SetLight = true }, data, [])));
+            var input = new DiffInput { Path = plugin, Kind = TriageInputKind.Plugin };
+            Says(Assert.ThrowsAny<Exception>(() => DiffCommand.Gather(input, Path.Combine(s.Dir, "unpacked"), data, folder)));
+            Assert.False(File.Exists(Path.Combine(s.Dir, "Out.esm")));
+            // gap, in process (the same sync, so the copy stays missing): the RESULT line says why
+            var oldOut = Console.Out; var oldErr = Console.Error;
+            var o = new StringWriter(); var e = new StringWriter();
+            int code;
+            Console.SetOut(o); Console.SetError(e);
+            try { code = GapCheck.Command([plugin, "--data", data, "--quiet"], "9.9.9", "byline"); }
+            finally { Console.SetOut(oldOut); Console.SetError(oldErr); }
+            Assert.True(code == 2, o.ToString() + e);
+            Assert.Contains("Mod.esm couldn't be copied to the SFMODCHECK_MIRROR folder", o.ToString());
+        }
+        finally
+        {
+            DataFolder.Reset();
+            DataMirror.Settings = before;
+        }
     }
 
     /// <summary>The built program with SFMODCHECK_MIRROR set to mirror (null = not set; ExeTests.RunSplit always clears it).</summary>

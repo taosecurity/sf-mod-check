@@ -44,6 +44,11 @@ internal sealed class MirrorSettings
     public TextWriter? Err;
 }
 
+/// <summary>SFMODCHECK_MIRROR can't be used for this Data folder (it overlaps it, or its folder can't be made or
+/// locked). Not an IOException on purpose: code that skips an unreadable file must not skip this, so the command stops
+/// with exit 2 as the docs say.</summary>
+public sealed class MirrorException(string message, Exception? inner = null) : Exception(message, inner);
+
 /// <summary>What one sync did.</summary>
 public sealed class MirrorResult
 {
@@ -117,8 +122,8 @@ public static class DataMirror
     internal static string Size(long bytes) =>
         bytes >= 1L << 30 ? $"{bytes / (double)(1L << 30):F2} GB" : bytes >= 1L << 20 ? $"{bytes / (double)(1L << 20):F1} MB" : $"{bytes:N0} bytes";
 
-    /// <summary>Brings the copy of dataDir's plugins under mirrorRoot up to date and returns what it did. Throws an
-    /// IOException naming SFMODCHECK_MIRROR when the copy's folder can't be made or lies inside the Data folder.</summary>
+    /// <summary>Brings the copy of dataDir's plugins under mirrorRoot up to date and returns what it did. Throws a
+    /// MirrorException naming SFMODCHECK_MIRROR when the copy's folder can't be made or overlaps the Data folder.</summary>
     /// <param name="quiet">--quiet: no progress lines and no summary on stderr (warnings still show)</param>
     internal static MirrorResult Sync(string dataDir, string mirrorRoot, bool quiet, MirrorSettings s)
     {
@@ -129,7 +134,7 @@ public static class DataMirror
         var r = new MirrorResult { Folder = folder, Source = source };
         // never write into the Data folder: a mirror folder inside it (or the Data folder itself) is refused
         if (Inside(folder, source) || Inside(source, Path.GetFullPath(mirrorRoot)))
-            throw new IOException($"SFMODCHECK_MIRROR ({Path.GetFullPath(mirrorRoot)}) and the Data folder {source} overlap; set SFMODCHECK_MIRROR to a folder outside the Data folder");
+            throw new MirrorException($"SFMODCHECK_MIRROR ({Path.GetFullPath(mirrorRoot)}) and the Data folder {source} overlap; set SFMODCHECK_MIRROR to a folder that is not inside the Data folder and does not hold it");
         try
         {
             Directory.CreateDirectory(folder);
@@ -139,7 +144,7 @@ public static class DataMirror
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            throw new IOException($"the SFMODCHECK_MIRROR folder {folder} can't be used ({e.Message}); fix or clear SFMODCHECK_MIRROR", e);
+            throw new MirrorException($"the SFMODCHECK_MIRROR folder {folder} can't be used ({e.Message}); fix or clear SFMODCHECK_MIRROR", e);
         }
 
         using var held = TakeLock(folder, source, quiet, s, err, r);
@@ -305,7 +310,7 @@ public static class DataMirror
         }
         catch (UnauthorizedAccessException e)
         {
-            throw new IOException($"the SFMODCHECK_MIRROR folder {folder} can't be used ({e.Message}); fix or clear SFMODCHECK_MIRROR", e);
+            throw new MirrorException($"the SFMODCHECK_MIRROR folder {folder} can't be used ({e.Message}); fix or clear SFMODCHECK_MIRROR", e);
         }
         var sw = Stopwatch.StartNew();
         if (!quiet) err.WriteLine($"mirror: another sf-mod-check run is updating the copy in {folder}; waiting up to {s.LockWait.TotalSeconds:F0} s");

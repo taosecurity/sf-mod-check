@@ -12,7 +12,8 @@ public static class Fatal
     /// out of memory (OutOfMemoryException and its InsufficientMemoryException), and InsufficientExecutionStackException.
     /// The last is thrown when a thread's stack is nearly used up: the C# compiler puts that check in every record type's
     /// ToString, and Mutagen, System.Text.Json and System.Linq.Expressions call it too, so it can happen here and
-    /// carrying on after it is unsafe. Wrapped errors count: the inner exceptions are followed (reflection wraps an error
+    /// carrying on after it is unsafe. 0.33.0: also MirrorException (SFMODCHECK_MIRROR can't be used for the Data
+    /// folder), so no part of a run goes on without the game's plugins. Wrapped errors count: the inner exceptions are followed (reflection wraps an error
     /// from a property getter in TargetInvocationException), and so is every inner exception of an AggregateException,
     /// not only the first.</summary>
     public static bool IsFatal(Exception? e) => IsFatal(e, 0);
@@ -22,7 +23,7 @@ public static class Fatal
         // depth: a guard against an exception chain that loops back on itself; real chains are a few levels deep
         for (var x = e; x is not null && depth < 64; x = x.InnerException, depth++)
         {
-            if (x is MemoryLimitException or OutOfMemoryException or InsufficientExecutionStackException) return true;
+            if (x is MemoryLimitException or OutOfMemoryException or InsufficientExecutionStackException or MirrorException) return true;
             if (x is AggregateException ag)
                 foreach (var inner in ag.InnerExceptions)
                     if (IsFatal(inner, depth + 1)) return true;

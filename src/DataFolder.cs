@@ -36,6 +36,8 @@ public static class DataFolder
     static readonly Dictionary<string, string> copyOf = new(PathCase);
     static readonly Dictionary<string, string> realOf = new(PathCase);
     static readonly List<MirrorResult> results = new();
+    // Data folder -> why its sync failed: later asks throw the same error instead of trying again
+    static readonly Dictionary<string, MirrorException> failed = new(PathCase);
 
     /// <summary>The syncs this process made (one per Data folder), for the tests.</summary>
     internal static IReadOnlyList<MirrorResult> Results { get { lock (gate) return results.ToList(); } }
@@ -50,6 +52,7 @@ public static class DataFolder
             copyOf.Clear();
             realOf.Clear();
             results.Clear();
+            failed.Clear();
         }
     }
 
@@ -67,7 +70,15 @@ public static class DataFolder
         {
             if (copyOf.TryGetValue(real, out var known)) return known;
             if (realOf.ContainsKey(real)) return real;   // already a copy's folder
-            var r = DataMirror.Sync(real, root, Quiet, DataMirror.Settings);
+            if (failed.TryGetValue(real, out var why)) throw new MirrorException(why.Message, why);
+            MirrorResult r;
+            try { r = DataMirror.Sync(real, root, Quiet, DataMirror.Settings); }
+            catch (MirrorException e)
+            {
+                failed[real] = e;
+                Log.Write($"mirror: {e.Message}");
+                throw;
+            }
             copyOf[real] = r.Folder;
             realOf[r.Folder] = real;
             results.Add(r);
@@ -95,6 +106,18 @@ public static class DataFolder
             return mapped;
         }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return path; }
+    }
+
+    /// <summary>As PluginPath, for commands that then read the file: when the plugin's copy couldn't be made (it was
+    /// held open during the sync and had no older copy), throws a FileNotFoundException that names the real plugin and
+    /// says why, in place of a bare "can't find" for a path in the mirror folder.</summary>
+    public static string CopyPath(string path, string dataDir)
+    {
+        var mapped = PluginPath(path, dataDir);
+        if (mapped == path || File.Exists(mapped)) return mapped;
+        Log.Write($"{path} has no copy at {mapped}");
+        throw new FileNotFoundException($"{Path.GetFileName(path)} couldn't be copied to the SFMODCHECK_MIRROR folder " +
+            $"{Path.GetDirectoryName(mapped)} (see the warning above); try again once nothing else is changing the Data folder", path);
     }
 
     /// <summary>The Data folder a copy's folder was made from; null for any other folder.</summary>

@@ -142,7 +142,7 @@ public static class EditProof
         // 0.33.0: an input in the Data folder is read from the mirror's copy, and masters come from the copy (the
         // input and --out checks above keep the real path); the plugin's own folder is never mirrored
         var pluginDir = dataIsOwnFolder ? dataDir : DataFolder.Plugins(dataDir);
-        var readFrom = dataIsOwnFolder ? inFull : DataFolder.PluginPath(inFull, dataDir);
+        var readFrom = dataIsOwnFolder ? inFull : DataFolder.CopyPath(inFull, dataDir);
         CheckOutName(readFrom, outName, plan);
         var dirs = MasterDirs(readFrom, mastersDirs, pluginDir);
         var find = MasterFinder(dirs);

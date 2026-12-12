@@ -222,7 +222,7 @@ public static class GapCheck
                 $"{plugin} doesn't exist. Give the path of a plugin (.esm, .esp or .esl), with quotes around it if it has spaces.");
         foreach (var m in mastersDirs.Where(m => !Directory.Exists(m)))
             return CantCheck("a --masters-dir folder doesn't exist", $"--masters-dir {m} doesn't exist. Give a folder that holds the plugin's masters.");
-        var full = DataFolder.PluginPath(Path.GetFullPath(plugin), data);   // 0.33.0: a plugin in the Data folder is read from the mirror's copy
+        var full = DataFolder.CopyPath(Path.GetFullPath(plugin), data);   // 0.33.0: a plugin in the Data folder is read from the mirror's copy
         var dirs = new[] { Path.GetDirectoryName(full)! }.Concat(mastersDirs.Select(Path.GetFullPath)).Append(DataFolder.Plugins(data))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         Log.Write($"gap check {Log.Describe(full)}: masters searched in {string.Join(" | ", dirs)}");
