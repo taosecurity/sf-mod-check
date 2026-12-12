@@ -12,7 +12,7 @@ public class DataMirrorTests
 {
     static readonly WriteOptions NoGap = new() { GapCheck = false, FixEffects = false };
 
-    static MirrorSettings Fast(TextWriter err) => new() { Err = err, RetryDelay = TimeSpan.FromMilliseconds(10), LockWait = TimeSpan.FromMilliseconds(200), LockPoll = TimeSpan.FromMilliseconds(20) };
+    internal static MirrorSettings Fast(TextWriter err) => new() { Err = err, RetryDelay = TimeSpan.FromMilliseconds(10), LockWait = TimeSpan.FromMilliseconds(200), LockPoll = TimeSpan.FromMilliseconds(20) };
 
     static void Put(string path, string text, DateTime time)
     {
@@ -505,6 +505,13 @@ public class DataMirrorTests
             finally { Console.SetOut(oldOut); Console.SetError(oldErr); }
             Assert.True(code == 2, o.ToString() + e);
             Assert.Contains("Mod.esm couldn't be copied to the SFMODCHECK_MIRROR folder", o.ToString());
+            // code review round 2 (0.33.0): the older --gap-check form read the live plugin, not its copy
+            o = new StringWriter(); e = new StringWriter();
+            Console.SetOut(o); Console.SetError(e);
+            try { code = GapCheck.Cli([plugin, "--data", data, "--quiet"]); }
+            finally { Console.SetOut(oldOut); Console.SetError(oldErr); }
+            Assert.True(code == 2, o.ToString() + e);
+            Assert.Contains("Mod.esm couldn't be copied to the SFMODCHECK_MIRROR folder", e.ToString());
         }
         finally
         {

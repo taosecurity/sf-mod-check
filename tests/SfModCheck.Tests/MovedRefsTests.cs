@@ -133,6 +133,40 @@ public class MovedRefsTests
         Assert.Empty(MovedRefs.Release(ReleaseNeedsTests.Context(s, pkg, data)));
     }
 
+    // code review round 2 (0.33.0): with SFMODCHECK_MIRROR on, --moved-since read an older build given in the Data
+    // folder (and its masters' headers) from the live Data folder, not from the copy every other release step reads
+    [Fact]
+    public void Release_moved_since_reads_an_older_build_in_the_Data_folder_from_the_mirror_copy()
+    {
+        using var s = new Sandbox();
+        var data = s.Sub("GameData");
+        var live = Path.Combine(data, "MvMod.esm");
+        File.Copy(Build(s, "old", false), live);
+        var pkg = Path.GetDirectoryName(Build(s, "MvMod", true))!;
+        var before = DataMirror.Settings;
+        DataMirror.Settings = DataMirrorTests.Fast(new StringWriter());
+        try
+        {
+            DataFolder.Reset(Path.Combine(s.Dir, "Mirror"), quiet: true);
+            var copies = DataFolder.Plugins(data);   // the copy holds the older build
+            File.Copy(Path.Combine(pkg, "MvMod.esm"), live, overwrite: true);   // the live file changes after the sync
+            var f = MovedRefs.Release(ReleaseNeedsTests.Context(s, pkg, data, o => o.MovedSince = live)).ToList();
+            Assert.True(f.Count(x => x.Level == Level.Warning && x.Rule == MovedRefs.Rule) == 3, ReleaseNeedsTests.List(f));
+            Directory.Delete(Path.Combine(s.Dir, "zips"), true);
+            Directory.Delete(Path.Combine(s.Dir, "work"), true);
+
+            // no copy (held open during the sync): the finding says why, and nothing is read live
+            File.Delete(Path.Combine(copies, "MvMod.esm"));
+            f = MovedRefs.Release(ReleaseNeedsTests.Context(s, pkg, data, o => o.MovedSince = live)).ToList();
+            Assert.Contains(f, x => x.Level == Level.Warning && x.Text.Contains("MvMod.esm couldn't be copied to the SFMODCHECK_MIRROR folder"));
+        }
+        finally
+        {
+            DataFolder.Reset();
+            DataMirror.Settings = before;
+        }
+    }
+
     [Fact]
     public void Release_exe_fails_with_moved_as_problem_and_refuses_bad_option_values()
     {

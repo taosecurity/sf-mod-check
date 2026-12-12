@@ -119,7 +119,8 @@ public static class GapCheck
             else if (a[i] == "--quiet") quiet = true;
         }
         Result r;
-        try { r = Check(a[0], mdir == null ? [DataFolder.Plugins(data)] : [mdir, DataFolder.Plugins(data)]); }
+        // 0.33.0 (code review round 2): a plugin in the Data folder is read from the mirror's copy, as `gap` does
+        try { r = Check(DataFolder.CopyPath(a[0], data), mdir == null ? [DataFolder.Plugins(data)] : [mdir, DataFolder.Plugins(data)]); }
         catch (MasterNotFoundException e) { Console.WriteLine(e.Message); return 1; }
         catch (Exception e) when (Fatal.Recoverable(e)) { Console.Error.WriteLine($"can't check {a[0]}: {e.Message}"); return 2; }
         var lines = r.Lines();

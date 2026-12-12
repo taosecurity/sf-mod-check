@@ -158,7 +158,9 @@ public static class MovedRefs
             return findings;
         }
         var input = new DiffInput { Path = full, Kind = kind };
-        try { DiffCommand.Gather(input, System.IO.Path.Combine(c.Work, "moved-since"), c.DataDir); }
+        // 0.33.0 (code review round 2): an older build in the Data folder, and the masters' headers, come from the
+        // mirror's copy like every other release step (c.PluginDir is the Data folder itself when the mirror is off)
+        try { DiffCommand.Gather(input, System.IO.Path.Combine(c.Work, "moved-since"), c.DataDir, c.PluginDir); }
         catch (Exception e) when (TriageCommand.IsFileSystem(e) || e is InvalidDataException or SharpCompress.Common.InvalidFormatException
                                       or SharpCompress.Common.ArchiveException or NotSupportedException or IOException or UnauthorizedAccessException)
         {
@@ -171,7 +173,7 @@ public static class MovedRefs
         foreach (var rel in input.Files.Where(f => RelPath.Extension(f).ToLowerInvariant() is ".esm" or ".esp" or ".esl").Order(StringComparer.Ordinal))
             oldPlugins.TryAdd(RelPath.FileName(rel)!, input.Full(rel));
         Log.Write($"moved-since: {oldPlugins.Count} plugin(s) in the older build: {string.Join(", ", oldPlugins.Keys)}");
-        var oldLook = DiffCommand.MasterLookup(input, c.DataDir, "older build");
+        var oldLook = DiffCommand.MasterLookup(input, c.PluginDir, "older build");
         var cache = new Dictionary<string, RawHeader?>(StringComparer.OrdinalIgnoreCase);
         RawHeader? NewLook(string name)
         {
