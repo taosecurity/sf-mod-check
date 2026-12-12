@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.33.0
+## 0.33.0 (2026-12-11)
 
 `sf-mod-check` can now read plugins from a copy of your Data folder, so Vortex or another mod manager can change mods while a long run works.
 
