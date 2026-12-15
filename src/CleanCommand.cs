@@ -744,6 +744,9 @@ public static class CleanCommand
             var persistent = u.Undeleted.Count(x => x.Persistent);
             yield return $"  deleted refs undeleted and disabled: {u.Undeleted.Count}{(u.Undeleted.Count > 0 ? $" ({string.Join(", ", types)}{(persistent > 0 ? $"; {persistent} persistent, their position kept" : "")})" : "")}" +
                          $"{(skipped.Count > 0 ? $"; left deleted: {skipped.Count} ({string.Join(", ", left)}), e.g. {SafeText.OneLine(skipped[0].FormKey)}: {SafeText.OneLine(skipped[0].Reason)}" : "")}";
+            if (u.CellMoved.Count > 0 || u.CellKept.Count > 0)
+                yield return $"  undeleted refs the plugin kept in another cell than their master version: {u.CellMoved.Count} moved into the master version's cell" +
+                             (u.CellKept.Count > 0 ? $", {u.CellKept.Count} left where they are (the plugin doesn't hold that cell), e.g. {SafeText.OneLine(u.CellKept[0])}" : "");
         }
         if (r.Restore is { } rs)
         {

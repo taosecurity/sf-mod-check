@@ -229,8 +229,9 @@ public static class CleanProof
             var mv = InCell(ck, outRec.FormKey);
             if (mv.Rec == null)
             {
-                // the plugin's copy sits in another cell than the master versions (the mod moved it before deleting it;
-                // fix 2, as xEdit, leaves it in the plugin's cell): the cell the masters hold it in, found raw
+                // the plugin's copy sits in another cell than the master versions (the mod moved it before deleting it,
+                // and fix 2 left it there: a persistent or interior ref, or a grid cell the plugin doesn't hold): the
+                // cell the masters hold it in, found raw
                 elsewhere ??= MasterCells(wanted, masterNames, masters);
                 if (elsewhere.TryGetValue(key, out var mc) && mc != ck) { mv = InCell(mc, outRec.FormKey); moved++; }
             }

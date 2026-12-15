@@ -79,6 +79,11 @@ public sealed class UdrFix
     public List<CleanSkip> Skipped { get; } = [];
     public List<string> OnamAdded { get; } = [];
     public List<string> BaseDiffers { get; } = [];
+    /// <summary>Undeleted temporary refs moved from another grid cell into the cell their master version sits in.</summary>
+    public List<string> CellMoved { get; } = [];
+    /// <summary>Undeleted temporary refs left in another grid cell than their master version's: the plugin doesn't hold
+    /// that cell, and clean adds none.</summary>
+    public List<string> CellKept { get; } = [];
 }
 
 /// <summary>One deleted record fix 5 or 6 restores (or would restore, when its option isn't given): its type, FormKey
@@ -568,8 +573,9 @@ public static class Clean
         }
         if (todo.Count == 0) return result;
 
-        // the source of each: the masters from the last to the first, the first holding a version that isn't deleted
-        var source = new Dictionary<(string, uint), (string Master, string Sig, byte[] Body)>();
+        // the source of each: the masters from the last to the first, the first holding a version that isn't deleted;
+        // Cell is the exterior cell (as a key) when that version is a temporary ref of a worldspace's grid cell
+        var source = new Dictionary<(string, uint), (string Master, string Sig, byte[] Body, (string, uint)? Cell)>();
         var deletedThere = new HashSet<(string, uint)>();
         // the player as the plugin stores it: Starfield.esm's index (made-up test plugins without it: index 0)
         int gameIndex = ids.List(Style.Full).ToList().FindIndex(m => m.Equals(GameMaster, StringComparison.OrdinalIgnoreCase));
@@ -586,24 +592,31 @@ public static class Clean
             if (targets.Count == 0) continue;
             var mIds = new IdMap(m, head.Style, head.Masters.Select(x => (x, StyleOf(x))));
             sameIds[m] = SameWriting(mIds, m, head.Style, ids);
-            var found = new Dictionary<(string, uint), (string Sig, byte[] Body)>();
+            var found = new Dictionary<(string, uint), (string Sig, byte[] Body, (string, uint)? Cell)>();
+            (string, uint)? KeyInMaster(uint v)
+            {
+                var d = mIds.Decode(v);
+                return d.File == null ? null : (d.File.ToLowerInvariant(), IdMap.Mask(d.Local, d.File == m ? head.Style : StyleOf(d.File)));
+            }
             using (var mf = new RawFile(path!))
-                new RawWalker(mf, deep: false, (_, _, _) => { })
+            {
+                RawWalker? walker = null;
+                walker = new RawWalker(mf, deep: false, (_, _, _) => { })
                 {
                     OnRecord = rec =>
                     {
                         if (!RefSigs.Contains(rec.Sig)) return;
-                        var d = mIds.Decode(rec.FormId);
-                        if (d.File == null) return;
-                        var k = (d.File.ToLowerInvariant(), IdMap.Mask(d.Local, d.File == m ? head.Style : StyleOf(d.File)));
-                        if (!targets.Contains(k) || found.ContainsKey(k)) return;
+                        if (KeyInMaster(rec.FormId) is not { } k || !targets.Contains(k) || found.ContainsKey(k)) return;
                         if ((rec.Flags & Flags.Deleted) != 0) { deletedThere.Add(k); return; }
                         var stored = mf.Span(rec.Offset + 24, (int)rec.Size);
                         var body = (rec.Flags & Flags.Compressed) == 0 ? stored.ToArray() : Subrecords.Decompress(stored, out _);
-                        if (body != null) found[k] = (rec.Sig, body);
+                        var cell = walker!.CurrentWorld != null && walker.CurrentGroupType == 9 && walker.CurrentCell is { } c ? KeyInMaster(c) : null;
+                        if (body != null) found[k] = (rec.Sig, body, cell);
                     },
-                }.Walk();
-            foreach (var (k, v) in found) source[k] = (m, v.Sig, v.Body);
+                };
+                walker.Walk();
+            }
+            foreach (var (k, v) in found) source[k] = (m, v.Sig, v.Body, v.Cell);
         }
 
         // the header's ONAM, as keys, for the entries to add
@@ -621,6 +634,12 @@ public static class Clean
         var toAdd = new List<uint>();
 
         var changes = new Dictionary<long, PluginEdit.RecordChange>();
+        // where each record and cell sits in the plugin, and its exterior cells by key, for the cell moves
+        var places = Places(input, 24 + hsize);
+        var cellByKey = new Dictionary<(string, uint), uint>();
+        foreach (var (cid, info) in places.Cells)
+            if (info.Exterior && KeyOfStored(cid) is { } ck) cellByKey.TryAdd(ck, cid);
+        var moves = new Dictionary<uint, uint>();
         foreach (var (k, (rec, fk)) in todo.OrderBy(t => t.Value.Rec.Offset))
         {
             if (!source.TryGetValue(k, out var src))
@@ -647,6 +666,22 @@ public static class Clean
             }
             changes[rec.Offset] = new PluginEdit.RecordChange(rec.FormId, null) { Replace = body, Flags = (rec.Flags & ~Flags.Deleted) | DisabledFlag };
             result.Undeleted.Add(new(rec.Sig, fk, editorId, src.Master, rec.FormId, persistent));
+            // a temporary ref the plugin keeps in another grid cell of the world than its master version's goes into the
+            // master version's cell (xEdit parity: its undelete places the ref by its restored position)
+            if (!persistent && src.Cell is { } mc && places.Records.TryGetValue(rec.Offset, out var at) && at is { GroupType: 9, Cell: { } cur, World: { } world }
+                && places.Cells.TryGetValue(cur, out var curInfo) && curInfo.Exterior && KeyOfStored(cur) != mc)
+            {
+                if (cellByKey.TryGetValue(mc, out var target) && places.Cells[target].World == world)
+                {
+                    moves[rec.FormId] = target;
+                    result.CellMoved.Add(fk);
+                }
+                else
+                {
+                    result.CellKept.Add(fk);
+                    Log.Write($"clean: undelete: {rec.Sig} {fk} stays in the plugin's cell {cur:X8}: its version in {src.Master} sits in cell {mc.Item2:X6}:{mc.Item1}, which the plugin doesn't hold (clean adds no cell)");
+                }
+            }
             if (master && !persistent && StyleOf(names.First(n => n.Equals(k.File, StringComparison.OrdinalIgnoreCase))) != Style.Light && !listed.Contains(k))
             {
                 toAdd.Add(rec.FormId);
@@ -678,8 +713,164 @@ public static class Clean
             Log.Write($"clean: undelete: {toAdd.Count} ONAM entr{(toAdd.Count == 1 ? "y" : "ies")} added, e.g. {string.Join(", ", result.OnamAdded.Take(3))}");
         }
         result.Output = PluginEdit.Rewrite(input, header, (rec, _) => changes.TryGetValue(rec.Offset, out var c) ? c : null);
-        Log.Write($"clean: undelete: {result.Undeleted.Count} ref(s) undeleted and disabled ({string.Join(", ", result.Undeleted.GroupBy(u => u.Sig).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {g.Key}"))}), {result.Undeleted.Count(u => u.Persistent)} persistent; {result.Skipped.Count} left deleted");
+        if (moves.Count > 0)
+        {
+            result.Output = MoveToCells(result.Output, moves);
+            Log.Write($"clean: undelete: {moves.Count} temporary ref(s) moved into the cell their master version sits in, e.g. {string.Join(", ", result.CellMoved.Take(3))}");
+        }
+        Log.Write($"clean: undelete: {result.Undeleted.Count} ref(s) undeleted and disabled ({string.Join(", ", result.Undeleted.GroupBy(u => u.Sig).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {g.Key}"))}), {result.Undeleted.Count(u => u.Persistent)} persistent; {result.Skipped.Count} left deleted" +
+                  (result.CellKept.Count > 0 ? $"; {result.CellKept.Count} left in another cell than their master version's (that cell isn't in the plugin)" : ""));
         return result;
+    }
+
+    /// <summary>Where records sit in a plugin, raw: for each record (by offset) the stored FormID of the cell it is under
+    /// (a type 6 group's cell: the CELL record just before it, else its label), the type of the group it sits in
+    /// directly and the worldspace (the nearest type 1 group's label); for each CELL record (by stored FormID, the first
+    /// copy) its worldspace and whether it is a grid cell (directly in a type 5 exterior sub-block).</summary>
+    internal sealed record PlaceInfo(Dictionary<long, (uint? Cell, int GroupType, uint? World)> Records, Dictionary<uint, (uint? World, bool Exterior)> Cells);
+
+    internal static PlaceInfo Places(byte[] b, long start)
+    {
+        var recs = new Dictionary<long, (uint? Cell, int GroupType, uint? World)>();
+        var cells = new Dictionary<uint, (uint? World, bool Exterior)>();
+        void Go(long pos, long end, int type, uint? cell, uint? world)
+        {
+            uint? lastCell = null;
+            while (pos + 24 <= end)
+            {
+                var size = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan((int)pos + 4));
+                if (b.AsSpan((int)pos, 4).SequenceEqual("GRUP"u8))
+                {
+                    var label = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan((int)pos + 8));
+                    var t = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan((int)pos + 12));
+                    Go(pos + 24, pos + size, t, t == 6 ? lastCell ?? label : cell, t == 1 ? label : world);
+                    lastCell = null;
+                    pos += size;
+                    continue;
+                }
+                var id = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan((int)pos + 12));
+                recs[pos] = (cell, type, world);
+                if (b.AsSpan((int)pos, 4).SequenceEqual("CELL"u8))
+                {
+                    cells.TryAdd(id, (world, type == 5));
+                    lastCell = id;
+                }
+                else lastCell = null;
+                pos += 24 + size;
+            }
+        }
+        Go(start, b.Length, -1, null, null);
+        return new(recs, cells);
+    }
+
+    /// <summary>Moves placed refs (by stored FormID) into the temporary-children group (type 9) of another cell the
+    /// plugin holds (by the cell's stored FormID): each ref leaves its group (a group it leaves empty goes, as
+    /// PluginEdit.Rewrite does) and is added at the end of the cell's type 9 group, which is made when the cell has none
+    /// (before a type 10 group), with the cell's type 6 children group right after the cell record when that is missing
+    /// too. A new group copies its stamp from the group around it.</summary>
+    internal static byte[] MoveToCells(byte[] buf, Dictionary<uint, uint> moves)
+    {
+        var hsize = (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(4));
+        var taken = new List<(uint Id, byte[] Bytes)>();
+        var without = PluginEdit.Rewrite(buf, buf.AsSpan(0, 24 + hsize).ToArray(), (rec, _) =>
+        {
+            if (!RefSigs.Contains(rec.Sig) || !moves.ContainsKey(rec.FormId)) return null;
+            if (taken.Any(t => t.Id == rec.FormId)) throw new PluginEdit.WriterPlanException($"internal error: the ref {rec.FormId:X8} to move is stored twice");
+            taken.Add((rec.FormId, buf.AsSpan((int)rec.Offset, 24 + (int)rec.Size).ToArray()));
+            return PluginEdit.RecordChange.Dropped(rec.FormId);
+        });
+        if (taken.Count != moves.Count) throw new PluginEdit.WriterPlanException($"internal error: {moves.Count - taken.Count} ref(s) to move not found");
+        var into = new Dictionary<uint, List<byte[]>>();
+        foreach (var (id, bytes) in taken)
+        {
+            if (!into.TryGetValue(moves[id], out var l)) into[moves[id]] = l = [];
+            l.Add(bytes);
+        }
+        var o = new MemoryStream(without.Length + taken.Sum(t => t.Bytes.Length) + 48 * into.Count);
+        o.Write(without.AsSpan(0, 24 + hsize));
+        InsertInto(without, 24 + hsize, without.Length, o, into, null);
+        if (into.Count > 0) throw new PluginEdit.WriterPlanException($"internal error: cell(s) {string.Join(", ", into.Keys.Select(k => k.ToString("X8")))} to move refs into not found");
+        return o.ToArray();
+    }
+
+    static void InsertInto(byte[] b, long pos, long end, MemoryStream o, Dictionary<uint, List<byte[]>> into, byte[]? around)
+    {
+        List<byte[]>? pending = null;   // the refs for the CELL record just copied, until its children group
+        uint pendingCell = 0;
+        while (pos + 24 <= end)
+        {
+            var size = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan((int)pos + 4));
+            if (b.AsSpan((int)pos, 4).SequenceEqual("GRUP"u8))
+            {
+                var type = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan((int)pos + 12));
+                var hdr = b.AsSpan((int)pos, 24).ToArray();
+                if (pending != null && type != 6) { NewGroup(o, pendingCell, 6, around, g => NewGroup(g, pendingCell, 9, around, x => Refs(x, pending))); pending = null; }
+                var start = o.Position;
+                o.Write(hdr);
+                if (pending != null)
+                {
+                    // the cell's children: add to its type 9 group, or make one before a type 10 group or at the end
+                    var refs = pending;
+                    pending = null;
+                    bool done = false;
+                    long p = pos + 24, e = pos + size;
+                    while (p + 24 <= e)
+                    {
+                        var s = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan((int)p + 4));
+                        bool grp = b.AsSpan((int)p, 4).SequenceEqual("GRUP"u8);
+                        var t = grp ? System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan((int)p + 12)) : 0;
+                        long len = grp ? s : 24 + s;
+                        if (!done && grp && t == 10) { NewGroup(o, pendingCell, 9, hdr, x => Refs(x, refs)); done = true; }
+                        if (!done && grp && t == 9)
+                        {
+                            var gs = o.Position;
+                            o.Write(b, (int)p, (int)len);
+                            Refs(o, refs);
+                            Size(o, gs);
+                            done = true;
+                        }
+                        else o.Write(b, (int)p, (int)len);
+                        p += len;
+                    }
+                    if (!done) NewGroup(o, pendingCell, 9, hdr, x => Refs(x, refs));
+                }
+                else InsertInto(b, pos + 24, pos + size, o, into, hdr);
+                Size(o, start);
+                pos += size;
+                continue;
+            }
+            if (pending != null) { NewGroup(o, pendingCell, 6, around, g => NewGroup(g, pendingCell, 9, around, x => Refs(x, pending))); pending = null; }
+            o.Write(b, (int)pos, 24 + (int)size);
+            if (b.AsSpan((int)pos, 4).SequenceEqual("CELL"u8))
+            {
+                var id = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan((int)pos + 12));
+                if (into.Remove(id, out var l)) (pending, pendingCell) = (l, id);
+            }
+            pos += 24 + size;
+        }
+        if (pending != null) NewGroup(o, pendingCell, 6, around, g => NewGroup(g, pendingCell, 9, around, x => Refs(x, pending)));
+
+        static void Refs(MemoryStream o, List<byte[]> refs) { foreach (var r in refs) o.Write(r); }
+        static void NewGroup(MemoryStream o, uint label, int type, byte[]? around, Action<MemoryStream> body)
+        {
+            var start = o.Position;
+            var h = new byte[24];
+            "GRUP"u8.CopyTo(h);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(h.AsSpan(8), label);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(h.AsSpan(12), type);
+            around?.AsSpan(16, 8).CopyTo(h.AsSpan(16));
+            o.Write(h);
+            body(o);
+            Size(o, start);
+        }
+        static void Size(MemoryStream o, long start)
+        {
+            var back = o.Position;
+            if (back - start > uint.MaxValue) throw new EditRefusedException("The edited plugin would be over 4 GB.", "Starfield plugins can't be that big; make a smaller edit.");
+            o.Position = start + 4;
+            o.Write(BitConverter.GetBytes((uint)(back - start)));
+            o.Position = back;
+        }
     }
 
     /// <summary>Fixes 5 and 6 (opt-in, beyond xEdit): a deleted override of a record that isn't a placed ref (fix 5,

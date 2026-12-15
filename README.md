@@ -1993,8 +1993,9 @@ official plugins are refused.
 - **ITMs removed.** An override identical to its master changes nothing, but it can undo another mod's change. The
   pass repeats until nothing changes, so a cell or topic left empty and identical goes too.
 - **Deleted placed references undeleted and disabled**, the way xEdit does: the Deleted flag is cleared, the
-  reference is set initially disabled, and its fields are rebuilt from the master. A reference that can't be rebuilt is
-  left alone and listed.
+  reference is set initially disabled, and its fields are rebuilt from the master. A temporary reference the mod kept in
+  another exterior cell goes back into the master's cell, when the plugin holds that cell. A reference that can't be
+  rebuilt is left alone and listed.
 - **Masters nothing uses any more are dropped**, with the same proofs as `edit --drop-master`.
 - **Header bookkeeping:** the ONAM list loses records the plugin no longer holds, the record count is set right, and
   the next free ID is raised above the plugin's highest own FormID.
