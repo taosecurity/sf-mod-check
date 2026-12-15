@@ -1988,7 +1988,8 @@ The input is a plugin (`.esm`, `.esp` or `.esl`, or a bare name found in the Dat
 original) or a folder (every plugin in it). Plugins keep their names, so their strings and archives still match. The
 official plugins are refused.
 
-**Safe fixes, always on.** None of them changes what the mod does in the game:
+**Safe fixes, always on.** None of them changes the mod's own content (what changes in game is only another mod's
+change that the plugin was undoing; the report lists it under "What cleaning gives back"):
 
 - **ITMs removed.** An override identical to its master changes nothing, but it can undo another mod's change. The
   pass repeats until nothing changes, so a cell or topic left empty and identical goes too.

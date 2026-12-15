@@ -43,7 +43,7 @@ public sealed record LightSlot(string Verdict, int OwnRecords, int Outside, stri
     {
         "set-light" => $"this plugin could be light: its {OwnRecords} own record{(OwnRecords == 1 ? "" : "s")} all have IDs in 000800 to 000FFF, so `sf-mod-check edit <cleaned plugin> --out <new file> --set-light` frees a full plugin slot. A plugin that has this one as a master must then be saved again in the Creation Kit or xEdit.",
         "compact" => $"this plugin could be light, but compacting is needed first: {Outside} of its {OwnRecords} own records have IDs outside 000800 to 000FFF (the first is {FirstOutside}). Renumber them with xEdit's \"Compact FormIDs for ESL\" or the Creation Kit, then use `edit --set-light`.",
-        "too many" => $"this plugin can't be light: it has {OwnRecords} own records, and a light plugin holds up to {Capacity}.",
+        "too many" => $"this plugin can't be light: it has {OwnRecords.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} own records, and a light plugin holds up to {Capacity.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)}.",
         "light" => "already a light plugin.",
         _ => "a medium plugin: it uses no full plugin slot already.",
     };

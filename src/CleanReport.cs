@@ -171,6 +171,8 @@ public sealed class CleanReport
             ? $"This was a preview: no cleaned plugin and no receipt was written, only this report and its web page, in {C(OutDir)}. Without --preview, the cleaned copies are written there too."
             : AnyKept ? $"The cleaned copies are in {C(OutDir)}. The original plugins are never changed."
             : $"No cleaned copy was written, so the folder {C(OutDir)} holds only this report. The original plugins are never changed."));
+        if (AnyKept && !Preview)
+            b.Add(new ReportPara("What to do: nothing is required. Using a cleaned copy is your choice: to use it, install it as \"How to install and undo\" at the end says, and to go back, remove it. The sections below explain each fix; an ITM is a record the plugin copies unchanged from one of its masters."));
         if (MdPath != null) b.Add(new ReportPara($"This report is {C(MdPath)}, and the same report as a web page is {C(HtmlPath)}."));
         if (LoadOrder != null && !Batch) b.Add(new ReportPara($"The load order used for \"what cleaning gives back\" is {C(LoadOrder)}."));
         var official = Runs.Where(r => r.Reason == CleanCommand.OfficialSkip).ToList();
@@ -194,7 +196,7 @@ public sealed class CleanReport
             "Three proofs check the new copy against the original (diff, gap, and check).",
             "The copy is written to the output folder only when all three proofs pass.",
         ]),
-        new ReportPara("The safe fixes are the ones xEdit's Quick Auto Clean makes, and they run every time: ITMs are removed, deleted references are undeleted and disabled, unused masters are dropped, and the header's counts are set right. None of them changes what the mod does in your game."),
+        new ReportPara("The safe fixes are the ones Quick Auto Clean makes in xEdit (the tool modders use to check and clean plugins), and they run every time: ITMs are removed, deleted references are undeleted and disabled, unused masters are dropped, and the header's counts are set right. None of them changes the mod's own content. What you see in game changes only where the plugin was undoing another mod's change, as \"What cleaning gives back\" lists."),
         new ReportPara("Three more fixes go beyond xEdit, and they run only when you ask for them: --restore-deleted brings back records the mod deleted that aren't placed references, --restore-navmesh brings back deleted navmeshes, and --remove-noise removes placed references nudged by less than 0.001. The report recommends each one only when it is safe for the plugin."),
     ]) { Hue = 265, Panel = true };
 
@@ -225,7 +227,7 @@ public sealed class CleanReport
         if (AuthorNote(r) is { } note)
             b.Add(new ReportSub("Note for the mod's page (ready to paste)",
             [
-                new ReportPara("Send this to the mod's author, with this report. Please don't upload the cleaned copy yourself: the author can fix the plugin once, and every player gets the fix."),
+                new ReportPara("If you like, send this to the mod's author, with this report. Please don't upload the cleaned copy yourself: the author can fix the plugin once, and every player gets the fix."),
                 new ReportPara(note),
             ]));
         if (r.Proof is { } p)
@@ -245,7 +247,7 @@ public sealed class CleanReport
         if (r.Itm == null || r.Udr == null) return null;
         var rows = new List<List<string>>();
         static string U(uint? v) => v?.ToString("N0", CultureInfo.InvariantCulture) ?? "not set";
-        if (r.Header is { } h) rows.Add(["Records (the header's count)", U(h.CountBefore), U(h.CountAfter)]);
+        if (r.Header is { } h) rows.Add(["Records and groups (the header's count)", U(h.CountBefore), U(h.CountAfter)]);
         var itmLeft = r.Itm.Unplaced.Count;
         rows.Add(["Records identical to their master (ITMs)", (r.Itm.Removed.Count + itmLeft).ToString("N0", CultureInfo.InvariantCulture) + (r.Itm.MoreRemain ? " or more" : ""),
                   itmLeft.ToString("N0", CultureInfo.InvariantCulture) + (r.Itm.MoreRemain ? " or more" : "")]);
@@ -425,17 +427,20 @@ public sealed class CleanReport
         return b;
     }
 
-    static List<ReportBlock> ForTheAuthor(CleanCommand.PluginRun r)
+    internal static List<ReportBlock> ForTheAuthor(CleanCommand.PluginRun r)
     {
         var b = new List<ReportBlock>();
+        var light = r.Light is { Verdict: not ("light" or "medium") };
+        if (r.Noise is { Moved.Count: > 0 } || light)
+            b.Add(new ReportPara("These notes are for the mod's author. There is nothing here for you to do."));
         if (r.Noise is { Moved.Count: > 0 } n)
         {
             b.Add(new ReportPara($"Possible accidental edits: {N(n.Moved.Count, "placed reference is", "placed references are")} only moved or turned from the master, by {Num(SfModCheck.Clean.NoiseThreshold)} or more. They were left as they are. A drag in the Creation Kit's render window is the usual cause, so the author may want to look at them."));
             b.Add(new ReportTable(["Reference", "Largest change"], n.Moved.Take(Show).Select(x => new List<string> { $"{Rec(x.FormKey, x.EditorId)} {SafeText.OneLine(x.Sig)}", $"{SafeText.OneLine(x.Field)} off by {Num(x.Largest)}" }).ToList()));
             if (n.Moved.Count > Show) b.Add(new ReportPara($"{n.Moved.Count - Show} more are listed in the JSON (--json)."));
         }
-        if (r.Light is { Verdict: not ("light" or "medium") } l)
-            b.Add(new ReportPara($"Light slot: {SafeText.OneLine(l.Text.EndsWith('.') ? l.Text : l.Text + ".")}"));
+        if (light && r.Light is { } l)
+            b.Add(new ReportPara($"Light slot (for the author; the cleaned copy is fine): {SafeText.OneLine(l.Text.EndsWith('.') ? l.Text : l.Text + ".")}"));
         return b;
     }
 
@@ -444,11 +449,11 @@ public sealed class CleanReport
         new ReportList(
         [
             "The original plugin is never changed. Each cleaned copy has the same name as the original, in the output folder.",
-            "With Vortex: zip the cleaned plugin (or the output folder), drag it onto Vortex's Mods page, and enable it as a new mod. When Vortex reports a file conflict, set the cleaned mod to load after the original mod, so the cleaned plugin is the one deployed.",
+            "With Vortex: zip the cleaned plugin (or the output folder), drag it onto Vortex's Mods page, and enable it as a new mod. When Vortex reports a file conflict (a lightning-bolt icon on the Mods page), click it and set the cleaned mod to load after the original mod, so the cleaned plugin is the one deployed.",
             "With Mod Organizer 2: make a new mod from the cleaned plugin and put it below the original mod in the left pane, so its plugin wins.",
             "By hand: back up the original plugin, then copy the cleaned plugin into the game's Data folder over it.",
             "To undo: disable or remove the cleaned mod in your mod manager, or copy your backup back. The original comes back exactly as it was.",
-            "Please don't upload a cleaned copy of someone else's mod. Send this report to the mod's author instead, so every player gets the fix.",
+            "Please don't upload a cleaned copy of someone else's mod. If you like, send this report to the mod's author instead, so every player gets the fix.",
         ]),
     ]) { Hue = 150, Panel = true };
 
@@ -544,6 +549,7 @@ public sealed class CleanReport
         .flow li:not(:last-child)::after { content: "\2192"; position: absolute; right: -8px; top: 50%; transform: translate(50%, -50%); color: var(--muted); }
         .flow-title { font-weight: 600; }
         header h1, header p { overflow-wrap: anywhere; }
+        section h2, section h3, section h4, section p, section li { overflow-wrap: anywhere; }
         """;
 
     public string Html(List<ReportSection> doc)
@@ -563,7 +569,7 @@ public sealed class CleanReport
         h.Append($"<p class=\"eyebrow\">sf-mod-check {HtmlEncode(Version)} &middot; {Started.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}{(Preview ? " &middot; preview" : "")}</p>\n");
         h.Append($"<h1>{H(Title)}</h1>\n");
         h.Append("<p class=\"lede\">This report says what sf-mod-check's clean command did to each plugin, why it matters in your game, and how to install or undo the cleaned copy.</p>\n");
-        h.Append("<p class=\"byline\">sf-mod-check is by <a href=\"https://github.com/taosecurity\">Richard Bejtlich</a> &middot; <a href=\"https://www.youtube.com/@RichardBejtlich\">Richard Presents Starfield Essentials</a> on YouTube</p>\n");
+        h.Append("<p class=\"byline\">sf-mod-check is by <a href=\"https://github.com/taosecurity\">Richard Bejtlich</a> &middot; <a href=\"https://www.youtube.com/@RichardBejtlich\">Richard Presents Starfield Essentials</a> on YouTube &middot; GPL-3.0</p>\n");
         h.Append("</header>\n");
         foreach (var s in doc)
         {

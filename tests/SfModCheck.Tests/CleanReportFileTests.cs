@@ -130,6 +130,47 @@ public class CleanReportFileTests
         Assert.Contains("Note for the mod's page (ready to paste)", md);
     }
 
+    // B9 report checks (relay-0.34.0-proof step 8): a plain reader asked for a bottom line near the top, no claim that
+    // contradicts "what cleaning gives back", author-only notes marked as such, and a count label that explains why the
+    // header's count drops by more than the ITMs; the page check found long plugin names in section headings running
+    // off a 375px screen, and the agreement check found the license only in the MD. Fails on the code before step 8.
+    [Fact]
+    public void Reports_TellThePlayerWhatToDo()
+    {
+        using var w = new World();
+        var (txt, clean, _) = CleanReportTests.LoadOrder(w);
+        using var outs = new World();
+        var outDir = Path.Combine(outs.Dir, "out");
+        var (exit, text, err) = Run(clean, "--data", w.Dir, "--plugins", txt, "--out", outDir);
+        Assert.True(exit == 0, text + err);
+        var md = File.ReadAllText(Path.Combine(outDir, CleanReport.MdName));
+        var html = File.ReadAllText(Path.Combine(outDir, CleanReport.HtmlName));
+        foreach (var t in new[] { md.Replace("`", ""), HtmlText(html) })
+        {
+            Assert.Contains("What to do: nothing is required.", t);
+            Assert.Contains("an ITM is a record the plugin copies unchanged from one of its masters", t);
+            Assert.DoesNotContain("None of them changes what the mod does", t);
+            Assert.Contains("None of them changes the mod's own content", t);
+            Assert.Contains("xEdit (the tool modders use", t);
+            Assert.Contains("Records and groups (the header's count)", t);
+            Assert.Contains("If you like, send this to the mod's author", t);
+            Assert.Contains("a lightning-bolt icon", t);
+            Assert.Contains("GPL-3.0", t);
+        }
+        // headings and paragraphs inside sections wrap a long plugin name instead of widening the page
+        Assert.Matches(@"section h2, section h3, section h4, section p, section li \{ overflow-wrap: anywhere; \}", html);
+    }
+
+    // the For the mod's author part says it holds nothing for the player to do
+    [Fact]
+    public void ForTheAuthor_SaysItIsForTheAuthor()
+    {
+        var r = new CleanCommand.PluginRun { Name = "Big.esm", Result = "cleaned", Light = new LightSlot("too many", 3000, 0, null) };
+        var paras = CleanReport.ForTheAuthor(r).OfType<ReportPara>().Select(p => p.Text).ToList();
+        Assert.Equal("These notes are for the mod's author. There is nothing here for you to do.", paras[0]);
+        Assert.Equal("Light slot (for the author; the cleaned copy is fine): this plugin can't be light: it has 3,000 own records, and a light plugin holds up to 2,048.", paras[1]);
+    }
+
     // the Markdown escapes what would start markup, and code spans can't be broken by a backtick in a name
     [Fact]
     public void Markdown_EscapesNamesFromThePlugin()
