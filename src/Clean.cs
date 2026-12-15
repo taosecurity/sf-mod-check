@@ -27,6 +27,50 @@ public sealed record CleanRemoval(string Sig, string FormKey, string? EditorId)
 
 /// <summary>What the ITM passes did: the new bytes, the records removed in order, the passes that removed something,
 /// whether ITMs remain after the cap, and the overrides FindItms couldn't compare (in the last pass).</summary>
+/// <summary>A Mutagen read of a version of a plugin held in memory (B11, code-review round 1). Mutagen's stream read
+/// doesn't use the string tables (StringsFolderOverride is ignored), so a localized plugin's text read empty there,
+/// and clean's ITM pass missed localized ITMs that check, reading the file, finds. When stringsFrom (the plugin's
+/// path) is given and the bytes are localized, they are written to a new temporary folder and read from that file with
+/// stringsFrom's string tables; the folder is deleted on Dispose. Anything else is read from memory as before.</summary>
+public sealed class BytesView : IDisposable
+{
+    public IStarfieldModDisposableGetter Mod { get; }
+    readonly string? tempDir;
+
+    public BytesView(byte[] bytes, string selfName, BinaryReadParameters param, string? stringsFrom)
+    {
+        var key = ModKey.FromFileName(selfName);
+        bool localized = bytes.Length >= 12 && (System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(8)) & Flags.Localized) != 0;
+        if (stringsFrom == null || !localized)
+        {
+            Mod = StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(bytes, writable: false), StarfieldRelease.Starfield, key, param);
+            return;
+        }
+        tempDir = Path.Combine(Path.GetTempPath(), "sf-mod-check-view-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var file = Path.Combine(tempDir, Path.GetFileName(key.FileName.String));
+            File.WriteAllBytes(file, bytes);
+            Mod = StarfieldMod.CreateFromBinaryOverlay(new ModPath(key, file), StarfieldRelease.Starfield, Clean.StreamParams(stringsFrom, param));
+        }
+        catch { Delete(); throw; }
+    }
+
+    public void Dispose()
+    {
+        Mod.Dispose();
+        Delete();
+    }
+
+    void Delete()
+    {
+        if (tempDir == null) return;
+        try { Directory.Delete(tempDir, true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"clean: the temporary copy {tempDir} could not be removed ({e.GetType().Name}: {SafeText.OneLine(e.Message)})"); }
+    }
+}
+
 public sealed class ItmPasses
 {
     public required byte[] Output { get; set; }
@@ -146,28 +190,20 @@ public static class Clean
     public const int Cap = 5;
 
     /// <summary>Fix 1: removes every override identical to its master version, pass after pass. selfName is the plugin's
-    /// file name; masters holds the plugin's masters, open (their style and link cache are used).</summary>
-    public static ItmPasses RemoveItms(byte[] input, string selfName, MasterSet masters, int cap = Cap)
+    /// file name; masters holds the plugin's masters, open (their style and link cache are used). stringsFrom is the
+    /// plugin's path, whose string tables a localized plugin's text is read from (B11: without them a localized ITM
+    /// was missed here but found by the check proof, so nothing was kept).</summary>
+    public static ItmPasses RemoveItms(byte[] input, string selfName, MasterSet masters, int cap = Cap, string? stringsFrom = null)
     {
         var self = ModKey.FromFileName(selfName);
         var cur = input;
         var result = new ItmPasses { Output = input };
         var StyleOf = Styles(masters);
+        var read = masters.ReadParams();
         for (int pass = 1; ; pass++)
         {
             var (style, masterNames, hsize, records) = PluginEdit.Layout(cur);
-            var ids = new IdMap(selfName, style, masterNames.Select(m => (m, StyleOf(m))));
-            // every raw record by the FormKey Mutagen gives it: (file, local ID masked to that file's style)
-            var byKey = new Dictionary<(string, uint), List<RawRecord>>();
-            foreach (var r in records)
-            {
-                var d = ids.Decode(r.FormId);
-                if (d.File == null) continue;   // a master index past the list: Mutagen reads it as the plugin's own
-                var fileStyle = d.File == selfName ? style : StyleOf(d.File);
-                var k = (d.File.ToLowerInvariant(), IdMap.Mask(d.Local, fileStyle));
-                if (!byKey.TryGetValue(k, out var l)) byKey[k] = l = [];
-                l.Add(r);
-            }
+            var byKey = RawByKey(selfName, style, masterNames, records, StyleOf);
 
             List<(string FormKey, string? EditorId, (string, uint) Key)> itms;
             // a record Mutagen can't read stops its whole read: the first time that happens, each such record is found
@@ -176,8 +212,8 @@ public static class Clean
             {
                 try
                 {
-                    using var ms = new MemoryStream(MutagenView(cur, result.Masked), writable: false);
-                    using var mod = StarfieldMod.CreateFromBinaryOverlay(ms, StarfieldRelease.Starfield, self, masters.ReadParams());
+                    using var view = new BytesView(MutagenView(cur, result.Masked), selfName, read, stringsFrom);
+                    var mod = view.Mod;
                     var hidden = result.Unreadable.Select(u => u.FormKey).ToHashSet(StringComparer.Ordinal);
                     var seen = new HashSet<FormKey>();
                     var overrides = mod.EnumerateMajorRecords().Where(r => r.FormKey.ModKey != self && seen.Add(r.FormKey) && !hidden.Contains(r.FormKey.ToString())).Cast<IMajorRecordGetter>().ToList();
@@ -189,7 +225,7 @@ public static class Clean
                 catch (Exception e) when (!retried && Fatal.Recoverable(e) && e is not EditRefusedException)
                 {
                     Log.Write($"clean: itm pass {pass}: Mutagen can't read every record ({e.GetType().Name}: {SafeText.OneLine(e.Message)}); finding the ones it can't read");
-                    FindUnreadable(cur, selfName, masters.ReadParams(), fk => byKey.TryGetValue((fk.ModKey.FileName.String.ToLowerInvariant(), fk.ID), out var l) ? l : null, result);
+                    FindUnreadable(cur, selfName, read, fk => byKey.TryGetValue((fk.ModKey.FileName.String.ToLowerInvariant(), fk.ID), out var l) ? l : null, result, stringsFrom);
                 }
             }
             var drop = new Dictionary<long, RawRecord>();
@@ -220,6 +256,36 @@ public static class Clean
         return result;
     }
 
+    /// <summary>Every raw record of a plugin by the FormKey Mutagen gives it: (file, local ID masked to that file's style).</summary>
+    static Dictionary<(string, uint), List<RawRecord>> RawByKey(string selfName, Style style, List<string> masterNames, List<RawRecord> records, Func<string, Style> StyleOf)
+    {
+        var ids = new IdMap(selfName, style, masterNames.Select(m => (m, StyleOf(m))));
+        var byKey = new Dictionary<(string, uint), List<RawRecord>>();
+        foreach (var r in records)
+        {
+            var d = ids.Decode(r.FormId);
+            if (d.File == null) continue;   // a master index past the list: Mutagen reads it as the plugin's own
+            var fileStyle = d.File == selfName ? style : StyleOf(d.File);
+            var k = (d.File.ToLowerInvariant(), IdMap.Mask(d.Local, fileStyle));
+            if (!byKey.TryGetValue(k, out var l)) byKey[k] = l = [];
+            l.Add(r);
+        }
+        return byKey;
+    }
+
+    /// <summary>The records Mutagen can't read in bytes (FindUnreadable), by type and stored FormID: the set the proofs
+    /// hide in their reads of the plugin's input. B11 (code review round 1, finding 5): the ITM passes find theirs on
+    /// the bytes fixes 2, 5, 6 and 7 already changed, so a record unreadable only in the input (a deleted ref's stub that
+    /// fix 2 rebuilds) stopped the proofs' input reads. Refuses (EditRefusedException) as FindUnreadable does.</summary>
+    public static HashSet<(string Sig, uint FormId)> UnreadableIn(byte[] bytes, string selfName, MasterSet masters, string? stringsFrom = null)
+    {
+        var (style, masterNames, _, records) = PluginEdit.Layout(bytes);
+        var byKey = RawByKey(selfName, style, masterNames, records, Styles(masters));
+        var found = new ItmPasses { Output = bytes };
+        FindUnreadable(bytes, selfName, masters.ReadParams(), fk => byKey.TryGetValue((fk.ModKey.FileName.String.ToLowerInvariant(), fk.ID), out var l) ? l : null, found, stringsFrom);
+        return found.Masked;
+    }
+
     /// <summary>The most records FindUnreadable hides in one plugin before it refuses it (each one costs a read of the
     /// plugin, up to that record; a real plugin had 373, found in about 5 s).</summary>
     public const int MaxUnreadable = 2000;
@@ -242,11 +308,18 @@ public static class Clean
     /// when nothing is masked.</summary>
     public static IStarfieldModDisposableGetter OpenView(string path, IReadOnlySet<(string Sig, uint FormId)>? masked, BinaryReadParameters param)
     {
+        if (masked is not { Count: > 0 }) return StarfieldMod.CreateFromBinaryOverlay(path, StarfieldRelease.Starfield, DataFolder.ReadParams(path, param));
+        return StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(MutagenView(File.ReadAllBytes(path), masked), writable: false), StarfieldRelease.Starfield, ModKey.FromFileName(Path.GetFileName(path)), StreamParams(path, param));
+    }
+
+    /// <summary>Read settings for a version of the plugin at path read from memory: the string tables (and archives)
+    /// of path's folder, or of the Data folder for a mirror copy. A stream read has no folder of its own, so without
+    /// them a localized plugin's text reads empty.</summary>
+    public static BinaryReadParameters StreamParams(string path, BinaryReadParameters param)
+    {
         var read = DataFolder.ReadParams(path, param);
-        if (masked is not { Count: > 0 }) return StarfieldMod.CreateFromBinaryOverlay(path, StarfieldRelease.Starfield, read);
         var dir = Path.GetDirectoryName(Path.GetFullPath(path))!;
-        read = read with { StringsParam = read.StringsParam ?? new Mutagen.Bethesda.Strings.StringsReadParameters { StringsFolderOverride = Path.Combine(dir, "Strings"), BsaFolderOverride = dir } };
-        return StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(MutagenView(File.ReadAllBytes(path), masked), writable: false), StarfieldRelease.Starfield, ModKey.FromFileName(Path.GetFileName(path)), read);
+        return read with { StringsParam = read.StringsParam ?? new Mutagen.Bethesda.Strings.StringsReadParameters { StringsFolderOverride = Path.Combine(dir, "Strings"), BsaFolderOverride = dir } };
     }
 
     /// <summary>Finds every record of bytes that Mutagen can't read: reads all records (with the ones found so far
@@ -254,7 +327,7 @@ public static class Clean
     /// under a FormKey) and hidden, and the read starts again. Each one goes to result.Unreadable and result.Masked.
     /// Refuses the plugin (EditRefusedException) when Mutagen doesn't name the record, the name doesn't match exactly
     /// one raw record, hiding it doesn't help, or more than MaxUnreadable are found: then it can't be cleaned safely.</summary>
-    public static void FindUnreadable(byte[] bytes, string selfName, BinaryReadParameters read, Func<FormKey, List<RawRecord>?> rawOf, ItmPasses result)
+    public static void FindUnreadable(byte[] bytes, string selfName, BinaryReadParameters read, Func<FormKey, List<RawRecord>?> rawOf, ItmPasses result, string? stringsFrom = null)
     {
         var self = ModKey.FromFileName(selfName);
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -263,9 +336,8 @@ public static class Clean
         {
             try
             {
-                using var ms = new MemoryStream(MutagenView(bytes, result.Masked), writable: false);
-                using var mod = StarfieldMod.CreateFromBinaryOverlay(ms, StarfieldRelease.Starfield, self, read);
-                foreach (var _ in mod.EnumerateMajorRecords()) { }
+                using var view = new BytesView(MutagenView(bytes, result.Masked), selfName, read, stringsFrom);
+                foreach (var _ in view.Mod.EnumerateMajorRecords()) { }
                 break;
             }
             catch (Exception e) when (Fatal.Recoverable(e) && e is not EditRefusedException)
@@ -573,13 +645,21 @@ public static class Clean
         }
         if (todo.Count == 0) return result;
 
+        // the player as the plugin stores it: Starfield.esm's index. A plugin without Starfield.esm among its masters
+        // can't name the player (00000014 would read as its first master's record), so its refs stay deleted (B11)
+        int gameIndex = ids.List(Style.Full).ToList().FindIndex(m => m.Equals(GameMaster, StringComparison.OrdinalIgnoreCase));
+        if (gameIndex < 0)
+        {
+            foreach (var (rec, fk) in todo.Values)
+                Skip(rec.Sig, fk, $"{GameMaster} isn't one of the plugin's masters, so the player (the disabled ref's enable parent) can't be named");
+            return result;
+        }
+        uint player = ((uint)gameIndex << 24) | PlayerLocal;
+
         // the source of each: the masters from the last to the first, the first holding a version that isn't deleted;
         // Cell is the exterior cell (as a key) when that version is a temporary ref of a worldspace's grid cell
         var source = new Dictionary<(string, uint), (string Master, string Sig, byte[] Body, (string, uint)? Cell)>();
         var deletedThere = new HashSet<(string, uint)>();
-        // the player as the plugin stores it: Starfield.esm's index (made-up test plugins without it: index 0)
-        int gameIndex = ids.List(Style.Full).ToList().FindIndex(m => m.Equals(GameMaster, StringComparison.OrdinalIgnoreCase));
-        uint player = gameIndex >= 0 ? ((uint)gameIndex << 24) | PlayerLocal : PlayerLocal;
         var sameIds = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         for (int mi = names.Count - 1; mi >= 0 && source.Count < todo.Count; mi--)
         {

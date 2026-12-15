@@ -29,7 +29,7 @@ public class CleanUnreadableTests
     /// (masters both): A_Armor, A_Kw and X_Kw overridden unchanged, A_Cell with A_Ref deleted (so fix 2 changes it),
     /// and its own ARMO U_Armor. With stray, the FLLD fields of A_Armor's override and U_Armor move to the end, as in
     /// the real armors. Returns the path and each record's stored FormID by EditorID.</summary>
-    static (string Path, Dictionary<string, uint> Ids) Build(World w, string file, bool stray)
+    static (string Path, Dictionary<string, uint> Ids) Build(World w, string file, bool stray, (string Type, byte[] Data)[]? refStray = null)
     {
         var m = Plugin.New(Base, PluginStyle.Full, "test", "made-up master with an armor");
         m.Armors.AddNew("A_Armor").WorldModel = Models();
@@ -65,7 +65,7 @@ public class CleanUnreadableTests
         var bytes = File.ReadAllBytes(Path.Combine(dir, "SfmUnread.esm"));
         // A_Ref deleted as the Creation Kit stores it (Deleted set, NAME the only field), so fix 2 changes it
         bytes = PluginEdit.Rewrite(bytes, bytes[..(24 + (int)Bytes.U32(bytes, 4))], (rec, stored) => rec.Sig != "REFR" ? null
-            : new PluginEdit.RecordChange(rec.FormId, null) { Replace = PluginEdit.PackFields(Subrecords.Parse(PluginEdit.Body(bytes, rec), out _).Where(f => f.Type == "NAME")), Flags = rec.Flags | Flags.Deleted });
+            : new PluginEdit.RecordChange(rec.FormId, null) { Replace = PluginEdit.PackFields(Subrecords.Parse(PluginEdit.Body(bytes, rec), out _).Where(f => f.Type == "NAME").Concat(refStray ?? [])), Flags = rec.Flags | Flags.Deleted });
         if (stray)
         {
             // as in the real armors: the model's FLLD fields moved to the end of the record (two added if Mutagen
@@ -173,6 +173,55 @@ public class CleanUnreadableTests
         Assert.DoesNotContain(ids["A_Kw"], left);
         Assert.DoesNotContain(ids["X_Kw"], left);
         Assert.Equal(2, PluginEdit.Layout(kept).Masters.Count);
+    }
+
+    // 3. (B11, code review round 1, finding 5) a record Mutagen can't read only in the input: the deleted ref's stub
+    // carries an empty BFCB component (one of the real faults), and fix 2 rebuilds it from its master version, so the
+    // version the ITM passes read has nothing unreadable. The proofs read the input with the records unreadable there
+    // (found on the original bytes) and the new file with its own: the ref is undeleted, every proof passes and the
+    // file is kept. On the old code the proofs read the input with the ITM passes' (empty) set, Mutagen stopped on the
+    // stub, and the diff proof failed ("the fields couldn't be compared"): not kept.
+    [Fact]
+    public void UnreadableOnlyInTheInput_ProofsReadEachSideWithItsOwnSet()
+    {
+        using var w = new World();
+        using var outs = new World();
+        var (path, _) = Build(w, "stub", stray: false, refStray: [("BFCB", [])]);
+        var input = File.ReadAllBytes(path);
+        var thrown = Assert.ThrowsAny<Exception>(() => ReadAll(w, input, "stub.esm"));
+        Assert.Contains("BFCB", thrown.ToString());
+
+        var j = Run(path, "--data", w.Dir, "--json", "--preview", "--out", outs.Sub("json"));
+        Assert.True(j.Exit == 0, j.Out + j.Err);
+        using (var doc = JsonDocument.Parse(j.Out))
+        {
+            var r = doc.RootElement.GetProperty("plugins")[0];
+            Assert.All(r.GetProperty("proofs").EnumerateArray(), x => Assert.True(x.GetProperty("passed").GetBoolean(), x.GetProperty("reason").GetString()));
+            Assert.Equal("preview", r.GetProperty("result").GetString());
+            Assert.Equal(1, r.GetProperty("udr").GetProperty("undeleted").GetInt32());
+            Assert.Equal(3, r.GetProperty("itm").GetProperty("removed").GetInt32());   // the new file has nothing unreadable
+        }
+
+        var c = Run(path, "--data", w.Dir, "--out", outs.Sub("kept"));
+        Assert.True(c.Exit == 0, c.Out + c.Err);
+        Assert.DoesNotContain("FAILED", c.Out);
+        var kept = File.ReadAllBytes(Path.Combine(outs.Dir, "kept", "stub.esm"));
+        Assert.Equal(6 - 3, ReadAll(w, kept, "stub.esm"));   // Mutagen reads every record of the new file
+        var rebuilt = PluginEdit.Layout(kept).Records.Single(x => x.Sig == "REFR");
+        Assert.Equal(0u, rebuilt.Flags & Flags.Deleted);
+        Assert.DoesNotContain(Subrecords.Parse(PluginEdit.Body(kept, rebuilt), out _), f => f.Type == "BFCB");
+    }
+
+    // 4. (B11, found with test 3) check on the same input: its ITM step reads the cells' children again and stopped
+    // the whole check at the stub (on the old code Checker.Run threw); now it reports an ERROR and finishes
+    [Fact]
+    public void Check_UnreadableRefInACell_ItmStepReportsAndFinishes()
+    {
+        using var w = new World();
+        var (path, _) = Build(w, "stubcheck", stray: false, refStray: [("BFCB", [])]);
+        var r = Checker.Run(new Options { Plugin = path, DataDir = w.Dir, DataIsOwnFolder = true, MastersDirs = [w.Dir], NoAssets = true });
+        Assert.Contains(r.Findings, f => f.Severity == "ERROR" && f.Check == "read" && f.Text.StartsWith("ITMs not checked: Mutagen stopped reading the plugin: ", StringComparison.Ordinal));
+        Assert.Equal(0, r.Itms);
     }
 
     // 2. the view Mutagen reads hides only the named records: they keep their header (type, flags, FormID) and EDID,

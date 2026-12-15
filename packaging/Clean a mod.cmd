@@ -5,6 +5,9 @@ rem It runs "sf-mod-check.exe clean" on it, writes the cleaned copy and the repo
 rem beside the input (or into your Documents folder\sf-mod-check cleaned when the
 rem input is in the game's Data folder), and opens clean-report.html.
 rem Nothing is changed in place and nothing is sent anywhere: the tool makes no network calls.
+rem Every way out is a plain "exit" that closes the window, never a return to the caller: Windows quotes a
+rem dropped name only when it has a space, so the part of a name after an ampersand would otherwise run as
+rem a command once this file ends.
 set "EXE=%~dp0sf-mod-check.exe"
 if not exist "%EXE%" (
   echo sf-mod-check.exe is not beside this file. Keep both files in the same folder.
@@ -40,8 +43,8 @@ for /f "delims=|" %%p in ("%REST%") do start "" "%%p"
 if not "%RC%"=="0" goto :fail
 echo.
 pause
-exit /b 0
+exit 0
 :fail
 echo.
 pause
-exit /b 1
+exit 1

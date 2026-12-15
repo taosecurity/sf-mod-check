@@ -14,6 +14,11 @@
 - **`find --refs` counts perk-activity links.** A perk's activity holds the records it works on as decimal FormIDs in its "Stream" fields, and `--refs` missed them. Real run on Starfield.esm: BoostpackFuel now has 48 referrers, with Skill_BoostPackTraining among them. Links held in script properties of plugins Mutagen can't read (for example drones.esm) are still missed.
 - **`release --dmmdeps` follows DMMDeps v0.4.3.** The list of generated names is current, entries for names DMMDeps doesn't ship are dropped, and a gap that v0.4.3 closed is retired.
 
+### Fixes
+
+- `check` finds an ITM whose record is stored compressed while its master's isn't (the compressed flag was still compared).
+- `check` no longer stops at a placed reference that Mutagen can't read (an empty BFCB component, for example): the ITM step reports it as an ERROR and the check finishes.
+
 ### Changes for builders
 
 - The public build uses the BuildKit 0.8.0 package from nuget.org (Mutagen 0.55.0) and targets net10.0, so **building from source needs the .NET 10 SDK**. The public lock files, `global.json` and CI moved with it. The field priorities were regenerated on Mutagen 0.55.0.

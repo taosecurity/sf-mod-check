@@ -54,18 +54,21 @@ public static class CleanProof
 
     /// <summary>The claims of fixes 1 to 4 on the plugin at inFull (what is read: the mirror copy for an input in Data).
     /// udr is fix 2's result (null: fix 2 didn't run). masters must stay open until the proofs have run (the re-proofs
-    /// read them).</summary>
-    public static CleanClaims Claims(string inFull, ItmPasses itm, MasterFix mast, MasterSet masters, UdrFix? udr = null, RestoreFix? restore = null, NoiseFix? noise = null)
+    /// read them). inMasked is the records Mutagen can't read in the input (Clean.UnreadableIn; null: itm.Masked, when
+    /// no fix before the ITM passes changed the bytes); itm.Masked is the new file's (B11: each side read with its own).</summary>
+    public static CleanClaims Claims(string inFull, ItmPasses itm, MasterFix mast, MasterSet masters, UdrFix? udr = null, RestoreFix? restore = null, NoiseFix? noise = null, IReadOnlySet<(string Sig, uint FormId)>? inMasked = null)
     {
         var self = ModKey.FromFileName(Path.GetFileName(inFull));
         RecKey Key(string text) => FormKey.TryFactory(text, out var fk) ? DiffFields.KeyOf(fk, self)
             : throw new InvalidOperationException($"clean: a fix gave a FormKey that doesn't read back: {text}");
+        var inSet = inMasked ?? itm.Masked;
         var allow = new DiffAllowance
         {
-            HeaderCounts = true, Word = "fix", Masked = itm.Masked.Count > 0 ? itm.Masked : null,
-            // the records Mutagen can't read stay hidden from the re-proofs' reads too (Clean.MutagenView)
-            Reprove = keys => ReproveItms(inFull, keys, masters, itm.Masked) ?? ReproveRestored(inFull, keys, masters, itm.Masked) ?? ReproveNoise(inFull, keys, masters, itm.Masked),
-            ReproveChanged = udr == null ? null : (keys, outPath, outIx) => ReproveUndeleted(inFull, outPath, outIx, keys, masters, itm.Masked),
+            HeaderCounts = true, Word = "fix", Masked = itm.Masked.Count > 0 ? itm.Masked : null, MaskedOld = inSet.Count > 0 ? inSet : null,
+            // the records Mutagen can't read stay hidden from the re-proofs' reads too (Clean.MutagenView): the input's
+            // in the input, the new file's in the new file
+            Reprove = keys => ReproveItms(inFull, keys, masters, inSet) ?? ReproveRestored(inFull, keys, masters, inSet) ?? ReproveNoise(inFull, keys, masters, inSet),
+            ReproveChanged = udr == null ? null : (keys, outPath, outIx) => ReproveUndeleted(inFull, outPath, outIx, keys, masters, inSet, itm.Masked),
         };
         var drop = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var r in itm.Removed)
@@ -184,14 +187,16 @@ public static class CleanProof
     ///             X, Y and the rotation are the master's, and Z is -30000 (a temporary ref) or the master's (persistent);
     ///   raw     - the stored body is the master version's field for field and byte for byte, apart from XESP (flags 1),
     ///             XTEL (gone) and DATA's Z.
+    /// masked hides the records Mutagen can't read in the input, outMasked those in the new file (B11: an input stub
+    /// fix 2 rebuilds can be unreadable; its hidden copy keeps its record flags, all the input side is read for).
     /// Returns the first problem, or null.</summary>
-    public static string? ReproveUndeleted(string inFull, string outPath, RecordIndex outIx, IReadOnlyDictionary<RecKey, string> keys, MasterSet masters, IReadOnlySet<(string Sig, uint FormId)>? masked = null)
+    public static string? ReproveUndeleted(string inFull, string outPath, RecordIndex outIx, IReadOnlyDictionary<RecKey, string> keys, MasterSet masters, IReadOnlySet<(string Sig, uint FormId)>? masked = null, IReadOnlySet<(string Sig, uint FormId)>? outMasked = null)
     {
         var name = Path.GetFileName(inFull);
         var wanted = keys.Where(k => k.Value == "undeleted").Select(k => k.Key).ToHashSet();
         if (wanted.FirstOrDefault(k => k.Own) is { File: not null } own) return $"{own.Show(name)} was undeleted, but it is the plugin's own record";
         using var inMod = Clean.OpenView(inFull, masked, masters.ReadParams());
-        using var outMod = Clean.OpenView(outPath, masked, masters.ReadParams());
+        using var outMod = Clean.OpenView(outPath, outMasked, masters.ReadParams());
         var self = inMod.ModKey;
         Dictionary<RecKey, IMajorRecordGetter> Find(IStarfieldModGetter mod)
         {
@@ -207,7 +212,9 @@ public static class CleanProof
             foreach (var child in cell.EnumerateMajorRecords())
                 if (child.FormKey != cell.FormKey) parentCell.TryAdd(child.FormKey, cell.FormKey);
         var masterNames = inMod.ModHeader.MasterReferences.Select(m => m.Master.FileName.String).ToList();
-        FormKey? player = masterNames.Any(m => m.Equals("Starfield.esm", StringComparison.OrdinalIgnoreCase)) ? new FormKey(ModKey.FromFileName("Starfield.esm"), SfModCheck.Clean.PlayerLocal) : null;
+        // always Starfield.esm's player: fix 2 undeletes nothing in a plugin without Starfield.esm (B11), so a ref whose
+        // parent reads as another file's 000014 fails here
+        var player = new FormKey(ModKey.FromFileName("Starfield.esm"), SfModCheck.Clean.PlayerLocal);
         var outBytes = File.ReadAllBytes(outPath);
 
         // the master versions, and which master each comes from (for the raw compare)
@@ -251,7 +258,7 @@ public static class CleanProof
             if (differ.Count > 0) return $"{shown} was undeleted, but it differs from its version in {mv.Master} in {string.Join(", ", differ)}";
             if (Placed(outRec) is not { } o || Placed(mv.Rec) is not { } m) return $"{shown} was undeleted, but it isn't a placed reference";
             if (o.EnableParent is not { } ep || ep.Flags != EnableParent.Flag.SetEnableStateToOppositeOfParent
-                || (player is { } p ? ep.Reference.FormKey != p : ep.Reference.FormKey.ID != SfModCheck.Clean.PlayerLocal))
+                || ep.Reference.FormKey != player)
                 return $"{shown} was undeleted, but its enable parent isn't the player with \"opposite of parent\" only";
             if (outRec is IPlacedObjectGetter po && po.TeleportDestination != null) return $"{shown} was undeleted, but it keeps its teleport";
             if (o.Position.X != m.Position.X || o.Position.Y != m.Position.Y || o.Rotation != m.Rotation)

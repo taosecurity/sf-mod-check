@@ -30,6 +30,9 @@ public static class Overrides
         // 0.34.0: the same header flags as an enum, Compressed included, so a compressed ITM was never found (clean
         // B2, 2026-12-14); FindItms compares the flags itself with Compressed masked out
         "StarfieldMajorRecordFlags",
+        // the typed per-record view of the same flags (Cell.MajorFlag, Npc.MajorFlag, ...), Compressed included: a
+        // compressed CELL ITM was kept (B11, code-review round 1); FindItms compares the raw flags itself
+        "MajorFlags",
         // derived or registration data, the same for both sides or not record content
         "Registration", "StaticRegistration", "ContainedFormLinks",
     };

@@ -31,6 +31,50 @@ public class CleanCmdTests
         Assert.Contains("findstr /b /c:\"report: \"", text);
     }
 
+    // 0.34.0 B11 (security-review round 1): Explorer quotes a dropped path only when it has a space, so a
+    // downloaded "SomeMod&echo,...&.zip" reaches cmd as `cmd /c ""...\Clean a mod.cmd" C:\...\SomeMod&echo,...&.zip"`.
+    // cmd splits at "&" before the batch runs; with "exit /b" the rest of the line ran after the batch. A plain
+    // "exit" ends cmd itself, so nothing after the batch runs. The drop is simulated with the same command line.
+    [Fact]
+    public void Dropped_name_with_ampersand_runs_no_command()
+    {
+        if (!OperatingSystem.IsWindows()) return;   // a Windows batch file
+        var dir = Path.Combine(Path.GetTempPath(), "smc-cmd-drop-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var cmd = Path.Combine(dir, "Clean a mod.cmd");
+            File.Copy(Path.Combine(Root(), "packaging", "Clean a mod.cmd"), cmd);
+            foreach (var withExe in new[] { false, true })
+            {
+                // Without the exe the batch stops at its first check; with a stand-in exe it reaches "Cannot find".
+                if (withExe) File.Copy(Path.Combine(Environment.SystemDirectory, "where.exe"), Path.Combine(dir, "sf-mod-check.exe"), true);
+                var dropped = Path.Combine(dir, "SomeMod&echo,INJECTED-PAYLOAD-RAN&.zip");
+                var psi = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"))
+                {
+                    Arguments = $"/c \"\"{cmd}\" {dropped}\"",
+                    WorkingDirectory = dir,
+                    RedirectStandardInput = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                };
+                using var p = System.Diagnostics.Process.Start(psi)!;
+                p.StandardInput.Close();   // "pause" returns at once
+                var errTask = p.StandardError.ReadToEndAsync();
+                var stdout = p.StandardOutput.ReadToEnd();
+                Assert.True(p.WaitForExit(60_000), "the .cmd did not finish");
+                var all = stdout + errTask.Result;
+                Assert.DoesNotContain("INJECTED-PAYLOAD-RAN", all);
+                Assert.Equal(1, p.ExitCode);
+                Assert.Contains(withExe ? "Cannot find" : "is not beside this file", stdout);
+            }
+            // "exit /b" anywhere would let the rest of a split command line run after the batch.
+            Assert.DoesNotContain("exit /b", File.ReadAllText(cmd), StringComparison.OrdinalIgnoreCase);
+        }
+        finally { try { Directory.Delete(dir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+    }
+
     [Fact]
     public void Release_zip_list_and_sync_name_the_cmd()
     {

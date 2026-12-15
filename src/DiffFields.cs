@@ -262,12 +262,15 @@ public static class DiffFields
     /// <param name="name">The plugin as the rest of the log shows it (its spelling on disk); default the new file's name.</param>
     /// <param name="masked">(clean, 0.34.0) Records Mutagen can't read, by type and stored FormID in both versions:
     /// hidden from both reads (Clean.MutagenView), and one of them that changed stays changed, never compared.</param>
-    public static void Apply(PluginDiff d, string? name = null, IReadOnlySet<(string Sig, uint FormId)>? masked = null)
+    /// <param name="maskedOld">(clean, B11) The old version's own set, when it differs from the new one's; null: masked
+    /// for both.</param>
+    public static void Apply(PluginDiff d, string? name = null, IReadOnlySet<(string Sig, uint FormId)>? masked = null, IReadOnlySet<(string Sig, uint FormId)>? maskedOld = null)
     {
         name ??= Path.GetFileName(d.New.Path);
         if (d.Changed.Count == 0) return;
+        maskedOld ??= masked;
         foreach (var c in d.Changed.Where(c => c.SameBytes)) c.Fields.Add(ParentCell);   // a move only: nothing for Mutagen to compare
-        var hidden = masked is { Count: > 0 } ? d.Changed.Where(c => masked.Contains((c.Old.Sig, c.Old.FormId)) || masked.Contains((c.New.Sig, c.New.FormId))).ToHashSet() : [];
+        var hidden = d.Changed.Where(c => maskedOld?.Contains((c.Old.Sig, c.Old.FormId)) == true || masked?.Contains((c.New.Sig, c.New.FormId)) == true).ToHashSet();
         foreach (var c in hidden) c.NotCompared = "fields not compared: Mutagen can't read it";
         var wanted = d.Changed.Where(c => !c.SameBytes && !hidden.Contains(c)).Select(c => c.Key).ToHashSet();
         if (wanted.Count == 0) return;
@@ -276,7 +279,7 @@ public static class DiffFields
         {
             string? why = null;
             Dictionary<RecKey, IMajorRecordGetter>? news = null;
-            var olds = Read(d.Old, wanted, out ho, out var eo, masked);
+            var olds = Read(d.Old, wanted, out ho, out var eo, maskedOld);
             if (olds == null) why = $"the old version: {eo}";
             else
             {

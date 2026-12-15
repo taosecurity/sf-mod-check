@@ -124,6 +124,22 @@ public class CleanItmTests
         Assert.Equal(3, Checker.Run(new Options { Plugin = packed, DataDir = w.Dir, DataIsOwnFolder = true, MastersDirs = [w.Dir], NoAssets = true }).Itms);
     }
 
+    // 2b. B11 (code-review round 1, finding 3): a compressed CELL is an ITM too. Cell has a typed MajorFlags view of
+    // the same header flags that still carried Compressed, so the cell stayed (clean and check alike)
+    [Fact]
+    public void Passes_RemoveACompressedCellItm()
+    {
+        using var w = new World();
+        var path = Build(w, "itm-packed-cell", PluginStyle.Full);
+        var plain = File.ReadAllBytes(path);
+        var cell = Bytes.Items(plain).Single(i => !i.Group && i.Sig == "CELL");
+        var input = Bytes.Compress(plain, cell, 0);
+        Assert.Contains(Bytes.Items(input), i => !i.Group && i.Sig == "CELL");
+        var r = Run(w, input, Path.GetFileName(path));
+        // the cell is found in pass 2, once its unchanged ref is gone (check's single pass keeps it as a parent)
+        Assert.Equal(["KYWD", "KYWD", "REFR", "CELL"], r.Removed.Select(x => x.Sig).ToList());
+    }
+
     // 3. a moved ref is not an ITM, so its cell stays as a parent with a child: one pass, two keywords
     [Fact]
     public void Passes_KeepAChangedRefAndItsCell()

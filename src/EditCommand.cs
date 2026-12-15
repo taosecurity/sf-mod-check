@@ -62,6 +62,9 @@ public sealed class DiffAllowance
     /// <summary>(clean) Records Mutagen can't read, by type and stored FormID: hidden from the field compare's reads
     /// (DiffFields.Apply); one that changed is never compared, so it stays a change no fix makes.</summary>
     public IReadOnlySet<(string Sig, uint FormId)>? Masked { get; init; }
+    /// <summary>(clean, B11) The same for the input, by its stored FormIDs, when it differs from the new file's (a record
+    /// unreadable only in the input, which a fix rebuilt or removed). Null: Masked hides the input's too.</summary>
+    public IReadOnlySet<(string Sig, uint FormId)>? MaskedOld { get; init; }
     /// <summary>Records the new file's ONAM lists and the input's doesn't (clean, fix 2: undeleted temporary refs). Each
     /// must be listed once; the rest of ONAM must read as the input's.</summary>
     public HashSet<RecKey> OnamAdded { get; } = [];
@@ -265,7 +268,7 @@ public static class EditProof
         var newIx = RecordIndex.Build(tmp, Header, out var e2);
         if (newIx == null) return new("diff", false, $"the new file can't be read back: {e2}");
         var d = PluginDiff.Compare(oldIx, newIx);
-        DiffFields.Apply(d, self, allow.Masked);
+        DiffFields.Apply(d, self, allow.Masked, allow.MaskedOld);
         var word = allow.Word;
 
         foreach (var h in d.Header)

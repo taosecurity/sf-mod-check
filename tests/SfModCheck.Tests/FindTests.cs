@@ -667,6 +667,51 @@ public class FindTests
         Assert.DoesNotContain("RA_Other [", stdout);
     }
 
+    // B11 (code-review round 1, finding 1): a Stream ID is decoded per master style, as every plugin FormID is. Masters
+    // [FindBase.esm, FindLight.esm (light), FindOther.esm]: 01xxxxxx is FindOther.esm (index 1 of the full list), and
+    // FE000xxx is FindLight.esm (index 0 of the light list). The code before read the top byte as an index into the whole
+    // list (01 -> FindLight.esm) and FE as past the end (the plugin itself), so neither link was found.
+    [Fact]
+    public void Refs_decodes_a_perk_activity_stream_per_master_style()
+    {
+        using var game = new Game();
+        using (var g = new GameData(game.Data))
+        {
+            var light = Plugin.New("FindLight.esm", PluginStyle.Light, "test", "made-up light master");
+            light.MiscItems.AddNew("FL_Misc");
+            PluginWriter.Write(light, game.Data, g, new WriteOptions { GapCheck = false, FixEffects = false });
+            var other = Plugin.New("FindOther.esm", PluginStyle.Full, "test", "made-up second full master");
+            other.MiscItems.AddNew("FO_Misc");
+            PluginWriter.Write(other, game.Data, g, new WriteOptions { GapCheck = false, FixEffects = false });
+        }
+        using (var g = new GameData(game.Data))
+        {
+            g.Open("FindBase.esm");
+            var lightMisc = g.Open("FindLight.esm").MiscItems.Single();
+            var otherMisc = g.Open("FindOther.esm").MiscItems.Single();
+            var s = Plugin.New("FindRefStyles.esm", PluginStyle.Full, "test", "made-up perks naming light and full masters");
+            string Json(uint id) => "{ \"Stream\" : [ \"" + id + "\" ], \"Type\" : \"BGSActorValueActivity\" }";
+            void PerkWith(string edid, uint id) =>
+                s.Perks.AddNew(edid).Ranks.Add(new PerkRank { Activities = new Noggog.ExtendedList<Activity> { new Activity { ATAN = "Actor Value", Configuration = Json(id) } } });
+            PerkWith("RS_Other", 0x01000000u | otherMisc.FormKey.ID);
+            PerkWith("RS_Light", 0xFE000000u | lightMisc.FormKey.ID);
+            PluginWriter.Write(s, game.Data, g, new WriteOptions
+            {
+                GapCheck = false, FixEffects = false,
+                Masters = [ModKey.FromFileName("FindBase.esm"), ModKey.FromFileName("FindLight.esm"), ModKey.FromFileName("FindOther.esm")],
+            });
+        }
+        File.AppendAllLines(game.PluginsTxt, ["*FindLight.esm", "*FindOther.esm", "*FindRefStyles.esm"]);
+        var (oc, oOut, oErr) = game.Find("FO_Misc", "--refs");
+        Assert.True(oc == 0, oOut + oErr);
+        Assert.Contains("RS_Other [", oOut);
+        Assert.DoesNotContain("RS_Light [", oOut);
+        var (lc, lOut, lErr) = game.Find("FL_Misc", "--refs");
+        Assert.True(lc == 0, lOut + lErr);
+        Assert.Contains("RS_Light [", lOut);
+        Assert.DoesNotContain("RS_Other [", lOut);
+    }
+
     // code review 0.20.0 round 1: struct-member links on dialogue lines, scenes and packages (their own adapter types)
     // count; a child's struct-only link doesn't cancel its cell's own link; a match that points at another match counts,
     // and the RESULT clause counts a record pointing at two matches once

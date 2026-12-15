@@ -605,7 +605,16 @@ public static class Checker
         var itmSw = Stopwatch.StartNew();
         bool itmTiming = Environment.GetEnvironmentVariable("SFMODCHECK_TIMING") == "1";
         if (itmTiming) { var pr = Process.GetCurrentProcess(); Console.Error.WriteLine($"itm: before, working set {pr.WorkingSet64 / 1e9:F2} GB, peak {pr.PeakWorkingSet64 / 1e9:F2} GB, managed {GC.GetTotalMemory(false) / 1e9:F2} GB"); }
-        var (itms, notCompared) = Overrides.FindItms(mod, overrides, game.LinkCache);
+        // B11: the ITM step reads the cells' children again, so a record there that Mutagen can't read (an empty BFCB
+        // component in a ref) stopped the whole check here, though the read above had already reported it
+        List<IMajorRecordGetter> itms; int notCompared;
+        try { (itms, notCompared) = Overrides.FindItms(mod, overrides, game.LinkCache); }
+        catch (Exception e) when (Fatal.Recoverable(e))
+        {
+            Log.Write($"itm: stopped: {e}");
+            add("ERROR", "read", $"ITMs not checked: Mutagen stopped reading the plugin: {e.GetType().Name}: {e.Message}");
+            (itms, notCompared) = ([], 0);
+        }
         if (itmTiming) { var pr = Process.GetCurrentProcess(); Console.Error.WriteLine($"itm: after, working set {pr.WorkingSet64 / 1e9:F2} GB, peak {pr.PeakWorkingSet64 / 1e9:F2} GB, managed {GC.GetTotalMemory(false) / 1e9:F2} GB"); }
         r.Itms = itms.Count;
         // Official plugins: the count only (user, 2026-11-09). Bethesda's DLC and Creations masters carry hundreds of

@@ -4,6 +4,9 @@
 // used to be read as a plugin name by check).
 using System.IO.Compression;
 using BuildKit;
+using Mutagen.Bethesda;
+using Mutagen.Bethesda.Plugins;
+using Mutagen.Bethesda.Starfield;
 using Xunit;
 
 namespace SfModCheck.Tests;
@@ -188,6 +191,44 @@ public class CleanCliTests
         Assert.Contains($"RESULT: ALREADY CLEAN (1 already clean; only the reports written, in {again2})", again.Out);
         Assert.Equal([CleanReport.HtmlName, CleanReport.MdName], Names(again2));
         Assert.Equal([CleanReport.HtmlName, CleanReport.MdName, "run-cleaned", "run.esm", "run.esm" + CleanReceipt.Suffix], Names(outDir));
+    }
+
+    // 1b. B11 (code-review round 1, finding 2): a localized plugin whose override of a localized master's MISC is
+    // unchanged (FULL included). The ITM pass read the plugin from memory without its string files, so it missed the
+    // ITM, while the check proof (read with them) found it: "proof check" failed and nothing was kept.
+    [Fact]
+    public void Run_RemovesALocalizedItm()
+    {
+        using var w = new World();
+        var nogap = new WriteOptions { GapCheck = false, FixEffects = false };
+        var m = Plugin.New("LocBase.esm", PluginStyle.Full, "test", "made-up localized master", localized: true);
+        m.MiscItems.AddNew("LB_Rock").Name = Localized.Text("Lucky Rock");
+        using (var g = new GameData(w.Dir)) PluginWriter.Write(m, w.Dir, g, nogap);
+        using (var g = new GameData(w.Dir))
+        {
+            var b = g.Open("LocBase.esm");
+            var mod = Plugin.New("SfmLoc.esm", PluginStyle.Full, "test", "localized ITM test plugin", localized: true);
+            mod.MiscItems.GetOrAddAsOverride(b.MiscItems.Single());
+            mod.Keywords.AddNew("SL_Keyword");
+            PluginWriter.Write(mod, w.Dir, g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [Mutagen.Bethesda.Plugins.ModKey.FromFileName("LocBase.esm")] });
+        }
+        var path = Path.Combine(w.Dir, "SfmLoc.esm");
+        Assert.True(File.Exists(Path.Combine(w.Dir, "Strings", "SfmLoc_en.STRINGS")), "the test plugin's string files weren't written");
+        // check (reading the file) finds the ITM; Mutagen's read from memory, even told where the string files are,
+        // reads the name empty (why clean reads a localized plugin from a temporary file now)
+        Assert.Equal(1, Checker.Run(new Options { Plugin = path, DataDir = w.Dir, DataIsOwnFolder = true, MastersDirs = [w.Dir], NoAssets = true }).Itms);
+        using (var set = DataFolder.MastersFor(w.Dir))
+        {
+            set.Open("LocBase.esm");
+            using (var sm = StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(File.ReadAllBytes(path)), StarfieldRelease.Starfield, ModKey.FromFileName("SfmLoc.esm"), Clean.StreamParams(path, set.ReadParams())))
+                Assert.NotEqual("Lucky Rock", sm.MiscItems.Single().Name?.String);
+            using var view = new BytesView(File.ReadAllBytes(path), "SfmLoc.esm", set.ReadParams(), path);
+            Assert.Equal("Lucky Rock", view.Mod.MiscItems.Single().Name?.String);
+        }
+        var r = R(path, "--data", w.Dir, "--quiet");
+        Assert.True(r.Exit == 0, r.Out + r.Err);
+        Assert.True(r.Out.Contains("ITMs removed: 1 ") && r.Out.Contains("proof check: passed"), r.Out);
+        Assert.Contains($"kept {Path.Combine(w.Dir, "SfmLoc-cleaned", "SfmLoc.esm")}", r.Out);
     }
 
     // 2. --preview: the proofs run and only the two reports are written (no plugin, no receipt, no temporary file)

@@ -206,6 +206,31 @@ public class CleanUdrMastersTests
         }
     }
 
+    // 4. B11 (code-review round 1, finding 4): a plugin without Starfield.esm among its masters can't name the player,
+    // XESP's enable parent. The code before wrote 00000014, which that plugin reads as its first master's 000014 (here
+    // UdrNoGame.esm), and the proof checked only the local ID, so the ref was undeleted with a wrong parent and kept.
+    // Now it stays deleted with why.
+    [Fact]
+    public void Undelete_NeedsStarfieldEsmForThePlayer()
+    {
+        using var w = new World();
+        const string other = "UdrNoGame.esm";
+        var m = Plugin.New(other, PluginStyle.Full, "test", "made-up master that isn't Starfield.esm");
+        var misc = m.MiscItems.AddNew("N_Misc");
+        var c = new Cell(m) { EditorID = "N_Cell" };
+        c.Temporary.Add(new PlacedObject(m) { EditorID = "N_Ref", Base = misc.ToNullableLink<IPlaceableObjectGetter>(), Position = new P3Float(1, 2, 3) });
+        m.Cells.Add(Block(c));
+        using (var g = new GameData(w.Dir)) PluginWriter.Write(m, w.Dir, g, NoGap);
+        string[] one = [other];
+        var (path, ids) = MakePlugin(w, "nogame", one, (g, mod) => [(Cell)g.Open(other).EnumerateMajorRecords<ICellGetter>().Single().DeepCopy()]);
+        var (o, udr, _) = CleanAndProve(w, path, one);
+        Assert.True(o.Failed == null, Shown(o));
+        Assert.Empty(udr.Undeleted);
+        Assert.Contains(udr.Skipped, s => s.Reason.Contains("Starfield.esm"));
+        var stored = PluginEdit.Layout(udr.Output).Records.Single(r => r.FormId == ids["N_Ref"]);
+        Assert.NotEqual(0u, stored.Flags & Flags.Deleted);
+    }
+
     // 3. SameWriting itself: a light or medium master never writes its IDs the plugin's way (its own records carry a full
     // index in its own file); a full one does when its masters start the plugin's list.
     [Fact]

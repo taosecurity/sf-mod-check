@@ -506,7 +506,7 @@ public static class CleanCommand
             var udr = SfModCheck.Clean.UndeleteRefs(bytes, name, set);
             var restore = SfModCheck.Clean.RestoreDeleted(udr.Output, name, set, o.RestoreDeleted, o.RestoreNavmesh);
             var noise = SfModCheck.Clean.RemoveNoise(restore.Output, name, set, o.RemoveNoise);
-            var itm = SfModCheck.Clean.RemoveItms(noise.Output, name, set);
+            var itm = SfModCheck.Clean.RemoveItms(noise.Output, name, set, stringsFrom: readFrom);
             var mast = SfModCheck.Clean.DropUnusedMasters(itm.Output, name, set, itm.Unreadable.Count);
             var head = SfModCheck.Clean.FixHeader(bytes, mast.Output, name, set);
             run.Udr = udr; run.Restore = restore; run.Noise = noise; run.Itm = itm; run.Masters = mast; run.Header = head;
@@ -525,7 +525,10 @@ public static class CleanCommand
                 if (run.PreviousKind == "Already") run.Reason = run.Previous + (run.Reason != null ? "; " + run.Reason : "");
                 return run;
             }
-            var claims = CleanProof.Claims(readFrom, itm, mast, set, udr, restore, noise);
+            // B11: the records Mutagen can't read in the input itself, for the proofs' reads of it (the ITM passes found
+            // theirs on the bytes fixes 2, 5, 6 and 7 left; the same set when those changed nothing)
+            var inMasked = noise.Output.AsSpan().SequenceEqual(bytes) ? itm.Masked : SfModCheck.Clean.UnreadableIn(bytes, name, set, readFrom);
+            var claims = CleanProof.Claims(readFrom, itm, mast, set, udr, restore, noise, inMasked);
             var keepAt = o.Preview ? null : System.IO.Path.Combine(folder, name);
             try { run.Proof = CleanProof.Prove(readFrom, head.Output, claims, dataDir, o.MastersDirs, own, keepAt); }
             catch (EditRefusedException e) { return Refuse(SafeText.OneLine(e.Reason), SafeText.OneLine(e.Fix)); }
