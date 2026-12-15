@@ -133,7 +133,7 @@ public class ReleaseNeedsTests
         var d = f.Where(x => x.Rule == "dmmdeps").ToList();
         Assert.True(d.Count == 1, List(f));
         Assert.Equal(Level.Problem, d[0].Level);
-        Assert.Contains("not the reviewed v0.4.1 build", d[0].Text);
+        Assert.Contains("not the reviewed v0.4.3 build", d[0].Text);
         Assert.Contains(ReleaseNeeds.Sha256(fake), d[0].Text);
         Assert.False(Directory.Exists(Path.Combine(s.Dir, "work", "dmmdeps")), "the scratch folder was made, so DMMDeps was about to run");
     }
@@ -148,6 +148,27 @@ public class ReleaseNeedsTests
         var f = ReleaseNeeds.Run(Context(s, pkg, data)).ToList();
         Assert.Contains(f, x => x.Level == Level.Problem && x.Rule == "plugin-check" && x.Text.StartsWith("RnBad.esm: [links]") && x.Text.Contains("doesn't exist"));
         Assert.Contains(f, x => x.Level == Level.Note && x.Rule == "plugin-check" && x.Text.StartsWith("RnBad.esm: FAILED, 1 errors"));
+    }
+
+    [Fact]
+    public void Dmmdeps_043_warn_entries_the_zip_does_not_ship_are_dropped()
+    {
+        // v0.4.3 lists every vanilla script a mod calls or extends in .achlist_warn; those are references to the game's
+        // file, not replacements, so only an entry the zip ships may become a "replaces the game's copy" REVIEW.
+        var staged = new HashSet<string> { "scripts\\mymod\\own.pex", "scripts\\quest.pex" };
+        var warn = new List<string> { "scripts\\actor.pex", "scripts\\debug.pex", "scripts\\quest.pex" };
+        Assert.Equal(["scripts\\quest.pex"], ReleaseNeeds.DropUnshipped(warn, staged));
+        var keep = new HashSet<string> { "scripts\\mymod\\own.pex" };
+        var lists = new[] { ("Mod.esm", keep, ReleaseNeeds.DropUnshipped(warn, staged), new List<string>()) };
+        var f = ReleaseNeeds.MapLists("Mod-0.1.0.zip", staged, lists, new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            new Dictionary<string, HashSet<string>>());
+        Assert.Single(f, x => x.Level == Level.Review && x.Text.Contains("quest.pex") && x.Text.Contains("game's archives"));
+        Assert.DoesNotContain(f, x => x.Text.Contains("actor.pex") || x.Text.Contains("debug.pex"));
+        // a script nothing uses is a real leftover now (the #175 gap is closed by v0.4.2's .pex walk)
+        var g = ReleaseNeeds.MapLists("Mod-0.1.0.zip", new HashSet<string> { "scripts\\mod\\base.pex" }, [("Mod.esm", new HashSet<string>(), new List<string>(), new List<string>())],
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase), new Dictionary<string, HashSet<string>>());
+        Assert.Contains(g, x => x.Level == Level.Review && x.Text.Contains("unreferenced: stale leftover?") && x.Text.Contains("base.pex"));
+        Assert.True(ReleaseNeeds.IsGeneratedName("mod_deps_parent.csv") && ReleaseNeeds.IsGeneratedName("mod_deps_missing.csv"));
     }
 
     [Fact]
@@ -167,7 +188,7 @@ public class ReleaseNeedsTests
         Assert.Contains("found nowhere", One(Level.Problem, "gone.dds"));
         Assert.Contains("also in the game's archives", One(Level.Review, "vanilla.nif"));
         Assert.Contains("FaceGen mesh (#176)", One(Level.Review, "00000801.nif"));
-        Assert.Contains("base script via extends? (#175)", One(Level.Review, "base.pex"));
+        Assert.Contains("unreferenced: stale leftover?", One(Level.Review, "base.pex"));
         Assert.Contains("unreferenced: stale leftover?", One(Level.Review, "old.dds"));
         Assert.Contains("by design (#176)", One(Level.Note, "wwise.dat"));
         Assert.Contains("DMMDeps misses names without a namespace", One(Level.Note, "nons.pex"));

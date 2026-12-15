@@ -778,9 +778,9 @@ so the game plays them silent, and everything `check` finds in each plugin.
   sounds in it count as present
   (a patch that overrides another mod's records keeps that mod's fragment scripts there). Can be given more than once.
 - `--dmmdeps <exe>`: also run DMMDeps (`dmmdeps-fat.exe`, from ZeeOgre's DevModManager) to find files the plugin uses
-  that the zip lacks. sf-mod-check runs only the reviewed v0.4.1 build and refuses any other, by its SHA-256
-  (`8a5367865ef21e29b17301a3341b2195fdacbf163c151678c0c420747ff9e6f8`). DMMDeps has gaps (its issues #175 to #177:
-  base scripts, face files, some models), so what it can't see is a REVIEW line and never "not needed". Without it,
+  that the zip lacks. sf-mod-check runs only the reviewed v0.4.3 build and refuses any other, by its SHA-256
+  (`2b9659fc8af4159ed817fb1d92d224ac2dbf5f530fec213394938e40d61562dc`). DMMDeps has gaps (its issues #176 and #177:
+  face files, some models), so what it can't see is a REVIEW line and never "not needed". Without it,
   one NOTE says that only sf-mod-check's own check of the files the plugins need ran (scripts, models, the `.mesh`
   geometry of the mod's own models, materials, textures, NPC face data and the sounds of the mod's own sound banks;
   the voice files are checked on their own, rule `voice-missing`). DMMDeps runs on a copy in the temp folder and takes a

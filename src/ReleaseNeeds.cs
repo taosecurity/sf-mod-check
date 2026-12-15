@@ -7,7 +7,7 @@
 //                      would otherwise hide a script the release lost. A missing path the overridden master record
 //                      names too is inherited (often Bethesda's own) and not reported, as the assets check does.
 //                      Without DMMDeps, model paths are checked the same way (model-missing, a WARNING).
-//   2. dmmdeps         optional (--dmmdeps <exe>, SHA-256 pinned to the reviewed v0.4.1 build): run as
+//   2. dmmdeps         optional (--dmmdeps <exe>, SHA-256 pinned to the reviewed v0.4.3 build): run as
 //                      the author's earlier Python release check runs it (a cache pass with --gameroot, then the real pass on a scratch
 //                      Data folder holding the zip's loose files and its archives' contents) and its lists mapped
 //                      as the earlier Python check maps them.
@@ -30,8 +30,8 @@ namespace SfModCheck;
 
 public static class ReleaseNeeds
 {
-    /// <summary>DMMDeps v0.4.1 (dmmdeps-fat.exe), reviewed 2026-10-28; the same pin as the author's earlier Python release check.</summary>
-    public const string DmmDepsSha256 = "8a5367865ef21e29b17301a3341b2195fdacbf163c151678c0c420747ff9e6f8";
+    /// <summary>DMMDeps v0.4.3 (dmmdeps-fat.exe), reviewed 2026-10-28; the same pin as the author's earlier Python release check.</summary>
+    public const string DmmDepsSha256 = "2b9659fc8af4159ed817fb1d92d224ac2dbf5f530fec213394938e40d61562dc";
 
     /// <summary>Seconds one DMMDeps run may take.</summary>
     public static int DmmDepsTimeoutSeconds = 900;
@@ -417,7 +417,6 @@ public static class ReleaseNeeds
         (new(@"^geometries/"), "geometry used by a NIF it didn't walk (#176)"),
         (new(@"^textures/actors/character/facecustomization/"), "FaceGen texture (#176)"),
         (new(@"^materials/actors/human/faces/"), "face material (#176)"),
-        (new(@"^scripts/.*\.(pex|psc)$"), "script not named in the plugin: base script via extends? (#175)"),
     ];
 
     // Files DMMDeps leaves out on purpose; a copy in the zip is a NOTE.
@@ -426,7 +425,10 @@ public static class ReleaseNeeds
         (new(@"^sound/voice/[^/]+/wwise\.dat$"), "voice wwise.dat, left out by DMMDeps by design (#176)"),
     ];
 
-    static readonly Regex Generated = new(@"\.achlist|_deps\.(csv|json)$");
+    static readonly Regex Generated = new(@"\.achlist|_deps(_parent|_missing)?\.(csv|json)$");
+
+    /// <summary>True for a file DMMDeps writes (its lists and _deps reports, v0.4.3 names included).</summary>
+    internal static bool IsGeneratedName(string name) => Generated.IsMatch(name);
 
     /// <summary>A path the way the earlier Python check compares DMMDeps' lists: lower case, backslashes, no "data\" in front.</summary>
     internal static string Norm(string p)
@@ -449,15 +451,15 @@ public static class ReleaseNeeds
         try { digest = Sha256(exe); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            findings.Add(new(Level.Problem, "dmmdeps", $"DMMDeps {exe} can't be read ({e.Message}); give --dmmdeps the reviewed v0.4.1 dmmdeps-fat.exe"));
+            findings.Add(new(Level.Problem, "dmmdeps", $"DMMDeps {exe} can't be read ({e.Message}); give --dmmdeps the reviewed v0.4.3 dmmdeps-fat.exe"));
             return;
         }
         if (digest != DmmDepsSha256)
         {
             Log.Write($"dmmdeps: {exe} has SHA-256 {digest}, not {DmmDepsSha256}: not run");
             findings.Add(new(Level.Problem, "dmmdeps",
-                $"{Path.GetFileName(exe)} is not the reviewed v0.4.1 build of DMMDeps (SHA-256 {digest}), so it was not run. " +
-                "Give --dmmdeps the dmmdeps-fat.exe from DMMDeps v0.4.1, or leave --dmmdeps out."));
+                $"{Path.GetFileName(exe)} is not the reviewed v0.4.3 build of DMMDeps (SHA-256 {digest}), so it was not run. " +
+                "Give --dmmdeps the dmmdeps-fat.exe from DMMDeps v0.4.3, or leave --dmmdeps out."));
             return;
         }
         var data = Path.GetFullPath(c.DataDir).TrimEnd('\\', '/');
@@ -502,14 +504,14 @@ public static class ReleaseNeeds
                     }
                     else if (!File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ZeeOgre", "dmmdeps", "parentfile_cache.db")))
                         findings.Add(new(Level.Warning, "dmmdeps", $"no Starfield.esm in {data} and no DMMDeps cache, so DMMDeps can't recognize the game's own files; give --data the game's Data folder"));
-                    foreach (var f in Directory.EnumerateFiles(scratch, stem + ".achlist*").Concat(Directory.EnumerateFiles(scratch, stem + "_deps.*"))) File.Delete(f);
+                    foreach (var f in Directory.EnumerateFiles(scratch, stem + ".achlist*").Concat(Directory.EnumerateFiles(scratch, stem + "_deps*"))) File.Delete(f);
                 }
                 // Pass 2: the real check, the scratch folder as the game root.
                 if (RunDmmDeps(exe, copy, root, scratch, null) is { } err2) { findings.Add(new(Level.Problem, "dmmdeps", $"{name}: {err2}")); failed = true; break; }
                 try
                 {
                     var keep = ReadList(Path.Combine(scratch, stem + ".achlist")).ToHashSet(StringComparer.Ordinal);
-                    var warn = ReadList(Path.Combine(scratch, stem + ".achlist_warn"));
+                    var warn = DropUnshipped(ReadList(Path.Combine(scratch, stem + ".achlist_warn")), staged);
                     var sources = ReadParentSources(Path.Combine(scratch, stem + "_deps.json"));
                     warn = SortParentMatches(name, plugin, warn, sources, keep, findings);
                     lists.Add((name, keep, warn, ReadList(Path.Combine(scratch, stem + ".achlist_discard"))));
@@ -666,6 +668,10 @@ public static class ReleaseNeeds
         }
         return left;
     }
+
+    /// <summary>DMMDeps v0.4.3 lists every game script a mod calls or extends in its warn list. An entry the zip doesn't
+    /// ship is a reference to the game's file, not a replacement of it, so it is dropped before any REVIEW is made.</summary>
+    internal static List<string> DropUnshipped(List<string> warn, HashSet<string> staged) => warn.Where(staged.Contains).ToList();
 
     static List<string> ReadList(string path)
     {

@@ -235,7 +235,7 @@ public static class ReleaseTested
         {
             var norm = Ba2Names.Normalize(Path.GetRelativePath(stage, f));
             if (norm.EndsWith(".ba2", StringComparison.Ordinal) || norm.EndsWith(".achlist", StringComparison.Ordinal)
-                || norm.EndsWith("_deps.csv", StringComparison.Ordinal) || norm.EndsWith("_deps.json", StringComparison.Ordinal)
+                || ReleaseNeeds.IsGeneratedName(norm)
                 || IsPlugin(norm) || norm.StartsWith(@"scripts\source\", StringComparison.Ordinal))
                 continue;
             set.Add(norm);
