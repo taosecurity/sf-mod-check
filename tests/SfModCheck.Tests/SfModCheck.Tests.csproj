@@ -33,12 +33,12 @@
     <None Include="..\shared\**" CopyToOutputDirectory="PreserveNewest" LinkBase="shared" />
   </ItemGroup>
 
-  <!-- official Mutagen.Bethesda.Starfield comes through BuildKit (0.55.0 locally, 0.54.4 in the 0.3.1 package) -->
+  <!-- official Mutagen.Bethesda.Starfield comes through BuildKit (0.55.0 through BuildKit 0.8.0) -->
   <ItemGroup Condition="'$(UseBuildKitPackage)' != 'true'">
     <ProjectReference Include="$(BuildKitProject)" />
   </ItemGroup>
   <ItemGroup Condition="'$(UseBuildKitPackage)' == 'true'">
-    <PackageReference Include="Taosecurity.Starfield.BuildKit" Version="[0.3.1]" />
+    <PackageReference Include="Taosecurity.Starfield.BuildKit" Version="[0.8.0]" />
   </ItemGroup>
 
 </Project>

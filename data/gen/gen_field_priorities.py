@@ -8,7 +8,7 @@ What it does
     inside them, and maps each member to the top-level property names of Mutagen's Starfield records, which
     is what sf-mod-check's `conflict` compares. Mutagen names come from Mutagen's own record definitions (the
     Loqui XML files in a Mutagen source tree) and are checked against the names in the
-    Mutagen.Bethesda.Starfield 0.54.4 DLL when it is found.
+    Mutagen.Bethesda.Starfield 0.55.0 DLL when it is found.
 
     It only reads source files. It writes the table (and, with --json, the full view; with --log, a log).
     It never reads game data, and the table holds no xEdit code: priorities as data only.
@@ -19,7 +19,7 @@ Usage
         [--mutagen-dll FILE] [--out FILE] [--json FILE] [--log FILE] [--verbose]
 
     xEdit source: https://github.com/TES5Edit/TES5Edit (the table describes commit b0e67b16, release 4.1.5r).
-    Mutagen: https://github.com/Mutagen-Modding/Mutagen (default commit 0188012c, the 0.54.4 package's).
+    Mutagen: https://github.com/Mutagen-Modding/Mutagen (default commit 3a19f92b, the 0.55.0 package's).
 
 Exit codes: 0 = written, 1 = an input is missing or the parse found no records (the message names the file),
 2 = bad options.
@@ -40,11 +40,11 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# the commit the Mutagen.Bethesda.Starfield 0.54.4 package was built from (its .nuspec <repository commit=...>)
-DEF_MUTAGEN_COMMIT = "0188012c607ce8bb283d2704400d37737f089134"
+# the commit the Mutagen.Bethesda.Starfield 0.55.0 package was built from (its .nuspec <repository commit=...>)
+DEF_MUTAGEN_COMMIT = "3a19f92bd3671dbf18ef162cb61031b9629dfaf7"
 MUTAGEN_SUBDIR = "Mutagen.Bethesda.Starfield/Records"
-DEF_DLL = os.path.join(os.path.expanduser("~"), ".nuget", "packages", "mutagen.bethesda.starfield", "0.54.4",
-                       "lib", "net9.0", "Mutagen.Bethesda.Starfield.dll")
+DEF_DLL = os.path.join(os.path.expanduser("~"), ".nuget", "packages", "mutagen.bethesda.starfield", "0.55.0",
+                       "lib", "net10.0", "Mutagen.Bethesda.Starfield.dll")
 DEF_OUT = os.path.normpath(os.path.join(HERE, "..", "field-priorities.txt"))
 DEF_XEDIT_COMMIT = "b0e67b16"
 DEF_XEDIT_RELEASE = "4.1.5r"
@@ -1158,7 +1158,7 @@ def build(xedit_core: str, mutagen_records: str, mutagen_dll: str | None, source
                     stats["mutagen_checked_in_dll"] += 1
                 else:
                     stats["mutagen_missing_in_dll"] += 1
-                    ent["dll_check"] = "name not found in the Mutagen 0.54.4 DLL"
+                    ent["dll_check"] = "name not found in the Mutagen 0.55.0 DLL"
             by_m.setdefault(mn, ent)
         stats["records"] += 1
         stats["fields"] += len(fields)
@@ -1185,7 +1185,7 @@ def build(xedit_core: str, mutagen_records: str, mutagen_dll: str | None, source
             "release": release,
             "checkout_head": git_head(os.path.dirname(xedit_core)),
             "files": in_files,
-            "mutagen": "Mutagen.Bethesda.Starfield 0.54.4 (names from the Loqui record XML, checked against the 0.54.4 DLL)",
+            "mutagen": "Mutagen.Bethesda.Starfield 0.55.0 (names from the Loqui record XML, checked against the 0.55.0 DLL)",
             "mutagen_xml": mutagen_source,
             "mutagen_dll_checked": bool(mutagen_dll),
             "generator": "data/gen/gen_field_priorities.py (sf-mod-check)",
@@ -1230,13 +1230,14 @@ def flags_of(ent: dict) -> list:
 def table_lines(data: dict) -> list:
     """The trimmed table sf-mod-check reads: one line per Mutagen field that maps to an xEdit member."""
     src, s = data["source"], data["stats"]
-    mut_commit = (src.get("mutagen_xml") or "").rsplit(" at ", 1)[-1][:8] or "?"
+    mx = src.get("mutagen_xml") or ""
+    mut_commit = mx.rsplit(" at ", 1)[-1][:8] if " at " in mx else "?"
     lines = [
         "# Field conflict priorities for sf-mod-check conflict: <record type> <Mutagen field> <priority> [flags].",
         f"# {CREDIT}.",
         f"# Describes xEdit commit {src['commit']} (release {src['release']}): wbDefinitionsSF1.pas with "
         "wbDefinitionsCommon.pas. Field names from Mutagen's Starfield record XML at commit "
-        f"{mut_commit} (Mutagen.Bethesda.Starfield 0.54.4).",
+        f"{mut_commit} (Mutagen.Bethesda.Starfield 0.55.0).",
         "# Made by data/gen/gen_field_priorities.py. Priorities: ignore, benign, normal, critical; "
         "a field that isn't listed is normal (xEdit's default, cpNormal).",
         "# Flags: benign-if-added = benign only when the earlier copy lacks the value and no later plugin overrides "
@@ -1267,8 +1268,8 @@ def main(argv=None):
     ap.add_argument("--mutagen-records", help="Mutagen.Bethesda.Starfield/Records folder (Loqui XML) of a Mutagen "
                     "source tree; or use --mutagen-repo")
     ap.add_argument("--mutagen-repo", help="a Mutagen git clone; the record XML is read at --mutagen-commit with git")
-    ap.add_argument("--mutagen-commit", default=DEF_MUTAGEN_COMMIT, help="Mutagen commit (default: the 0.54.4 package's)")
-    ap.add_argument("--mutagen-dll", default=DEF_DLL, help="Mutagen.Bethesda.Starfield.dll 0.54.4 to check names "
+    ap.add_argument("--mutagen-commit", default=DEF_MUTAGEN_COMMIT, help="Mutagen commit (default: the 0.55.0 package's)")
+    ap.add_argument("--mutagen-dll", default=DEF_DLL, help="Mutagen.Bethesda.Starfield.dll 0.55.0 to check names "
                     "against (default: the NuGet cache; skipped with a log line when missing)")
     ap.add_argument("--source-commit", default=DEF_XEDIT_COMMIT, help="xEdit commit the table describes")
     ap.add_argument("--source-release", default=DEF_XEDIT_RELEASE, help="xEdit release the table describes")

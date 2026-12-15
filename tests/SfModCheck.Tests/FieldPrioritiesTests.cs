@@ -19,7 +19,7 @@ public class FieldPrioritiesTests
     {
         // data\field-priorities.txt header: 203 record types, 2,796 field rows, 5 header rows
         Assert.Equal(203, T.Signatures.Count);
-        Assert.Equal(2796, T.Fields.Count);
+        Assert.Equal(2797, T.Fields.Count);
         Assert.Equal(5, T.Header.Count);
         Assert.Equal(2, T.BenignIfAdded.Count);
         Assert.Equal(6, T.Dynamic.Count);

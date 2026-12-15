@@ -1,10 +1,10 @@
 # Field conflict priorities for sf-mod-check conflict: <record type> <Mutagen field> <priority> [flags].
 # Field conflict priorities derived from xEdit (https://github.com/TES5Edit/TES5Edit), MPL-2.0.
-# Describes xEdit commit b0e67b16 (release 4.1.5r): wbDefinitionsSF1.pas with wbDefinitionsCommon.pas. Field names from Mutagen's Starfield record XML at commit 0188012c (Mutagen.Bethesda.Starfield 0.54.4).
+# Describes xEdit commit b0e67b16 (release 4.1.5r): wbDefinitionsSF1.pas with wbDefinitionsCommon.pas. Field names from Mutagen's Starfield record XML at commit 3a19f92b (Mutagen.Bethesda.Starfield 0.55.0).
 # Made by data/gen/gen_field_priorities.py. Priorities: ignore, benign, normal, critical; a field that isn't listed is normal (xEdit's default, cpNormal).
 # Flags: benign-if-added = benign only when the earlier copy lacks the value and no later plugin overrides it, else normal; dynamic=<callback> = xEdit changes the priority per element at run time (the static value is given).
 # 'type <Mutagen class> <record type>' maps Mutagen's record classes to record types; 'header <field> <priority>' covers the record header.
-# 203 record types, 2474 xEdit members (2039 mapped), 2929 Mutagen fields (2796 listed below).
+# 203 record types, 2474 xEdit members (2040 mapped), 2930 Mutagen fields (2797 listed below).
 #
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL
 # was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
@@ -1740,6 +1740,7 @@ NPC_ Aggression normal
 NPC_ Assistance normal
 NPC_ AttachParentSlots normal
 NPC_ AttackRace normal
+NPC_ Attacks normal
 NPC_ BodyMorphRegionValues normal
 NPC_ CalcMaxLevel normal
 NPC_ CalcMinLevel normal
