@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.34.0 (unreleased)
+## 0.34.0 (2026-12-15)
 
 `sf-mod-check` gains `clean`, a mod cleaner that does xEdit's Quick Auto Clean and then more. The build moves to .NET 10 and Mutagen 0.55.0.
 
