@@ -155,7 +155,7 @@ that folder (the output says so). When a plugin needs Starfield.esm and none is 
 Two ways. Each file on the [Releases](https://github.com/taosecurity/sf-mod-check/releases) page has a
 `.sha256` file next to it with its SHA-256 checksum.
 
-- **dotnet tool from nuget.org** (Windows or Linux, needs the [.NET SDK](https://dotnet.microsoft.com/download) 9 or
+- **dotnet tool from nuget.org** (Windows or Linux, needs the [.NET SDK](https://dotnet.microsoft.com/download) 10 or
   later; since 0.18.0):
 
       dotnet tool install --global sf-mod-check
@@ -1972,6 +1972,87 @@ Example, on a made-up archive `Demo - Voices.ba2`:
       lip files (.ffxanim): 11 in an archive, 0 loose, 1 with none (first: sound\voice\demo.esm\npcfdemo\00000810.wem; those lines play, but the lips don't move)
     RESULT: REPORT (12 voice files in 1 input, 2 formats, 1 with no lip file, 0 unreadable)
 
+## Clean a plugin: `sf-mod-check clean` (since 0.34.0)
+
+Use it to clean ITMs and deleted references out of a plugin without opening xEdit. It does what xEdit's Quick Auto
+Clean does, on full, medium and light plugins alike, and it goes further when you ask. It writes the cleaned plugin
+into a **new** folder and never changes your plugin, the archive it came from, or anything in the game's Data folder.
+
+    sf-mod-check clean <plugin | mod archive | folder> [--out <folder>] [--preview] [--restore-deleted]
+                       [--restore-navmesh] [--remove-noise] [--data <Data folder>] [--masters-dir <folder>]...
+                       [--json] [--quiet] [--verbose] [--log <file>]
+    sf-mod-check clean --plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>] --all [...]
+
+The input is a plugin (`.esm`, `.esp` or `.esl`, or a bare name found in the Data folder), a mod archive (`.zip`,
+`.7z` or `.rar`: the output has the same layout with the cleaned plugins in place, ready to install in place of the
+original) or a folder (every plugin in it). Plugins keep their names, so their strings and archives still match. The
+official plugins are refused.
+
+**Safe fixes, always on.** None of them changes what the mod does in the game:
+
+- **ITMs removed.** An override identical to its master changes nothing, but it can undo another mod's change. The
+  pass repeats until nothing changes, so a cell or topic left empty and identical goes too.
+- **Deleted placed references undeleted and disabled**, the way xEdit does: the Deleted flag is cleared, the
+  reference is set initially disabled, and its fields are rebuilt from the master. A reference that can't be rebuilt is
+  left alone and listed.
+- **Masters nothing uses any more are dropped**, with the same proofs as `edit --drop-master`.
+- **Header bookkeeping:** the ONAM list loses records the plugin no longer holds, the record count is set right, and
+  the next free ID is raised above the plugin's highest own FormID.
+
+**Opt-in fixes, beyond xEdit.** Each is off until you ask, and the report recommends it when it is safe in your load
+order:
+
+- `--restore-deleted` brings back the master's version of records the mod deleted that aren't placed references
+  (dialogue, quests, scenes, recipes and more), and lists what uses each one. Some mods delete records on purpose, and
+  restoring those undoes what the mod is for, so look at the list first.
+- `--restore-navmesh` does the same for deleted navmeshes, and warns when the mod adds its own navmesh in that cell.
+- `--remove-noise` removes placed references whose only change from the master is a nudge in position or rotation
+  under 0.001 (too small to see; a slip in the Creation Kit's render window is the usual cause), listing each one with
+  its largest difference.
+
+**Reported, not changed:** what cleaning gives back (with `--plugins` or `--mo2`, each ITM that was undoing another
+mod's change is named), accidental edits (placed references moved or turned by 0.001 or more) and the light-slot
+chance ("this plugin could be light", or that its IDs need compacting first).
+
+Each cleaned plugin is **kept only when its proofs pass**: a diff against the input (only the intended changes),
+`gap` (no new loss) and `check` (no new ERROR). A plugin that fails a proof isn't written (exit 1), and the output
+folder says why.
+
+**The reports.** Every run writes `clean-report.md` and `clean-report.html` into the output folder, explaining each
+fix in plain words with counts and examples, and a `<plugin>.clean.json` receipt for each kept plugin. `--json` prints
+the same facts as one JSON object. `--preview` runs everything, proofs included, and writes only the reports. A second
+run on a cleaned plugin says there is nothing to clean.
+
+**The output folder** must be new or empty and outside the game's folder. The default is beside the input
+(`<name>-cleaned`), or `Documents\sf-mod-check cleaned\<name>-<date>` for an input in the Data folder; a default that
+exists gets `-2`, `-3` and so on. Nothing is overwritten.
+
+**A mod by someone else.** Send the report to the mod's author and don't upload the cleaned copy yourself: the author
+can fix the plugin once, and every player gets the fix. The report has a "For the mod's author" section to paste.
+Cleaned copies are for your own game unless the author agrees.
+
+`--plugins` or `--mo2` with `--all` cleans every active plugin that isn't official and has something to fix. Exit
+codes: 0 = cleaned and kept (or nothing to clean), 1 = a proof failed for at least one plugin, 2 = refused or couldn't
+run. To clean without typing, drop a plugin or a mod zip on `Clean a mod.cmd` (see Install).
+
+An example (a plugin renamed to MyMod.esm; the paths are shortened):
+
+    sf-mod-check 0.34.0 clean: MyMod.esm (plugin)
+    MyMod.esm:
+      deleted refs undeleted and disabled: 51 (51 REFR)
+      ITMs removed: 1 (1 REFR) in 1 pass
+      masters dropped: SFBGS006.esm
+      header: record count 1004 -> 1003; 1 ONAM entry removed
+      what cleaning gives back: no other mod's change was being undone
+      accidental edits? 3 placed refs only moved or turned from the master, by 0.001 or more (left as they are; ...):
+        1627B9:Starfield.esm: position Z off by 0.00568
+      proof diff: passed: only the intended changes: 2 header changes, 1 record removed (each re-proved), 51 records undeleted (each re-proved), ...
+      proof gap: passed: no new loss (0 error(s) and 10 warning(s), all in the input too)
+      proof check: passed: no new ERROR or ids/header WARNING (0 error(s) in all, each in the input too); 0 ITM(s) left, 1 in the input
+      kept MyMod-cleaned\MyMod.esm (17.4 s), receipt MyMod.esm.clean.json
+    report: MyMod-cleaned\clean-report.html (and clean-report.md beside it)
+    RESULT: CLEANED (1 cleaned; output folder: MyMod-cleaned)
+
 ## Make a small safe change to a plugin: `sf-mod-check edit`
 
 Use it for a small fix to a finished plugin when you don't want to reopen the Creation Kit (0.25.0). It never changes
@@ -2735,13 +2816,13 @@ Things found and left alone, because they need an unusual file or setup and no w
 
 ## Build from source
 
-Needs the [.NET SDK](https://dotnet.microsoft.com/download) 9 or later.
+Needs the [.NET SDK](https://dotnet.microsoft.com/download) 10 or later (since 0.34.0; the build and the tool target .NET 10).
 
     dotnet build src -c Release
     dotnet test tests/SfModCheck.Tests -c Release
 
 Package versions are fixed by the lock files (`packages.public.lock.json`): Mutagen comes through
-[BuildKit](https://github.com/taosecurity/BuildKit) 0.3.1 from nuget.org. The tool package and the stand-alone exe:
+[BuildKit](https://github.com/taosecurity/BuildKit) 0.8.0 from nuget.org (Mutagen 0.55.0). The tool package and the stand-alone exe:
 
     dotnet pack src -c Release -p:SfModCheckPack=true -o out
     dotnet publish src -c Release -r win-x64 -p:SfModCheckStandalone=true -o out/exe

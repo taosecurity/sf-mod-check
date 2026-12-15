@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.34.0 (unreleased)
+
+`sf-mod-check` gains `clean`, a mod cleaner that does xEdit's Quick Auto Clean and then more. The build moves to .NET 10 and Mutagen 0.55.0.
+
+### What's new
+
+- **`sf-mod-check clean <plugin | mod archive | folder>` cleans a plugin into a new folder** and never changes the original. It removes ITMs (repeating until nothing changes), undeletes and disables deleted placed references the way xEdit does, drops masters nothing uses any more and sets the header's ONAM list, record count and next ID right. It works on full, medium and light plugins. A cleaned plugin is kept only when three proofs pass (diff, gap, check).
+- **Opt-in fixes beyond xEdit:** `--restore-deleted` (deleted records that aren't placed references come back from the master, with what uses each), `--restore-navmesh` (the same for navmeshes, warning when the mod adds its own navmesh in that cell) and `--remove-noise` (placed references changed only by a nudge under 0.001).
+- **Reports.** Every run writes `clean-report.md` and `clean-report.html` (what was fixed and why, what cleaning gives back when you give a load order, accidental edits, the light-slot chance, and a section for the mod's author), plus a `<plugin>.clean.json` receipt per kept plugin; `--json` prints the same facts and `--preview` writes only the reports. For someone else's mod the report says to send it to the author and not to upload the cleaned copy.
+- **A load order as input:** `--plugins` or `--mo2` with a plugin shows what cleaning gives back; with `--all` it cleans every active plugin that isn't official and has something to fix.
+- **`Clean a mod.cmd`:** drop a plugin or a mod zip on it to run `clean` without typing and open the report.
+- **`find --refs` counts perk-activity links.** A perk's activity holds the records it works on as decimal FormIDs in its "Stream" fields, and `--refs` missed them. Real run on Starfield.esm: BoostpackFuel now has 48 referrers, with Skill_BoostPackTraining among them. Links held in script properties of plugins Mutagen can't read (for example drones.esm) are still missed.
+- **`release --dmmdeps` follows DMMDeps v0.4.3.** The list of generated names is current, entries for names DMMDeps doesn't ship are dropped, and a gap that v0.4.3 closed is retired.
+
+### Changes for builders
+
+- The public build uses the BuildKit 0.8.0 package from nuget.org (Mutagen 0.55.0) and targets net10.0, so **building from source needs the .NET 10 SDK**. The public lock files, `global.json` and CI moved with it. The field priorities were regenerated on Mutagen 0.55.0.
+- Mutagen 0.55.0 refuses a few real plugins that 0.54.4 read without error; `check` reports those as unreadable and goes on, as before.
+
+### Example
+
+`sf-mod-check clean MyMod.esm` on a real plugin (renamed MyMod.esm; paths shortened, long lines cut with ...):
+
+    sf-mod-check 0.34.0 clean: MyMod.esm (plugin)
+    MyMod.esm:
+      deleted refs undeleted and disabled: 51 (51 REFR)
+      ITMs removed: 1 (1 REFR) in 1 pass
+      masters dropped: SFBGS006.esm
+      header: record count 1004 -> 1003; 1 ONAM entry removed
+      proof diff: passed: only the intended changes: 2 header changes, 1 record removed (each re-proved), 51 records undeleted (each re-proved), ...
+      proof gap: passed: no new loss (0 error(s) and 10 warning(s), all in the input too)
+      proof check: passed: no new ERROR or ids/header WARNING (0 error(s) in all, each in the input too); 0 ITM(s) left, 1 in the input
+      kept MyMod-cleaned\MyMod.esm (17.4 s), receipt MyMod.esm.clean.json
+    RESULT: CLEANED (1 cleaned; output folder: MyMod-cleaned)
+
+A second run on the cleaned copy finds nothing to fix: `deleted refs undeleted and disabled: 0`, `ITMs removed: 0`, `header: unchanged`.
+
 ## 0.33.0 (2026-12-11)
 
 `sf-mod-check` can now read plugins from a copy of your Data folder, so Vortex or another mod manager can change mods while a long run works.

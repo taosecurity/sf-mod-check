@@ -43,6 +43,19 @@ calls, whether it logs, calls worth a look) and its DLLs and EXEs (imports, SFSE
 finding is a NOTE (information) or a LOOK (worth a person's look). It is triage, not a verdict: never tell the user a
 mod is safe or unsafe from it. A LOOK is where a person starts reading.
 
+Its fifth command, `sf-mod-check clean <plugin | mod archive | folder>` (0.34.0), cleans a plugin into a NEW folder the way
+xEdit's Quick Auto Clean does: ITMs removed, deleted placed references undeleted and disabled, unused masters dropped,
+header counts set right. It never changes the original, and keeps a cleaned plugin only when the diff, gap and check
+proofs pass. `--restore-deleted`, `--restore-navmesh` and `--remove-noise` are opt-in (use them only when the report
+recommends them and the user agrees). Every run writes `clean-report.md` and `clean-report.html`; read the RESULT line and
+the report to the user. `--preview` writes only the reports, so use it first when unsure. For someone else's mod, tell
+the user to send the report to the author and not to upload the cleaned copy. Exit 0 = cleaned or nothing to clean,
+1 = a proof failed, 2 = refused or couldn't run.
+
+        sf-mod-check clean "C:\Mods\MyMod.esm"
+        sf-mod-check clean "C:\Downloads\SomeMod-1.2.zip" --preview
+        sf-mod-check clean MyMod.esm --restore-deleted --out "C:\Mods\MyMod-fixed"
+
 Its fifth command, `sf-mod-check patch` (0.9.0), builds a local conflict patch from the same analysis as `conflict`:
 one light plugin, loaded last, that copies each lost Forwardable change forward and keeps the winner's value for
 Choice fields unless the user picks the other. Use it when `conflict` recommends a small local patch, for example
@@ -61,7 +74,7 @@ new plugin to its own folder), or `check` on Bethesda's own masters (Starfield.e
 ## 2. Prerequisites
 
 1. Windows 10 or 11 (x64) for the stand-alone exe: nothing else needed, .NET is built in.
-2. Or, for the dotnet tool on Windows or Linux: the .NET SDK 9.0 or later (`dotnet --version` prints 9.x or higher).
+2. Or, for the dotnet tool on Windows or Linux: the .NET SDK 10.0 or later (`dotnet --version` prints 10.x or higher).
 3. Starfield installed, so its masters (Starfield.esm and the others in the game's `Data` folder) can be read.
    sf-mod-check only reads them.
 
@@ -69,7 +82,7 @@ new plugin to its own folder), or `check` on Bethesda's own masters (Starfield.e
 
 Pick one. Files come from https://github.com/taosecurity/sf-mod-check/releases (version 0.11.0 shown here).
 
-0. **dotnet tool from nuget.org (Windows or Linux, since 0.18.0; the first choice when the .NET SDK 9 or later is there):**
+0. **dotnet tool from nuget.org (Windows or Linux, since 0.18.0; the first choice when the .NET SDK 10 or later is there):**
 
        dotnet tool install --global sf-mod-check
 
