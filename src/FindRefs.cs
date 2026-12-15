@@ -99,6 +99,7 @@ public static class RecordRefs
                 // 0.22.0 (D): a partial form that carries an EditorID renames the record in game, so the winner shows it
                 var partialIds = new Dictionary<FormKey, string>();
                 int records = 0;
+                var masterKeys = walk ? p.Mod.ModHeader.MasterReferences.Select(m => m.Master).ToList() : new List<ModKey>();
                 try
                 {
                     foreach (var rec in p.Mod.EnumerateMajorRecords())
@@ -124,7 +125,8 @@ public static class RecordRefs
                             }
                             if (counts != null) plain = new(counts);
                             // Mutagen's enumerator skips links held in struct members of script properties
-                            foreach (var l in ScriptStructLinks.Of(rec))
+                            // and the perk activities' ATAV text names forms as decimal FormIDs (0.34.0)
+                            foreach (var l in ScriptStructLinks.Of(rec).Concat(PerkActivityLinks.Of(rec, masterKeys, p.Mod.ModKey)))
                             {
                                 if (l.FormKey == fk || !wanted.Contains(l.FormKey)) continue;
                                 counts ??= new();

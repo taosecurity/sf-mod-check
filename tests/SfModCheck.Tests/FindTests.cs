@@ -634,6 +634,39 @@ public class FindTests
         Assert.Contains("RS_Plain [", stdout);
     }
 
+    // 0.34.0: a perk activity names forms as decimal FormIDs in the "Stream" array of its ATAV text, which Mutagen keeps as a
+    // string (Skill_BoostPackTraining 146C2C names BoostpackFuel 024021), so --refs reads the text itself
+    [Fact]
+    public void Refs_finds_a_link_held_in_a_perk_activity_stream()
+    {
+        using var game = new Game();
+        using (var g = new GameData(game.Data))
+        {
+            var misc = g.Open("FindBase.esm").MiscItems.First();
+            var s = Plugin.New("FindRefAtav.esm", PluginStyle.Full, "test", "made-up perks with activity streams");
+            string Json(params string[] ids) =>
+                "{\n\t\"Data\" : \n\t{\n\t\t\"Repetitions\" : \"10\",\n\t\t\"pTrackedActorValue\" : null\n\t},\n\t\"Stream\" : \n\t[\n" +
+                string.Join(",\n", ids.Select(i => $"\t\t\"{i}\"")) + "\n\t],\n\t\"Type\" : \"BGSActorValueActivity\"\n}";
+            Perk PerkWith(string edid, string cfg)
+            {
+                var p = s.Perks.AddNew(edid);
+                p.Ranks.Add(new PerkRank { Activities = new Noggog.ExtendedList<Activity> { new Activity { ATAN = "Actor Value", Configuration = cfg } } });
+                return p;
+            }
+            // master 0 is FindBase.esm: the top byte of a decimal FormID picks the master, the rest is the record's ID
+            PerkWith("RA_Stream", Json("999999", misc.FormKey.ID.ToString()));
+            PerkWith("RA_Other", Json("999999"));
+            PerkWith("RA_Broken", "{ not json");
+            PluginWriter.Write(s, game.Data, g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName("FindBase.esm")] });
+        }
+        File.AppendAllLines(game.PluginsTxt, ["*FindRefAtav.esm"]);
+        var (code, stdout, stderr) = game.Find("FB_Misc", "--refs");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("  referenced by: 1 record (winning copies)", stdout);
+        Assert.Contains("RA_Stream [", stdout);
+        Assert.DoesNotContain("RA_Other [", stdout);
+    }
+
     // code review 0.20.0 round 1: struct-member links on dialogue lines, scenes and packages (their own adapter types)
     // count; a child's struct-only link doesn't cancel its cell's own link; a match that points at another match counts,
     // and the RESULT clause counts a record pointing at two matches once
