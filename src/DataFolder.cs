@@ -169,18 +169,26 @@ public static class DataFolder
     /// off, GameData itself; for a copy, masters are located by GameData but opened here, so their text comes from the
     /// Data folder (GameData would look next to the copy and every official name would read empty).</summary>
     public static MasterSet MastersFor(string pluginDir, IEnumerable<string>? extraDirs = null) => new(pluginDir, extraDirs);
+
+    /// <summary>A set with its own masters only, whose open copies come from pool (a MastersFor set over the same
+    /// folders); the pool must stay open while the set is used.</summary>
+    public static MasterSet MastersFrom(MasterSet pool) => new(pool);
 }
 
 /// <summary>BuildKit's GameData with the masters' text read from the Data folder when they come from the mirror's
-/// copy (DataFolder.MastersFor). Without the mirror every member is GameData's own.</summary>
+/// copy (DataFolder.MastersFor). Without the mirror every member is GameData's own. A set made over a pool
+/// (DataFolder.MastersFrom; clean's batch run) has its own load order and link cache, exactly its masters, but takes
+/// each master's open copy from the pool, so a master is read once for every set (B5 follow-up part 4).</summary>
 public sealed class MasterSet : IDisposable
 {
     readonly GameData game;
     readonly bool mine;   // a copy's folder is involved: open masters here, with DataFolder.ReadParams
-    readonly List<IStarfieldModDisposableGetter> order = new();
-    readonly Dictionary<string, IStarfieldModDisposableGetter> opened = new(StringComparer.OrdinalIgnoreCase);
+    readonly MasterSet? pool;   // the masters' open copies come from here (not disposed by this set)
+    readonly List<IStarfieldModGetter> order = new();
+    readonly Dictionary<string, IStarfieldModGetter> opened = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> opening = new(StringComparer.OrdinalIgnoreCase);
     ILinkCache? linkCache;
+    bool Own => mine || pool != null;   // this set's own order and link cache, not GameData's
 
     public MasterSet(string dataDir, IEnumerable<string>? extraDirs = null)
     {
@@ -189,40 +197,59 @@ public sealed class MasterSet : IDisposable
         mine = DataFolder.RealOfFolder(dataDir) != null || (extras?.Any(d => DataFolder.RealOfFolder(d) != null) ?? false);
     }
 
-    /// <summary>The underlying GameData (for BuildKit's PluginWriter, which writes and needs no text).</summary>
+    /// <summary>A set over a pool: the same folders as the pool, its own masters only.</summary>
+    internal MasterSet(MasterSet pool)
+    {
+        if (pool.pool != null) throw new ArgumentException("a pool can't itself be made over a pool", nameof(pool));
+        this.pool = pool;
+        game = pool.game;
+        mine = pool.mine;
+    }
+
+    /// <summary>The underlying GameData (for BuildKit's PluginWriter, which writes and needs no text). For a set over a
+    /// pool, the pool's (its load order is every master the pool opened).</summary>
     public GameData Game => game;
     public string DataDir => game.DataDir;
     public IReadOnlyList<string> ExtraDirs => game.ExtraDirs;
     public string? Locate(string fileName) => game.Locate(fileName);
-    public IReadOnlyList<IStarfieldModGetter> LoadOrder => mine ? order : game.LoadOrder;
-    public ILinkCache LinkCache => mine ? linkCache ??= order.ToImmutableLinkCache() : game.LinkCache;
-    public BinaryReadParameters ReadParams() => mine ? new() { MasterFlagsLookup = new LoadOrder<IModMasterStyledGetter>(order) } : game.ReadParams();
+    public IReadOnlyList<IStarfieldModGetter> LoadOrder => Own ? order : game.LoadOrder;
+    public ILinkCache LinkCache => Own ? linkCache ??= order.ToImmutableLinkCache() : game.LinkCache;
+    public BinaryReadParameters ReadParams() => Own ? new() { MasterFlagsLookup = new LoadOrder<IModMasterStyledGetter>(order) } : game.ReadParams();
 
     /// <summary>Opens another plugin against the open masters (not added to the load order; the caller disposes it).</summary>
     public IStarfieldModDisposableGetter OpenPlugin(string path) => DataFolder.Open(path, ReadParams());
 
     public IStarfieldModGetter Open(string fileName) =>
-        mine ? TryOpen(fileName) ?? throw new FileNotFoundException($"{GameData.Printable(fileName)} is not in {string.Join(", ", ExtraDirs.Append(DataDir))} (or one of its masters isn't)")
+        Own ? TryOpen(fileName) ?? throw new FileNotFoundException($"{GameData.Printable(fileName)} is not in {string.Join(", ", ExtraDirs.Append(DataDir))} (or one of its masters isn't)")
             : game.Open(fileName);
 
     /// <summary>As GameData.TryOpen: null when the plugin or one of its masters isn't there; InvalidDataException when
     /// one can't be read.</summary>
     public IStarfieldModGetter? TryOpen(string fileName)
     {
-        if (!mine) return game.TryOpen(fileName);
+        if (!Own) return game.TryOpen(fileName);
         if (opened.TryGetValue(fileName, out var m)) return m;
         var path = game.Locate(fileName);
         if (path == null) return null;
         if (!opening.Add(fileName)) throw new InvalidOperationException($"{GameData.Printable(fileName)} is its own master");
-        IStarfieldModDisposableGetter mod;
+        IStarfieldModGetter mod;
         try
         {
             foreach (var master in GameData.HeaderMasters(path))
                 if (TryOpen(master) == null) return null;
-            try { mod = DataFolder.Open(new ModPath(ModKey.FromFileName(fileName), path), ReadParams()); }
-            catch (Exception e) when (e is not (IOException or OutOfMemoryException or OperationCanceledException))
+            if (pool != null)
             {
-                throw new InvalidDataException($"{GameData.Printable(path)} can't be read: {GameData.Printable(e.Message)}", e);
+                // the pool's copy, opened once per batch; its masters' flags come from the same files as this set's
+                if (pool.TryOpen(fileName) is not { } shared) return null;
+                mod = shared;
+            }
+            else
+            {
+                try { mod = DataFolder.Open(new ModPath(ModKey.FromFileName(fileName), path), ReadParams()); }
+                catch (Exception e) when (e is not (IOException or OutOfMemoryException or OperationCanceledException))
+                {
+                    throw new InvalidDataException($"{GameData.Printable(path)} can't be read: {GameData.Printable(e.Message)}", e);
+                }
             }
         }
         finally { opening.Remove(fileName); }
@@ -232,11 +259,14 @@ public sealed class MasterSet : IDisposable
         return mod;
     }
 
+    /// <summary>Closes the masters this set opened; a set over a pool leaves them, and the folders, to the pool.</summary>
     public void Dispose()
     {
-        foreach (var m in order) m.Dispose();
+        if (pool == null)
+            foreach (var m in order) (m as IDisposable)?.Dispose();
         order.Clear();
         opened.Clear();
-        game.Dispose();
+        linkCache = null;
+        if (pool == null) game.Dispose();
     }
 }

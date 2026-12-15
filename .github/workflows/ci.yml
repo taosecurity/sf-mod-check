@@ -4,7 +4,7 @@
 # Builds and tests sf-mod-check (sfmodcheck until 0.8.0) on Windows and Linux, and checks that the dotnet tool package and the stand-alone
 # Windows exe build. On a version tag (v0.4.0), also makes a GitHub release with the tool package
 # (sf-mod-check.<version>.nupkg), the stand-alone exe zip (sf-mod-check-<version>-win-x64.zip, with the sfmodcheck.cmd
-# alias) and their SHA-256 checksums.
+# alias, and "Clean a mod.cmd" for dropping a plugin on `clean`) and their SHA-256 checksums.
 # The runners have no game files, so the five tests that need Starfield.esm are skipped there.
 name: tests
 
@@ -74,7 +74,7 @@ jobs:
         run: |
           dotnet publish src/sfmodcheck.csproj -c Release -r win-x64 -o build/exe -p:SfModCheckStandalone=true -p:RestoreLockedMode=true
           mkdir -p build/zip
-          cp build/exe/sf-mod-check.exe packaging/sfmodcheck.cmd README.md AGENTS.md LICENSE NOTICE PRIVACY.md CHANGELOG.md build/zip/
+          cp build/exe/sf-mod-check.exe packaging/sfmodcheck.cmd "packaging/Clean a mod.cmd" README.md AGENTS.md LICENSE NOTICE PRIVACY.md CHANGELOG.md build/zip/
           (cd build/zip && zip -9 -X "../../out/sf-mod-check-$VERSION-win-x64.zip" *)
       - name: Checksums
         working-directory: out

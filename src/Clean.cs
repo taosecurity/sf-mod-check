@@ -7,11 +7,14 @@
 //   then the cell itself when it is identical). A pass that would still remove something after the cap is reported as
 //   "more remain". The header is left as it is here: fix 4 rewrites HEDR and ONAM afterwards.
 // Fix 3 (DropUnusedMasters) drops the masters left unused through edit's --drop-master; fix 4 (FixHeader) sets HEDR's
-// count and next ID and removes the ONAM entries of records that left the plugin.
+// count and next ID and removes the ONAM entries of records that left the plugin. Fix 2 (UndeleteRefs) undeletes and
+// disables deleted refs; the opt-in fixes 5 and 6 (RestoreDeleted) and 7 (RemoveNoise, near-ITMs) run before the ITM passes.
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
+using Mutagen.Bethesda.Plugins.Binary.Parameters;
 using Mutagen.Bethesda.Plugins.Records;
 using Mutagen.Bethesda.Starfield;
+using SfModCheck.Conflict;
 
 namespace SfModCheck;
 
@@ -34,7 +37,16 @@ public sealed class ItmPasses
     /// <summary>ITMs Mutagen reported that the raw walk can't place exactly once (a FormID stored twice, or not found):
     /// left in the plugin and reported.</summary>
     public List<string> Unplaced { get; } = [];
+    /// <summary>Records Mutagen can't read (Clean.FindUnreadable): left exactly as they are, never an ITM.</summary>
+    public List<UnreadableRecord> Unreadable { get; } = [];
+    /// <summary>The same records by type and stored FormID: what every Mutagen read of this plugin's bytes hides
+    /// (Clean.MutagenView).</summary>
+    public HashSet<(string Sig, uint FormId)> Masked { get; } = [];
 }
+
+/// <summary>A record Mutagen can't read (B5 follow-up part 2, 2026-12-15): its type, stored FormID, FormKey (as text),
+/// EditorID and what Mutagen said (the field and the message).</summary>
+public sealed record UnreadableRecord(string Sig, uint StoredId, string FormKey, string? EditorId, string Why);
 
 /// <summary>What fix 4 did to the header: the new bytes (the same array when nothing changed), HEDR's record count and
 /// next object ID before and after (null when the header has no 12-byte HEDR), and the ONAM entries removed (as
@@ -67,6 +79,48 @@ public sealed class UdrFix
     public List<CleanSkip> Skipped { get; } = [];
     public List<string> OnamAdded { get; } = [];
     public List<string> BaseDiffers { get; } = [];
+}
+
+/// <summary>One deleted record fix 5 or 6 restores (or would restore, when its option isn't given): its type, FormKey
+/// (as text), EditorID (the master version's), the master whose version comes back, and for a navmesh the warning
+/// that the plugin adds its own navmesh in that cell. UsedBy is filled by the command after the fix: the records of
+/// the plugin and its masters that point at it (Users counts them all; UsedBy holds the first few).</summary>
+public sealed record CleanRestore(string Sig, string FormKey, string? EditorId, string Source)
+{
+    public bool Navmesh => Sig == "NAVM";
+    public string? Warning { get; init; }
+    public int Users { get; set; }
+    public List<string> UsedBy { get; } = [];
+}
+
+/// <summary>What fixes 5 (--restore-deleted) and 6 (--restore-navmesh) did: the new bytes (the input's when neither
+/// option is given or nothing could be restored), the records restored, the records each option would restore when it
+/// isn't given (for the report's recommendations), and the deleted records an option asked for but couldn't restore,
+/// with why.</summary>
+public sealed class RestoreFix
+{
+    public required byte[] Output { get; set; }
+    public List<CleanRestore> Restored { get; } = [];
+    public List<CleanRestore> Available { get; } = [];
+    public List<CleanSkip> Skipped { get; } = [];
+}
+
+/// <summary>One near-ITM fix 7 removes (or would remove, without --remove-noise): its type, FormKey (as text), EditorID
+/// (the master version's), the master whose version wins again, and its largest difference from that version (Field
+/// names it: "position X" to "rotation Z"; Largest is the absolute difference, in units or radians).</summary>
+public sealed record CleanNoise(string Sig, string FormKey, string? EditorId, string Source, string Field, double Largest);
+
+/// <summary>What fix 7 (--remove-noise) did: the new bytes (the input's when the option isn't given or nothing
+/// qualifies), the near-ITMs removed, and the near-ITMs found when the option isn't given (for the report).</summary>
+public sealed class NoiseFix
+{
+    public required byte[] Output { get; set; }
+    public List<CleanNoise> Removed { get; } = [];
+    public List<CleanNoise> Available { get; } = [];
+    /// <summary>Report 9 (accidental edits, B5): placed-ref overrides whose only change from the master is position or
+    /// rotation, by the threshold or more (a drag in the Creation Kit's render window is the usual accidental edit).
+    /// Listed for the author to look at, never changed.</summary>
+    public List<CleanNoise> Moved { get; } = [];
 }
 
 /// <summary>What fix 3 did: the new bytes, the masters dropped (in the order they were dropped) and the masters kept
@@ -111,14 +165,27 @@ public static class Clean
             }
 
             List<(string FormKey, string? EditorId, (string, uint) Key)> itms;
-            using (var ms = new MemoryStream(cur, writable: false))
-            using (var mod = StarfieldMod.CreateFromBinaryOverlay(ms, StarfieldRelease.Starfield, self, masters.ReadParams()))
+            // a record Mutagen can't read stops its whole read: the first time that happens, each such record is found
+            // and hidden from Mutagen (FindUnreadable), and the pass reads again; those records are left as they are
+            for (bool retried = false; ; retried = true)
             {
-                var seen = new HashSet<FormKey>();
-                var overrides = mod.EnumerateMajorRecords().Where(r => r.FormKey.ModKey != self && seen.Add(r.FormKey)).Cast<IMajorRecordGetter>().ToList();
-                var (found, notCompared) = Overrides.FindItms(mod, overrides, masters.LinkCache);
-                result.NotCompared = notCompared;
-                itms = found.Select(r => (r.FormKey.ToString(), r.EditorID, (r.FormKey.ModKey.FileName.String.ToLowerInvariant(), r.FormKey.ID))).ToList();
+                try
+                {
+                    using var ms = new MemoryStream(MutagenView(cur, result.Masked), writable: false);
+                    using var mod = StarfieldMod.CreateFromBinaryOverlay(ms, StarfieldRelease.Starfield, self, masters.ReadParams());
+                    var hidden = result.Unreadable.Select(u => u.FormKey).ToHashSet(StringComparer.Ordinal);
+                    var seen = new HashSet<FormKey>();
+                    var overrides = mod.EnumerateMajorRecords().Where(r => r.FormKey.ModKey != self && seen.Add(r.FormKey) && !hidden.Contains(r.FormKey.ToString())).Cast<IMajorRecordGetter>().ToList();
+                    var (found, notCompared) = Overrides.FindItms(mod, overrides, masters.LinkCache);
+                    result.NotCompared = notCompared;
+                    itms = found.Select(r => (r.FormKey.ToString(), r.EditorID, (r.FormKey.ModKey.FileName.String.ToLowerInvariant(), r.FormKey.ID))).ToList();
+                    break;
+                }
+                catch (Exception e) when (!retried && Fatal.Recoverable(e) && e is not EditRefusedException)
+                {
+                    Log.Write($"clean: itm pass {pass}: Mutagen can't read every record ({e.GetType().Name}: {SafeText.OneLine(e.Message)}); finding the ones it can't read");
+                    FindUnreadable(cur, selfName, masters.ReadParams(), fk => byKey.TryGetValue((fk.ModKey.FileName.String.ToLowerInvariant(), fk.ID), out var l) ? l : null, result);
+                }
             }
             var drop = new Dictionary<long, RawRecord>();
             foreach (var (fk, eid, key) in itms)
@@ -148,18 +215,108 @@ public static class Clean
         return result;
     }
 
+    /// <summary>The most records FindUnreadable hides in one plugin before it refuses it (each one costs a read of the
+    /// plugin, up to that record; a real plugin had 373, found in about 5 s).</summary>
+    public const int MaxUnreadable = 2000;
+
+    /// <summary>The bytes Mutagen reads for a plugin: the same bytes, except that each record in masked (by type and
+    /// stored FormID) keeps only its EDID field (stored uncompressed). Its header, FormID and child groups stay, so the
+    /// records around it, and its children, read as before. bytes itself when masked is empty. Only ever read, never
+    /// written: every fix and proof works on the real bytes.</summary>
+    public static byte[] MutagenView(byte[] bytes, IReadOnlySet<(string Sig, uint FormId)> masked)
+    {
+        if (masked.Count == 0) return bytes;
+        var hsize = (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(4));
+        return PluginEdit.Rewrite(bytes, bytes[..(24 + hsize)], (rec, stored) => masked.Contains((rec.Sig, rec.FormId))
+            ? new PluginEdit.RecordChange(rec.FormId, b => PluginEdit.PackFields(Subrecords.Parse(b, out _).Where(f => f.Type == "EDID").Take(1))) { Flags = rec.Flags & ~Flags.Compressed }
+            : null);
+    }
+
+    /// <summary>Opens bytes (the plugin at path, or a version of it) through Mutagen with masked hidden (MutagenView),
+    /// with the string tables of path's folder, as ReadRepair.Open reads a repaired copy. Plain DataFolder.Open of path
+    /// when nothing is masked.</summary>
+    public static IStarfieldModDisposableGetter OpenView(string path, IReadOnlySet<(string Sig, uint FormId)>? masked, BinaryReadParameters param)
+    {
+        var read = DataFolder.ReadParams(path, param);
+        if (masked is not { Count: > 0 }) return StarfieldMod.CreateFromBinaryOverlay(path, StarfieldRelease.Starfield, read);
+        var dir = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        read = read with { StringsParam = read.StringsParam ?? new Mutagen.Bethesda.Strings.StringsReadParameters { StringsFolderOverride = Path.Combine(dir, "Strings"), BsaFolderOverride = dir } };
+        return StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(MutagenView(File.ReadAllBytes(path), masked), writable: false), StarfieldRelease.Starfield, ModKey.FromFileName(Path.GetFileName(path)), read);
+    }
+
+    /// <summary>Finds every record of bytes that Mutagen can't read: reads all records (with the ones found so far
+    /// hidden, MutagenView); when the read stops, the record Mutagen names is found raw (rawOf: the records stored
+    /// under a FormKey) and hidden, and the read starts again. Each one goes to result.Unreadable and result.Masked.
+    /// Refuses the plugin (EditRefusedException) when Mutagen doesn't name the record, the name doesn't match exactly
+    /// one raw record, hiding it doesn't help, or more than MaxUnreadable are found: then it can't be cleaned safely.</summary>
+    public static void FindUnreadable(byte[] bytes, string selfName, BinaryReadParameters read, Func<FormKey, List<RawRecord>?> rawOf, ItmPasses result)
+    {
+        var self = ModKey.FromFileName(selfName);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        int before = result.Unreadable.Count;
+        while (true)
+        {
+            try
+            {
+                using var ms = new MemoryStream(MutagenView(bytes, result.Masked), writable: false);
+                using var mod = StarfieldMod.CreateFromBinaryOverlay(ms, StarfieldRelease.Starfield, self, read);
+                foreach (var _ in mod.EnumerateMajorRecords()) { }
+                break;
+            }
+            catch (Exception e) when (Fatal.Recoverable(e) && e is not EditRefusedException)
+            {
+                var (fk, eid, field) = Named(e);
+                var why = $"{(field != null ? field + ": " : "")}{SafeText.OneLine(e.Message)}";
+                var at = fk is { } k ? $"{(string.IsNullOrEmpty(eid) ? "" : SafeText.OneLine(eid) + " ")}[{k}]" : "a record";
+                const string Fix = "Open the plugin in the Creation Kit or xEdit and save it again, or ask its author; a plugin that can't be read isn't cleaned.";
+                var hits = fk is { } key ? rawOf(key) : null;
+                if (hits is not { Count: 1 })
+                    throw new EditRefusedException($"Mutagen can't read {at} ({e.GetType().Name}: {why}), and {(fk == null ? "it doesn't say which record that is" : hits == null ? "that record isn't found in the file" : $"that FormID is stored {hits.Count} times")}.", Fix);
+                if (!result.Masked.Add((hits[0].Sig, hits[0].FormId)))
+                    throw new EditRefusedException($"Mutagen can't read {at} ({e.GetType().Name}: {why}), even with that record's fields left out.", Fix);
+                if (result.Unreadable.Count >= MaxUnreadable)
+                    throw new EditRefusedException($"Mutagen can't read more than {MaxUnreadable} of its records (the first: {SafeText.OneLine(result.Unreadable[0].FormKey)}: {SafeText.OneLine(result.Unreadable[0].Why)}).", Fix);
+                result.Unreadable.Add(new(hits[0].Sig, hits[0].FormId, fk!.Value.ToString(), eid, why));
+                Log.Write($"clean: unreadable: {hits[0].Sig} {at}: {e.GetType().Name}: {why}; left as it is");
+            }
+        }
+        if (result.Unreadable.Count > before)
+            Log.Write($"clean: unreadable: {result.Unreadable.Count - before} record(s) Mutagen can't read, found in {sw.Elapsed.TotalSeconds:F1} s ({string.Join(", ", result.Unreadable.Skip(before).GroupBy(u => u.Sig).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {g.Key}"))}); they are left as they are and never removed");
+    }
+
+    // The record Mutagen names in a read error (the innermost record exception with a FormKey), its EditorID and the
+    // field (a SubrecordException's subrecord).
+    static (FormKey? FormKey, string? EditorId, string? Field) Named(Exception e)
+    {
+        (FormKey?, string?, string?) best = (null, null, null);
+        for (var x = e; x is not null; x = x.InnerException)
+            if (x is Mutagen.Bethesda.Plugins.Exceptions.RecordException { FormKey: { } fk } re)
+                best = (fk, re.EditorID, x is Mutagen.Bethesda.Plugins.Exceptions.SubrecordException se ? se.Subrecord.ToString() : best.Item3);
+        return best;
+    }
+
     /// <summary>Fix 3: drops every master the plugin no longer uses, one at a time, through `edit --drop-master`'s
     /// checks and renumbering (PluginEdit.Apply with EditPlan.DropMaster). A master is used when a record of the plugin
     /// is one of its records (an override; found raw, without reading the master), or when the drop-master use check
     /// refuses to drop it. As xEdit does for Starfield (EnforceAllMasters), every master of a used master (and theirs)
     /// is kept too. The use check runs on the input as it is; the drops then run on the new bytes in turn, each checked
-    /// again. selfName is the plugin's file name; masters must be able to locate every master.</summary>
-    public static MasterFix DropUnusedMasters(byte[] input, string selfName, MasterSet masters)
+    /// again. The first use check stops at the first raw use when Mutagen finds none (EditPlan.StopAtFirstUse): the
+    /// master is kept either way, and the drops still run the full check. selfName is the plugin's file name; masters
+    /// must be able to locate every master. unreadable (the ITM passes' Unreadable count) above 0 keeps every master:
+    /// the use check can't tell links from other values in a record Mutagen can't read, and a drop renumbers them.</summary>
+    public static MasterFix DropUnusedMasters(byte[] input, string selfName, MasterSet masters, int unreadable = 0)
     {
         var result = new MasterFix { Output = input };
         var StyleOf = Styles(masters);
         var (style, names, _, records) = PluginEdit.Layout(input);
         if (names.Count == 0) return result;
+        if (unreadable > 0)
+        {
+            var why = $"{(unreadable == 1 ? "a record" : $"{unreadable} records")} of the plugin can't be read by Mutagen, so its links can't be told from other values";
+            foreach (var m in names) result.Kept.Add((m, why));
+            Log.Write($"clean: masters: all {names.Count} kept: {why}");
+            return result;
+        }
         var ids = new IdMap(selfName, style, names.Select(m => (m, StyleOf(m))));
         var overridden = records.Select(r => ids.Decode(r.FormId).File).Where(f => f != null && f != selfName).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var used = new HashSet<string>(names.Where(overridden.Contains), StringComparer.OrdinalIgnoreCase);
@@ -202,7 +359,9 @@ public static class Clean
                 if (used.Contains(m) || early.Contains(m)) continue;
                 try
                 {
-                    PluginEdit.Apply(input, selfName, MasterStyle, new EditPlan { DropMaster = m }, inputPath, masters.Locate);
+                    // StopAtFirstUse: a master the raw scan plainly finds in use is kept without the long unread-value
+                    // passes (the answer is the same); a master this check lets go gets the full check below
+                    PluginEdit.Apply(input, selfName, MasterStyle, new EditPlan { DropMaster = m, StopAtFirstUse = true }, inputPath, masters.Locate);
                     unused.Add(m);
                 }
                 catch (EditRefusedException e)
@@ -523,14 +682,387 @@ public static class Clean
         return result;
     }
 
+    /// <summary>Fixes 5 and 6 (opt-in, beyond xEdit): a deleted override of a record that isn't a placed ref (fix 5,
+    /// restoreRecords: DIAL, INFO, QUST, SCEN, COBJ, RFGP and the rest) or of a navmesh (fix 6, restoreNavmesh) is
+    /// removed from the plugin, so the master's version comes back in game. Only when the winning version among the
+    /// masters (the last master in header order that holds it) isn't deleted and is the same type; a record deleted in
+    /// that master too is left to the ITM passes (removing it changes nothing in game). A record with records inside it
+    /// in the plugin (a topic's responses, a cell's refs) is removed only when everything inside goes too; otherwise it
+    /// is left deleted with why. A navmesh whose cell also holds a navmesh of the plugin's own gets a warning (both will
+    /// be in the cell). The plugin's own deleted records and placed refs (fix 2's) are never touched. Records an option
+    /// isn't given for are listed in Available, not changed. Run after fix 2 and before the ITM passes, so a cell or topic
+    /// left identical goes in those. The header is left to fix 4 (HEDR count, ONAM entries of removed records).</summary>
+    public static RestoreFix RestoreDeleted(byte[] input, string selfName, MasterSet masters, bool restoreRecords, bool restoreNavmesh)
+    {
+        var StyleOf = Styles(masters);
+        var (style, names, hsize, records) = PluginEdit.Layout(input);
+        var ids = new IdMap(selfName, style, names.Select(m => (m, StyleOf(m))));
+        var result = new RestoreFix { Output = input };
+
+        // the candidates: deleted overrides that aren't placed refs, by (master file, masked local ID)
+        var todo = new Dictionary<(string File, uint Local), (RawRecord Rec, string Key)>();
+        var twice = new HashSet<(string, uint)>();
+        foreach (var r in records)
+        {
+            if ((r.Flags & Flags.Deleted) == 0 || RefSigs.Contains(r.Sig)) continue;
+            var d = ids.DecodeAsRead(r.FormId);
+            if (d.File == selfName) continue;   // the plugin's own deleted record: nothing to bring back
+            var local = IdMap.Mask(d.Local, StyleOf(d.File));
+            var k = (d.File.ToLowerInvariant(), local);
+            if (!todo.TryAdd(k, (r, $"{local:X6}:{d.File}"))) twice.Add(k);
+        }
+        if (todo.Count == 0) return result;
+
+        // the winning version among the masters: the last master (header order) that holds it, raw
+        var winner = new Dictionary<(string, uint), (string Master, string Sig, bool Deleted, string? EditorId)>();
+        for (int mi = names.Count - 1; mi >= 0 && winner.Count < todo.Count; mi--)
+        {
+            var m = names[mi];
+            var path = masters.Locate(m);
+            var head = path == null ? null : RawHeader.Read(path);
+            if (head == null) continue;   // the command refuses a missing master before any fix runs
+            var mm = m;
+            var targets = todo.Keys.Where(k => !winner.ContainsKey(k) && (k.File.Equals(mm, StringComparison.OrdinalIgnoreCase) || head.Masters.Any(x => x.Equals(k.File, StringComparison.OrdinalIgnoreCase)))).ToHashSet();
+            if (targets.Count == 0) continue;
+            var mIds = new IdMap(m, head.Style, head.Masters.Select(x => (x, StyleOf(x))));
+            var found = new Dictionary<(string, uint), (string Sig, bool Deleted, string? EditorId)>();
+            using (var mf = new RawFile(path!))
+                new RawWalker(mf, deep: false, (_, _, _) => { })
+                {
+                    OnRecord = rec =>
+                    {
+                        if (RefSigs.Contains(rec.Sig)) return;
+                        var d = mIds.Decode(rec.FormId);
+                        if (d.File == null) return;
+                        var k = (d.File.ToLowerInvariant(), IdMap.Mask(d.Local, d.File == m ? head.Style : StyleOf(d.File)));
+                        if (!targets.Contains(k) || found.ContainsKey(k)) return;
+                        bool deleted = (rec.Flags & Flags.Deleted) != 0;
+                        string? eid = null;
+                        if (!deleted)
+                        {
+                            var stored = mf.Span(rec.Offset + 24, (int)rec.Size);
+                            var body = (rec.Flags & Flags.Compressed) == 0 ? stored.ToArray() : Subrecords.Decompress(stored, out _);
+                            if (body != null && Subrecords.Parse(body, out _).FirstOrDefault(f => f.Type == "EDID").Data is { } e)
+                                eid = System.Text.Encoding.UTF8.GetString(e).TrimEnd('\0');
+                        }
+                        found[k] = (rec.Sig, deleted, eid);
+                    },
+                }.Walk();
+            foreach (var (k, v) in found) winner[k] = (m, v.Sig, v.Deleted, v.EditorId);
+        }
+
+        // what each record holds inside it in the plugin, and the cell each record is in
+        var nest = Nesting(input, 24 + hsize);
+        var ownNavmeshCells = records.Where(r => r.Sig == "NAVM" && (r.Flags & Flags.Deleted) == 0 && ids.DecodeAsRead(r.FormId).File == selfName && nest.CellOf.ContainsKey(r.Offset))
+                                     .Select(r => nest.CellOf[r.Offset]).ToHashSet();
+
+        // the restorable ones, before the nesting rule
+        var ok = new Dictionary<long, CleanRestore>();
+        var skipWhy = new Dictionary<long, string>();
+        foreach (var (k, (rec, fk)) in todo.OrderBy(t => t.Value.Rec.Offset))
+        {
+            if (twice.Contains(k)) { skipWhy[rec.Offset] = "it is stored twice in the plugin"; continue; }
+            if (!winner.TryGetValue(k, out var w)) { skipWhy[rec.Offset] = "no master holds a version of it to bring back"; continue; }
+            if (w.Deleted) { Log.Write($"clean: restore: {rec.Sig} {fk} is deleted in {w.Master} too; left to the ITM passes"); continue; }
+            if (w.Sig != rec.Sig) { skipWhy[rec.Offset] = $"its version in {w.Master} is a {w.Sig}"; continue; }
+            string? warn = rec.Sig == "NAVM" && nest.CellOf.TryGetValue(rec.Offset, out var cell) && ownNavmeshCells.Contains(cell)
+                ? "the plugin adds its own navmesh in this cell; with the vanilla one back, both are there (check the cell in the Creation Kit)" : null;
+            ok[rec.Offset] = new CleanRestore(rec.Sig, fk, w.EditorId, w.Master) { Warning = warn };
+        }
+
+        // a record is removed only when everything inside it goes too (fixed point: a skip can stop its container)
+        Dictionary<long, CleanRestore> Plan(bool recs, bool navs, Dictionary<long, string> why)
+        {
+            var take = ok.Where(o => o.Value.Navmesh ? navs : recs).ToDictionary(o => o.Key, o => o.Value);
+            for (bool again = true; again;)
+            {
+                again = false;
+                foreach (var off in take.Keys.ToList())
+                {
+                    if (!nest.Inside.TryGetValue(off, out var kids)) continue;
+                    var stay = kids.Count(c => !take.ContainsKey(c));
+                    if (stay == 0) continue;
+                    take.Remove(off);
+                    why[off] = $"{stay} record{(stay == 1 ? "" : "s")} inside it in the plugin stay{(stay == 1 ? "s" : "")}, and {(stay == 1 ? "it needs" : "they need")} it";
+                    again = true;
+                }
+            }
+            return take;
+        }
+        var drop = Plan(restoreRecords, restoreNavmesh, skipWhy);
+        foreach (var (k, (rec, fk)) in todo.OrderBy(t => t.Value.Rec.Offset))
+        {
+            bool asked = rec.Sig == "NAVM" ? restoreNavmesh : restoreRecords;
+            if (!asked || !skipWhy.TryGetValue(rec.Offset, out var why)) continue;
+            result.Skipped.Add(new(rec.Sig, fk, why));
+            Log.Write($"clean: restore: {rec.Sig} {fk} left deleted: {why}");
+        }
+        if (!restoreRecords || !restoreNavmesh)
+        {
+            var all = Plan(true, true, []);
+            foreach (var (off, c) in all.OrderBy(a => a.Key))
+                if (!drop.ContainsKey(off) && (c.Navmesh ? !restoreNavmesh : !restoreRecords)) result.Available.Add(c);
+            if (result.Available.Count > 0)
+                Log.Write($"clean: restore: {result.Available.Count} deleted record(s) an option would restore ({string.Join(", ", result.Available.GroupBy(a => a.Sig).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {g.Key}"))})");
+        }
+        if (drop.Count == 0) return result;
+
+        foreach (var off in drop.Keys.Order())
+        {
+            result.Restored.Add(drop[off]);
+            if (drop[off].Warning is { } w) Log.Write($"clean: restore: NAVM {drop[off].FormKey}: {w}");
+        }
+        result.Output = PluginEdit.Rewrite(input, input[..(24 + (int)hsize)], (rec, _) => drop.ContainsKey(rec.Offset) ? PluginEdit.RecordChange.Dropped(rec.FormId) : null);
+        Log.Write($"clean: restore: {drop.Count} deleted record(s) removed so the master's version comes back ({string.Join(", ", result.Restored.GroupBy(a => a.Sig).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {g.Key}"))}); {result.Skipped.Count} left deleted");
+        return result;
+    }
+
+    /// <summary>Fix 7's threshold (NOTES "(d)"): a position (units) or rotation (radians) difference under this is noise.</summary>
+    public const double NoiseThreshold = 0.001;
+
+    static readonly string[] DataParts = ["position X", "position Y", "position Z", "rotation X", "rotation Y", "rotation Z"];
+
+    /// <summary>Fix 7 (opt-in, --remove-noise; NOTES "(d)"): a placed-ref override whose only difference from the
+    /// winning master version (the last master in header order that holds it) is its position or rotation, each by under
+    /// NoiseThreshold, is removed, so the master's version wins again. Read raw: the same record flags (Compressed aside),
+    /// the same cell, the same fields in the same order and byte for byte apart from DATA, whose six floats each differ by
+    /// under the threshold and at least one by more than 0 (a version equal in value is an ITM, left to the ITM passes);
+    /// the rest of DATA is byte-identical. Only a master whose FormIDs the plugin writes the same way is compared
+    /// (Starfield.esm always is). Without the option the near-ITMs are listed in Available and the bytes are the input's.
+    /// Run after fixes 5 and 6 and before the ITM passes, so a cell left identical goes in those.</summary>
+    public static NoiseFix RemoveNoise(byte[] input, string selfName, MasterSet masters, bool remove)
+    {
+        var StyleOf = Styles(masters);
+        var (style, names, hsize, records) = PluginEdit.Layout(input);
+        var ids = new IdMap(selfName, style, names.Select(m => (m, StyleOf(m))));
+        var result = new NoiseFix { Output = input };
+        (string, uint)? KeyOf(IdMap map, uint fid, string self, Style selfStyle)
+        {
+            var d = map.Decode(fid);
+            if (d.File == null) return null;
+            return (d.File.ToLowerInvariant(), IdMap.Mask(d.Local, d.File.Equals(self, StringComparison.OrdinalIgnoreCase) ? selfStyle : StyleOf(d.File)));
+        }
+
+        // the candidates: placed-ref overrides that aren't deleted and sit in a cell, by (master file, masked local ID)
+        var nest = Nesting(input, 24 + hsize);
+        var todo = new Dictionary<(string File, uint Local), (RawRecord Rec, string Key, (string, uint) Cell)>();
+        var twice = new HashSet<(string, uint)>();
+        foreach (var r in records)
+        {
+            if ((r.Flags & Flags.Deleted) != 0 || !RefSigs.Contains(r.Sig) || !nest.CellOf.TryGetValue(r.Offset, out var cellId)) continue;
+            var d = ids.Decode(r.FormId);
+            if (d.File == null || d.File == selfName) continue;
+            if (KeyOf(ids, cellId, selfName, style) is not { } cell) continue;
+            var local = IdMap.Mask(d.Local, StyleOf(d.File));
+            var k = (d.File.ToLowerInvariant(), local);
+            if (!todo.TryAdd(k, (r, $"{local:X6}:{d.File}", cell))) twice.Add(k);
+        }
+        foreach (var k in twice) todo.Remove(k);
+        if (todo.Count == 0) return result;
+
+        // the winning version among the masters, raw: (master, sig, flags, cell, body; null body when deleted)
+        var winner = new Dictionary<(string, uint), (string Master, string Sig, uint Flags, (string, uint)? Cell, byte[]? Body)>();
+        var sameIds = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        for (int mi = names.Count - 1; mi >= 0 && winner.Count < todo.Count; mi--)
+        {
+            var m = names[mi];
+            var path = masters.Locate(m);
+            var head = path == null ? null : RawHeader.Read(path);
+            if (head == null) continue;   // the command refuses a missing master before any fix runs
+            var mm = m;
+            var targets = todo.Keys.Where(k => !winner.ContainsKey(k) && (k.File.Equals(mm, StringComparison.OrdinalIgnoreCase) || head.Masters.Any(x => x.Equals(k.File, StringComparison.OrdinalIgnoreCase)))).ToHashSet();
+            if (targets.Count == 0) continue;
+            var mIds = new IdMap(m, head.Style, head.Masters.Select(x => (x, StyleOf(x))));
+            sameIds[m] = SameWriting(mIds, m, head.Style, ids);
+            var found = new Dictionary<(string, uint), (string Sig, uint Flags, (string, uint)? Cell, byte[]? Body)>();
+            using (var mf = new RawFile(path!))
+            {
+                RawWalker? walker = null;
+                walker = new RawWalker(mf, deep: false, (_, _, _) => { })
+                {
+                    OnRecord = rec =>
+                    {
+                        if (!RefSigs.Contains(rec.Sig)) return;
+                        if (KeyOf(mIds, rec.FormId, m, head.Style) is not { } k || !targets.Contains(k) || found.ContainsKey(k)) return;
+                        var cell = walker!.CurrentCell is { } c ? KeyOf(mIds, c, m, head.Style) : null;
+                        byte[]? body = null;
+                        if ((rec.Flags & Flags.Deleted) == 0)
+                        {
+                            var stored = mf.Span(rec.Offset + 24, (int)rec.Size);
+                            body = (rec.Flags & Flags.Compressed) == 0 ? stored.ToArray() : Subrecords.Decompress(stored, out _);
+                        }
+                        found[k] = (rec.Sig, rec.Flags, cell, body);
+                    },
+                };
+                walker.Walk();
+            }
+            foreach (var (k, v) in found) winner[k] = (m, v.Sig, v.Flags, v.Cell, v.Body);
+        }
+
+        var drop = new Dictionary<long, CleanNoise>();
+        int compared = 0;
+        var over = new List<string>();   // only the position or rotation differs, by the threshold or more: left as they are
+        foreach (var (k, (rec, fk, cell)) in todo.OrderBy(t => t.Value.Rec.Offset))
+        {
+            if (!winner.TryGetValue(k, out var w) || w.Body == null || w.Sig != rec.Sig || !sameIds.GetValueOrDefault(w.Master)) continue;
+            if (w.Cell != cell || ((w.Flags ^ rec.Flags) & ~Flags.Compressed) != 0) continue;
+            compared++;
+            if (DataOnly(PluginEdit.Body(input, rec), w.Body) is not { } diff || diff.Largest == 0) continue;   // 0: equal in value, an ITM
+            var eid = Subrecords.Parse(w.Body, out _).FirstOrDefault(f => f.Type == "EDID").Data is { } e ? System.Text.Encoding.UTF8.GetString(e).TrimEnd('\0') : null;
+            if (!(diff.Largest < NoiseThreshold))
+            {
+                over.Add($"{rec.Sig} {fk} ({DataParts[diff.Part]} by {diff.Largest:G6})");
+                result.Moved.Add(new CleanNoise(rec.Sig, fk, eid, w.Master, DataParts[diff.Part], diff.Largest));
+                continue;
+            }
+            drop[rec.Offset] = new CleanNoise(rec.Sig, fk, eid, w.Master, DataParts[diff.Part], diff.Largest);
+        }
+        Log.Write($"clean: noise: {compared} placed-ref override(s) compared raw with their master version in the same cell: {drop.Count} near-ITM(s) under {NoiseThreshold}" +
+                  (over.Count > 0 ? $"; {over.Count} differ only in position or rotation by {NoiseThreshold} or more, left as they are: {string.Join(", ", over.Take(5))}" : ""));
+        if (drop.Count == 0) return result;
+        string Types(IEnumerable<CleanNoise> l) => string.Join(", ", l.GroupBy(a => a.Sig).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {g.Key}"));
+        if (!remove)
+        {
+            result.Available.AddRange(drop.OrderBy(d => d.Key).Select(d => d.Value));
+            Log.Write($"clean: noise: {drop.Count} near-ITM(s) --remove-noise would remove ({Types(result.Available)})");
+            return result;
+        }
+        foreach (var off in drop.Keys.Order())
+        {
+            var n = drop[off];
+            result.Removed.Add(n);
+            Log.Write($"clean: noise: {n.Sig} {n.FormKey} removed: its {n.Field} differs from {n.Source}'s by {n.Largest:G6}, its largest difference");
+        }
+        result.Output = PluginEdit.Rewrite(input, input[..(24 + (int)hsize)], (rec, _) => drop.ContainsKey(rec.Offset) ? PluginEdit.RecordChange.Dropped(rec.FormId) : null);
+        Log.Write($"clean: noise: {drop.Count} near-ITM(s) removed so the master's version wins again ({Types(result.Removed)})");
+        return result;
+    }
+
+    /// <summary>Whether a placed ref's body differs from its master version's only in DATA's six floats, each by under
+    /// NoiseThreshold and at least one by more than 0: the largest difference and which float (0 to 5), or null.</summary>
+    internal static (int Part, double Largest)? NoiseOnly(byte[] body, byte[] master) =>
+        DataOnly(body, master) is { } d && d.Largest > 0 && d.Largest < NoiseThreshold ? d : null;
+
+    /// <summary>Whether a placed ref's body differs from its master version's only in DATA's six floats (the rest of
+    /// DATA and every other field byte-identical, no NaN): the largest difference (0 when they are equal in value) and
+    /// which float, or null.</summary>
+    internal static (int Part, double Largest)? DataOnly(byte[] body, byte[] master)
+    {
+        var a = Subrecords.Parse(body, out var pa);
+        var b = Subrecords.Parse(master, out var pb);
+        if (pa != null || pb != null || a.Count != b.Count) return null;
+        (int Part, double Largest)? found = null;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (a[i].Type != b[i].Type || a[i].Data.Length != b[i].Data.Length) return null;
+            if (a[i].Data.AsSpan().SequenceEqual(b[i].Data)) continue;
+            if (a[i].Type != "DATA" || found != null || a[i].Data.Length < 24 || !a[i].Data.AsSpan(24).SequenceEqual(b[i].Data.AsSpan(24))) return null;
+            int part = 0; double largest = 0;
+            for (int j = 0; j < 6; j++)
+            {
+                double x = System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(a[i].Data.AsSpan(j * 4)), y = System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(b[i].Data.AsSpan(j * 4));
+                var diff = Math.Abs(x - y);
+                if (double.IsNaN(diff)) return null;
+                if (diff > largest) { largest = diff; part = j; }
+            }
+            found = (part, largest);
+        }
+        return found;
+    }
+
+    /// <summary>The users of each record fixes 5 and 6 restore (the plan's "with a list of who uses each record"): the
+    /// records of the plugin's masters and of the cleaned plugin (its bytes; so the deleted copies that were removed
+    /// aren't counted) whose winning copy points at it, found
+    /// with find --refs' scan (RecordRefs.Scan; links in script structs included). Fills Users and the first `keep`
+    /// UsedBy lines of each. A scan past the memory guard or a FormKey that doesn't read back leaves them empty (logged).</summary>
+    public static void FindUsers(IReadOnlyList<CleanRestore> restored, byte[] cleaned, string selfName, MasterSet masters, int keep = 5, IReadOnlySet<(string Sig, uint FormId)>? masked = null)
+    {
+        if (restored.Count == 0) return;
+        var byKey = new Dictionary<FormKey, CleanRestore>();
+        foreach (var r in restored)
+            if (FormKey.TryFactory(r.FormKey, out var fk)) byKey.TryAdd(fk, r);
+            else Log.Write($"clean: users: {r.FormKey} doesn't read back as a FormKey; its users aren't looked for");
+        var plugins = new List<PluginInfo>();
+        try
+        {
+            foreach (var m in masters.LoadOrder)
+            {
+                var name = m.ModKey.FileName.String;
+                if (masters.Locate(name) is not { } path) continue;
+                plugins.Add(new PluginInfo(plugins.Count, name, Checker.IsOfficial(name), m.ModHeader.MasterReferences.Select(x => x.Master.FileName.String).ToList(), DataFolder.Open(path, masters.ReadParams())));
+            }
+            var self = StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(masked is { Count: > 0 } ? MutagenView(cleaned, masked) : cleaned, writable: false), StarfieldRelease.Starfield, ModKey.FromFileName(selfName), masters.ReadParams());
+            plugins.Add(new PluginInfo(plugins.Count, selfName, false, self.ModHeader.MasterReferences.Select(x => x.Master.FileName.String).ToList(), self));
+            var unread = new List<string>();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var found = RecordRefs.Scan(byKey.Keys.ToList(), plugins, unread);
+            foreach (var u in unread) Log.Write($"clean: users: {u}");
+            foreach (var (fk, info) in found)
+            {
+                var r = byKey[fk];
+                r.Users = info.Records.Count;
+                foreach (var e in info.Records.OrderBy(e => e.Winner, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.FormKey.ToString(), StringComparer.Ordinal).Take(keep))
+                    r.UsedBy.Add($"{e.Type} {(string.IsNullOrEmpty(e.EditorId) ? "" : SafeText.OneLine(e.EditorId) + " ")}[{e.FormKey}] in {e.Winner}");
+            }
+            Log.Write($"clean: users: {byKey.Count} restored record(s) looked up in {plugins.Count} plugins ({sw.Elapsed.TotalSeconds:F1} s); {restored.Count(r => r.Users > 0)} have users");
+        }
+        catch (MemoryLimitException e) { Log.Write($"clean: users: not listed: {e.Message}"); }
+        finally { foreach (var p in plugins) p.Mod.Dispose(); }
+    }
+
+    /// <summary>The plugin's nesting, raw: for each record that has a child group right after it (a world, cell, topic
+    /// or quest; group types 1, 6, 7 and 10 labelled with its FormID), the offsets of every record inside that group at
+    /// any depth; and for each record inside a cell's groups (types 6, 8 and 9), the cell's stored FormID.</summary>
+    internal sealed record Nest(Dictionary<long, List<long>> Inside, Dictionary<long, uint> CellOf);
+
+    internal static Nest Nesting(byte[] b, long start)
+    {
+        var inside = new Dictionary<long, List<long>>();
+        var cellOf = new Dictionary<long, uint>();
+        void Go(long pos, long end, List<List<long>> owners, uint? cell)
+        {
+            long? lastRec = null;
+            uint lastId = 0;
+            while (pos + 24 <= end)
+            {
+                var size = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan((int)pos + 4));
+                if (b.AsSpan((int)pos, 4).SequenceEqual("GRUP"u8))
+                {
+                    var label = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan((int)pos + 8));
+                    var type = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan((int)pos + 12));
+                    var o = owners;
+                    if (type is 1 or 6 or 7 or 10 && lastRec is { } parent && label == lastId)
+                    {
+                        if (!inside.TryGetValue(parent, out var l)) inside[parent] = l = [];
+                        o = [.. owners, l];
+                    }
+                    Go(pos + 24, pos + size, o, type is 6 or 8 or 9 ? label : cell);
+                    lastRec = null;
+                    pos += size;
+                    continue;
+                }
+                foreach (var l in owners) l.Add(pos);
+                if (cell is { } c) cellOf[pos] = c;
+                lastRec = pos;
+                lastId = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan((int)pos + 12));
+                pos += 24 + size;
+            }
+        }
+        Go(start, b.Length, [], null);
+        return new(inside, cellOf);
+    }
+
     /// <summary>Whether every FormID the master m can write means the same file in the plugin: each of m's master lists
-    /// (and m itself, after its own style's list) is the start of the plugin's list of that style.</summary>
-    static bool SameWriting(IdMap source, string m, Style mStyle, IdMap plugin)
+    /// (and m itself, after its own style's list) is the start of the plugin's list of that style. m's own records are
+    /// written with a full index in its own file (index = its full master count, as the IdMap reads it) whatever its style,
+    /// so m comes after the full list too: a light or medium master never qualifies, since the plugin writes it FE or FD
+    /// style (StarWarsIAC copied arc_vault's 01000D87 as its own 000D87 before this rule; NOTES B5 "beyond step 7").</summary>
+    internal static bool SameWriting(IdMap source, string m, Style mStyle, IdMap plugin)
     {
         foreach (var s in new[] { Style.Full, Style.Medium, Style.Light })
         {
             var want = source.List(s).ToList();
-            if (s == mStyle) want.Add(m);
+            if (s == mStyle || s == Style.Full) want.Add(m);
             var have = plugin.List(s);
             if (want.Count > have.Count) return false;
             for (int i = 0; i < want.Count; i++)
@@ -592,7 +1124,7 @@ public static class Clean
 
     /// <summary>A master's style from its header (full when it can't be found; the command refuses a missing master
     /// before any fix runs), read once per name.</summary>
-    static Func<string, Style> Styles(MasterSet masters)
+    internal static Func<string, Style> Styles(MasterSet masters)
     {
         var known = new Dictionary<string, Style>(StringComparer.OrdinalIgnoreCase);
         return name =>

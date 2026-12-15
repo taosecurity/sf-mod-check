@@ -65,14 +65,15 @@ public static class DiffFields
     internal static RecKey KeyOf(FormKey fk, ModKey self) =>
         fk.ModKey == self ? new RecKey("", fk.ID) : new RecKey(fk.ModKey.FileName.String.ToLowerInvariant(), fk.ID);
 
-    /// <summary>Reads the wanted records of one plugin with Mutagen. Returns null and the reason when it can't be opened.</summary>
-    static Dictionary<RecKey, IMajorRecordGetter>? Read(RecordIndex ix, HashSet<RecKey> wanted, out IDisposable? handle, out string? error)
+    /// <summary>Reads the wanted records of one plugin with Mutagen (masked hidden, Clean.MutagenView). Returns null and
+    /// the reason when it can't be opened.</summary>
+    static Dictionary<RecKey, IMajorRecordGetter>? Read(RecordIndex ix, HashSet<RecKey> wanted, out IDisposable? handle, out string? error, IReadOnlySet<(string Sig, uint FormId)>? masked = null)
     {
         handle = null; error = null;
         IStarfieldModDisposableGetter mod;
         try
         {
-            mod = DataFolder.Open(ix.Path, new BinaryReadParameters { MasterFlagsLookup = Styles(ix) });   // 0.33.0: a mirror copy's text from its Data folder
+            mod = Clean.OpenView(ix.Path, masked, new BinaryReadParameters { MasterFlagsLookup = Styles(ix) });   // 0.33.0: a mirror copy's text from its Data folder (DataFolder.ReadParams there)
         }
         catch (Exception e) when (Fatal.Recoverable(e))
         {
@@ -259,23 +260,27 @@ public static class DiffFields
     /// (its type's Changed count goes down and Noise up); the rest keep the fields that differ. When a plugin can't be
     /// read with Mutagen, or a record isn't found there, the record stays changed with NotCompared saying why.</summary>
     /// <param name="name">The plugin as the rest of the log shows it (its spelling on disk); default the new file's name.</param>
-    public static void Apply(PluginDiff d, string? name = null)
+    /// <param name="masked">(clean, 0.34.0) Records Mutagen can't read, by type and stored FormID in both versions:
+    /// hidden from both reads (Clean.MutagenView), and one of them that changed stays changed, never compared.</param>
+    public static void Apply(PluginDiff d, string? name = null, IReadOnlySet<(string Sig, uint FormId)>? masked = null)
     {
         name ??= Path.GetFileName(d.New.Path);
         if (d.Changed.Count == 0) return;
         foreach (var c in d.Changed.Where(c => c.SameBytes)) c.Fields.Add(ParentCell);   // a move only: nothing for Mutagen to compare
-        var wanted = d.Changed.Where(c => !c.SameBytes).Select(c => c.Key).ToHashSet();
+        var hidden = masked is { Count: > 0 } ? d.Changed.Where(c => masked.Contains((c.Old.Sig, c.Old.FormId)) || masked.Contains((c.New.Sig, c.New.FormId))).ToHashSet() : [];
+        foreach (var c in hidden) c.NotCompared = "fields not compared: Mutagen can't read it";
+        var wanted = d.Changed.Where(c => !c.SameBytes && !hidden.Contains(c)).Select(c => c.Key).ToHashSet();
         if (wanted.Count == 0) return;
         IDisposable? ho = null, hn = null;
         try
         {
             string? why = null;
             Dictionary<RecKey, IMajorRecordGetter>? news = null;
-            var olds = Read(d.Old, wanted, out ho, out var eo);
+            var olds = Read(d.Old, wanted, out ho, out var eo, masked);
             if (olds == null) why = $"the old version: {eo}";
             else
             {
-                news = Read(d.New, wanted, out hn, out var en);
+                news = Read(d.New, wanted, out hn, out var en, masked);
                 if (news == null) why = $"the new version: {en}";
             }
             if (why != null)
@@ -289,7 +294,7 @@ public static class DiffFields
             var keep = new List<ChangedRecord>();
             foreach (var c in d.Changed)
             {
-                if (c.SameBytes) { keep.Add(c); continue; }
+                if (c.SameBytes || hidden.Contains(c)) { keep.Add(c); continue; }
                 if (!olds!.TryGetValue(c.Key, out var a) || !news!.TryGetValue(c.Key, out var b))
                 {
                     c.NotCompared = "fields not compared: Mutagen didn't find the record in " + (olds.ContainsKey(c.Key) ? "the new version" : "the old version");

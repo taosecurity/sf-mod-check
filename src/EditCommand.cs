@@ -59,6 +59,9 @@ public sealed class DiffAllowance
     /// <summary>Re-proves the Changed records with a second reader, given them and the new file's path; returns the first
     /// problem, or null (clean: each undeleted ref against its master version).</summary>
     public Func<IReadOnlyDictionary<RecKey, string>, string, RecordIndex, string?>? ReproveChanged { get; init; }
+    /// <summary>(clean) Records Mutagen can't read, by type and stored FormID: hidden from the field compare's reads
+    /// (DiffFields.Apply); one that changed is never compared, so it stays a change no fix makes.</summary>
+    public IReadOnlySet<(string Sig, uint FormId)>? Masked { get; init; }
     /// <summary>Records the new file's ONAM lists and the input's doesn't (clean, fix 2: undeleted temporary refs). Each
     /// must be listed once; the rest of ONAM must read as the input's.</summary>
     public HashSet<RecKey> OnamAdded { get; } = [];
@@ -262,7 +265,7 @@ public static class EditProof
         var newIx = RecordIndex.Build(tmp, Header, out var e2);
         if (newIx == null) return new("diff", false, $"the new file can't be read back: {e2}");
         var d = PluginDiff.Compare(oldIx, newIx);
-        DiffFields.Apply(d, self);
+        DiffFields.Apply(d, self, allow.Masked);
         var word = allow.Word;
 
         foreach (var h in d.Header)

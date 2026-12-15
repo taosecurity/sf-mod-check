@@ -164,7 +164,10 @@ Two ways. Each file on the [Releases](https://github.com/taosecurity/sf-mod-chec
   `dotnet tool uninstall --global sf-mod-check` removes it. Without nuget.org, download `sf-mod-check.<version>.nupkg`
   from the Releases page into a folder and add `--add-source <that folder> --version <version>` to the install command.
 - **Stand-alone exe** (Windows, no .NET needed): `sf-mod-check-<version>-win-x64.zip` from the Releases page. Unzip it and
-  run `sf-mod-check.exe`, or drop plugins on it.
+  run `sf-mod-check.exe`, or drop plugins on it. To clean a mod without typing, drop one plugin or one mod zip on
+  `Clean a mod.cmd` (keep it beside `sf-mod-check.exe`): it runs `sf-mod-check clean`, writes the cleaned copy and its
+  report beside your file (or into Documents\sf-mod-check cleaned for a plugin in the game's Data folder) and opens
+  `clean-report.html`. It never changes the original.
 
 Coming from sfmodcheck 0.7.0 or older: the package has a new name, so remove the old one first with
 `dotnet tool uninstall --global sfmodcheck`.

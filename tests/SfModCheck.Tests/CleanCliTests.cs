@@ -27,6 +27,11 @@ public class CleanCliTests
         Assert.True(b.Batch && b.All);
         Assert.Null(b.Input);
 
+        // B5: a load order with one input is for "what cleaning gives back", not a batch run
+        var g = P("MyMod.esm", "--plugins", "D:\\Modding\\Plugins.txt")!;
+        Assert.True(g.LoadOrderGiven);
+        Assert.False(g.Batch);
+
         CleanCommand.Parse(["--help"], out _, out var help);
         Assert.True(help);
     }
@@ -34,7 +39,7 @@ public class CleanCliTests
     [Theory]
     [InlineData("give the plugin, mod archive or folder")]
     [InlineData("one plugin, archive or folder per run", "A.esm", "B.esm")]
-    [InlineData("needs --all", "--plugins", "Plugins.txt")]
+    [InlineData("add --all", "--plugins", "Plugins.txt")]
     [InlineData("--all needs a load order", "A.esm", "--all")]
     [InlineData("not both", "A.esm", "--plugins", "Plugins.txt", "--all")]
     [InlineData("--plugins or --mo2, not both", "--plugins", "P.txt", "--mo2", "D:\\MO2", "--all")]
@@ -163,7 +168,7 @@ public class CleanCliTests
         Assert.True(r.Exit == 0, r.Out + r.Err);
         var outDir = Path.Combine(w.Dir, "run-cleaned");
         var kept = Path.Combine(outDir, "run.esm");
-        Assert.Equal(["run.esm"], Names(outDir));
+        Assert.Equal([CleanReport.HtmlName, CleanReport.MdName, "run.esm", "run.esm" + CleanReceipt.Suffix], Names(outDir));   // B6: the two reports beside it
         Assert.Equal(before, File.ReadAllBytes(path));
         Assert.NotEqual(before, File.ReadAllBytes(kept));
         Assert.Contains("ITMs removed: ", r.Out);
@@ -177,23 +182,28 @@ public class CleanCliTests
         // the kept file's masters are in the Data folder (--data), not beside it
         var again = R(kept, "--data", w.Dir, "--quiet");
         Assert.True(again.Exit == 0, again.Out + again.Err);
-        Assert.Contains("already clean: nothing to fix, not written", again.Out);
-        Assert.Contains("RESULT: ALREADY CLEAN (1 already clean; nothing written)", again.Out);
-        Assert.False(Directory.Exists(Path.Combine(outDir, "run-cleaned")));
-        Assert.Equal(["run.esm"], Names(outDir));
+        Assert.Contains("already clean: nothing to fix (already cleaned by sf-mod-check 0.0.0 on ", again.Out);   // B6: the receipt beside the kept copy
+        // B6: every run that writes leaves its reports, so the second run's folder holds only them
+        var again2 = Path.Combine(outDir, "run-cleaned");
+        Assert.Contains($"RESULT: ALREADY CLEAN (1 already clean; only the reports written, in {again2})", again.Out);
+        Assert.Equal([CleanReport.HtmlName, CleanReport.MdName], Names(again2));
+        Assert.Equal([CleanReport.HtmlName, CleanReport.MdName, "run-cleaned", "run.esm", "run.esm" + CleanReceipt.Suffix], Names(outDir));
     }
 
-    // 2. --preview: the proofs run, nothing is written (no output folder, no temporary file)
+    // 2. --preview: the proofs run and only the two reports are written (no plugin, no receipt, no temporary file)
     [Fact]
-    public void Run_PreviewWritesNothing()
+    public void Run_PreviewWritesOnlyTheReports()
     {
         using var w = new World();
         var path = Made(w, "pv");
         var r = R(path, "--data", w.Dir, "--preview", "--quiet");
         Assert.True(r.Exit == 0, r.Out + r.Err);
         Assert.Contains("preview: every proof passed, not written", r.Out);
-        Assert.Contains("RESULT: PREVIEW (1 would be cleaned; nothing written)", r.Out);
-        Assert.False(Directory.Exists(Path.Combine(w.Dir, "pv-cleaned")));
+        var pv = Path.Combine(w.Dir, "pv-cleaned");
+        Assert.Contains($"RESULT: PREVIEW (1 would be cleaned; only the reports written, in {pv})", r.Out);
+        Assert.Contains("a preview writes only the reports, no plugin and no receipt", r.Out);
+        Assert.Equal([CleanReport.HtmlName, CleanReport.MdName], Names(pv));
+        Assert.Contains("This was a preview: no cleaned plugin and no receipt was written", File.ReadAllText(Path.Combine(pv, CleanReport.MdName)));
         Assert.Empty(Directory.EnumerateFileSystemEntries(w.Dir, "*.tmp-*"));
         Assert.Empty(Directory.EnumerateFileSystemEntries(Path.GetTempPath(), "pv.esm.tmp-*"));
     }
@@ -210,7 +220,7 @@ public class CleanCliTests
         var r = R(mods, "--data", w.Dir, "--quiet");
         Assert.True(r.Exit == 2, r.Out + r.Err);
         var outDir = Path.Combine(w.Dir, "mods-cleaned");
-        Assert.Equal(["one.esm", "two.esm"], Names(outDir));
+        Assert.Equal([CleanReport.HtmlName, CleanReport.MdName, "one.esm", "one.esm" + CleanReceipt.Suffix, "two.esm", "two.esm" + CleanReceipt.Suffix], Names(outDir));
         Assert.Contains("broken.esp:\n  REFUSED: it is damaged", r.Out.Replace("\r\n", "\n"));
         Assert.Contains("RESULT: NOT ALL CLEANED (2 cleaned, 1 refused; output folder:", r.Out);
 
@@ -264,7 +274,9 @@ public class CleanCliTests
         finally { EditProof.CorruptForTest = null; }
         Assert.True(r.Exit == 1, r.Out + r.Err);
         Assert.Contains("NOT KEPT: the diff proof failed", r.Out);
-        Assert.Contains("RESULT: PROOF FAILED (1 not kept (a proof failed); nothing written)", r.Out);
-        Assert.False(Directory.Exists(Path.Combine(w.Dir, "bad-cleaned")));
+        var badOut = Path.Combine(w.Dir, "bad-cleaned");   // B6: only the reports, which name the failure
+        Assert.Contains($"RESULT: PROOF FAILED (1 not kept (a proof failed); only the reports written, in {badOut})", r.Out);
+        Assert.Equal([CleanReport.HtmlName, CleanReport.MdName], Names(badOut));
+        Assert.Contains("the diff proof failed", File.ReadAllText(Path.Combine(badOut, CleanReport.MdName)));
     }
 }

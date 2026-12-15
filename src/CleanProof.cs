@@ -5,7 +5,8 @@
 //           re-proved from the input's bytes by a second reader (DiffFields.Differ, the diff command's comparer, against
 //           the winning master version, not Overrides.FindItms); the header changes only in HEDR's count and next ID,
 //           the ONAM entries of removed records and the masters fix 3 dropped; everything else is byte-identical, or
-//           field-identical with only the renumbering a dropped master causes. Fix 2's undeleted refs are re-proved against their master version (ReproveUndeleted).
+//           field-identical with only the renumbering a dropped master causes. Fix 2's undeleted refs are re-proved against their master version (ReproveUndeleted);
+//           fixes 5 and 6's restored records (ReproveRestored) and fix 7's near-ITMs (ReproveNoise) by their own second readers.
 //   gap   - no gap error or warning the input doesn't have (edit's GapProof).
 //   check - no check ERROR the input doesn't have, no ITM left (unless the cap was reached or one couldn't be placed),
 //           and no new WARNING of the ids and header kinds (the next ID); each deleted count drops by exactly what was fixed.
@@ -54,16 +55,17 @@ public static class CleanProof
     /// <summary>The claims of fixes 1 to 4 on the plugin at inFull (what is read: the mirror copy for an input in Data).
     /// udr is fix 2's result (null: fix 2 didn't run). masters must stay open until the proofs have run (the re-proofs
     /// read them).</summary>
-    public static CleanClaims Claims(string inFull, ItmPasses itm, MasterFix mast, MasterSet masters, UdrFix? udr = null)
+    public static CleanClaims Claims(string inFull, ItmPasses itm, MasterFix mast, MasterSet masters, UdrFix? udr = null, RestoreFix? restore = null, NoiseFix? noise = null)
     {
         var self = ModKey.FromFileName(Path.GetFileName(inFull));
         RecKey Key(string text) => FormKey.TryFactory(text, out var fk) ? DiffFields.KeyOf(fk, self)
             : throw new InvalidOperationException($"clean: a fix gave a FormKey that doesn't read back: {text}");
         var allow = new DiffAllowance
         {
-            HeaderCounts = true, Word = "fix",
-            Reprove = keys => ReproveItms(inFull, keys, masters),
-            ReproveChanged = udr == null ? null : (keys, outPath, outIx) => ReproveUndeleted(inFull, outPath, outIx, keys, masters),
+            HeaderCounts = true, Word = "fix", Masked = itm.Masked.Count > 0 ? itm.Masked : null,
+            // the records Mutagen can't read stay hidden from the re-proofs' reads too (Clean.MutagenView)
+            Reprove = keys => ReproveItms(inFull, keys, masters, itm.Masked) ?? ReproveRestored(inFull, keys, masters, itm.Masked) ?? ReproveNoise(inFull, keys, masters, itm.Masked),
+            ReproveChanged = udr == null ? null : (keys, outPath, outIx) => ReproveUndeleted(inFull, outPath, outIx, keys, masters, itm.Masked),
         };
         var drop = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var r in itm.Removed)
@@ -71,6 +73,12 @@ public static class CleanProof
             allow.Removed[Key(r.FormKey)] = "ITM";
             if (r.Deleted) drop[r.Sig] = drop.GetValueOrDefault(r.Sig) + 1;
         }
+        foreach (var r in restore?.Restored ?? [])
+        {
+            allow.Removed[Key(r.FormKey)] = Restored;
+            drop[r.Sig] = drop.GetValueOrDefault(r.Sig) + 1;
+        }
+        foreach (var r in noise?.Removed ?? []) allow.Removed[Key(r.FormKey)] = NearItm;
         foreach (var u in udr?.Undeleted ?? [])
         {
             allow.Changed[Key(u.FormKey)] = "undeleted";
@@ -86,6 +94,86 @@ public static class CleanProof
     }
 
     const uint DeletedFlag = 0x20;
+    /// <summary>The reason fixes 5 and 6 give a removed record in the allowance.</summary>
+    public const string Restored = "deleted record restored";
+
+    /// <summary>The reason fix 7 gives a removed record in the allowance.</summary>
+    public const string NearItm = "near-ITM";
+
+    /// <summary>The second reader for fix 7: each near-ITM removed is read from the input with Mutagen (not deleted, not
+    /// the plugin's own, in a cell) and compared with its version in the first master version of that cell that holds it,
+    /// field by field with the diff command's comparer (DiffFields.Differ, record flags included): the only fields that
+    /// may differ are the position and the rotation, and each of their six numbers by under Clean.NoiseThreshold. Returns
+    /// the first problem, or null.</summary>
+    public static string? ReproveNoise(string inFull, IReadOnlyDictionary<RecKey, string> keys, MasterSet masters, IReadOnlySet<(string Sig, uint FormId)>? masked = null)
+    {
+        var name = Path.GetFileName(inFull);
+        var wanted = keys.Where(k => k.Value == NearItm).Select(k => k.Key).ToHashSet();
+        if (wanted.Count == 0) return null;
+        if (wanted.FirstOrDefault(k => k.Own) is { File: not null } own) return $"{own.Show(name)} was removed as a near-ITM, but it is the plugin's own record";
+        using var mod = Clean.OpenView(inFull, masked, masters.ReadParams());
+        var self = mod.ModKey;
+        var found = new Dictionary<RecKey, (IMajorRecordGetter Rec, FormKey Cell)>();
+        foreach (var cell in mod.EnumerateMajorRecords<ICellGetter>())
+            foreach (var child in cell.EnumerateMajorRecords())
+                if (child.FormKey != cell.FormKey && wanted.Contains(DiffFields.KeyOf(child.FormKey, self))) found.TryAdd(DiffFields.KeyOf(child.FormKey, self), (child, cell.FormKey));
+        foreach (var key in wanted.OrderBy(k => k.File, StringComparer.Ordinal).ThenBy(k => k.Local))
+        {
+            if (!found.TryGetValue(key, out var hit)) return $"{key.Show(name)} was removed as a near-ITM, but Mutagen doesn't find it in a cell of the input";
+            var rec = hit.Rec;
+            var shown = $"{rec.Registration.ClassType.Name} {(rec.EditorID is { Length: > 0 } e ? SafeText.OneLine(e) + " " : "")}[{key.Show(name)}]";
+            if ((rec.MajorRecordFlagsRaw & DeletedFlag) != 0) return $"{shown} was removed as a near-ITM, but it is deleted in the input";
+            var orig = masters.LinkCache.ResolveAll<ICellGetter>(hit.Cell).Select(c => c.EnumerateMajorRecords().FirstOrDefault(x => x.FormKey == rec.FormKey)).FirstOrDefault(x => x != null);
+            if (orig == null) return $"{shown} was removed as a near-ITM, but no master version of its cell holds it";
+            if ((orig.MajorRecordFlagsRaw & DeletedFlag) != 0) return $"{shown} was removed as a near-ITM, but its master version is deleted";
+            var differ = DiffFields.Differ(rec, orig);
+            var other = differ.Where(f => f is not ("Position" or "Rotation")).ToList();
+            if (other.Count > 0) return $"{shown} was removed as a near-ITM, but it differs from its master version in {string.Join(", ", other)}";
+            if (Placed(rec) is not { } a || Placed(orig) is not { } b) return $"{shown} was removed as a near-ITM, but it isn't a placed reference";
+            double[] da = [a.Position.X, a.Position.Y, a.Position.Z, a.Rotation.X, a.Rotation.Y, a.Rotation.Z];
+            double[] db = [b.Position.X, b.Position.Y, b.Position.Z, b.Rotation.X, b.Rotation.Y, b.Rotation.Z];
+            for (int i = 0; i < 6; i++)
+                if (!(Math.Abs(da[i] - db[i]) < SfModCheck.Clean.NoiseThreshold))
+                    return $"{shown} was removed as a near-ITM, but its {(i < 3 ? "position" : "rotation")} {"XYZ"[i % 3]} differs from its master version's by {Math.Abs(da[i] - db[i]):G6}, not under {SfModCheck.Clean.NoiseThreshold}";
+        }
+        Log.Write($"clean: proof diff: {wanted.Count} removed near-ITM(s) re-proved: only position or rotation differ, each by under {SfModCheck.Clean.NoiseThreshold}");
+        return null;
+    }
+
+    /// <summary>The second reader for fixes 5 and 6: each record removed so its master version comes back is read from
+    /// the input with Mutagen (it must be deleted there and not the plugin's own), and its winning version among the
+    /// masters (for a record inside a cell, the first master version of its cell that holds it) must exist, be the same
+    /// type and not be deleted. Returns the first problem, or null.</summary>
+    public static string? ReproveRestored(string inFull, IReadOnlyDictionary<RecKey, string> keys, MasterSet masters, IReadOnlySet<(string Sig, uint FormId)>? masked = null)
+    {
+        var name = Path.GetFileName(inFull);
+        var wanted = keys.Where(k => k.Value == Restored).Select(k => k.Key).ToHashSet();
+        if (wanted.Count == 0) return null;
+        if (wanted.FirstOrDefault(k => k.Own) is { File: not null } own) return $"{own.Show(name)} was removed to restore its master version, but it is the plugin's own record";
+        using var mod = Clean.OpenView(inFull, masked, masters.ReadParams());
+        var self = mod.ModKey;
+        var found = new Dictionary<RecKey, IMajorRecordGetter>();
+        var parentCell = new Dictionary<FormKey, FormKey>();
+        foreach (var r in mod.EnumerateMajorRecords())
+            if (wanted.Contains(DiffFields.KeyOf(r.FormKey, self))) found.TryAdd(DiffFields.KeyOf(r.FormKey, self), r);
+        foreach (var cell in mod.EnumerateMajorRecords<ICellGetter>())
+            foreach (var child in cell.EnumerateMajorRecords())
+                if (child.FormKey != cell.FormKey) parentCell.TryAdd(child.FormKey, cell.FormKey);
+        foreach (var key in wanted.OrderBy(k => k.File, StringComparer.Ordinal).ThenBy(k => k.Local))
+        {
+            if (!found.TryGetValue(key, out var rec)) return $"{key.Show(name)} was removed to restore its master version, but Mutagen doesn't find it in the input";
+            var shown = $"{rec.Registration.ClassType.Name} [{key.Show(name)}]";
+            if ((rec.MajorRecordFlagsRaw & DeletedFlag) == 0) return $"{shown} was removed to restore its master version, but it isn't deleted in the input";
+            IMajorRecordGetter? orig = parentCell.TryGetValue(rec.FormKey, out var ck)
+                ? masters.LinkCache.ResolveAll<ICellGetter>(ck).Select(c => c.EnumerateMajorRecords().FirstOrDefault(x => x.FormKey == rec.FormKey)).FirstOrDefault(x => x != null)
+                : masters.LinkCache.TryResolve(rec.FormKey, rec.Registration.GetterType, out var o) ? o : null;
+            if (orig == null) return $"{shown} was removed to restore its master version, but no master holds a version of it";
+            if (orig.GetType() != rec.GetType()) return $"{shown} was removed to restore its master version, but that version is another type";
+            if ((orig.MajorRecordFlagsRaw & DeletedFlag) != 0) return $"{shown} was removed to restore its master version, but that version is deleted too";
+        }
+        Log.Write($"clean: proof diff: {wanted.Count} restored record(s) re-proved deleted in the input and not deleted in their winning master version");
+        return null;
+    }
 
     /// <summary>The second reader for fix 2 (NOTES "(f)" > Proofs > Changed): each undeleted ref is read from the input
     /// (it must be deleted there) and from the new file with Mutagen, and compared with its master version (the first
@@ -97,13 +185,13 @@ public static class CleanProof
     ///   raw     - the stored body is the master version's field for field and byte for byte, apart from XESP (flags 1),
     ///             XTEL (gone) and DATA's Z.
     /// Returns the first problem, or null.</summary>
-    public static string? ReproveUndeleted(string inFull, string outPath, RecordIndex outIx, IReadOnlyDictionary<RecKey, string> keys, MasterSet masters)
+    public static string? ReproveUndeleted(string inFull, string outPath, RecordIndex outIx, IReadOnlyDictionary<RecKey, string> keys, MasterSet masters, IReadOnlySet<(string Sig, uint FormId)>? masked = null)
     {
         var name = Path.GetFileName(inFull);
         var wanted = keys.Where(k => k.Value == "undeleted").Select(k => k.Key).ToHashSet();
         if (wanted.FirstOrDefault(k => k.Own) is { File: not null } own) return $"{own.Show(name)} was undeleted, but it is the plugin's own record";
-        using var inMod = masters.OpenPlugin(inFull);
-        using var outMod = masters.OpenPlugin(outPath);
+        using var inMod = Clean.OpenView(inFull, masked, masters.ReadParams());
+        using var outMod = Clean.OpenView(outPath, masked, masters.ReadParams());
         var self = inMod.ModKey;
         Dictionary<RecKey, IMajorRecordGetter> Find(IStarfieldModGetter mod)
         {
@@ -124,6 +212,13 @@ public static class CleanProof
 
         // the master versions, and which master each comes from (for the raw compare)
         var versions = new Dictionary<RecKey, (IMajorRecordGetter Rec, string Master)>();
+        (IMajorRecordGetter? Rec, string Master) InCell(FormKey cell, FormKey rec) =>
+            masters.LinkCache.ResolveAllSimpleContexts<ICellGetter>(cell)
+                .Select(c => (Cell: c.Record, Master: c.ModKey.FileName.String))
+                .Select(c => (Rec: c.Cell.EnumerateMajorRecords().FirstOrDefault(x => x.FormKey == rec && !x.IsDeleted), c.Master))
+                .FirstOrDefault(x => x.Rec != null);
+        Dictionary<RecKey, FormKey>? elsewhere = null;
+        int moved = 0;
         foreach (var key in wanted.OrderBy(k => k.File, StringComparer.Ordinal).ThenBy(k => k.Local))
         {
             if (!ins.TryGetValue(key, out var inRec)) return $"{key.Show(name)} was undeleted, but Mutagen doesn't find it in the input";
@@ -131,10 +226,14 @@ public static class CleanProof
             if ((inRec.MajorRecordFlagsRaw & DeletedFlag) == 0) return $"{shown} was undeleted, but it isn't deleted in the input";
             if (!outs.TryGetValue(key, out var outRec)) return $"{shown} was undeleted, but Mutagen doesn't find it in the new file";
             if (!parentCell.TryGetValue(outRec.FormKey, out var ck)) return $"{shown} was undeleted, but it isn't in a cell";
-            var mv = masters.LinkCache.ResolveAllSimpleContexts<ICellGetter>(ck)
-                .Select(c => (Cell: c.Record, Master: c.ModKey.FileName.String))
-                .Select(c => (Rec: c.Cell.EnumerateMajorRecords().FirstOrDefault(x => x.FormKey == outRec.FormKey && !x.IsDeleted), c.Master))
-                .FirstOrDefault(x => x.Rec != null);
+            var mv = InCell(ck, outRec.FormKey);
+            if (mv.Rec == null)
+            {
+                // the plugin's copy sits in another cell than the master versions (the mod moved it before deleting it;
+                // fix 2, as xEdit, leaves it in the plugin's cell): the cell the masters hold it in, found raw
+                elsewhere ??= MasterCells(wanted, masterNames, masters);
+                if (elsewhere.TryGetValue(key, out var mc) && mc != ck) { mv = InCell(mc, outRec.FormKey); moved++; }
+            }
             if (mv.Rec == null) return $"{shown} was undeleted, but no master holds a version of it that isn't deleted";
             versions[key] = (mv.Rec, mv.Master);
             if (mv.Rec.GetType() != outRec.GetType()) return $"{shown} was undeleted, but its master version is another type";
@@ -175,8 +274,44 @@ public static class CleanProof
                 if (RawUndeleteProblem(ob, mb, (info.Flags & SfModCheck.Clean.PersistentFlag) != 0) is { } why) return $"{shown} was undeleted, but {why} (against {group.Key})";
             }
         }
-        Log.Write($"clean: proof diff: {versions.Count} undeleted ref(s) re-proved against their master version");
+        Log.Write($"clean: proof diff: {versions.Count} undeleted ref(s) re-proved against their master version" +
+                  (moved > 0 ? $"; {moved} of them sit in another cell in the plugin than in their master version (as in the input)" : ""));
         return null;
+    }
+
+    /// <summary>For each wanted ref, the cell its winning master version (the last master in the header's order holding a
+    /// version that isn't deleted) sits in, found raw: the proof's lookup when the plugin keeps the ref in another cell.</summary>
+    static Dictionary<RecKey, FormKey> MasterCells(HashSet<RecKey> wanted, List<string> masterNames, MasterSet masters)
+    {
+        var found = new Dictionary<RecKey, FormKey>();
+        for (int mi = masterNames.Count - 1; mi >= 0 && found.Count < wanted.Count; mi--)
+        {
+            var master = masterNames[mi];
+            if (masters.Locate(master) is not { } path || RawHeader.Read(path) is not { } head) continue;
+            Style StyleOf(string f) => f.Equals(master, StringComparison.OrdinalIgnoreCase) ? head.Style : masters.Locate(f) is { } p && RawHeader.Read(p) is { } h ? h.Style : Style.Full;
+            var styles = head.Masters.ToDictionary(m => m, StyleOf, StringComparer.OrdinalIgnoreCase);
+            var ids = new IdMap(master, head.Style, head.Masters.Select(m => (m, styles[m])));
+            RecKey? KeyOf(uint stored)
+            {
+                var d = ids.Decode(stored);
+                return d.File == null ? null : new RecKey(d.File.ToLowerInvariant(), IdMap.Mask(d.Local, d.File == master ? head.Style : styles[d.File]));
+            }
+            using var mf = new RawFile(path);
+            RawWalker? walker = null;
+            walker = new RawWalker(mf, deep: false, (_, _, _) => { })
+            {
+                OnRecord = rec =>
+                {
+                    if ((rec.Flags & DeletedFlag) != 0 || walker!.CurrentCell is not { } cell) return;
+                    if (KeyOf(rec.FormId) is not { } key || !wanted.Contains(key) || found.ContainsKey(key)) return;
+                    if (KeyOf(cell) is not { } ck) return;
+                    var file = ck.File == master.ToLowerInvariant() ? master : head.Masters.First(m => m.Equals(ck.File, StringComparison.OrdinalIgnoreCase));
+                    found[key] = new FormKey(ModKey.FromFileName(file), ck.Local);
+                },
+            };
+            walker.Walk();
+        }
+        return found;
     }
 
     /// <summary>The fields an undeleted ref may differ in from its master version (checked one by one after).</summary>
@@ -254,10 +389,10 @@ public static class CleanProof
     /// field by field with the diff command's comparer (DiffFields.Differ, padding left out), with the winning version
     /// among the masters (for a record inside a cell, the first master version of its cell that holds it). Returns the
     /// first record that isn't identical, or null when all are.</summary>
-    public static string? ReproveItms(string inFull, IReadOnlyDictionary<RecKey, string> keys, MasterSet masters)
+    public static string? ReproveItms(string inFull, IReadOnlyDictionary<RecKey, string> keys, MasterSet masters, IReadOnlySet<(string Sig, uint FormId)>? masked = null)
     {
         var name = Path.GetFileName(inFull);
-        using var mod = masters.OpenPlugin(inFull);
+        using var mod = Clean.OpenView(inFull, masked, masters.ReadParams());
         var self = mod.ModKey;
         var wanted = keys.Where(k => k.Value == "ITM").Select(k => k.Key).ToHashSet();
         if (wanted.FirstOrDefault(k => k.Own) is { File: not null } own) return $"{own.Show(name)} was removed as an ITM, but it is the plugin's own record";

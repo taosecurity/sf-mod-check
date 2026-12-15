@@ -230,6 +230,52 @@ public class CleanHeaderTests
         Assert.Same(input, r.Output);
     }
 
+    // 5b. (beyond step 5) a master used only by raw values Mutagen keeps raw or doesn't read is kept after one
+    // unread-value pass: the first counted value settles the refusal. The plugin's MISC holds the master's FormID in a
+    // byte array (FLAG) and in a made-up ZZZZ field after it, so the full use check needs two passes; the code before
+    // the change made fix 3 run both (UnreadPasses 2). edit --drop-master still runs the full check and refuses the same.
+    [Fact]
+    public void Masters_KeepARawUseAfterOnePass()
+    {
+        using var w = new World();
+        const string slow = "CleanSlow.esm";
+        const uint stored = 0x01414243;   // CleanSlow.esm's keyword 414243 as master index 1
+        var m = Plugin.New(slow, PluginStyle.Full, "test", "made-up master used only by raw values");
+        m.Keywords.Add(new Keyword(new FormKey(m.ModKey, 0x414243), StarfieldRelease.Starfield) { EditorID = "CS_SlowKeyword" });
+        string[] masters = [World.Full, slow];
+        byte[] built;
+        using (var g = new GameData(w.Dir))
+        {
+            PluginWriter.Write(m, w.Dir, g, NoGap);
+            foreach (var x in masters) g.Open(x);
+            var mod = Plugin.New("SfmSlow.esm", PluginStyle.Full, "test", "clean fix 3 raw-use test plugin");
+            var misc = mod.MiscItems.AddNew("SFM_SlowMisc");
+            misc.Keywords = [w.FullKw.ToLink<IKeywordGetter>()];
+            misc.FLAG = new byte[] { 0x00 }.Concat(BitConverter.GetBytes(stored)).ToArray();
+            var dir = w.Sub("build-slow");
+            PluginWriter.Write(mod, dir, g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = masters.Select(n => ModKey.FromFileName(n)).ToList() });
+            built = File.ReadAllBytes(Path.Combine(dir, "SfmSlow.esm"));
+        }
+        var zzzz = "ZZZZ"u8.ToArray().Concat(BitConverter.GetBytes((ushort)4)).Concat(BitConverter.GetBytes(stored)).ToArray();
+        var input = PluginEdit.Rewrite(built, built.AsSpan(0, 24 + (int)Bytes.U32(built, 4)).ToArray(),
+            (rec, _) => rec.Sig == "MISC" ? new PluginEdit.RecordChange(rec.FormId, b => b.Concat(zzzz).ToArray()) : null);
+        var path = Path.Combine(w.Dir, "SfmSlow.esm");
+        File.WriteAllBytes(path, input);
+
+        using var set = Open(w, masters);
+        var r = Clean.DropUnusedMasters(input, "SfmSlow.esm", set);
+        Assert.Empty(r.Dropped);
+        Assert.Same(input, r.Output);
+        Assert.Contains(r.Kept, k => k.Master == slow && k.Why.Contains("the raw scan finds at least 1"));
+        Assert.Equal(1, PluginEdit.UnreadPasses);
+
+        // edit's own use check is unchanged: two passes, both values counted, refused
+        var e = Assert.Throws<EditRefusedException>(() => PluginEdit.Apply(input, "SfmSlow.esm",
+            n => RawHeader.Read(Path.Combine(w.Dir, n))?.Style, new EditPlan { DropMaster = slow }, path, set.Locate));
+        Assert.Contains("the raw scan finds 2.", e.Reason);
+        Assert.Equal(2, PluginEdit.UnreadPasses);
+    }
+
     // 6. the three in order (fix 1, fix 3, fix 4): once the ITMs are gone, TestMedium and TestLight are no longer used,
     // and TestFull with them; CleanBase.esm stays. The result reads back with the same own records and override, and
     // check finds no ITM and no error.

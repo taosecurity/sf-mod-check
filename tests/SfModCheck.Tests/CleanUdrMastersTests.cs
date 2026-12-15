@@ -1,0 +1,222 @@
+// `clean` (0.34.0), plan step B5 follow-up part 3 (relay-0.34.0-beyond step 7): fix 2's two real causes of a failed diff
+// proof in the SWG load order (NOTES "### B5 progress", "beyond step 7"). Every plugin is made up.
+//   1. The plugin keeps its deleted copy of a ref in another cell than its master (CoruscantCity and AkilaCityOasis:
+//      exterior refs moved to a neighbouring cell, then deleted). Fix 2, as xEdit, undeletes it where it is; the proof
+//      looked for the master version only in the plugin's cell and failed ("no master holds a version of it that isn't
+//      deleted"). Now it looks in the cell the masters hold it in.
+//   2. A light or medium master writes its own records with a full index in its own file (01000D87 in arc_vault.esm, one
+//      master), which the plugin reads as another file (its own, or its second full master). Fix 2 copied such a body
+//      unchanged (StarWarsIAC, NarShaddaaCity); now it leaves the ref deleted ("would need its FormIDs renumbered").
+using System.Text;
+using BuildKit;
+using Mutagen.Bethesda;
+using Mutagen.Bethesda.Plugins;
+using Mutagen.Bethesda.Starfield;
+using Noggog;
+using Xunit;
+
+namespace SfModCheck.Tests;
+
+public class CleanUdrMastersTests
+{
+    const string Base = CleanUdrTests.Base;
+    const string Second = "UdrSecond.esm";
+    const string Self = "SfmUdrM.esm";
+    static readonly WriteOptions NoGap = new() { GapCheck = false, FixEffects = false };
+
+    static CellBlock Block(params Cell[] cells) => new()
+    {
+        BlockNumber = 0, GroupType = GroupTypeEnum.InteriorCellBlock,
+        SubBlocks = [new CellSubBlock { BlockNumber = 0, GroupType = GroupTypeEnum.InteriorCellSubBlock, Cells = [.. cells] }],
+    };
+
+    /// <summary>The made-up Starfield.esm: MISC M_Misc and two interior cells, M_CellA with M_Moved and M_Stay
+    /// (temporary REFRs) and M_CellB with M_Other.</summary>
+    static void BaseMaster(World w)
+    {
+        var m = Plugin.New(Base, PluginStyle.Full, "test", "made-up master with two cells");
+        var misc = m.MiscItems.AddNew("M_Misc");
+        var a = new Cell(m) { EditorID = "M_CellA" };
+        var b = new Cell(m) { EditorID = "M_CellB" };
+        a.Temporary.Add(new PlacedObject(m) { EditorID = "M_Moved", Base = misc.ToNullableLink<IPlaceableObjectGetter>(), Position = new P3Float(1, 2, 3) });
+        a.Temporary.Add(new PlacedObject(m) { EditorID = "M_Stay", Base = misc.ToNullableLink<IPlaceableObjectGetter>(), Position = new P3Float(4, 5, 6) });
+        b.Temporary.Add(new PlacedObject(m) { EditorID = "M_Other", Base = misc.ToNullableLink<IPlaceableObjectGetter>(), Position = new P3Float(7, 8, 9) });
+        m.Cells.Add(Block(a, b));
+        using var g = new GameData(w.Dir);
+        PluginWriter.Write(m, w.Dir, g, NoGap);
+    }
+
+    /// <summary>A second master on Starfield.esm in the given style: its own MISC S_Misc and its own cell S_Cell with
+    /// S_Ref (base S_Misc, so the ref's NAME is one of the master's own FormIDs). Mutagen writes a light or medium
+    /// plugin's own IDs FE or FD style; the Creation Kit writes them with a full index (arc_vault.esm's 01000D87,
+    /// Neon_Vertigo.esm's 010061B2), so S_Ref's NAME is rewritten that way, as the real files have it.</summary>
+    static void SecondMaster(World w, PluginStyle style)
+    {
+        using (var g = new GameData(w.Dir))
+        {
+            g.Open(Base);
+            var m = Plugin.New(Second, style, "test", "made-up second master with its own ref");
+            var misc = m.MiscItems.AddNew("S_Misc");
+            var c = new Cell(m) { EditorID = "S_Cell" };
+            c.Temporary.Add(new PlacedObject(m) { EditorID = "S_Ref", Base = misc.ToNullableLink<IPlaceableObjectGetter>(), Position = new P3Float(1, 1, 1) });
+            m.Cells.Add(Block(c));
+            PluginWriter.Write(m, w.Dir, g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName(Base)] });
+        }
+        if (style == PluginStyle.Full) return;
+        var path = Path.Combine(w.Dir, Second);
+        var bytes = File.ReadAllBytes(path);
+        int changed = 0;
+        bytes = PluginEdit.Rewrite(bytes, bytes[..(24 + (int)Bytes.U32(bytes, 4))], (rec, stored) =>
+        {
+            if (rec.Sig != "REFR") return null;
+            var fields = Subrecords.Parse(PluginEdit.Body(bytes, rec), out _);
+            var i = fields.FindIndex(f => f.Type == "NAME");
+            var v = BitConverter.ToUInt32(fields[i].Data);
+            var local = v >> 24 == 0xFE ? v & 0xFFF : v >> 24 == 0xFD ? v & 0xFFFF : throw new InvalidOperationException($"S_Ref's NAME is {v:X8}, not FE or FD style");
+            fields[i] = ("NAME", BitConverter.GetBytes(0x01000000u | local));   // index 1: past its one full master, itself
+            changed++;
+            return new PluginEdit.RecordChange(rec.FormId, null) { Replace = PluginEdit.PackFields(fields) };
+        });
+        Assert.Equal(1, changed);
+        File.WriteAllBytes(path, bytes);
+    }
+
+    /// <summary>The test plugin from its cells (copies of the masters' cells, changed by build), with every ref deleted
+    /// as the Creation Kit stores it (Deleted set, NAME the only field) and every temporary ref in ONAM.</summary>
+    static (string Path, Dictionary<string, uint> Ids) MakePlugin(World w, string file, string[] masters, Func<GameData, StarfieldMod, Cell[]> build)
+    {
+        using var g = new GameData(w.Dir);
+        foreach (var m in masters) g.Open(m);
+        var mod = Plugin.New(Self, PluginStyle.Full, "test", "clean undelete masters test plugin");
+        mod.Cells.Add(Block(build(g, mod)));
+        var dir = w.Sub("build-" + file);
+        PluginWriter.Write(mod, dir, g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = masters.Select(m => ModKey.FromFileName(m)).ToList() });
+        var bytes = File.ReadAllBytes(Path.Combine(dir, Self));
+        var ids = new Dictionary<string, uint>();
+        bytes = PluginEdit.Rewrite(bytes, bytes[..(24 + (int)Bytes.U32(bytes, 4))], (rec, stored) =>
+        {
+            if (!Clean.RefSigs.Contains(rec.Sig)) return null;
+            var fields = Subrecords.Parse(PluginEdit.Body(bytes, rec), out _);
+            ids[Encoding.UTF8.GetString(fields.Single(f => f.Type == "EDID").Data).TrimEnd('\0')] = rec.FormId;
+            return new PluginEdit.RecordChange(rec.FormId, null) { Replace = PluginEdit.PackFields(fields.Where(f => f.Type == "NAME")), Flags = rec.Flags | Flags.Deleted };
+        });
+        bytes = CleanHeaderTests.WithHeader(bytes, ids.Values.Order().ToArray());
+        var final = Path.Combine(w.Dir, file + ".esm");
+        File.WriteAllBytes(final, bytes);
+        return (final, ids);
+    }
+
+    static MasterSet Open(World w, string[] masters)
+    {
+        var set = DataFolder.MastersFor(w.Dir);
+        foreach (var m in masters) set.Open(m);
+        return set;
+    }
+
+    /// <summary>Fix 2, the ITM passes, fix 3 and fix 4, then the three proofs (as CleanUdrTests.CleanAndProve).</summary>
+    static (CleanProofOutcome Outcome, UdrFix Udr, string Keep) CleanAndProve(World w, string path, string[] masters)
+    {
+        var input = File.ReadAllBytes(path);
+        var name = Path.GetFileName(path);
+        using var set = Open(w, masters);
+        var udr = Clean.UndeleteRefs(input, name, set);
+        var itm = Clean.RemoveItms(udr.Output, name, set);
+        var mast = Clean.DropUnusedMasters(itm.Output, name, set);
+        var h = Clean.FixHeader(input, mast.Output, name, set);
+        var claims = CleanProof.Claims(path, itm, mast, set, udr);
+        var keep = Path.Combine(w.Sub("out-" + name), name);
+        return (CleanProof.Prove(path, h.Output, claims, w.Dir, [w.Dir], dataIsOwnFolder: true, keep), udr, keep);
+    }
+
+    static string Shown(CleanProofOutcome o) => string.Join("\n", o.Proof.Select(p => $"{p.Name}: {p.Passed} {p.Reason}"));
+
+    // 1. M_Moved's deleted copy sits in M_CellB in the plugin, in M_CellA in the master. Fix 2 undeletes it in M_CellB
+    // (as xEdit) from the master's version; the diff proof finds that version in M_CellA and passes; the file is kept.
+    // On the code before this step the proof failed: "PlacedObject [...] was undeleted, but no master holds a version of
+    // it that isn't deleted".
+    [Fact]
+    public void Proof_FindsTheMasterVersionInAnotherCell()
+    {
+        using var w = new World();
+        BaseMaster(w);
+        string[] one = [Base];
+        var (path, _) = MakePlugin(w, "moved", one, (g, mod) =>
+        {
+            var cells = g.Open(Base).EnumerateMajorRecords<ICellGetter>().ToList();
+            var a = (Cell)cells.Single(c => c.EditorID == "M_CellA").DeepCopy();
+            var b = (Cell)cells.Single(c => c.EditorID == "M_CellB").DeepCopy();
+            var moved = a.Temporary.Single(r => r.EditorID == "M_Moved");
+            a.Temporary.Remove(moved);
+            b.Temporary.Add(moved);
+            return [a, b];
+        });
+        var (o, udr, keep) = CleanAndProve(w, path, one);
+        Assert.Equal(["M_Moved", "M_Other", "M_Stay"], udr.Undeleted.Select(u => u.EditorId!).Order());
+        Assert.True(o.Failed == null, Shown(o));
+        Assert.True(o.Kept);
+        Assert.True(File.Exists(keep));
+
+        // the undeleted M_Moved is in M_CellB, with the master's X and Y
+        using var set = Open(w, one);
+        using var outMod = StarfieldMod.CreateFromBinaryOverlay(keep, StarfieldRelease.Starfield, set.ReadParams());
+        var cellB = outMod.EnumerateMajorRecords<ICellGetter>().Single(c => c.EditorID == "M_CellB");
+        var r = cellB.Temporary.OfType<IPlacedObjectGetter>().Single(x => x.EditorID == "M_Moved");
+        Assert.False(r.IsDeleted);
+        Assert.Equal(new P3Float(1, 2, Clean.HiddenZ), r.Position);
+    }
+
+    // 2. a deleted ref of the second master, whose NAME is one of that master's own records. A full second master writes
+    // its IDs as the plugin does (index 1 here and there): S_Ref is undeleted with S_Misc as its base, and kept. A light or
+    // medium one writes its own records as index 01 in its own file, which the plugin reads as itself: S_Ref is left
+    // deleted with why, and the rest of the run is kept. On the code before this step the light and medium cases
+    // undeleted S_Ref with the plugin's own 000xxx as its base, and the diff proof failed ("differs ... in Base").
+    [Theory]
+    [InlineData(PluginStyle.Full)]
+    [InlineData(PluginStyle.Medium)]
+    [InlineData(PluginStyle.Light)]
+    public void Undelete_SkipsALightOrMediumMastersOwnIds(PluginStyle style)
+    {
+        using var w = new World();
+        BaseMaster(w);
+        SecondMaster(w, style);
+        string[] two = [Base, Second];
+        var (path, ids) = MakePlugin(w, "second-" + style, two, (g, mod) =>
+        [
+            (Cell)g.Open(Second).EnumerateMajorRecords<ICellGetter>().Single().DeepCopy(),
+            (Cell)g.Open(Base).EnumerateMajorRecords<ICellGetter>().Single(c => c.EditorID == "M_CellA").DeepCopy(),
+        ]);
+        var (o, udr, keep) = CleanAndProve(w, path, two);
+        Assert.True(o.Failed == null, Shown(o));
+        Assert.True(o.Kept);
+        Assert.Contains(udr.Undeleted, u => u.EditorId == "M_Stay");   // Starfield.esm is index 0 everywhere
+        if (style == PluginStyle.Full)
+        {
+            Assert.Contains(udr.Undeleted, u => u.EditorId == "S_Ref");
+            using var set = Open(w, two);
+            using var outMod = StarfieldMod.CreateFromBinaryOverlay(keep, StarfieldRelease.Starfield, set.ReadParams());
+            var misc = set.Open(Second).MiscItems.Single().FormKey;
+            Assert.Equal(misc, outMod.EnumerateMajorRecords<IPlacedObjectGetter>().Single(x => x.EditorID == "S_Ref").Base.FormKey);
+        }
+        else
+        {
+            Assert.DoesNotContain(udr.Undeleted, u => u.EditorId == "S_Ref");
+            Assert.Contains(udr.Skipped, s => s.Reason.Contains("renumbered") && s.Reason.Contains(Second));
+            var stored = PluginEdit.Layout(File.ReadAllBytes(keep)).Records.Single(r => r.FormId == ids["S_Ref"]);
+            Assert.NotEqual(0u, stored.Flags & Flags.Deleted);
+        }
+    }
+
+    // 3. SameWriting itself: a light or medium master never writes its IDs the plugin's way (its own records carry a full
+    // index in its own file); a full one does when its masters start the plugin's list.
+    [Fact]
+    public void SameWriting_NeedsAFullMaster()
+    {
+        var plugin = new IdMap(Self, Style.Full, [(Base, Style.Full), (Second, Style.Light)]);
+        Assert.False(Clean.SameWriting(new IdMap(Second, Style.Light, [(Base, Style.Full)]), Second, Style.Light, plugin));
+        var pluginM = new IdMap(Self, Style.Full, [(Base, Style.Full), (Second, Style.Medium)]);
+        Assert.False(Clean.SameWriting(new IdMap(Second, Style.Medium, [(Base, Style.Full)]), Second, Style.Medium, pluginM));
+        var pluginF = new IdMap(Self, Style.Full, [(Base, Style.Full), (Second, Style.Full)]);
+        Assert.True(Clean.SameWriting(new IdMap(Second, Style.Full, [(Base, Style.Full)]), Second, Style.Full, pluginF));
+        Assert.True(Clean.SameWriting(new IdMap(Base, Style.Full, []), Base, Style.Full, pluginF));
+    }
+}

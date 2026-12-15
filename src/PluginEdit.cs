@@ -32,6 +32,10 @@ public sealed class EditPlan
 {
     /// <summary>`--drop-master`: the master's file name, or null.</summary>
     public string? DropMaster;
+    /// <summary>clean's fix 3 (0.34.0): --drop-master's use check stops counting raw uses once the drop is refused
+    /// either way (a raw use when Mutagen finds none), so a plainly used master costs no long run of unread-value
+    /// passes. The keep or drop answer is the same; the refusal then names the uses found so far as "at least".</summary>
+    public bool StopAtFirstUse;
     public bool SetLight;
     public List<TextEdit> Texts = new();
 }
@@ -95,7 +99,7 @@ public static class PluginEdit
         var texts = new List<TextTarget>();
         var flags = h.Flags;
 
-        Drop? drop = plan.DropMaster == null ? null : PrepareDrop(input, h, ids, records, selfName, masterStyle, plan.DropMaster, inputPath, masterPath);
+        Drop? drop = plan.DropMaster == null ? null : PrepareDrop(input, h, ids, records, selfName, masterStyle, plan.DropMaster, inputPath, masterPath, plan.StopAtFirstUse);
 
         if (plan.SetLight)
         {
@@ -430,7 +434,7 @@ public static class PluginEdit
     /// record keys) nor the raw scan (record IDs, FormID group labels, ONAM, field windows that name a record the
     /// master holds) finds a use. Builds the link set for the renumbering.</summary>
     static Drop PrepareDrop(byte[] input, Header h, IdMap ids, List<RawRecord> records, string selfName, Func<string, Style?> masterStyle,
-        string name, string? inputPath, Func<string, string?>? masterPath)
+        string name, string? inputPath, Func<string, string?>? masterPath, bool stopAtFirstUse = false)
     {
         var k = h.Masters.FindIndex(m => m.Equals(name, StringComparison.OrdinalIgnoreCase));
         if (k < 0)
@@ -518,19 +522,26 @@ public static class PluginEdit
         // 0.31.0 (fix 12): when Mutagen finds no use, a field value counts only when Mutagen doesn't read its bytes as
         // data. Text, numbers and navmesh geometry that only look like the master's FormIDs no longer count; values in
         // bytes Mutagen keeps raw (REFL, unknown fields) or skips still do. With a Mutagen use, the master is used anyway.
-        var counted = mutagenUses == 0 && hits.Count > 0
-            ? UnreadHits(input, input.AsSpan(0, 24 + (int)h.Size).ToArray(), hits, r => ids.Decode(r.FormId) is var d && d.File != null ? (d.File.ToLowerInvariant(), d.Local) : null, selfName, styles)
+        // clean's fix 3 (StopAtFirstUse): with no Mutagen use, any raw use means a refusal, so the count stops at the
+        // first one; a record ID, group label or ONAM use already settles it, before any unread-value pass
+        bool settled = stopAtFirstUse && mutagenUses == 0 && rawUses > 0, stopped = false;
+        var counted = settled ? []
+            : mutagenUses == 0 && hits.Count > 0
+            ? UnreadHits(input, input.AsSpan(0, 24 + (int)h.Size).ToArray(), hits, r => ids.Decode(r.FormId) is var d && d.File != null ? (d.File.ToLowerInvariant(), d.Local) : null, selfName, styles, stopAtFirstUse, out stopped)
             : hits;
         rawUses += counted.Count;
-        Log.Write($"edit: drop-master {master}: Mutagen finds {mutagenUses} uses among {links.Count} linked IDs, the raw scan finds {rawUses}"
-            + (counted.Count == hits.Count ? "" : $" ({hits.Count - counted.Count} field values that only look like its FormIDs left out: Mutagen reads them as data)"));
+        var atLeast = settled || stopped ? "at least " : "";
+        Log.Write($"edit: drop-master {master}: Mutagen finds {mutagenUses} uses among {links.Count} linked IDs, the raw scan finds {atLeast}{rawUses}"
+            + (settled ? $" (its {hits.Count} field values not looked at: the drop is refused either way)"
+                : stopped ? " (the unread-value passes stopped at the first use: the drop is refused either way)"
+                : counted.Count == hits.Count ? "" : $" ({hits.Count - counted.Count} field values that only look like its FormIDs left out: Mutagen reads them as data)"));
 
         if (mutagenUses > 0 && rawUses > 0)
             throw new EditRefusedException($"{master} is still used: Mutagen finds {mutagenUses} link{(mutagenUses == 1 ? "" : "s")} or records pointing at it, and the raw scan finds {rawUses} stored FormID{(rawUses == 1 ? "" : "s")}.",
                 $"Keep the master, or remove what points at it first (`sf-mod-check find --refs` on its records lists them).");
         if (mutagenUses != rawUses)
-            throw new EditRefusedException($"The two use checks disagree on {master}: Mutagen finds {mutagenUses} use{(mutagenUses == 1 ? "" : "s")}, the raw scan finds {rawUses}."
-                + (counted.Count == 0 ? "" : $" {(counted.Count == 1 ? "One value sits" : $"{counted.Count} values sit")} in bytes Mutagen keeps raw or doesn't read: {Where(input, counted)}."),
+            throw new EditRefusedException($"The two use checks disagree on {master}: Mutagen finds {mutagenUses} use{(mutagenUses == 1 ? "" : "s")}, the raw scan finds {atLeast}{rawUses}."
+                + (counted.Count == 0 ? "" : $" {(atLeast != "" ? "At least " : "")}{(counted.Count == 1 ? (atLeast != "" ? "one value sits" : "One value sits") : $"{counted.Count} values sit")} in bytes Mutagen keeps raw or doesn't read: {Where(input, counted)}."),
                 "Keep the master: a use one reader can't see is still a use. If you are sure, remove the master in xEdit and check the plugin there.");
 
         var newIds = new IdMap(selfName, h.Style, h.Masters.Where((_, i) => i != k).Select(m => (m, masterStyle(m) ?? Style.Full)));
@@ -563,8 +574,9 @@ public static class PluginEdit
     /// read is data (its bytes are structure: sizes, counts, types). Only run when Mutagen finds no use, so no value
     /// here is a link Mutagen reads.</summary>
     static List<(RawRecord Rec, int Field, int At)> UnreadHits(byte[] input, byte[] header, List<(RawRecord Rec, int Field, int At)> hits,
-        Func<RawRecord, (string, uint)?> keyOf, string selfName, LoadOrder<IModMasterStyledGetter> styles)
+        Func<RawRecord, (string, uint)?> keyOf, string selfName, LoadOrder<IModMasterStyledGetter> styles, bool stopAtFirst, out bool stopped)
     {
+        stopped = false;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var counted = new List<(RawRecord Rec, int Field, int At)>();
         var read = new BinaryReadParameters { MasterFlagsLookup = styles };
@@ -607,6 +619,8 @@ public static class PluginEdit
 
         for (int p = 0; groups.Any(g => g.Count > p); p++)
         {
+            // stopAtFirst (clean's fix 3): one counted value settles the refusal, so no more passes
+            if (stopAtFirst && counted.Count > 0) { stopped = true; break; }
             UnreadPasses++;
             var pass = groups.Where(g => g.Count > p).Select(g => g[p]).ToList();
             // records that can't be compared keep every value counted
@@ -617,6 +631,7 @@ public static class PluginEdit
                 else probed[keyOf(f[0].Rec)!.Value] = f;
             }
             if (probed.Count == 0) continue;
+            if (stopAtFirst && counted.Count > 0) { stopped = true; break; }
             var byOffset = probed.Values.ToDictionary(f => f[0].Rec.Offset);
             var probe = Rewrite(input, header, (rec, stored) => byOffset.TryGetValue(rec.Offset, out var f)
                 ? new RecordChange(rec.FormId, b =>
