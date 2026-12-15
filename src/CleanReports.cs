@@ -110,6 +110,23 @@ public static class CleanReports
     /// and size (decompressed).</summary>
     sealed record Version(string Plugin, bool Official, bool Deleted, int Hash, int Size);
 
+    /// <summary>The hash a record body is compared by. For a cell, XCLC's three unused bytes after the land-flags byte
+    /// are left out: Bethesda's files and other mods leave junk there, and a version that differs only in them changes
+    /// nothing (as Overrides.CellGridEq and TriagePlugins' raw cell compare judge it).</summary>
+    static int BodyHash(string sig, byte[] body)
+    {
+        var hc = new HashCode();
+        if (sig != "CELL") { hc.AddBytes(body); return hc.ToHashCode(); }
+        var fields = Subrecords.Parse(body, out var why);
+        if (why != null) { hc.AddBytes(body); return hc.ToHashCode(); }
+        foreach (var (t, d) in fields)
+        {
+            hc.Add(t);
+            hc.AddBytes(t == "XCLC" && d.Length >= 9 ? d.AsSpan(0, 9) : d.AsSpan());
+        }
+        return hc.ToHashCode();
+    }
+
     /// <summary>Report 8 for one plugin (selfName, the original as the load order holds it) in an opened load order.</summary>
     public static GivesBackReport GivesBack(LoadOrderSetup lo, string selfName, IReadOnlyList<(string Sig, string FormKey, string? EditorId, string Kind, bool Deleted)> removed)
     {
@@ -158,7 +175,7 @@ public static class CleanReports
                     {
                         var stored = f.Span(rec.Offset + 24, (int)rec.Size);
                         var body = (rec.Flags & Flags.Compressed) == 0 ? stored.ToArray() : Subrecords.Decompress(stored, out _);
-                        if (body != null) { var hc = new HashCode(); hc.AddBytes(body); hash = hc.ToHashCode(); size = body.Length; }
+                        if (body != null) { hash = BodyHash(rec.Sig, body); size = body.Length; }
                     }
                     list.Add(new(info.FileName, info.Official, deleted, hash, size));
                 },

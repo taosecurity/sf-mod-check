@@ -153,6 +153,54 @@ public class CleanReportTests
         Assert.Contains("isn't active", o3.ToString());
     }
 
+    // 8. an earlier mod's cell that differs from the master's only in XCLC's three unused bytes (the grid's padding after
+    // the land-flags byte) gives nothing back; one whose land-flags byte differs does (a real load order's batch run
+    // listed two cells whose earlier mod changed only that padding). Checked: on the code before the fix
+    // (CleanReports.GivesBack hashing the whole XCLC) the padding-only cell was listed and this test failed.
+    [Fact]
+    public void GivesBack_CellGridPaddingIsNotAChange()
+    {
+        using var w = new World();
+        var m = Plugin.New(Base, PluginStyle.Full, "test", "made-up master");
+        var keys = new Dictionary<string, string>();
+        foreach (var (n, x) in new[] { ("P_Pad", 1), ("P_Flag", 2) })
+        {
+            var c = new Cell(m) { EditorID = n, Grid = new CellGrid { Point = new P2Int(x, 0), Flags = 0 } };
+            m.Cells.Add(Block(c));
+            keys[n] = c.FormKey.ToString();
+        }
+        using (var g0 = new GameData(w.Dir)) PluginWriter.Write(m, w.Dir, g0, NoGap);
+
+        using var g = new GameData(w.Dir);
+        var b = g.Open(Base);
+        Cell CellCopy(string eid) => (Cell)b.EnumerateMajorRecords<ICellGetter>().Single(c => c.EditorID == eid).DeepCopy();
+        var opts = new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName(Base)] };
+
+        var modX = Plugin.New("PdModX.esm", PluginStyle.Full, "test", "an earlier mod");
+        var pad = CellCopy("P_Pad");
+        pad.Grid!.Flags = (CellGrid.Flag)unchecked((int)0x56849800);   // land flags 0, junk in the unused bytes
+        var flag = CellCopy("P_Flag");
+        flag.Grid!.Flags = (CellGrid.Flag)unchecked((int)0x56849801);  // land flags 1: a real change
+        modX.Cells.Add(Block(pad));
+        modX.Cells.Add(Block(flag));
+        PluginWriter.Write(modX, w.Dir, g, opts);
+
+        var cm = Plugin.New("PdClean.esm", PluginStyle.Full, "test", "the plugin to clean");
+        cm.Cells.Add(Block(CellCopy("P_Pad")));
+        cm.Cells.Add(Block(CellCopy("P_Flag")));
+        PluginWriter.Write(cm, w.Dir, g, opts);
+        var txt = Path.Combine(w.Dir, "plugins.txt");
+        File.WriteAllLines(txt, ["*" + Base, "*PdModX.esm", "*PdClean.esm"]);
+
+        using var outs = new World();   // w.Dir holds the made-up Starfield.esm, so clean never writes there
+        var (exit, p, err) = Json(Path.Combine(w.Dir, "PdClean.esm"), "--data", w.Dir, "--plugins", txt, "--out", Path.Combine(outs.Dir, "out"), "--preview", "--json");
+        Assert.True(exit == 0, err);
+        Assert.Equal(2, p.GetProperty("itm").GetProperty("removed").GetInt32());
+        var listed = p.GetProperty("givesBack").GetProperty("items").EnumerateArray().Select(i => i.GetProperty("formKey").GetString()).ToList();
+        Assert.Contains(keys["P_Flag"], listed, StringComparer.OrdinalIgnoreCase);
+        Assert.DoesNotContain(keys["P_Pad"], listed, StringComparer.OrdinalIgnoreCase);
+    }
+
     // 8. a --plugins file that doesn't exist stops the run before anything is cleaned (exit 2)
     [Fact]
     public void GivesBack_AMissingPluginsTxtIsRefused()
