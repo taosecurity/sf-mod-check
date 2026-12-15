@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- sfmodcheck (StarfieldPluginCheck until 0.3.0): read-only checks of a built Starfield plugin (replaces "xDump -check" in our build gates).
-       Built on BuildKit, so it uses the same official Mutagen 0.54.4 pin as the builders.
+       Built on BuildKit, so it uses the same official Mutagen 0.55.0 pin as the builders.
 
        BuildKit comes from nuget.org (Taosecurity.Starfield.BuildKit, exact version). The author's private working copy
        has a Directory.Build.props that sets UseBuildKitPackage=false, which uses the local ..\..\tools\BuildKit project
@@ -10,12 +10,12 @@
          packages.public.lock.json             nuget.org package
          packages.public.win-x64.lock.json     nuget.org package, stand-alone exe (dotnet publish -r win-x64)
        Builds:
-         dotnet build src -c Release                                         the exe in bin\Release\net9.0
+         dotnet build src -c Release                                         the exe in bin\Release\net10.0
          dotnet pack src -c Release -p:SfModCheckPack=true -o out            the dotnet tool package (sf-mod-check.<v>.nupkg)
          dotnet publish src -c Release -r win-x64 -p:SfModCheckStandalone=true -o out\exe   one sf-mod-check.exe, no .NET needed -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -96,7 +96,7 @@
     <PackageReference Include="K4os.Compression.LZ4" Version="[1.3.8]" />
   </ItemGroup>
 
-  <!-- Mutagen.Bethesda.Starfield 0.54.4 comes through BuildKit (exact pin, never the local taosecurity package). -->
+  <!-- Mutagen.Bethesda.Starfield comes through BuildKit (exact pin, never the local taosecurity package): 0.55.0 from the local tools\BuildKit (0.8.0), 0.54.4 from the BuildKit 0.3.1 package until the next release moves it. -->
   <ItemGroup Condition="'$(UseBuildKitPackage)' != 'true'">
     <ProjectReference Include="$(BuildKitProject)" />
   </ItemGroup>

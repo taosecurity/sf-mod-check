@@ -27,6 +27,9 @@ public static class Overrides
     {
         "VersionControl", "Version2", "FormVersion", "Timestamp", "TemporaryTimestamp", "UnknownGroupData",
         "TemporaryUnknownGroupData", "IsCompressed", "MajorRecordFlagsRaw",
+        // 0.34.0: the same header flags as an enum, Compressed included, so a compressed ITM was never found (clean
+        // B2, 2026-12-14); FindItms compares the flags itself with Compressed masked out
+        "StarfieldMajorRecordFlags",
         // derived or registration data, the same for both sides or not record content
         "Registration", "StaticRegistration", "ContainedFormLinks",
     };

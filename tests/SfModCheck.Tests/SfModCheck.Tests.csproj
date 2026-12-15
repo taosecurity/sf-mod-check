@@ -5,7 +5,7 @@
        Starfield.esm and are skipped when it isn't there (SFMODCHECK_TEST_DATA = the Data folder to use).
        dotnet test tests\SfModCheck.Tests -->
   <PropertyGroup>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
@@ -33,7 +33,7 @@
     <None Include="..\shared\**" CopyToOutputDirectory="PreserveNewest" LinkBase="shared" />
   </ItemGroup>
 
-  <!-- official Mutagen.Bethesda.Starfield 0.54.4 comes through BuildKit -->
+  <!-- official Mutagen.Bethesda.Starfield comes through BuildKit (0.55.0 locally, 0.54.4 in the 0.3.1 package) -->
   <ItemGroup Condition="'$(UseBuildKitPackage)' != 'true'">
     <ProjectReference Include="$(BuildKitProject)" />
   </ItemGroup>

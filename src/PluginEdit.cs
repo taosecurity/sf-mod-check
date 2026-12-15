@@ -58,8 +58,24 @@ public static class PluginEdit
     static readonly HashSet<int> FormIdGroups = [1, 6, 7, 8, 9, 10];
 
     /// <summary>A change to one record: its new stored FormID and, if the body changes, a function from the old
-    /// (decompressed) body to the new one.</summary>
-    public readonly record struct RecordChange(uint FormId, Func<byte[], byte[]>? Body);
+    /// (decompressed) body to the new one. Since 0.34.0 (`clean`, NOTES "(f) Writer additions"): Drop leaves the
+    /// record out (its child group must come out empty and goes too); Flags writes new record-header flags (null keeps
+    /// them); Replace is a new decompressed body in place of the old one (it wins over Body). A body is stored
+    /// compressed exactly when the written flags have Compressed.</summary>
+    public readonly record struct RecordChange(uint FormId, Func<byte[], byte[]>? Body)
+    {
+        public bool Drop { get; init; }
+        public uint? Flags { get; init; }
+        public byte[]? Replace { get; init; }
+
+        /// <summary>A change that leaves the record out.</summary>
+        public static RecordChange Dropped(uint formId) => new(formId, null) { Drop = true };
+    }
+
+    /// <summary>A group the writer found that a dropped record's child group was not empty after its copy: a planning
+    /// error inside sf-mod-check (a parent with live children is never planned for removal), not a problem with the
+    /// plugin.</summary>
+    public sealed class WriterPlanException(string message) : InvalidOperationException(message);
 
     /// <summary>Applies the plan to a plugin's bytes. selfName is the plugin's file name (what FormKeys name it by);
     /// masterStyle gives a master's style by name (null = not found, taken as full). --drop-master also needs
@@ -707,7 +723,9 @@ public static class PluginEdit
     }
 
     /// <summary>Copies every group and record after the header. onRecord returns null to copy the record as is;
-    /// onLabel (optional) renumbers the label of a FormID group (types 1, 6, 7, 8, 9 and 10).</summary>
+    /// onLabel (optional) renumbers the label of a FormID group (types 1, 6, 7, 8, 9 and 10). A group that held
+    /// something in the input and holds nothing after the copy is left out; a group that was already empty in the input
+    /// is kept byte for byte, unless it is the child group of a dropped record.</summary>
     public static byte[] Rewrite(byte[] buf, byte[] newHeader, Func<RawRecord, ReadOnlyMemory<byte>, RecordChange?> onRecord, Func<uint, int, uint>? onLabel = null)
     {
         var hsize = (long)BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(4));
@@ -717,25 +735,44 @@ public static class PluginEdit
         return outS.ToArray();
     }
 
+    /// <summary>Group types that follow their parent record directly, labelled with its FormID (world, cell, topic and
+    /// quest children): they go with a dropped parent.</summary>
+    static readonly HashSet<int> ChildGroups = [1, 6, 7, 10];
+
     static void Copy(byte[] buf, long pos, long end, MemoryStream o, Func<RawRecord, ReadOnlyMemory<byte>, RecordChange?> onRecord, Func<uint, int, uint>? onLabel, string where)
     {
+        uint? dropped = null;   // the stored FormID of the record just dropped, until the next item
         while (pos < end)
         {
             if (end - pos < 24) throw Broken(pos, $"{end - pos} stray bytes at the end of {where}");
             var sig = Encoding.Latin1.GetString(buf, (int)pos, 4);
             var size = (long)BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan((int)pos + 4));
+            var parentDropped = dropped;
+            dropped = null;
             if (sig == "GRUP")
             {
                 if (size < 24 || pos + size > end) throw Broken(pos, $"group size {size} does not fit in {where}");
                 var hdr = buf.AsSpan((int)pos, 24).ToArray();
                 var type = BinaryPrimitives.ReadInt32LittleEndian(hdr.AsSpan(12));
                 var label = BinaryPrimitives.ReadUInt32LittleEndian(hdr.AsSpan(8));
+                var childOfDropped = parentDropped == label && ChildGroups.Contains(type);
                 if (onLabel != null && FormIdGroups.Contains(type)) BinaryPrimitives.WriteUInt32LittleEndian(hdr.AsSpan(8), onLabel(label, type));
                 var start = o.Position;
                 o.Write(hdr);
-                Copy(buf, pos + 24, pos + size, o, onRecord, onLabel, type == 0 ? $"GRUP {Encoding.Latin1.GetString(hdr, 8, 4)}" : $"GRUP type {type} {label:X8}");
+                var name = type == 0 ? $"GRUP {Encoding.Latin1.GetString(hdr, 8, 4)}" : $"GRUP type {type} {label:X8}";
+                Copy(buf, pos + 24, pos + size, o, onRecord, onLabel, name);
                 var written = o.Position - start;
                 if (written > uint.MaxValue) throw new EditRefusedException("The edited plugin would be over 4 GB.", "Starfield plugins can't be that big; make a smaller edit.");
+                if (childOfDropped && written != 24)
+                    throw new WriterPlanException($"internal error: {name} at offset {pos} still holds {written - 24} bytes after its parent record was dropped");
+                if (written == 24 && (size > 24 || childOfDropped))
+                {
+                    // emptied by this copy, or the child group of a dropped record: leave it out
+                    o.Position = start;
+                    o.SetLength(start);
+                    pos += size;
+                    continue;
+                }
                 var back = o.Position;
                 o.Position = start + 4;
                 o.Write(BitConverter.GetBytes((uint)written));
@@ -752,18 +789,24 @@ public static class PluginEdit
             {
                 o.Write(buf, (int)pos, 24 + (int)size);
             }
+            else if (c.Drop)
+            {
+                dropped = rec.FormId;
+            }
             else
             {
                 var hdr = buf.AsSpan((int)pos, 24).ToArray();
+                var outFlags = c.Flags ?? rec.Flags;
+                bool wasPacked = (rec.Flags & Flags.Compressed) != 0, packed = (outFlags & Flags.Compressed) != 0;
                 byte[] data = stored.ToArray();
-                if (c.Body != null)
-                {
-                    var body = Body(buf, rec);
-                    var nb = c.Body(body);
-                    if (!nb.AsSpan().SequenceEqual(body))
-                        data = (rec.Flags & Flags.Compressed) != 0 ? Compress(nb) : nb;
-                }
+                byte[]? body = null, nb = null;
+                if (c.Replace != null) nb = c.Replace;
+                else if (c.Body != null) nb = c.Body(body = Body(buf, rec));
+                if (nb == null && packed != wasPacked) nb = body = Body(buf, rec);   // only the Compressed flag changes
+                if (nb != null && (packed != wasPacked || !nb.AsSpan().SequenceEqual(body ??= Body(buf, rec))))
+                    data = packed ? Compress(nb) : nb;
                 BinaryPrimitives.WriteUInt32LittleEndian(hdr.AsSpan(4), (uint)data.Length);
+                BinaryPrimitives.WriteUInt32LittleEndian(hdr.AsSpan(8), outFlags);
                 BinaryPrimitives.WriteUInt32LittleEndian(hdr.AsSpan(12), c.FormId);
                 o.Write(hdr);
                 o.Write(data);
@@ -832,6 +875,14 @@ public static class PluginEdit
         if (why != null) throw Broken(0, "TES4 header: " + why);
         return new(BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(8)), size,
             fields.Where(f => f.Type == "MAST").Select(f => Encoding.UTF8.GetString(f.Data).TrimEnd('\0')).ToList());
+    }
+
+    /// <summary>A plugin's style, master list and records (headers only, in file order), for `clean` (0.34.0). Throws
+    /// EditRefusedException for a file that isn't a plugin or can't be read to the end.</summary>
+    public static (Style Style, List<string> Masters, uint HeaderSize, List<RawRecord> Records) Layout(byte[] buf)
+    {
+        var h = ReadHeader(buf);
+        return (h.Style, h.Masters, h.Size, Index(buf, h.Size));
     }
 
     /// <summary>Every record (headers only), in file order; throws on a layout it can't follow.</summary>

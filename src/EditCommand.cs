@@ -30,6 +30,50 @@ public sealed class EditOutcome
     public ProofResult? Failed => Proof.FirstOrDefault(p => !p.Passed);
 }
 
+/// <summary>What the diff proof lets differ between the input and the new file (0.34.0; NOTES "## 0.34.0" > "(f)" >
+/// "Proofs"). Everything not named here must stay the same: byte for byte, or field for field with only the
+/// renumbering a removed master causes. edit's rules are one allowance (ForEdit); clean builds another from what its
+/// fixes did.</summary>
+public sealed class DiffAllowance
+{
+    /// <summary>The header's type changes from full to light (edit --set-light); required when set.</summary>
+    public bool SetLight { get; init; }
+    /// <summary>Masters the new file no longer lists ("master removed: X"); each is required. Records then read the
+    /// same by their fields while their stored bytes differ (the renumbering), which is allowed.</summary>
+    public HashSet<string> MastersRemoved { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public bool Renumbering => MastersRemoved.Count > 0;
+    /// <summary>edit --set-text: the records whose one text field changes, as written.</summary>
+    public IReadOnlyList<TextTarget> Texts { get; init; } = [];
+    /// <summary>Records removed, each with why (clean: "ITM"). The records the new file lacks must be exactly these.</summary>
+    public Dictionary<RecKey, string> Removed { get; } = [];
+    /// <summary>HEDR's record count and next object ID may change (clean, fix 4): the count must then be the new
+    /// file's records plus groups, and a changed next ID must be raised (its top byte kept).</summary>
+    public bool HeaderCounts { get; init; }
+    /// <summary>Re-proves the Removed records from the input's own bytes with a second reader (clean: the ITM compare
+    /// against the winning master version); returns the first problem, or null. Called only when the new file lacks
+    /// exactly the Removed records.</summary>
+    public Func<IReadOnlyDictionary<RecKey, string>, string?>? Reprove { get; init; }
+    /// <summary>Records whose fields may change, each with why (clean: "undeleted", fix 2). Each must change, and
+    /// ReproveChanged must accept them all.</summary>
+    public Dictionary<RecKey, string> Changed { get; } = [];
+    /// <summary>Re-proves the Changed records with a second reader, given them and the new file's path; returns the first
+    /// problem, or null (clean: each undeleted ref against its master version).</summary>
+    public Func<IReadOnlyDictionary<RecKey, string>, string, RecordIndex, string?>? ReproveChanged { get; init; }
+    /// <summary>Records the new file's ONAM lists and the input's doesn't (clean, fix 2: undeleted temporary refs). Each
+    /// must be listed once; the rest of ONAM must read as the input's.</summary>
+    public HashSet<RecKey> OnamAdded { get; } = [];
+    /// <summary>What the messages call a change ("edit" or "fix"), as in "no edit touches it".</summary>
+    public string Word { get; init; } = "edit";
+
+    /// <summary>edit's rules: --set-light, --drop-master and the --set-text targets, nothing removed.</summary>
+    public static DiffAllowance ForEdit(EditPlan plan, EditResult result)
+    {
+        var a = new DiffAllowance { SetLight = plan.SetLight, Texts = result.Texts };
+        if (plan.DropMaster != null) a.MastersRemoved.Add(plan.DropMaster);
+        return a;
+    }
+}
+
 public static class EditProof
 {
     /// <summary>A test hook: changes the bytes after the edit and before they are written, so a test can force a bad
@@ -171,9 +215,10 @@ public static class EditProof
             // temporary copy under the input's name (its own new folder), deleted as soon as the diff is done
             outcome.Proof.Add(Guard("diff", () =>
             {
-                if (outName.Equals(name, PathCase)) return DiffProof(readFrom, tmp, plan, result, find);
+                var allow = DiffAllowance.ForEdit(plan, result);
+                if (outName.Equals(name, PathCase)) return DiffProof(readFrom, tmp, allow, find);
                 var asInput = PluginEdit.WriteTemp(outFull, name, written);
-                try { return DiffProof(readFrom, asInput, plan, result, find); }
+                try { return DiffProof(readFrom, asInput, allow, find); }
                 finally { PluginEdit.DeleteTemp(asInput); }
             }));
             outcome.Proof.Add(Guard("gap", () => GapProof(gapIn, tmp, dirs, name, outName, result.Remap)));
@@ -193,7 +238,7 @@ public static class EditProof
         return outcome;
     }
 
-    static ProofResult Guard(string name, Func<ProofResult> run)
+    internal static ProofResult Guard(string name, Func<ProofResult> run)
     {
         try { return run(); }
         catch (Exception e) when (Fatal.Recoverable(e))
@@ -205,10 +250,11 @@ public static class EditProof
     static string Shown(RecKey k, RecInfo r, string self) =>
         $"{r.Sig} {(r.EditorId is { Length: > 0 } e ? SafeText.OneLine(e) + " " : "")}[{k.Local:X6}:{(k.Own ? self : k.File)}]";
 
-    /// <summary>diff: the header changes only as the edits say, no record is added, removed or renumbered, and the only
-    /// records whose fields change are the --set-text targets, in their one field. Records whose bytes change but whose
-    /// fields are all equal (noise) are allowed with --drop-master only (its renumbering), and for a --set-text target.</summary>
-    static ProofResult DiffProof(string inFull, string tmp, EditPlan plan, EditResult result, Func<string, string?> find)
+    /// <summary>diff: the header changes only as the allowance says, no record is added or renumbered, the records
+    /// removed are exactly the allowance's (each re-proved from the input's bytes), and the only records whose fields
+    /// change are the --set-text targets, in their one field. Records whose bytes change but whose fields are all equal
+    /// (noise) are allowed only with a removed master (its renumbering), and for a --set-text target.</summary>
+    internal static ProofResult DiffProof(string inFull, string tmp, DiffAllowance allow, Func<string, string?> find)
     {
         RawHeader? Header(string m) => find(m) is { } p ? RawHeader.Read(p) : null;
         var self = Path.GetFileName(inFull);
@@ -217,30 +263,42 @@ public static class EditProof
         if (newIx == null) return new("diff", false, $"the new file can't be read back: {e2}");
         var d = PluginDiff.Compare(oldIx, newIx);
         DiffFields.Apply(d, self);
+        var word = allow.Word;
 
         foreach (var h in d.Header)
         {
-            bool ok = plan.SetLight && h.Text == "type: full -> light"
-                || plan.DropMaster != null && h.Text.Equals("master removed: " + plan.DropMaster, StringComparison.OrdinalIgnoreCase);
-            if (!ok) return new("diff", false, $"the header changed in a way the edits don't make: {h.Text}");
+            bool ok = allow.SetLight && h.Text == "type: full -> light"
+                || allow.MastersRemoved.Any(m => h.Text.Equals("master removed: " + m, StringComparison.OrdinalIgnoreCase))
+                || allow.HeaderCounts && !h.Real && (h.Text.StartsWith("HEDR record count: ", StringComparison.Ordinal) || h.Text.StartsWith("HEDR next object ID: ", StringComparison.Ordinal));
+            if (!ok) return new("diff", false, $"the header changed in a way the {word}s don't make: {h.Text}");
         }
-        if (plan.SetLight && !d.Header.Any(h => h.Text == "type: full -> light")) return new("diff", false, "the light flag isn't set in the new file");
-        if (plan.DropMaster != null && !d.Header.Any(h => h.Text.StartsWith("master removed: ", StringComparison.Ordinal))) return new("diff", false, $"{plan.DropMaster} is still a master of the new file");
-        if (newIx.PastEnd != oldIx.PastEnd || newIx.Duplicates != oldIx.Duplicates || newIx.Unpackable != oldIx.Unpackable || newIx.Walked != oldIx.Walked)
-            return new("diff", false, $"the new file's records don't line up with the input's ({newIx.Walked} records walked, {oldIx.Walked} in the input; past the master list {newIx.PastEnd} and {oldIx.PastEnd}; duplicates {newIx.Duplicates} and {oldIx.Duplicates}; compressed records that don't unpack {newIx.Unpackable} and {oldIx.Unpackable})");
-        if (d.Removed.Count > 0) return new("diff", false, $"a record is gone from the new file: {Shown(d.Removed[0].Key, d.Removed[0].Rec, self)}");
+        if (allow.SetLight && !d.Header.Any(h => h.Text == "type: full -> light")) return new("diff", false, "the light flag isn't set in the new file");
+        foreach (var m in allow.MastersRemoved)
+            if (!d.Header.Any(h => h.Text.Equals("master removed: " + m, StringComparison.OrdinalIgnoreCase))) return new("diff", false, $"{m} is still a master of the new file");
+        if (d.Removed.FirstOrDefault(r => !allow.Removed.ContainsKey(r.Key)) is { Rec.Sig: not null } gone)
+            return new("diff", false, $"a record is gone from the new file{(allow.Removed.Count > 0 ? $" that no {word} removes" : "")}: {Shown(gone.Key, gone.Rec, self)}");
+        var removedKeys = d.Removed.Select(r => r.Key).ToHashSet();
+        if (allow.Removed.Keys.FirstOrDefault(k => !removedKeys.Contains(k)) is { File: not null } kept)
+            return new("diff", false, newIx.Records.TryGetValue(kept, out var still)
+                ? $"{Shown(kept, still, self)} was to be removed ({allow.Removed[kept]}) but is still in the new file"
+                : $"{kept.Show(self)} was to be removed ({allow.Removed[kept]}) but the input doesn't hold it");
+        if (newIx.PastEnd != oldIx.PastEnd || newIx.Duplicates != oldIx.Duplicates || newIx.Unpackable != oldIx.Unpackable || newIx.Walked != oldIx.Walked - allow.Removed.Count)
+            return new("diff", false, $"the new file's records don't line up with the input's ({newIx.Walked} records walked, {oldIx.Walked} in the input{(allow.Removed.Count > 0 ? $" less {allow.Removed.Count} removed" : "")}; past the master list {newIx.PastEnd} and {oldIx.PastEnd}; duplicates {newIx.Duplicates} and {oldIx.Duplicates}; compressed records that don't unpack {newIx.Unpackable} and {oldIx.Unpackable})");
         if (d.Added.Count > 0) return new("diff", false, $"the new file has a record the input doesn't: {Shown(d.Added[0].Key, d.Added[0].Rec, self)}");
         if (d.Renumbered.Count > 0) return new("diff", false, $"a record has a new FormID: {Shown(d.Renumbered[0].OldKey, d.Renumbered[0].Old, self)} -> {d.Renumbered[0].NewKey.Local:X6}");
         if (d.FieldsNote != null) return new("diff", false, $"the fields couldn't be compared: {d.FieldsNote}");
+        if (allow.Removed.Count > 0 && allow.Reprove?.Invoke(allow.Removed) is { } rp) return new("diff", false, rp);
 
-        var targets = result.Texts.ToDictionary(t => newIx.KeyOf(t.OutFormId, out _));
+        var targets = allow.Texts.ToDictionary(t => newIx.KeyOf(t.OutFormId, out _));
         var oldBytes = File.ReadAllBytes(inFull);
         var newBytes = File.ReadAllBytes(tmp);
-        if (HeaderFieldProblem(oldBytes, oldIx, newBytes, newIx) is { } hp) return new("diff", false, hp);
+        if (HeaderFieldProblem(oldBytes, oldIx, newBytes, newIx, allow) is { } hp) return new("diff", false, hp);
         var seen = new HashSet<RecKey>();
+        var seenChanged = new HashSet<RecKey>();
         foreach (var c in d.Changed.Concat(d.Noise))
         {
             var isNoise = d.Noise.Contains(c);
+            if (allow.Changed.ContainsKey(c.Key)) { seenChanged.Add(c.Key); continue; }   // re-proved below
             if (targets.TryGetValue(c.Key, out var t))
             {
                 seen.Add(c.Key);
@@ -248,15 +306,15 @@ public static class EditProof
                 var allowed = t.Sig == "INFO" ? "Responses" : "Description";
                 if (c.Fields.FirstOrDefault(f => f != allowed) is { } other)
                     return new("diff", false, $"{Shown(c.Key, c.New, self)} changed in {other}, not only its text");
-                if (RawTextProblem(oldBytes, c.Old, newBytes, c.New, t, plan.DropMaster != null) is { } why)
+                if (RawTextProblem(oldBytes, c.Old, newBytes, c.New, t, allow.Renumbering) is { } why)
                     return new("diff", false, $"{Shown(c.Key, c.New, self)}: {why}");
                 continue;
             }
-            if (isNoise && plan.DropMaster != null) continue;   // the renumbering: bytes differ, every field equal
+            if (isNoise && allow.Renumbering) continue;   // the renumbering: bytes differ, every field equal
             if (c.NotCompared != null) return new("diff", false, $"{Shown(c.Key, c.New, self)} changed and {c.NotCompared}");
             return new("diff", false, isNoise
-                ? $"{Shown(c.Key, c.New, self)} changed by bytes (its fields read the same), and no edit touches it"
-                : $"{Shown(c.Key, c.New, self)} changed in {string.Join(", ", c.Fields)}, and no edit touches it");
+                ? $"{Shown(c.Key, c.New, self)} changed by bytes (its fields read the same), and no {word} touches it"
+                : $"{Shown(c.Key, c.New, self)} changed in {string.Join(", ", c.Fields)}, and no {word} touches it");
         }
         // code review round 3: a --set-text target the diff saw no change in must already hold the new text
         foreach (var (key, t) in targets)
@@ -264,11 +322,22 @@ public static class EditProof
             if (seen.Contains(key)) continue;
             if (!newIx.Records.TryGetValue(key, out var n) || !oldIx.Records.TryGetValue(key, out var o))
                 return new("diff", false, $"the --set-text target {t.Sig} {t.OutFormId:X8} isn't in the new file");
-            if (RawTextProblem(oldBytes, o, newBytes, n, t, plan.DropMaster != null) is { } why)
+            if (RawTextProblem(oldBytes, o, newBytes, n, t, allow.Renumbering) is { } why)
                 return new("diff", false, $"{Shown(key, n, self)}: {why}");
+        }
+        if (allow.Changed.Keys.FirstOrDefault(k => !seenChanged.Contains(k)) is { File: not null } same)
+            return new("diff", false, newIx.Records.TryGetValue(same, out var sr)
+                ? $"{Shown(same, sr, self)} was to change ({allow.Changed[same]}) but reads the same as the input"
+                : $"{same.Show(self)} was to change ({allow.Changed[same]}) but isn't in the new file");
+        if (allow.Changed.Count > 0)
+        {
+            if (allow.ReproveChanged == null) return new("diff", false, $"{allow.Changed.Count} changed record(s) have no second reader to prove them");
+            if (allow.ReproveChanged(allow.Changed, tmp, newIx) is { } rc) return new("diff", false, rc);
         }
         var counts = d.Total(true); var ovr = d.Total(false);
         return new("diff", true, $"only the intended changes: {d.Header.Count} header change{(d.Header.Count == 1 ? "" : "s")}, " +
+                                 (allow.Removed.Count > 0 ? $"{allow.Removed.Count} record{(allow.Removed.Count == 1 ? "" : "s")} removed (each re-proved), " : "") +
+                                 (allow.Changed.Count > 0 ? $"{allow.Changed.Count} record{(allow.Changed.Count == 1 ? "" : "s")} {allow.Changed.Values.First()} (each re-proved), " : "") +
                                  $"{d.Changed.Count} changed record{(d.Changed.Count == 1 ? "" : "s")}, {d.Noise.Count} renumbered without a change in meaning, " +
                                  $"{counts.Same + ovr.Same} the same");
     }
@@ -308,8 +377,11 @@ public static class EditProof
     }
 
     /// <summary>The header's fields other than the master list (each MAST and the DATA after it) are the same: byte for
-    /// byte, except ONAM, whose entries must name the same records (--drop-master renumbers them) (code review round 3).</summary>
-    static string? HeaderFieldProblem(byte[] oldFile, RecordIndex oldIx, byte[] newFile, RecordIndex newIx)
+    /// byte, except ONAM, whose entries must name the same records (--drop-master renumbers them) (code review round 3).
+    /// 0.34.0: an ONAM entry naming a record the allowance removes must be gone (an ONAM left empty goes as a whole), and
+    /// with HeaderCounts HEDR's record count must be the new file's records plus groups, and its next object ID the same
+    /// or raised (top byte kept).</summary>
+    static string? HeaderFieldProblem(byte[] oldFile, RecordIndex oldIx, byte[] newFile, RecordIndex newIx, DiffAllowance allow)
     {
         static List<(string Type, byte[] Data)>? Fields(byte[] file)
         {
@@ -328,10 +400,55 @@ public static class EditProof
         var a = Fields(oldFile);
         var b = Fields(newFile);
         if (a == null || b == null) return "the header's fields can't be read";
-        if (a.Count != b.Count) return $"the header has {b.Count} fields besides the masters, the input's {a.Count}";
+        // the input's ONAM as it should read once the removed records are gone
+        if (allow.Removed.Count > 0)
+            for (int i = 0; i < a.Count; i++)
+            {
+                if (a[i].Type != "ONAM") continue;
+                var d = a[i].Data;
+                var kept = new MemoryStream(d.Length);
+                for (int j = 0; j + 4 <= d.Length; j += 4)
+                    if (!allow.Removed.ContainsKey(oldIx.KeyOf(BitConverter.ToUInt32(d, j), out _))) kept.Write(d, j, 4);
+                if (d.Length % 4 != 0) kept.Write(d, d.Length - d.Length % 4, d.Length % 4);
+                if (kept.Length == d.Length) continue;
+                if (kept.Length == 0) { a.RemoveAt(i); i--; }
+                else a[i] = ("ONAM", kept.ToArray());
+            }
+        // 0.34.0: the new file's ONAM with the entries the allowance adds left out (each must be there once); an ONAM
+        // that held only those was made by the fix and is left out as a whole
+        if (allow.OnamAdded.Count > 0)
+        {
+            int bi = b.FindIndex(f => f.Type == "ONAM");
+            if (bi < 0) return $"the header has no ONAM, but the {allow.Word}s add {allow.OnamAdded.Count} entr{(allow.OnamAdded.Count == 1 ? "y" : "ies")} to it";
+            var d = b[bi].Data;
+            var kept = new MemoryStream(d.Length);
+            var listed = new HashSet<RecKey>();
+            for (int j = 0; j + 4 <= d.Length; j += 4)
+            {
+                var k = newIx.KeyOf(BitConverter.ToUInt32(d, j), out _);
+                if (!allow.OnamAdded.Contains(k)) { kept.Write(d, j, 4); continue; }
+                if (!listed.Add(k)) return $"the header's ONAM lists {k.Show("the plugin")} twice";
+            }
+            if (allow.OnamAdded.FirstOrDefault(k => !listed.Contains(k)) is { File: not null } miss)
+                return $"the header's ONAM lacks {miss.Show("the plugin")}, which the {allow.Word}s add";
+            if (d.Length % 4 != 0) kept.Write(d, d.Length - d.Length % 4, d.Length % 4);
+            if (kept.Length == 0 && !a.Any(f => f.Type == "ONAM")) b.RemoveAt(bi);
+            else b[bi] = ("ONAM", kept.ToArray());
+        }
+        if (a.Count != b.Count) return $"the header has {b.Count} fields besides the masters, the input's {a.Count}{(allow.Removed.Count > 0 ? " once the ONAM entries of removed records are left out" : "")}";
         for (int i = 0; i < a.Count; i++)
         {
             if (a[i].Type != b[i].Type) return $"header field {i + 1} is {b[i].Type}, the input's {a[i].Type}";
+            if (a[i].Type == "HEDR" && allow.HeaderCounts && a[i].Data.Length == 12 && b[i].Data.Length == 12)
+            {
+                if (!a[i].Data.AsSpan(0, 4).SequenceEqual(b[i].Data.AsSpan(0, 4))) return "the header's HEDR version changed";
+                uint count = BitConverter.ToUInt32(b[i].Data, 4), items = (uint)Clean.CountItems(newFile, 24 + BitConverter.ToUInt32(newFile, 4));
+                if (count != items) return $"the header's HEDR record count is {count}, but the new file holds {items} records and groups";
+                uint on = BitConverter.ToUInt32(a[i].Data, 8), nn = BitConverter.ToUInt32(b[i].Data, 8);
+                if (nn != on && ((nn & 0xFF000000) != (on & 0xFF000000) || (nn & 0xFFFFFF) <= (on & 0xFFFFFF)))
+                    return $"the header's HEDR next object ID went from {on:X8} to {nn:X8}, which isn't a raise";
+                continue;
+            }
             if (a[i].Type == "ONAM")
             {
                 if (a[i].Data.Length != b[i].Data.Length) return "the header's ONAM list has a different length";
@@ -438,17 +555,24 @@ public static class EditProof
                 medium ? "Keep the input's extension (.esm or .esp)." : "Add --set-light (if its own records fit in 000800 to 000FFF), or keep the input's extension (.esm or .esp).");
     }
 
-    static ProofResult GapProof(GapCheck.Result before, string tmp, IReadOnlyList<string> dirs, string name, string outName, Func<uint, uint>? remap)
+    /// <summary>gap: no gap error or warning the input doesn't have. allowedWarning (clean, fix 2) names a new warning
+    /// that is an intended loss.</summary>
+    internal static ProofResult GapProof(GapCheck.Result before, string tmp, IReadOnlyList<string> dirs, string name, string outName, Func<uint, uint>? remap, Func<string, bool>? allowedWarning = null)
     {
         var after = GapCheck.Check(tmp, dirs);
         var known = KnownIn(before.Errors.Select(e => "E " + e).Concat(before.Warnings.Select(w => "W " + w)).ToList(), name, outName, remap);
+        int intended = 0;
         foreach (var (sev, m) in after.Errors.Select(e => ("E", e)).Concat(after.Warnings.Select(w => ("W", w))))
-            if (!known(sev + " " + m))
-                return new("gap", false, $"a new gap {(sev == "E" ? "error" : "warning")}: {SafeText.OneLine(m)}");
-        return new("gap", true, $"no new loss ({after.Errors.Count} error(s) and {after.Warnings.Count} warning(s), all in the input too)");
+        {
+            if (known(sev + " " + m)) continue;
+            if (sev == "W" && allowedWarning?.Invoke(m) == true) { intended++; continue; }
+            return new("gap", false, $"a new gap {(sev == "E" ? "error" : "warning")}: {SafeText.OneLine(m)}");
+        }
+        return new("gap", true, $"no new loss ({after.Errors.Count} error(s) and {after.Warnings.Count} warning(s), " +
+                                (intended > 0 ? $"all in the input too but {intended} the fixes make on purpose)" : "all in the input too)"));
     }
 
-    static List<string> CheckErrors(string plugin, string dataDir, List<string> mastersDirs, bool own) =>
+    internal static List<string> CheckErrors(string plugin, string dataDir, List<string> mastersDirs, bool own) =>
         Checker.Run(new Options { Plugin = plugin, DataDir = dataDir, DataIsOwnFolder = own, MastersDirs = mastersDirs, NoAssets = true, MaxPerCheck = int.MaxValue })
             .Findings.Where(f => f.Severity == "ERROR").Select(f => f.Check + ": " + f.Text).ToList();
 
