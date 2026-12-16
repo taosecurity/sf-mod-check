@@ -498,6 +498,10 @@ public class EditTests
         // UnusedFull's keyword, named only in the Stream text
         Assert.Contains("names a form of UnusedFull.esm in an activity's Stream text, so UnusedFull.esm is still used",
             Why(Plugin("stream-self", 0x01000000u | unusedKw.ID), "UnusedFull.esm"));
+        // review round 6: the plugin's own form as stored (index 3 = the full master count): dropping a full master
+        // makes the plugin's own index 2, so the text ID would point past the end of the list
+        Assert.Contains("The perk SFM_Perk names a form of stream-own.esm in an activity's Stream text, as a FormID that dropping UnusedFull.esm would renumber",
+            Why(Plugin("stream-own", 0x03000800u), "UnusedFull.esm"));
         // the base master's form (index 0) keeps its number, so the drop goes ahead
         Assert.Equal([World.Full, "LaterFull.esm"],
             MastersOf(Apply(w, Plugin("stream-base", w.FullKw.ID), new EditPlan { DropMaster = "UnusedFull.esm" }).Output));

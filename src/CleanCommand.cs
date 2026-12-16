@@ -235,9 +235,14 @@ public static class CleanCommand
     public static string Documents() => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Documents");
 
     /// <summary>Why --out can't be used, or null: it is a file, a folder that isn't empty, or inside a folder holding
-    /// Starfield.esm (nothing is ever written under Data).</summary>
-    public static string? OutProblem(string outPath)
+    /// Starfield.esm (nothing is ever written under Data). The run's own --log file, opened before this check, doesn't
+    /// count as the folder being used (review round 6).</summary>
+    public static string? OutProblem(string outPath, string? log = null)
     {
+        string? logFull = null;
+        if (log != null)
+            try { logFull = System.IO.Path.GetFullPath(log); }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { /* LogProblem refused it already */ }
         string full;
         try { full = System.IO.Path.GetFullPath(outPath); }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
@@ -247,7 +252,7 @@ public static class CleanCommand
         var shown = SafeText.OneLine(full);
         if (File.Exists(full)) return $"can't use --out {shown}: that is a file. Give a new or empty folder.";
         if (InsideGameData(full)) return $"won't write to {shown}: it is inside the game's folder (a folder above it holds Starfield.esm). Give a folder outside the game, for example D:\\Modding\\Cleaned.";
-        if (Directory.Exists(full) && Directory.EnumerateFileSystemEntries(full).Any()) return $"won't write to {shown}: that folder isn't empty, and clean never overwrites. Give a new or empty folder.";
+        if (Directory.Exists(full) && Directory.EnumerateFileSystemEntries(full).Any(e => !string.Equals(e, logFull, StringComparison.OrdinalIgnoreCase))) return $"won't write to {shown}: that folder isn't empty, and clean never overwrites. Give a new or empty folder.";
         return null;
     }
 
@@ -295,13 +300,25 @@ public static class CleanCommand
             string outDir;
             if (o.Out != null)
             {
-                if (OutProblem(o.Out) is { } op) return Stop(op);
+                if (OutProblem(o.Out, o.Log) is { } op) return Stop(op);
                 outDir = System.IO.Path.GetFullPath(o.Out);
             }
             else outDir = DefaultOut(input, Documents(), DateTime.Now);
             SfModCheck.Log.Write($"clean: input {input.Path} ({input.Kind}{(input.InData ? ", in the Data folder" : "")}), output folder {outDir}{(o.Preview ? " (preview: only the reports are written)" : "")}");
             if (!o.Json) stderr.WriteLine(o.Preview ? $"preview: only the two reports are written, to {SafeText.OneLine(outDir)}" : $"output folder: {SafeText.OneLine(outDir)}");
             return Clean(o, input, outDir, version, stdout, stderr, Stop);
+        }
+        catch (Exception e)
+        {
+            // anything no plugin's run caught (a full disk while copying an archive's files, a folder that can't be
+            // listed, running out of memory): one RESULT line and exit 2, as every other command (review round 6)
+            stdout.WriteLine(Fatal.ResultLine(e, () => $"RESULT: CANNOT CLEAN ({e.GetType().Name}: {SafeText.OneLine(e.Message.Split('\n')[0])})"));
+            Fatal.AfterResult(() =>
+            {
+                stderr.WriteLine(SfModCheck.Log.On ? "The log has the full error." : "For the full error, run again with --log clean-log.txt and look at that file.");
+                SfModCheck.Log.Write($"stopped: {e}");
+            });
+            return 2;
         }
         finally { SfModCheck.Log.Close(); }
     }
@@ -579,7 +596,7 @@ public static class CleanCommand
             input = new CleanInput(CleanInputKind.LoadOrder, System.IO.Path.GetFullPath(loadOrder.Mo2?.Instance ?? o.PluginsTxt!), true) { Name = name };
             if (o.Out != null)
             {
-                if (OutProblem(o.Out) is { } op) return stop(op, null);
+                if (OutProblem(o.Out, o.Log) is { } op) return stop(op, null);
                 outDir = System.IO.Path.GetFullPath(o.Out);
             }
             else outDir = DefaultOut(input, Documents(), DateTime.Now);

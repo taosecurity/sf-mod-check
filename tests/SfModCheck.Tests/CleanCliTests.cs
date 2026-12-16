@@ -320,4 +320,34 @@ public class CleanCliTests
         Assert.Equal([CleanReport.HtmlName, CleanReport.MdName], Names(badOut));
         Assert.Contains("the diff proof failed", File.ReadAllText(Path.Combine(badOut, CleanReport.MdName)));
     }
+
+    // review round 6: an error no plugin's run catches (here one that must stop the run) still ends in one RESULT
+    // line and exit 2, as every other command does, never an unhandled exception
+    [Fact]
+    public void Run_UncaughtErrorEndsInOneResultLine()
+    {
+        using var w = new World();
+        var path = Made(w, "boom");
+        EditProof.CorruptForTest = _ => throw new InsufficientExecutionStackException("test stop");
+        (int Exit, string Out, string Err) r;
+        try { r = R(path, "--data", w.Dir, "--quiet"); }
+        finally { EditProof.CorruptForTest = null; }
+        Assert.True(r.Exit == 2, r.Out + r.Err);
+        Assert.Contains("RESULT: CANNOT CLEAN (InsufficientExecutionStackException: test stop)", r.Out);
+        Assert.False(Directory.Exists(Path.Combine(w.Dir, "boom-cleaned")) && Names(Path.Combine(w.Dir, "boom-cleaned")).Any(n => n.EndsWith(".esm")));
+    }
+
+    // review round 6: --log naming a file inside a new --out folder doesn't make that folder look used
+    [Fact]
+    public void Run_LogInsideTheOutFolderIsAllowed()
+    {
+        using var w = new World();
+        var path = Made(w, "logged");
+        var outDir = w.Sub("cleanout");
+        var log = Path.Combine(outDir, "clean-log.txt");
+        var r = R(path, "--data", w.Dir, "--out", outDir, "--log", log, "--quiet");
+        Assert.True(r.Exit == 0, r.Out + r.Err);
+        Assert.True(File.Exists(Path.Combine(outDir, "logged.esm")), r.Out + r.Err);
+        Assert.True(File.Exists(log));
+    }
 }

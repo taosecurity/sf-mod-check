@@ -18,20 +18,23 @@ static class PerkActivityLinks
     /// (the plugin the record sits in is ids.Self). Text that isn't JSON, or entries that aren't numbers, are skipped.</summary>
     public static IEnumerable<IFormLinkGetter> Of(IMajorRecordGetter rec, IdMap ids)
     {
+        foreach (var id in Stored(rec))
+        {
+            var d = ids.DecodeAsRead(id);
+            var style = d.File.Equals(ids.Self, StringComparison.OrdinalIgnoreCase) ? ids.SelfStyle : d.Written;
+            yield return new FormLinkInformation(new FormKey(ModKey.FromFileName(d.File), IdMap.Mask(d.Local, style)), typeof(IMajorRecordGetter));
+        }
+    }
+
+    /// <summary>The Stream IDs of every activity of the perk's ranks as stored (not decoded); none for other records.</summary>
+    public static IEnumerable<uint> Stored(IMajorRecordGetter rec)
+    {
         if (rec is not IPerkGetter perk) yield break;
         // a rank with no activities has no list (null) in a real plugin (code-review round 5's rerun)
         foreach (var rank in perk.Ranks ?? [])
-        {
             foreach (var a in rank.Activities ?? [])
-            {
                 foreach (var id in StreamIds(a.Configuration))
-                {
-                    var d = ids.DecodeAsRead(id);
-                    var style = d.File.Equals(ids.Self, StringComparison.OrdinalIgnoreCase) ? ids.SelfStyle : d.Written;
-                    yield return new FormLinkInformation(new FormKey(ModKey.FromFileName(d.File), IdMap.Mask(d.Local, style)), typeof(IMajorRecordGetter));
-                }
-            }
-        }
+                    yield return id;
     }
 
     /// <summary>The IdMap for a plugin of the load order: its masters in header order with each one's style, read from the

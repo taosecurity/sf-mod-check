@@ -493,15 +493,20 @@ public static class PluginEdit
                 foreach (var l in rec.EnumerateFormLinks())
                     if (!l.IsNull) Add(l.FormKey);
                 // 0.34.0 code-review round 5: a perk activity's Stream text names forms as decimal FormIDs, which the
-                // renumbering can't rewrite; a drop would make an ID of this master or of a master after it name
-                // another file, so such an ID refuses the drop
-                foreach (var l in PerkActivityLinks.Of(rec, ids))
+                // renumbering can't rewrite. Round 6: the drop shortens only the master's own style list, so an ID written
+                // in that style names the master (still used) or, at a higher index (a later master of that style, the
+                // plugin itself, or past the end), would be renumbered; either refuses the drop
+                foreach (var id in PerkActivityLinks.Stored(rec))
                 {
-                    var named = l.FormKey.ModKey.FileName.String;
-                    var at = h.Masters.FindIndex(m => m.Equals(named, StringComparison.OrdinalIgnoreCase));
-                    if (at >= k)
+                    var d = ids.Decode(id);
+                    if (d.Written != ds) continue;
+                    var named = d.File ?? selfName;
+                    var list = ids.List(ds).ToList();
+                    var isMaster = string.Equals(d.File, master, StringComparison.OrdinalIgnoreCase);
+                    var later = d.File == null || d.File == ids.Self || list.IndexOf(d.File) > list.IndexOf(master);
+                    if (isMaster || later)
                         throw new EditRefusedException($"The perk {SafeText.OneLine(rec.EditorID ?? rec.FormKey.ToString())} names a form of {SafeText.OneLine(named)} in an activity's Stream text, "
-                            + (at == k ? $"so {master} is still used." : $"as a FormID that dropping {master} would renumber, and text isn't renumbered."),
+                            + (isMaster ? $"so {master} is still used." : $"as a FormID that dropping {master} would renumber, and text isn't renumbered."),
                             "Keep the master.");
                 }
             }
