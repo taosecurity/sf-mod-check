@@ -70,17 +70,18 @@ public static class DiffFields
     static Dictionary<RecKey, IMajorRecordGetter>? Read(RecordIndex ix, HashSet<RecKey> wanted, out IDisposable? handle, out string? error, IReadOnlySet<(string Sig, uint FormId)>? masked = null)
     {
         handle = null; error = null;
-        IStarfieldModDisposableGetter mod;
+        BytesView view;
         try
         {
-            mod = Clean.OpenView(ix.Path, masked, new BinaryReadParameters { MasterFlagsLookup = Styles(ix) });   // 0.33.0: a mirror copy's text from its Data folder (DataFolder.ReadParams there)
+            view = Clean.OpenView(ix.Path, masked, new BinaryReadParameters { MasterFlagsLookup = Styles(ix) });   // 0.33.0: a mirror copy's text from its Data folder (DataFolder.ReadParams there)
         }
         catch (Exception e) when (Fatal.Recoverable(e))
         {
             error = $"Mutagen can't open {Path.GetFileName(ix.Path)} ({e.GetType().Name}: {SafeText.OneLine(e.Message)})";
             return null;
         }
-        handle = mod;
+        handle = view;
+        var mod = view.Mod;
         var found = new Dictionary<RecKey, IMajorRecordGetter>();
         try
         {

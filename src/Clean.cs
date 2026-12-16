@@ -25,17 +25,24 @@ public sealed record CleanRemoval(string Sig, string FormKey, string? EditorId)
     public bool Deleted { get; init; }
 }
 
-/// <summary>What the ITM passes did: the new bytes, the records removed in order, the passes that removed something,
-/// whether ITMs remain after the cap, and the overrides FindItms couldn't compare (in the last pass).</summary>
 /// <summary>A Mutagen read of a version of a plugin held in memory (B11, code-review round 1). Mutagen's stream read
 /// doesn't use the string tables (StringsFolderOverride is ignored), so a localized plugin's text read empty there,
 /// and clean's ITM pass missed localized ITMs that check, reading the file, finds. When stringsFrom (the plugin's
 /// path) is given and the bytes are localized, they are written to a new temporary folder and read from that file with
-/// stringsFrom's string tables; the folder is deleted on Dispose. Anything else is read from memory as before.</summary>
+/// stringsFrom's string tables; the folder is deleted on Dispose. Anything else is read from memory as before.
+/// Clean.OpenView also wraps a plain read of a plugin file in one, so the proofs dispose every read the same way.</summary>
 public sealed class BytesView : IDisposable
 {
     public IStarfieldModDisposableGetter Mod { get; }
     readonly string? tempDir;
+    [ThreadStatic] static int copies;
+
+    /// <summary>The temporary copies this thread has written (C1, code review round 3: a test reads it to show that
+    /// finding the unreadable records writes none).</summary>
+    internal static int CopiesOnThisThread => copies;
+
+    /// <summary>A read already open (a plugin file), disposed with the view.</summary>
+    internal BytesView(IStarfieldModDisposableGetter mod) => Mod = mod;
 
     public BytesView(byte[] bytes, string selfName, BinaryReadParameters param, string? stringsFrom)
     {
@@ -52,6 +59,7 @@ public sealed class BytesView : IDisposable
         {
             var file = Path.Combine(tempDir, Path.GetFileName(key.FileName.String));
             File.WriteAllBytes(file, bytes);
+            copies++;
             Mod = StarfieldMod.CreateFromBinaryOverlay(new ModPath(key, file), StarfieldRelease.Starfield, Clean.StreamParams(stringsFrom, param));
         }
         catch { Delete(); throw; }
@@ -71,6 +79,8 @@ public sealed class BytesView : IDisposable
     }
 }
 
+/// <summary>What the ITM passes did: the new bytes, the records removed in order, the passes that removed something,
+/// whether ITMs remain after the cap, and the overrides FindItms couldn't compare (in the last pass).</summary>
 public sealed class ItmPasses
 {
     public required byte[] Output { get; set; }
@@ -225,7 +235,7 @@ public static class Clean
                 catch (Exception e) when (!retried && Fatal.Recoverable(e) && e is not EditRefusedException)
                 {
                     Log.Write($"clean: itm pass {pass}: Mutagen can't read every record ({e.GetType().Name}: {SafeText.OneLine(e.Message)}); finding the ones it can't read");
-                    FindUnreadable(cur, selfName, read, fk => byKey.TryGetValue((fk.ModKey.FileName.String.ToLowerInvariant(), fk.ID), out var l) ? l : null, result, stringsFrom);
+                    FindUnreadable(cur, selfName, read, fk => byKey.TryGetValue((fk.ModKey.FileName.String.ToLowerInvariant(), fk.ID), out var l) ? l : null, result);
                 }
             }
             var drop = new Dictionary<long, RawRecord>();
@@ -277,12 +287,12 @@ public static class Clean
     /// hide in their reads of the plugin's input. B11 (code review round 1, finding 5): the ITM passes find theirs on
     /// the bytes fixes 2, 5, 6 and 7 already changed, so a record unreadable only in the input (a deleted ref's stub that
     /// fix 2 rebuilds) stopped the proofs' input reads. Refuses (EditRefusedException) as FindUnreadable does.</summary>
-    public static HashSet<(string Sig, uint FormId)> UnreadableIn(byte[] bytes, string selfName, MasterSet masters, string? stringsFrom = null)
+    public static HashSet<(string Sig, uint FormId)> UnreadableIn(byte[] bytes, string selfName, MasterSet masters)
     {
         var (style, masterNames, _, records) = PluginEdit.Layout(bytes);
         var byKey = RawByKey(selfName, style, masterNames, records, Styles(masters));
         var found = new ItmPasses { Output = bytes };
-        FindUnreadable(bytes, selfName, masters.ReadParams(), fk => byKey.TryGetValue((fk.ModKey.FileName.String.ToLowerInvariant(), fk.ID), out var l) ? l : null, found, stringsFrom);
+        FindUnreadable(bytes, selfName, masters.ReadParams(), fk => byKey.TryGetValue((fk.ModKey.FileName.String.ToLowerInvariant(), fk.ID), out var l) ? l : null, found);
         return found.Masked;
     }
 
@@ -304,12 +314,13 @@ public static class Clean
     }
 
     /// <summary>Opens bytes (the plugin at path, or a version of it) through Mutagen with masked hidden (MutagenView),
-    /// with the string tables of path's folder, as ReadRepair.Open reads a repaired copy. Plain DataFolder.Open of path
-    /// when nothing is masked.</summary>
-    public static IStarfieldModDisposableGetter OpenView(string path, IReadOnlySet<(string Sig, uint FormId)>? masked, BinaryReadParameters param)
+    /// with the string tables of path's folder. Plain DataFolder.Open of path when nothing is masked. C1 (code review
+    /// round 3): a masked localized plugin is read through BytesView from a temporary copy, because Mutagen's read from
+    /// memory left its text empty, so the proofs compared an empty name with the master's and failed.</summary>
+    public static BytesView OpenView(string path, IReadOnlySet<(string Sig, uint FormId)>? masked, BinaryReadParameters param)
     {
-        if (masked is not { Count: > 0 }) return StarfieldMod.CreateFromBinaryOverlay(path, StarfieldRelease.Starfield, DataFolder.ReadParams(path, param));
-        return StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(MutagenView(File.ReadAllBytes(path), masked), writable: false), StarfieldRelease.Starfield, ModKey.FromFileName(Path.GetFileName(path)), StreamParams(path, param));
+        if (masked is not { Count: > 0 }) return new BytesView(StarfieldMod.CreateFromBinaryOverlay(path, StarfieldRelease.Starfield, DataFolder.ReadParams(path, param)));
+        return new BytesView(MutagenView(File.ReadAllBytes(path), masked), Path.GetFileName(path), StreamParams(path, param), stringsFrom: path);
     }
 
     /// <summary>Read settings for a version of the plugin at path read from memory: the string tables (and archives)
@@ -326,8 +337,10 @@ public static class Clean
     /// hidden, MutagenView); when the read stops, the record Mutagen names is found raw (rawOf: the records stored
     /// under a FormKey) and hidden, and the read starts again. Each one goes to result.Unreadable and result.Masked.
     /// Refuses the plugin (EditRefusedException) when Mutagen doesn't name the record, the name doesn't match exactly
-    /// one raw record, hiding it doesn't help, or more than MaxUnreadable are found: then it can't be cleaned safely.</summary>
-    public static void FindUnreadable(byte[] bytes, string selfName, BinaryReadParameters read, Func<FormKey, List<RawRecord>?> rawOf, ItmPasses result, string? stringsFrom = null)
+    /// one raw record, hiding it doesn't help, or more than MaxUnreadable are found: then it can't be cleaned safely.
+    /// The reads are from memory, without the string tables, even for a localized plugin: listing the records never
+    /// reads text (C1, code review round 3: a temporary copy per try cost a whole-plugin write per unreadable record).</summary>
+    public static void FindUnreadable(byte[] bytes, string selfName, BinaryReadParameters read, Func<FormKey, List<RawRecord>?> rawOf, ItmPasses result)
     {
         var self = ModKey.FromFileName(selfName);
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -336,7 +349,7 @@ public static class Clean
         {
             try
             {
-                using var view = new BytesView(MutagenView(bytes, result.Masked), selfName, read, stringsFrom);
+                using var view = new BytesView(MutagenView(bytes, result.Masked), selfName, read, stringsFrom: null);
                 foreach (var _ in view.Mod.EnumerateMajorRecords()) { }
                 break;
             }

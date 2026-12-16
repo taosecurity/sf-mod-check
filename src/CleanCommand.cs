@@ -527,7 +527,7 @@ public static class CleanCommand
             }
             // B11: the records Mutagen can't read in the input itself, for the proofs' reads of it (the ITM passes found
             // theirs on the bytes fixes 2, 5, 6 and 7 left; the same set when those changed nothing)
-            var inMasked = noise.Output.AsSpan().SequenceEqual(bytes) ? itm.Masked : SfModCheck.Clean.UnreadableIn(bytes, name, set, readFrom);
+            var inMasked = noise.Output.AsSpan().SequenceEqual(bytes) ? itm.Masked : SfModCheck.Clean.UnreadableIn(bytes, name, set);
             var claims = CleanProof.Claims(readFrom, itm, mast, set, udr, restore, noise, inMasked);
             var keepAt = o.Preview ? null : System.IO.Path.Combine(folder, name);
             try { run.Proof = CleanProof.Prove(readFrom, head.Output, claims, dataDir, o.MastersDirs, own, keepAt); }

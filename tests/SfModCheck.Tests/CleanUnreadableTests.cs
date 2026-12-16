@@ -28,13 +28,17 @@ public class CleanUnreadableTests
     /// cell A_Cell with the temporary REFR A_Ref. UnrExtra.esm (full, master Starfield.esm): KYWD X_Kw. The plugin
     /// (masters both): A_Armor, A_Kw and X_Kw overridden unchanged, A_Cell with A_Ref deleted (so fix 2 changes it),
     /// and its own ARMO U_Armor. With stray, the FLLD fields of A_Armor's override and U_Armor move to the end, as in
-    /// the real armors. Returns the path and each record's stored FormID by EditorID.</summary>
-    static (string Path, Dictionary<string, uint> Ids) Build(World w, string file, bool stray, (string Type, byte[] Data)[]? refStray = null)
+    /// the real armors. Returns the path and each record's stored FormID by EditorID. With localized (C1, round 3), the
+    /// master and the plugin are localized, A_Misc is named "Lucky Rock" and the plugin overrides it unchanged (one more
+    /// ITM, its name only in the string tables). Without deleteRef, A_Ref is overridden with all its fields kept (the
+    /// stray fields added at the end), so no fix changes it.</summary>
+    static (string Path, Dictionary<string, uint> Ids) Build(World w, string file, bool stray, (string Type, byte[] Data)[]? refStray = null, bool localized = false, bool deleteRef = true)
     {
-        var m = Plugin.New(Base, PluginStyle.Full, "test", "made-up master with an armor");
+        var m = Plugin.New(Base, PluginStyle.Full, "test", "made-up master with an armor", localized: localized);
         m.Armors.AddNew("A_Armor").WorldModel = Models();
         m.Keywords.AddNew("A_Kw");
         var misc = m.MiscItems.AddNew("A_Misc");
+        if (localized) misc.Name = Localized.Text("Lucky Rock");
         var cell = new Cell(m) { EditorID = "A_Cell" };
         cell.Temporary.Add(new PlacedObject(m) { EditorID = "A_Ref", Base = misc.ToNullableLink<IPlaceableObjectGetter>(), Position = new P3Float(1, 2, 3) });
         m.Cells.Add(CleanReportTests.Block(cell));
@@ -54,18 +58,27 @@ public class CleanUnreadableTests
         using var g = new GameData(w.Dir);
         var b = g.Open(Base);
         var e = g.Open(Extra);
-        var mod = Plugin.New("SfmUnread.esm", PluginStyle.Full, "test", "clean unreadable-record test plugin");
+        var mod = Plugin.New("SfmUnread.esm", PluginStyle.Full, "test", "clean unreadable-record test plugin", localized: localized);
         mod.Armors.GetOrAddAsOverride(b.Armors.Single());
         mod.Keywords.GetOrAddAsOverride(b.Keywords.Single());
         mod.Keywords.GetOrAddAsOverride(e.Keywords.Single());
+        if (localized) mod.MiscItems.GetOrAddAsOverride(b.MiscItems.Single());
         mod.Armors.AddNew("U_Armor").WorldModel = Models();
         mod.Cells.Add(CleanReportTests.Block((Cell)b.EnumerateMajorRecords<ICellGetter>().Single().DeepCopy()));
         var dir = w.Sub("build-" + file);
         PluginWriter.Write(mod, dir, g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName(Base), ModKey.FromFileName(Extra)] });
         var bytes = File.ReadAllBytes(Path.Combine(dir, "SfmUnread.esm"));
-        // A_Ref deleted as the Creation Kit stores it (Deleted set, NAME the only field), so fix 2 changes it
+        if (localized)
+        {
+            // the string tables go beside the plugin under its new name
+            Directory.CreateDirectory(Path.Combine(w.Dir, "Strings"));
+            foreach (var s in Directory.GetFiles(Path.Combine(dir, "Strings"), "SfmUnread_*"))
+                File.Copy(s, Path.Combine(w.Dir, "Strings", file + Path.GetFileName(s)["SfmUnread".Length..]));
+        }
+        // A_Ref deleted as the Creation Kit stores it (Deleted set, NAME the only field), so fix 2 changes it; or, without
+        // deleteRef, kept whole with the stray fields at the end
         bytes = PluginEdit.Rewrite(bytes, bytes[..(24 + (int)Bytes.U32(bytes, 4))], (rec, stored) => rec.Sig != "REFR" ? null
-            : new PluginEdit.RecordChange(rec.FormId, null) { Replace = PluginEdit.PackFields(Subrecords.Parse(PluginEdit.Body(bytes, rec), out _).Where(f => f.Type == "NAME").Concat(refStray ?? [])), Flags = rec.Flags | Flags.Deleted });
+            : new PluginEdit.RecordChange(rec.FormId, null) { Replace = PluginEdit.PackFields(Subrecords.Parse(PluginEdit.Body(bytes, rec), out _).Where(f => !deleteRef || f.Type == "NAME").Concat(refStray ?? [])), Flags = deleteRef ? rec.Flags | Flags.Deleted : rec.Flags });
         if (stray)
         {
             // as in the real armors: the model's FLLD fields moved to the end of the record (two added if Mutagen
@@ -222,6 +235,78 @@ public class CleanUnreadableTests
         var r = Checker.Run(new Options { Plugin = path, DataDir = w.Dir, DataIsOwnFolder = true, MastersDirs = [w.Dir], NoAssets = true });
         Assert.Contains(r.Findings, f => f.Severity == "ERROR" && f.Check == "read" && f.Text.StartsWith("ITMs not checked: Mutagen stopped reading the plugin: ", StringComparison.Ordinal));
         Assert.Equal(0, r.Itms);
+    }
+
+    // 5. (C1, code review round 3, finding 1) a localized plugin with records Mutagen can't read and a localized ITM:
+    // the ITM pass reads the text from the string tables and removes the unchanged named MISC; the proofs read the
+    // input with those records hidden, and that read must take the string tables too. On the old code (a masked read
+    // from memory, text empty) ReproveItms compared an empty name with the master's "Lucky Rock" and the proof failed:
+    // not kept (checked 2026-12-15, src change stashed).
+    [Fact]
+    public void Localized_UnreadableAndALocalizedItm_ProofsReadTheText()
+    {
+        using var w = new World();
+        using var outs = new World();
+        var (path, _) = Build(w, "loc", stray: true, localized: true);
+        Assert.True(File.Exists(Path.Combine(w.Dir, "Strings", "loc_en.STRINGS")), "the test plugin's string files weren't copied");
+        var j = Run(path, "--data", w.Dir, "--json", "--preview", "--out", outs.Sub("json"));
+        Assert.True(j.Exit == 0, j.Out + j.Err);
+        using var doc = JsonDocument.Parse(j.Out);
+        var r = doc.RootElement.GetProperty("plugins")[0];
+        Assert.All(r.GetProperty("proofs").EnumerateArray(), x => Assert.True(x.GetProperty("passed").GetBoolean(), x.GetProperty("reason").GetString()));
+        Assert.Equal("preview", r.GetProperty("result").GetString());
+        var itm = r.GetProperty("itm");
+        Assert.Equal(3, itm.GetProperty("removed").GetInt32());   // both keywords and the named MISC
+        Assert.Equal(1, itm.GetProperty("byType").GetProperty("MISC").GetInt32());
+        Assert.Equal(2, itm.GetProperty("unreadable").GetArrayLength());
+    }
+
+    // 6. (C1, code review round 3, finding 3) finding the records Mutagen can't read never reads text, so it writes no
+    // temporary copy of a localized plugin: only the ITM passes' own reads do (the pass 1 read that stops, its read
+    // again, and pass 2's). On the old code each try of the search wrote one too (6 copies here; checked 2026-12-15
+    // with the src change stashed and the counter kept), a whole-plugin write per unreadable record.
+    [Fact]
+    public void Localized_FindingUnreadableRecordsWritesNoTemporaryCopy()
+    {
+        using var w = new World();
+        var (path, _) = Build(w, "loccopies", stray: true, localized: true);
+        using var set = DataFolder.MastersFor(w.Dir);
+        set.Open(Base);
+        set.Open(Extra);
+        var before = BytesView.CopiesOnThisThread;
+        var itm = Clean.RemoveItms(File.ReadAllBytes(path), "loccopies.esm", set, stringsFrom: path);
+        var copies = BytesView.CopiesOnThisThread - before;
+        Assert.Equal(2, itm.Unreadable.Count);
+        Assert.Equal(3, itm.Removed.Count);
+        Assert.Equal(3, copies);
+        before = BytesView.CopiesOnThisThread;
+        Assert.Equal(2, Clean.UnreadableIn(File.ReadAllBytes(path), "loccopies.esm", set).Count);
+        Assert.Equal(0, BytesView.CopiesOnThisThread - before);
+    }
+
+    // 7. (C1, code review round 3, finding 2) a ref Mutagen can't read that no fix changes: check's ITM step stops in
+    // the input and in the new file alike. check marks the ITMs as not checked (its summary says so, not "0 ITM"), and
+    // clean's check proof says check couldn't count them instead of "0 ITM(s) left". On the old code the proof read
+    // "... 0 ITM(s) left, 0 in the input" (checked 2026-12-15, src change stashed).
+    [Fact]
+    public void Check_ItmStepStopped_ProofSaysTheItmsWerentCounted()
+    {
+        using var w = new World();
+        using var outs = new World();
+        var (path, _) = Build(w, "notcounted", stray: false, refStray: [("BFCB", [])], deleteRef: false);
+        var c = Checker.Run(new Options { Plugin = path, DataDir = w.Dir, DataIsOwnFolder = true, MastersDirs = [w.Dir], NoAssets = true });
+        Assert.True(c.ItmsNotChecked);
+        Assert.Contains("(ITMs not checked)", c.Summary);
+        Assert.DoesNotContain("ITM)", c.Summary);
+
+        var j = Run(path, "--data", w.Dir, "--json", "--preview", "--out", outs.Sub("json"));
+        Assert.True(j.Exit == 0, j.Out + j.Err);
+        using var doc = JsonDocument.Parse(j.Out);
+        var r = doc.RootElement.GetProperty("plugins")[0];
+        var check = r.GetProperty("proofs").EnumerateArray().Single(x => x.GetProperty("name").GetString() == "check");
+        var why = check.GetProperty("reason").GetString()!;
+        Assert.DoesNotContain("ITM(s) left", why);
+        Assert.Contains("check couldn't count the ITMs", why);
     }
 
     // 2. the view Mutagen reads hides only the named records: they keep their header (type, flags, FormID) and EDID,

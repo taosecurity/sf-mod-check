@@ -17,7 +17,7 @@
 ### Fixes
 
 - `check` finds an ITM whose record is stored compressed while its master's isn't (the compressed flag was still compared).
-- `check` no longer stops at a placed reference that Mutagen can't read (an empty BFCB component, for example): the ITM step reports it as an ERROR and the check finishes.
+- `check` no longer stops at a placed reference that Mutagen can't read (an empty BFCB component, for example): the ITM step reports it as an ERROR and the check finishes, and its summary says "ITMs not checked" instead of "0 ITM".
 
 ### Changes for builders
 

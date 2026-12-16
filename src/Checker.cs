@@ -53,6 +53,9 @@ public sealed class Result
 {
     public readonly List<Finding> Findings = new();
     public int Records, Groups, Links, Overrides, Itms, Scripts, Models;
+    /// <summary>C1 (code review round 3): the ITM step stopped on a record Mutagen can't read, so Itms counts nothing
+    /// (an ERROR says so); the summary and clean's check proof say the ITMs weren't counted.</summary>
+    public bool ItmsNotChecked;
     public TimeSpan Elapsed;
     public bool CannotCheckLinks;
     /// <summary>Official scenes in the plugin the scenes rule skipped because no quirk list covers their master
@@ -303,7 +306,7 @@ public static class Checker
         {
             r.Elapsed = sw.Elapsed;
             Log.Write($"stage done: {sw.Elapsed.TotalSeconds:F1} s");
-            r.Summary = $"{h?.Style.ToString().ToLower() ?? "?"}{((h?.Flags ?? 0) & Flags.Master) switch { 0 => "", _ => " master" }}, {h?.Masters.Count ?? 0} masters, {r.Records} records, {r.Overrides} overrides ({r.Itms} ITM), {r.Links} links";
+            r.Summary = $"{h?.Style.ToString().ToLower() ?? "?"}{((h?.Flags ?? 0) & Flags.Master) switch { 0 => "", _ => " master" }}, {h?.Masters.Count ?? 0} masters, {r.Records} records, {r.Overrides} overrides ({(r.ItmsNotChecked ? "ITMs not checked" : $"{r.Itms} ITM")}), {r.Links} links";
             return r;
         }
     }
@@ -614,6 +617,7 @@ public static class Checker
             Log.Write($"itm: stopped: {e}");
             add("ERROR", "read", $"ITMs not checked: Mutagen stopped reading the plugin: {e.GetType().Name}: {e.Message}");
             (itms, notCompared) = ([], 0);
+            r.ItmsNotChecked = true;
         }
         if (itmTiming) { var pr = Process.GetCurrentProcess(); Console.Error.WriteLine($"itm: after, working set {pr.WorkingSet64 / 1e9:F2} GB, peak {pr.PeakWorkingSet64 / 1e9:F2} GB, managed {GC.GetTotalMemory(false) / 1e9:F2} GB"); }
         r.Itms = itms.Count;

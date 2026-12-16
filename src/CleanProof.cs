@@ -114,7 +114,8 @@ public static class CleanProof
         var wanted = keys.Where(k => k.Value == NearItm).Select(k => k.Key).ToHashSet();
         if (wanted.Count == 0) return null;
         if (wanted.FirstOrDefault(k => k.Own) is { File: not null } own) return $"{own.Show(name)} was removed as a near-ITM, but it is the plugin's own record";
-        using var mod = Clean.OpenView(inFull, masked, masters.ReadParams());
+        using var view = Clean.OpenView(inFull, masked, masters.ReadParams());
+        var mod = view.Mod;
         var self = mod.ModKey;
         var found = new Dictionary<RecKey, (IMajorRecordGetter Rec, FormKey Cell)>();
         foreach (var cell in mod.EnumerateMajorRecords<ICellGetter>())
@@ -153,7 +154,8 @@ public static class CleanProof
         var wanted = keys.Where(k => k.Value == Restored).Select(k => k.Key).ToHashSet();
         if (wanted.Count == 0) return null;
         if (wanted.FirstOrDefault(k => k.Own) is { File: not null } own) return $"{own.Show(name)} was removed to restore its master version, but it is the plugin's own record";
-        using var mod = Clean.OpenView(inFull, masked, masters.ReadParams());
+        using var view = Clean.OpenView(inFull, masked, masters.ReadParams());
+        var mod = view.Mod;
         var self = mod.ModKey;
         var found = new Dictionary<RecKey, IMajorRecordGetter>();
         var parentCell = new Dictionary<FormKey, FormKey>();
@@ -195,8 +197,9 @@ public static class CleanProof
         var name = Path.GetFileName(inFull);
         var wanted = keys.Where(k => k.Value == "undeleted").Select(k => k.Key).ToHashSet();
         if (wanted.FirstOrDefault(k => k.Own) is { File: not null } own) return $"{own.Show(name)} was undeleted, but it is the plugin's own record";
-        using var inMod = Clean.OpenView(inFull, masked, masters.ReadParams());
-        using var outMod = Clean.OpenView(outPath, outMasked, masters.ReadParams());
+        using var inView = Clean.OpenView(inFull, masked, masters.ReadParams());
+        using var outView = Clean.OpenView(outPath, outMasked, masters.ReadParams());
+        var (inMod, outMod) = (inView.Mod, outView.Mod);
         var self = inMod.ModKey;
         Dictionary<RecKey, IMajorRecordGetter> Find(IStarfieldModGetter mod)
         {
@@ -400,7 +403,8 @@ public static class CleanProof
     public static string? ReproveItms(string inFull, IReadOnlyDictionary<RecKey, string> keys, MasterSet masters, IReadOnlySet<(string Sig, uint FormId)>? masked = null)
     {
         var name = Path.GetFileName(inFull);
-        using var mod = Clean.OpenView(inFull, masked, masters.ReadParams());
+        using var view = Clean.OpenView(inFull, masked, masters.ReadParams());
+        var mod = view.Mod;
         var self = mod.ModKey;
         var wanted = keys.Where(k => k.Value == "ITM").Select(k => k.Key).ToHashSet();
         if (wanted.FirstOrDefault(k => k.Own) is { File: not null } own) return $"{own.Show(name)} was removed as an ITM, but it is the plugin's own record";
@@ -523,6 +527,12 @@ public static class CleanProof
         }
         if (after.Itms > 0 && !claims.ItmsMayRemain)
             return new("check", false, $"check still finds {after.Itms} ITM{(after.Itms == 1 ? "" : "s")} in the new file");
-        return new("check", true, $"no new ERROR or ids/header WARNING ({after.Errors} error(s) in all, each in the input too); {after.Itms} ITM(s) left, {before.Itms} in the input");
+        // C1 (code review round 3): when check's ITM step stopped on a record Mutagen can't read (its ERROR is in the
+        // input too, or the proof failed above), it counted nothing: say so, never "0 ITM(s) left". The ITM passes'
+        // own count stands (they read with those records hidden).
+        var left = after.ItmsNotChecked
+            ? "check couldn't count the ITMs in the new file (Mutagen stopped reading a record it can't read; the ITM passes read around it)"
+            : $"{after.Itms} ITM(s) left, {(before.ItmsNotChecked ? "not counted" : before.Itms.ToString(System.Globalization.CultureInfo.InvariantCulture))} in the input";
+        return new("check", true, $"no new ERROR or ids/header WARNING ({after.Errors} error(s) in all, each in the input too); {left}");
     }
 }
