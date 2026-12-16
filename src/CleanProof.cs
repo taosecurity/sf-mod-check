@@ -73,7 +73,7 @@ public static class CleanProof
         var drop = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var r in itm.Removed)
         {
-            allow.Removed[Key(r.FormKey)] = "ITM";
+            allow.Removed[Key(r.FormKey)] = r.MasterDisables ? Restored : "ITM";
             if (r.Deleted) drop[r.Sig] = drop.GetValueOrDefault(r.Sig) + 1;
         }
         foreach (var r in restore?.Restored ?? [])

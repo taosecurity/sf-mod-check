@@ -511,9 +511,8 @@ public static class ReleaseNeeds
                 try
                 {
                     var keep = ReadList(Path.Combine(scratch, stem + ".achlist")).ToHashSet(StringComparer.Ordinal);
-                    var warn = DropUnshipped(ReadList(Path.Combine(scratch, stem + ".achlist_warn")), staged);
                     var sources = ReadParentSources(Path.Combine(scratch, stem + "_deps.json"));
-                    warn = SortParentMatches(name, plugin, warn, sources, keep, findings);
+                    var warn = SortWarn(name, plugin, ReadList(Path.Combine(scratch, stem + ".achlist_warn")), sources, keep, staged, findings);
                     lists.Add((name, keep, warn, ReadList(Path.Combine(scratch, stem + ".achlist_discard"))));
                 }
                 catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
@@ -636,9 +635,10 @@ public static class ReleaseNeeds
     /// one (found 2026-11-19: every file of one mod matched that mod's own archive, cached on an earlier run). So: a match
     /// in an official archive stays a "replaces the game's copy" REVIEW; a match in an archive of one of the plugin's
     /// masters is a REVIEW naming that archive; any other match is a stale cache entry, and the file counts as found
-    /// (moved to keep), with one NOTE per plugin. Returns the warn list left for the usual mapping.</summary>
+    /// (moved to keep), with one NOTE per plugin. A master's file the zip doesn't ship (staged given) is only a reference to
+    /// the master's copy, not a replacement, so it makes no REVIEW. Returns the warn list left for the usual mapping.</summary>
     internal static List<string> SortParentMatches(string name, string plugin, List<string> warn, IReadOnlyDictionary<string, string> sources,
-        HashSet<string> keep, List<ReleaseFinding> findings)
+        HashSet<string> keep, List<ReleaseFinding> findings, HashSet<string>? staged = null)
     {
         var masters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try { foreach (var m in ReleaseRules.Masters(plugin)) masters.Add(Path.GetFileNameWithoutExtension(m)); }
@@ -653,7 +653,10 @@ public static class ReleaseNeeds
             var stem = Path.GetFileNameWithoutExtension(file);
             var owner = stem.Contains(" - ") ? stem[..stem.IndexOf(" - ", StringComparison.Ordinal)] : stem;
             if (masters.Contains(owner))
-                findings.Add(new(Level.Review, "dmmdeps", $"{name} uses {p}, which is also in its master's archive {file} (DMMDeps): make sure replacing the master mod's copy is deliberate"));
+            {
+                if (staged == null || staged.Contains(p))
+                    findings.Add(new(Level.Review, "dmmdeps", $"{name} uses {p}, which is also in its master's archive {file} (DMMDeps): make sure replacing the master mod's copy is deliberate"));
+            }
             else
             {
                 keep.Add(p);
@@ -672,6 +675,13 @@ public static class ReleaseNeeds
     /// <summary>DMMDeps v0.4.3 lists every game script a mod calls or extends in its warn list. An entry the zip doesn't
     /// ship is a reference to the game's file, not a replacement of it, so it is dropped before any REVIEW is made.</summary>
     internal static List<string> DropUnshipped(List<string> warn, HashSet<string> staged) => warn.Where(staged.Contains).ToList();
+
+    /// <summary>DMMDeps' warn list for the usual mapping: the parent matches sorted first (a stale-cache match moves to keep,
+    /// so a file the zip lacks is still a PROBLEM there), then the entries the zip doesn't ship dropped (code review round 4:
+    /// dropping them first hid that PROBLEM).</summary>
+    internal static List<string> SortWarn(string name, string plugin, List<string> warn, IReadOnlyDictionary<string, string> sources,
+        HashSet<string> keep, HashSet<string> staged, List<ReleaseFinding> findings) =>
+        DropUnshipped(SortParentMatches(name, plugin, warn, sources, keep, findings, staged), staged);
 
     static List<string> ReadList(string path)
     {

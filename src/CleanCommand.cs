@@ -507,6 +507,7 @@ public static class CleanCommand
             var restore = SfModCheck.Clean.RestoreDeleted(udr.Output, name, set, o.RestoreDeleted, o.RestoreNavmesh);
             var noise = SfModCheck.Clean.RemoveNoise(restore.Output, name, set, o.RemoveNoise);
             var itm = SfModCheck.Clean.RemoveItms(noise.Output, name, set, stringsFrom: readFrom);
+            SfModCheck.Clean.SettleUndeleted(udr, itm);
             var mast = SfModCheck.Clean.DropUnusedMasters(itm.Output, name, set, itm.Unreadable.Count);
             var head = SfModCheck.Clean.FixHeader(bytes, mast.Output, name, set);
             run.Udr = udr; run.Restore = restore; run.Noise = noise; run.Itm = itm; run.Masters = mast; run.Header = head;

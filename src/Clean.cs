@@ -23,6 +23,10 @@ namespace SfModCheck;
 public sealed record CleanRemoval(string Sig, string FormKey, string? EditorId)
 {
     public bool Deleted { get; init; }
+    /// <summary>A deleted ref fix 2 rebuilt from a master version that was already undeleted and disabled (a master
+    /// cleaned before), so the rebuilt ref equalled it and the ITM passes removed it (Clean.SettleUndeleted): the deleted
+    /// stub goes and the master's disabled copy stands. Proved as a deleted record removed (CleanProof.ReproveRestored).</summary>
+    public bool MasterDisables { get; init; }
 }
 
 /// <summary>A Mutagen read of a version of a plugin held in memory (B11, code-review round 1). Mutagen's stream read
@@ -1359,6 +1363,22 @@ public static class Clean
     /// player with flags 1 ("opposite of parent"; a Pop In bit is lost, as in xEdit), or added before the first field
     /// that follows it; a temporary ref's position Z set to -30000. Null (with why) when its fields can't be read or it
     /// has no base.</summary>
+    /// <summary>Code review round 4: when a master was cleaned before, its version of a deleted ref is already undeleted
+    /// and disabled, so fix 2's rebuild of the plugin's deleted copy equals it and the ITM passes remove it. Such a ref
+    /// leaves fix 2's lists (its ONAM entry goes in fix 4, as the record left the plugin), and its removal is marked as
+    /// a deleted stub removed so the master's disabled copy stands. Run after RemoveItms on the same run's results.</summary>
+    public static void SettleUndeleted(UdrFix udr, ItmPasses itm)
+    {
+        var undeleted = udr.Undeleted.Select(u => u.FormKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var both = itm.Removed.Select(r => r.FormKey).Where(undeleted.Contains).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (both.Count == 0) return;
+        udr.Undeleted.RemoveAll(u => both.Contains(u.FormKey));
+        foreach (var l in new[] { udr.OnamAdded, udr.BaseDiffers, udr.CellMoved, udr.CellKept }) l.RemoveAll(both.Contains);
+        for (int i = 0; i < itm.Removed.Count; i++)
+            if (both.Contains(itm.Removed[i].FormKey)) itm.Removed[i] = itm.Removed[i] with { Deleted = true, MasterDisables = true };
+        Log.Write($"clean: undelete: {both.Count} deleted ref(s) removed instead: their master version is already undeleted and disabled, e.g. {string.Join(", ", both.Take(3))}");
+    }
+
     internal static byte[]? Rebuild(string sig, byte[] src, bool persistent, uint player, out string? editorId, out string? why)
     {
         editorId = null;

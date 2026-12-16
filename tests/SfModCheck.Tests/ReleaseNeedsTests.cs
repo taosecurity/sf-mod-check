@@ -172,6 +172,32 @@ public class ReleaseNeedsTests
     }
 
     [Fact]
+    public void Dmmdeps_unshipped_file_matched_only_in_a_stale_cached_archive_is_still_a_problem()
+    {
+        // Code review round 4 (finding 2): dropping the warn entries the zip doesn't ship ran before the stale-cache sort,
+        // so a file the plugin needs that the zip lacks, which DMMDeps matched only in an old cached archive of the mod,
+        // went unreported. A game file or a master's file the zip doesn't ship is still only a reference, not a REVIEW.
+        using var s = new Sandbox();
+        var plugin = Path.Combine(s.Sub("p"), "Patch.esm");
+        File.WriteAllBytes(plugin, ReleaseRulesTests.Plugin("Starfield.esm", "Base.esm"));
+        var sources = new Dictionary<string, string>
+        {
+            ["textures\\gone.dds"] = "patch - textures.ba2",
+            ["scripts\\actor.pex"] = "Starfield - Misc.ba2",
+            ["scripts\\base\\b.pex"] = "Base - Main.ba2",
+        };
+        var staged = new HashSet<string> { "meshes\\mine.nif" };
+        var keep = new HashSet<string>(StringComparer.Ordinal) { "meshes\\mine.nif" };
+        var findings = new List<ReleaseFinding>();
+        var warn = ReleaseNeeds.SortWarn("Patch.esm", plugin, ["textures\\gone.dds", "scripts\\actor.pex", "scripts\\base\\b.pex"], sources, keep, staged, findings);
+        Assert.Empty(warn);
+        findings.AddRange(ReleaseNeeds.MapLists("Patch-0.1.0.zip", staged, [("Patch.esm", keep, warn, new List<string>())],
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase), new Dictionary<string, HashSet<string>>()));
+        Assert.Contains(findings, f => f.Level == Level.Problem && f.Text.Contains("needs textures\\gone.dds") && f.Text.Contains("Patch-0.1.0.zip"));
+        Assert.DoesNotContain(findings, f => f.Text.Contains("actor.pex") || f.Text.Contains("b.pex"));
+    }
+
+    [Fact]
     public void Dmmdeps_lists_are_mapped_as_reference_output_maps_them()
     {
         var staged = new HashSet<string>

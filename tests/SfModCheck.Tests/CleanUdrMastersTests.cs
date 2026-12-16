@@ -231,6 +231,42 @@ public class CleanUdrMastersTests
         Assert.NotEqual(0u, stored.Flags & Flags.Deleted);
     }
 
+    // 5. Code review round 4 (finding 1): a master that was cleaned before (xEdit's QAC or clean) already holds the
+    // vanilla refs undeleted and disabled. A plugin on it that deletes the same refs gets them rebuilt by fix 2 from that
+    // master's copy, which gives the same bytes and flags, so the ITM passes remove them. The code before claimed each both
+    // as "undeleted" and as an ITM: the ITM proof read the deleted stub ("its record flags differ") and nothing was kept.
+    // Now the stub's removal is claimed as a deleted record whose master version comes back: the run is kept, the refs
+    // are gone from the plugin (the master's disabled copies stand) and none is counted as undeleted.
+    [Fact]
+    public void Command_KeepsAPluginWhoseMasterAlreadyDisablesTheRefs()
+    {
+        using var w = new World();
+        using var outs = new World();   // the made-up Starfield.esm makes w.Dir a game folder, which clean never writes to
+        BaseMaster(w);
+        string[] one = [Base];
+        const string cleaned = "UdrCleaned.esm";
+        var cellA = (GameData g) => (Cell)g.Open(Base).EnumerateMajorRecords<ICellGetter>().Single(c => c.EditorID == "M_CellA").DeepCopy();
+        var (masterPath, _) = MakePlugin(w, "UdrCleaned", one, (g, mod) => [cellA(g)]);
+        using (var set = Open(w, one))
+        {
+            var u = Clean.UndeleteRefs(File.ReadAllBytes(masterPath), cleaned, set);
+            Assert.Equal(["M_Moved", "M_Stay"], u.Undeleted.Select(x => x.EditorId!).Order());
+            File.WriteAllBytes(masterPath, u.Output);
+        }
+        var (path, ids) = MakePlugin(w, "onclean", [Base, cleaned], (g, mod) => [cellA(g)]);
+
+        var o = new StringWriter(); var e = new StringWriter();
+        var x = CleanCommand.Run([path, "--data", w.Dir, "--quiet", "--out", outs.Sub("o")], "0.0.0", "", o, e);
+        Assert.True(x == 0, o.ToString() + e.ToString());
+        Assert.DoesNotContain("FAILED", o.ToString());
+        var kept = Path.Combine(outs.Dir, "o", "onclean.esm");
+        Assert.True(File.Exists(kept), o.ToString());
+        var stored = PluginEdit.Layout(File.ReadAllBytes(kept)).Records.Select(r => r.FormId).ToHashSet();
+        Assert.DoesNotContain(ids["M_Moved"], stored);
+        Assert.DoesNotContain(ids["M_Stay"], stored);
+        Assert.DoesNotContain("deleted refs undeleted and disabled: 2", o.ToString());
+    }
+
     // 3. SameWriting itself: a light or medium master never writes its IDs the plugin's way (its own records carry a full
     // index in its own file); a full one does when its masters start the plugin's list.
     [Fact]
