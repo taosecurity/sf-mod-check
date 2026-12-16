@@ -603,8 +603,8 @@ public static class CleanCommand
                 runs.Add(run);
                 // memory after each plugin (B5 follow-up part 4): each plugin reads its masters again for the check
                 // proof and leaves gigabytes of large arrays behind; with the load order and the master pool held open
-                // the collector would let them pile up across plugins (up to 3 times a plugin's own peak in the SWG
-                // run), so a full collection runs here, and the log names what is still held and the working set
+                // the collector would let them pile up across plugins (up to 3 times a plugin's own peak in a
+                // 157-plugin run), so a full collection runs here, and the log names what is still held and the working set
                 var gcWatch = System.Diagnostics.Stopwatch.StartNew();
                 GC.Collect(2, GCCollectionMode.Forced, blocking: true);
                 SfModCheck.Log.Write($"clean: {run.Name} ({p.Path}): {run.Result}{(run.Reason != null ? ": " + run.Reason : "")} ({run.Seconds:F1} s; " +

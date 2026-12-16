@@ -1327,7 +1327,7 @@ public static class Clean
     /// (and m itself, after its own style's list) is the start of the plugin's list of that style. m's own records are
     /// written with a full index in its own file (index = its full master count, as the IdMap reads it) whatever its style,
     /// so m comes after the full list too: a light or medium master never qualifies, since the plugin writes it FE or FD
-    /// style (StarWarsIAC copied arc_vault's 01000D87 as its own 000D87 before this rule; NOTES B5 "beyond step 7").</summary>
+    /// style (before this rule, a real plugin copied its light master's 01000D87 as its own 000D87).</summary>
     internal static bool SameWriting(IdMap source, string m, Style mStyle, IdMap plugin)
     {
         foreach (var s in new[] { Style.Full, Style.Medium, Style.Light })

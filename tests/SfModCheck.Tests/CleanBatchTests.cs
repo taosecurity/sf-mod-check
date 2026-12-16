@@ -169,7 +169,7 @@ public class CleanBatchTests
     // plugins with different master lists still get different sets, each holding only its own masters (so its link
     // cache can't let a non-master win), but the master they share is the same open copy, and it stays readable after
     // the set that opened it first is closed. On the code before the change each set opened its own copy of every
-    // master (Starfield.esm once per master list: 84 times in the SWG batch), so Assert.Same failed.
+    // master (Starfield.esm once per master list: 84 times in a 157-plugin batch), so Assert.Same failed.
     [Fact]
     public void SharedMasters_ReadEachMasterOnceAcrossSets()
     {

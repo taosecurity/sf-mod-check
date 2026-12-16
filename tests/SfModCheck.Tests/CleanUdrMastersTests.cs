@@ -1,12 +1,12 @@
 // `clean` (0.34.0), plan step B5 follow-up part 3 (relay-0.34.0-beyond step 7): fix 2's two real causes of a failed diff
-// proof in the SWG load order (NOTES "### B5 progress", "beyond step 7"). Every plugin is made up.
-//   1. The plugin keeps its deleted copy of a ref in another cell than its master (CoruscantCity and AkilaCityOasis:
+// proof in a real 157-plugin load order. Every plugin is made up.
+//   1. The plugin keeps its deleted copy of a ref in another cell than its master (two real city mods:
 //      exterior refs moved to a neighbouring cell, then deleted). Fix 2, as xEdit, undeletes it where it is; the proof
 //      looked for the master version only in the plugin's cell and failed ("no master holds a version of it that isn't
 //      deleted"). Now it looks in the cell the masters hold it in.
-//   2. A light or medium master writes its own records with a full index in its own file (01000D87 in arc_vault.esm, one
-//      master), which the plugin reads as another file (its own, or its second full master). Fix 2 copied such a body
-//      unchanged (StarWarsIAC, NarShaddaaCity); now it leaves the ref deleted ("would need its FormIDs renumbered").
+//   2. A light or medium master writes its own records with a full index in its own file (01000D87 in a real light master,
+//      for one), which the plugin reads as another file (its own, or its second full master). Fix 2 copied such a body
+//      unchanged (in two real plugins); now it leaves the ref deleted ("would need its FormIDs renumbered").
 using System.Text;
 using BuildKit;
 using Mutagen.Bethesda;
@@ -48,8 +48,8 @@ public class CleanUdrMastersTests
 
     /// <summary>A second master on Starfield.esm in the given style: its own MISC S_Misc and its own cell S_Cell with
     /// S_Ref (base S_Misc, so the ref's NAME is one of the master's own FormIDs). Mutagen writes a light or medium
-    /// plugin's own IDs FE or FD style; the Creation Kit writes them with a full index (arc_vault.esm's 01000D87,
-    /// Neon_Vertigo.esm's 010061B2), so S_Ref's NAME is rewritten that way, as the real files have it.</summary>
+    /// plugin's own IDs FE or FD style; the Creation Kit writes them with a full index (01000D87 and 010061B2
+    /// in two real masters), so S_Ref's NAME is rewritten that way, as the real files have it.</summary>
     static void SecondMaster(World w, PluginStyle style)
     {
         using (var g = new GameData(w.Dir))
