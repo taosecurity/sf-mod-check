@@ -227,7 +227,7 @@ public sealed class CleanReport
         if (AuthorNote(r) is { } note)
             b.Add(new ReportSub("Note for the mod's page (ready to paste)",
             [
-                new ReportPara("If you like, send this to the mod's author, with this report. Please don't upload the cleaned copy yourself: the author can fix the plugin once, and every player gets the fix."),
+                new ReportPara("If you like, send this to the mod's author, with this report. " + PathsNote + " Please don't upload the cleaned copy yourself: the author can fix the plugin once, and every player gets the fix."),
                 new ReportPara(note),
             ]));
         if (r.Proof is { } p)
@@ -453,9 +453,13 @@ public sealed class CleanReport
             "With Mod Organizer 2: make a new mod from the cleaned plugin and put it below the original mod in the left pane, so its plugin wins.",
             "By hand: back up the original plugin, then copy the cleaned plugin into the game's Data folder over it.",
             "To undo: disable or remove the cleaned mod in your mod manager, or copy your backup back. The original comes back exactly as it was.",
-            "Please don't upload a cleaned copy of someone else's mod. If you like, send this report to the mod's author instead, so every player gets the fix.",
+            "Please don't upload a cleaned copy of someone else's mod. If you like, send this report to the mod's author instead, so every player gets the fix. " + PathsNote,
         ]),
     ]) { Hue = 150, Panel = true };
+
+    /// <summary>0.34.0 code-review round 5: the report names the input, output, report and load-order paths, which can hold
+    /// the user's Windows user name, and it suggests sending the report to the mod's author (as conflict's PRIVACY note).</summary>
+    internal const string PathsNote = "The report shows the folders on your computer that it read and wrote, which can include your Windows user name; check them before you send it.";
 
     // ---- Markdown --------------------------------------------------------------------------------------------------
 

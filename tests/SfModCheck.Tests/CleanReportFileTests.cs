@@ -154,6 +154,8 @@ public class CleanReportFileTests
             Assert.Contains("xEdit (the tool modders use", t);
             Assert.Contains("Records and groups (the header's count)", t);
             Assert.Contains("If you like, send this to the mod's author", t);
+            // code-review round 5: both places that suggest sending the report warn that it shows local folders
+            Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(t, "which can include your Windows user name; check them before you send it").Count);
             Assert.Contains("a lightning-bolt icon", t);
             Assert.Contains("GPL-3.0", t);
         }

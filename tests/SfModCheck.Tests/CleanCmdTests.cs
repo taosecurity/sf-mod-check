@@ -29,6 +29,11 @@ public class CleanCmdTests
         Assert.Contains("only one file", text);
         Assert.Contains("pause", text);                         // an error leaves the window readable
         Assert.Contains("findstr /b /c:\"report: \"", text);
+        // code-review round 5: the report path is read back from the exe's output; under the console's OEM code page a
+        // letter outside it (a user name like Lukasz with a stroke L) came back as a plain L and the report didn't open.
+        // Code page 65001 is set before the exe runs, so both sides use UTF-8.
+        var chcp = text.IndexOf("\r\nchcp 65001 >nul\r\n", StringComparison.Ordinal);
+        Assert.True(chcp > 0 && chcp < text.IndexOf("\" clean \"%~1\"", StringComparison.Ordinal), "chcp 65001 before the exe runs");
     }
 
     // 0.34.0 B11 (security-review round 1): Explorer quotes a dropped path only when it has a space, so a

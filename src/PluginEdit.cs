@@ -492,6 +492,18 @@ public static class PluginEdit
                 Add(rec.FormKey);
                 foreach (var l in rec.EnumerateFormLinks())
                     if (!l.IsNull) Add(l.FormKey);
+                // 0.34.0 code-review round 5: a perk activity's Stream text names forms as decimal FormIDs, which the
+                // renumbering can't rewrite; a drop would make an ID of this master or of a master after it name
+                // another file, so such an ID refuses the drop
+                foreach (var l in PerkActivityLinks.Of(rec, ids))
+                {
+                    var named = l.FormKey.ModKey.FileName.String;
+                    var at = h.Masters.FindIndex(m => m.Equals(named, StringComparison.OrdinalIgnoreCase));
+                    if (at >= k)
+                        throw new EditRefusedException($"The perk {SafeText.OneLine(rec.EditorID ?? rec.FormKey.ToString())} names a form of {SafeText.OneLine(named)} in an activity's Stream text, "
+                            + (at == k ? $"so {master} is still used." : $"as a FormID that dropping {master} would renumber, and text isn't renumbered."),
+                            "Keep the master.");
+                }
             }
         }
         catch (Exception e) when (Fatal.Recoverable(e) && e is not EditRefusedException)

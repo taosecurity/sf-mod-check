@@ -25,6 +25,13 @@ sfmodcheck runs on your own computer. It collects no data and sends nothing anyw
 paths it used, and it quotes record data from the plugins, other authors' work included; check it before you share
 it. The report page loads nothing from the web.
 
+`clean` writes the cleaned copy, its receipt (`<plugin>.clean.json`) and its report (`clean-report.html`,
+`clean-report.md`) to the output folder (`--out`, or a new `<input>-cleaned` folder beside the input, or
+`Documents\sf-mod-check cleaned\` when the input is in the game's Data folder). It never changes the input. Its temporary
+copies go to `%TEMP%\sf-mod-check-clean-...` and `%TEMP%\sf-mod-check-view-...` folders it removes when it ends. The report names the input, the output
+folder, the reports and the load order it used, so it can include your Windows user name; it suggests sending the report
+to the mod's author, so check those paths before you send it. The report page loads nothing from the web.
+
 `check` writes only its own caches, in `%LOCALAPPDATA%\sfmodcheck\` (on Linux `~/.local/share/sfmodcheck/`; the environment variable
 `SFMODCHECK_CACHE_DIR` moves them):
 
@@ -46,7 +53,7 @@ temp folder.
 ## Other programs it starts
 
 Only on request, and only the exact build it checks by SHA-256: `release --dmmdeps <exe>` starts DMMDeps
-(`dmmdeps-fat.exe`, v0.4.1) and `release --papyrus <exe>` starts papyrus-tools (v0.16.3). Both are other
+(`dmmdeps-fat.exe`, v0.4.3) and `release --papyrus <exe>` starts papyrus-tools (v0.16.3). Both are other
 people's programs that run on your computer on the temp copy; what they do is covered by their own documents. Without those options it starts nothing.
 
 ## Personal data

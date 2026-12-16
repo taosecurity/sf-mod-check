@@ -25,6 +25,9 @@ if not exist "%~1" (
   echo Cannot find "%~1".
   goto :fail
 )
+rem The tool writes UTF-8. Code page 65001 lets this window read the report path back from it when the
+rem path has letters outside plain ASCII (a Windows user name like Jose with an accent).
+chcp 65001 >nul
 set "OUT=%TEMP%\sf-mod-check-clean-%RANDOM%.txt"
 "%EXE%" clean "%~1" > "%OUT%"
 set "RC=%ERRORLEVEL%"

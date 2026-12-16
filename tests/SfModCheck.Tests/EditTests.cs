@@ -474,6 +474,35 @@ public class EditTests
         Assert.Equal([World.Full], MastersOf(Apply(w, input, new EditPlan { DropMaster = "UnusedFull.esm" }).Output));
     }
 
+    // 0.34.0 code-review round 5: a perk activity's Stream text names forms as decimal FormIDs, which the renumbering
+    // can't rewrite. Dropping a master before the one a Stream ID names would make that ID name another file, and a
+    // master named only there is still used; both drops are refused. A Stream ID of an earlier master doesn't stop it.
+    [Fact]
+    public void DropMaster_RefusedByAPerkActivityStreamId()
+    {
+        using var w = new World();
+        var unusedKw = ExtraMaster(w, "UnusedFull.esm", PluginStyle.Full);
+        var later = ExtraMaster(w, "LaterFull.esm", PluginStyle.Full);
+        string Plugin(string file, uint streamId) => BuildWith(w, file, PluginStyle.Full, [World.Full, "UnusedFull.esm", "LaterFull.esm"], mod =>
+        {
+            mod.MiscItems.AddNew("SFM_Misc").Keywords = [later.ToLink<IKeywordGetter>()];
+            var cfg = "{ \"Stream\" : [ \"" + streamId + "\" ], \"Type\" : \"BGSActorValueActivity\" }";
+            mod.Perks.AddNew("SFM_Perk").Ranks.Add(new PerkRank { Activities = new Noggog.ExtendedList<Activity> { new Activity { ATAN = "Actor Value", Configuration = cfg } } });
+        });
+        string Why(string path, string drop) =>
+            Assert.Throws<EditRefusedException>(() => Apply(w, path, new EditPlan { DropMaster = drop })).Reason;
+
+        // LaterFull's keyword as stored (index 2): dropping UnusedFull would make it index 2 of a two-master list (the plugin)
+        Assert.Contains("The perk SFM_Perk names a form of LaterFull.esm in an activity's Stream text, as a FormID that dropping UnusedFull.esm would renumber",
+            Why(Plugin("stream-later", 0x02000000u | later.ID), "UnusedFull.esm"));
+        // UnusedFull's keyword, named only in the Stream text
+        Assert.Contains("names a form of UnusedFull.esm in an activity's Stream text, so UnusedFull.esm is still used",
+            Why(Plugin("stream-self", 0x01000000u | unusedKw.ID), "UnusedFull.esm"));
+        // the base master's form (index 0) keeps its number, so the drop goes ahead
+        Assert.Equal([World.Full, "LaterFull.esm"],
+            MastersOf(Apply(w, Plugin("stream-base", w.FullKw.ID), new EditPlan { DropMaster = "UnusedFull.esm" }).Output));
+    }
+
     /// <summary>A made-up full master Other.esm with one keyword at this local ID.</summary>
     static Keyword OtherMaster(World w, uint id)
     {
