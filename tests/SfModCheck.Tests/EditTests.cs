@@ -501,6 +501,15 @@ public class EditTests
         // the base master's form (index 0) keeps its number, so the drop goes ahead
         Assert.Equal([World.Full, "LaterFull.esm"],
             MastersOf(Apply(w, Plugin("stream-base", w.FullKw.ID), new EditPlan { DropMaster = "UnusedFull.esm" }).Output));
+
+        // a perk rank with no activities (no list at all, as in a real plugin): the drop goes ahead; the first version of
+        // this check stopped there with "Mutagen can't read ... (NullReferenceException ...)"
+        var noActivities = BuildWith(w, "stream-none", PluginStyle.Full, [World.Full, "UnusedFull.esm", "LaterFull.esm"], mod =>
+        {
+            mod.MiscItems.AddNew("SFM_Misc").Keywords = [later.ToLink<IKeywordGetter>()];
+            mod.Perks.AddNew("SFM_Perk").Ranks.Add(new PerkRank());
+        });
+        Assert.Equal([World.Full, "LaterFull.esm"], MastersOf(Apply(w, noActivities, new EditPlan { DropMaster = "UnusedFull.esm" }).Output));
     }
 
     /// <summary>A made-up full master Other.esm with one keyword at this local ID.</summary>

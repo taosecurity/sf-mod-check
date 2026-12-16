@@ -19,9 +19,10 @@ static class PerkActivityLinks
     public static IEnumerable<IFormLinkGetter> Of(IMajorRecordGetter rec, IdMap ids)
     {
         if (rec is not IPerkGetter perk) yield break;
-        foreach (var rank in perk.Ranks)
+        // a rank with no activities has no list (null) in a real plugin (code-review round 5's rerun)
+        foreach (var rank in perk.Ranks ?? [])
         {
-            foreach (var a in rank.Activities)
+            foreach (var a in rank.Activities ?? [])
             {
                 foreach (var id in StreamIds(a.Configuration))
                 {
