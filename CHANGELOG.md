@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.35.0 (unreleased)
+## 0.35.0 (2026-12-17)
 
 A fix release. The tool stays on .NET 10 and Mutagen 0.55.0; the DMMDeps pin moves to v0.4.4.
 
