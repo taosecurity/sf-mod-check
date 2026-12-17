@@ -82,7 +82,7 @@ new plugin to its own folder), or `check` on Bethesda's own masters (Starfield.e
 ## 2. Prerequisites
 
 1. Windows 10 or 11 (x64) for the stand-alone exe: nothing else needed, .NET is built in.
-2. Or, for the dotnet tool on Windows or Linux: the .NET 10 SDK (`dotnet --version` prints 10.x).
+2. Or, for the dotnet tool on Windows or Linux: the .NET 10 SDK (`dotnet --list-sdks` shows a line starting `10.`; the repo's `global.json` pins 10.0.405, so a newer SDK alone won't build it).
 3. Starfield installed, so its masters (Starfield.esm and the others in the game's `Data` folder) can be read.
    sf-mod-check only reads them.
 
