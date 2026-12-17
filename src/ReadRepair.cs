@@ -108,8 +108,7 @@ public static class ReadRepair
             return mod;
         }
         mod.Dispose();
-        if (parents.Count > 0) lostChildren.AddOrUpdate(next, parents);
-        leftOutKeys.AddOrUpdate(next, found.Unreadable.Select(u => FormKey.TryFactory(u.FormKey, out var k) ? k : (FormKey?)null).OfType<FormKey>().ToHashSet());
+        Remember(next, parents, found.Unreadable.Select(u => FormKey.TryFactory(u.FormKey, out var k) ? k : (FormKey?)null).OfType<FormKey>());
         skipped = SkippedText(found.Unreadable);
         warnings.Add(skipped);
         foreach (var u in found.Unreadable)
@@ -168,6 +167,15 @@ public static class ReadRepair
         mod is not null && leftOutKeys.TryGetValue(mod, out var s) ? s : NoKeys;
 
     static readonly HashSet<FormKey> NoKeys = [];
+
+    /// <summary>Records for mod (a read) the parents that lost a child record and the records left out (LostChildren,
+    /// LeftOutOf). Open calls it; the tests call it on made-up reads.</summary>
+    internal static void Remember(object mod, IEnumerable<FormKey> parents, IEnumerable<FormKey> leftOut)
+    {
+        var p = parents.ToHashSet();
+        if (p.Count > 0) lostChildren.AddOrUpdate(mod, p);
+        leftOutKeys.AddOrUpdate(mod, leftOut.ToHashSet());
+    }
 
     /// <summary>The records of bytes (as Mutagen keys them) that hold a record of found.Unreadable among their child
     /// records, read from the view in which those keep only their EditorID (Clean.MutagenView).</summary>

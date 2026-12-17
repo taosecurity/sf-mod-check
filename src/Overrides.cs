@@ -82,8 +82,12 @@ public static class Overrides
             return null;
         }
 
+        // 0.35.0 code review round 3: a record left out of the read (fix 21) is a parent keeping only its EditorID, not
+        // the plugin's version: never compared or handed to `compared` (summary and text listed every field as cleared)
+        var leftOut = ReadRepair.LeftOutOf(plugin);
         foreach (var rec in overrides)
         {
+            if (leftOut.Contains(rec.FormKey)) { failed++; continue; }
             try
             {
                 // A parent that holds child records in the plugin (a cell with placed references, a worldspace with

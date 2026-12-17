@@ -153,5 +153,93 @@ public class ReadSkipTests
         finally { foreach (var p in lo.Plugins) p.Mod.Dispose(); }
     }
 
+    // 7. code review round 3 of 0.35.0: a parent left out of the read (a CELL, WRLD, DIAL or QUST keeps only its EditorID)
+    // was handed to summary's and text's field compare as the plugin's version, so they listed every master field as
+    // cleared. FindItms now counts it as not compared and never hands it over (failed before the fix: the cell was
+    // handed over and nothing counted as not compared).
+    [Fact]
+    public void FindItms_LeftOutParent_NotHandedOverAndCountedNotCompared()
+    {
+        static Cell AddCell(StarfieldMod m, Cell c)
+        {
+            m.Cells.Add(new CellBlock { SubBlocks = new Noggog.ExtendedList<CellSubBlock> { new CellSubBlock { Cells = new Noggog.ExtendedList<Cell> { c } } } });
+            return c;
+        }
+        var b = new StarfieldMod(ModKey.FromFileName("SfmSkipBase.esm"), StarfieldRelease.Starfield);
+        var misc = b.MiscItems.AddNew("SfmSkip_Misc");
+        var holder = AddCell(b, new Cell(b) { EditorID = "SfmSkip_Holder" });
+        holder.Temporary.Add(new PlacedObject(b) { Base = misc.ToLink<IPlaceableObjectGetter>() });
+        var changed = AddCell(b, new Cell(b) { EditorID = "SfmSkip_Changed" });
+        var mod = new StarfieldMod(ModKey.FromFileName("SfmSkipMod.esm"), StarfieldRelease.Starfield);
+        AddCell(mod, holder.DeepCopy());   // as LeftOut leaves a parent: its child still there
+        var c2 = changed.DeepCopy(); c2.EditorID = "SfmSkip_Changed_ByMod";
+        AddCell(mod, c2);                  // read whole: still compared
+        ReadRepair.Remember(mod, [], [holder.FormKey]);
+        var cache = new IStarfieldModGetter[] { b }.ToImmutableLinkCache<IStarfieldMod, IStarfieldModGetter>();
+        var handed = new List<FormKey>();
+        var (itms, notCompared) = Overrides.FindItms(mod, mod.EnumerateMajorRecords<ICellGetter>().ToList(), cache, (ov, _) => handed.Add(ov.FormKey));
+        Assert.Empty(itms);
+        Assert.Equal([changed.FormKey], handed);
+        Assert.Equal(1, notCompared);
+    }
+
+    // 8. code review round 3 of 0.35.0: find --versions copies conflict's ITM rule, but a quest whose only child (a scene
+    // Mutagen can't read) was left out of the read was called an identical copy; conflict keeps it as a parent. Now find
+    // keeps it too (failed before the fix: "identical").
+    [Fact]
+    public void FindVersions_QuestThatLostItsChild_IsAParent()
+    {
+        using var w = new World();
+        var dir = w.Sub("q");
+        var bm = Plugin.New("SfmQBase.esm", PluginStyle.Full, "test", "made-up master with a quest");
+        bm.Quests.AddNew("SfmQ_Quest");
+        using (var g = new GameData(dir)) PluginWriter.Write(bm, dir, g, new WriteOptions { GapCheck = false, FixEffects = false });
+        using (var g = new GameData(dir))
+        {
+            var m = Plugin.New("SfmQMod.esm", PluginStyle.Full, "test", "made-up plugin that copies the quest");
+            m.Quests.GetOrAddAsOverride(g.Open("SfmQBase.esm").Quests.Single());
+            PluginWriter.Write(m, dir, g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName("SfmQBase.esm")] });
+        }
+        using var set = DataFolder.MastersFor(dir);
+        set.Open("SfmQBase.esm");
+        using var baseRead = StarfieldMod.CreateFromBinaryOverlay(new ModPath(Path.Combine(dir, "SfmQBase.esm")), StarfieldRelease.Starfield, set.ReadParams());
+        using var modRead = StarfieldMod.CreateFromBinaryOverlay(new ModPath(Path.Combine(dir, "SfmQMod.esm")), StarfieldRelease.Starfield, set.ReadParams());
+        var plugins = new List<PluginInfo>
+        {
+            new(0, "SfmQBase.esm", false, [], baseRead),
+            new(1, "SfmQMod.esm", false, ["SfmQBase.esm"], modRead),
+        };
+        var q0 = baseRead.Quests.Single();
+        var copies = new List<(PluginInfo, IMajorRecordGetter)> { (plugins[0], q0), (plugins[1], modRead.Quests.Single()) };
+        Assert.Equal("identical", RecordVersions.Compare(q0.FormKey, copies, plugins, out _)[1].NoChanges);   // read whole: an ITM
+        ReadRepair.Remember(modRead, [q0.FormKey], []);
+        Assert.Equal("parent", RecordVersions.Compare(q0.FormKey, copies, plugins, out _)[1].NoChanges);
+    }
+
+    // 9. code review round 3 of 0.35.0: triage's unused-master note reads the links of every record Mutagen reads, so a
+    // master used only by a record left out of the read was called unused (dropping it would break that record). Now a
+    // plugin with records left out gets the note that unused masters weren't looked for (failed before the fix:
+    // "lists UnrExtra.esm as a master, but none of its records or links uses that file").
+    [Fact]
+    public void Triage_MasterUsedOnlyByALeftOutRecord_NotCalledUnused()
+    {
+        using var w = new World();
+        var (built, _) = CleanUnreadableTests.Build(w, "kwonly", stray: true, armorKeyword: true);
+        var modDir = w.Sub("mod");
+        File.Move(built, Path.Combine(modDir, "kwonly.esm"));
+        var (root, files) = TriageCommand.Gather(TriageInputKind.Folder, modDir, "unused");
+        var report = new TriageReport { InputName = "Mod", HasGame = true, DataDir = w.Dir };
+        var c = new TriageContext
+        {
+            Options = new TriageOptions { DataDir = w.Dir }, Kind = TriageInputKind.Folder, InputPath = modDir, Root = root, Files = files,
+            DataPrefix = "", DataDir = w.Dir, Work = w.Sub("work"), Report = report,
+        };
+        VanillaIndex.ForgetLoaded();
+        var f = TriagePlugins.Run(c).ToList();
+        var all = string.Join("\n", f.Select(x => $"{x.Level} {x.File}: {x.Text}"));
+        Assert.DoesNotContain(f, x => x.Text.Contains("UnrExtra.esm as a master, but none", StringComparison.Ordinal));
+        Assert.True(f.Any(x => x.Text.Contains("unused masters weren't looked for", StringComparison.Ordinal)), all);
+    }
+
     const string CleanUnreadableTests_Base = CleanUdrTests.Base;
 }

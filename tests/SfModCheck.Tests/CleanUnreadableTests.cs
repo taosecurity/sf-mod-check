@@ -31,8 +31,9 @@ public class CleanUnreadableTests
     /// the real armors. Returns the path and each record's stored FormID by EditorID. With localized (C1, round 3), the
     /// master and the plugin are localized, A_Misc is named "Lucky Rock" and the plugin overrides it unchanged (one more
     /// ITM, its name only in the string tables). Without deleteRef, A_Ref is overridden with all its fields kept (the
-    /// stray fields added at the end), so no fix changes it.</summary>
-    internal static (string Path, Dictionary<string, uint> Ids) Build(World w, string file, bool stray, (string Type, byte[] Data)[]? refStray = null, bool localized = false, bool deleteRef = true)
+    /// stray fields added at the end), so no fix changes it. With armorKeyword (0.35.0 code review round 3), X_Kw is not
+    /// overridden and U_Armor holds it as a keyword instead: the plugin's only use of UnrExtra.esm.</summary>
+    internal static (string Path, Dictionary<string, uint> Ids) Build(World w, string file, bool stray, (string Type, byte[] Data)[]? refStray = null, bool localized = false, bool deleteRef = true, bool armorKeyword = false)
     {
         var m = Plugin.New(Base, PluginStyle.Full, "test", "made-up master with an armor", localized: localized);
         m.Armors.AddNew("A_Armor").WorldModel = Models();
@@ -61,9 +62,11 @@ public class CleanUnreadableTests
         var mod = Plugin.New("SfmUnread.esm", PluginStyle.Full, "test", "clean unreadable-record test plugin", localized: localized);
         mod.Armors.GetOrAddAsOverride(b.Armors.Single());
         mod.Keywords.GetOrAddAsOverride(b.Keywords.Single());
-        mod.Keywords.GetOrAddAsOverride(e.Keywords.Single());
+        if (!armorKeyword) mod.Keywords.GetOrAddAsOverride(e.Keywords.Single());
         if (localized) mod.MiscItems.GetOrAddAsOverride(b.MiscItems.Single());
-        mod.Armors.AddNew("U_Armor").WorldModel = Models();
+        var uArmor = mod.Armors.AddNew("U_Armor");
+        uArmor.WorldModel = Models();
+        if (armorKeyword) uArmor.Keywords = new ExtendedList<IFormLinkGetter<IKeywordGetter>> { e.Keywords.Single().ToLinkGetter() };
         mod.Cells.Add(CleanReportTests.Block((Cell)b.EnumerateMajorRecords<ICellGetter>().Single().DeepCopy()));
         var dir = w.Sub("build-" + file);
         PluginWriter.Write(mod, dir, g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName(Base), ModKey.FromFileName(Extra)] });

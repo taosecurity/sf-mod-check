@@ -141,9 +141,11 @@ public static class RecordVersions
             {
                 var r = versions[i].Rec;
                 // conflict's ITM rule: official copies, and parents that hold child records, aren't called identical copies
+                // (0.35.0 code review round 3: a quest whose child record was left out of the read too, fix 21)
                 infos[i].NoChanges = versions[i].Plugin.Official ? "official"
                     : r is ICellGetter or IWorldspaceGetter or IDialogTopicGetter
-                      || (r is IQuestGetter && r is IMajorRecordGetterEnumerable kids && kids.EnumerateMajorRecords().Any()) ? "parent"
+                      || (r is IQuestGetter && r is IMajorRecordGetterEnumerable kids && kids.EnumerateMajorRecords().Any())
+                      || ReadRepair.LostChildren(versions[i].Plugin.Mod, r.FormKey) ? "parent"
                     : "identical";
             }
         }

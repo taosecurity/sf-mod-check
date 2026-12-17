@@ -923,6 +923,12 @@ public static class TriagePlugins
         {
             var p = facts.First(x => x.Name.Equals(info.FileName, StringComparison.OrdinalIgnoreCase));
             var used = new HashSet<string>(p.Used, StringComparer.OrdinalIgnoreCase);
+            // 0.35.0 code review round 3: the records left out of the read (fix 21) may hold the only link to a master
+            if (ReadRepair.LeftOutOf(info.Mod).Count > 0)
+            {
+                note(p.Rel, "its records couldn't all be read, so unused masters weren't looked for");
+                continue;
+            }
             try
             {
                 foreach (var rec in info.Mod.EnumerateMajorRecords())
