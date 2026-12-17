@@ -52,6 +52,13 @@ the report to the user. `--preview` writes only the reports, so use it first whe
 the user to send the report to the author and not to upload the cleaned copy. Exit 0 = cleaned or nothing to clean,
 1 = a proof failed, 2 = refused or couldn't run.
 
+Since 0.35.0: `clean` also undeletes a deleted placed reference whose master version comes from a light or medium master
+(it renumbers the version's link FormIDs; a value it can't tell from a FormID leaves the reference deleted, with the
+reason). `check`, `conflict` and the other read commands go on past a record Mutagen can't read: they leave it out, name
+it in a `read` WARNING (up to 10, all in the log) and, in load-order commands, as a load-order problem, so plugins that
+stopped reading now show their full findings. `release --dmmdeps` counts a file DMMDeps matched from its cache as found
+when the game's or a master's archives hold it, so it no longer reports a false PROBLEM for a vanilla file.
+
         sf-mod-check clean "C:\Mods\MyMod.esm"
         sf-mod-check clean "C:\Downloads\SomeMod-1.2.zip" --preview
         sf-mod-check clean MyMod.esm --restore-deleted --out "C:\Mods\MyMod-fixed"
@@ -74,7 +81,7 @@ new plugin to its own folder), or `check` on Bethesda's own masters (Starfield.e
 ## 2. Prerequisites
 
 1. Windows 10 or 11 (x64) for the stand-alone exe: nothing else needed, .NET is built in.
-2. Or, for the dotnet tool on Windows or Linux: the .NET SDK 10.0 or later (`dotnet --version` prints 10.x or higher).
+2. Or, for the dotnet tool on Windows or Linux: the .NET 10 SDK (`dotnet --version` prints 10.x).
 3. Starfield installed, so its masters (Starfield.esm and the others in the game's `Data` folder) can be read.
    sf-mod-check only reads them.
 
@@ -82,7 +89,7 @@ new plugin to its own folder), or `check` on Bethesda's own masters (Starfield.e
 
 Pick one. Files come from https://github.com/taosecurity/sf-mod-check/releases (version 0.11.0 shown here).
 
-0. **dotnet tool from nuget.org (Windows or Linux, since 0.18.0; the first choice when the .NET SDK 10 or later is there):**
+0. **dotnet tool from nuget.org (Windows or Linux, since 0.18.0; the first choice when the .NET 10 SDK is there):**
 
        dotnet tool install --global sf-mod-check
 
@@ -724,7 +731,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     the text; 0 = all; `--json` lists every cell). It refuses `--plugin`, `--plugins`, `--mo2`, `--profile` and
     `--extra-data` (exit 2, with what to give instead). Exit 0 = made, 2 = couldn't run; last line
     `RESULT: Mod.esm: 5 records (1 new, 4 overrides, 1 deleted), 1 ITM, 1 field changed in 2 overrides`. It describes what
-    a plugin holds; it is not a verdict. A record whose master index is past the end of the master list counts as new
+    a plugin holds; it is not a verdict. (0.35.0: `triage` counts a record whose master index is past the end of the master list as new, as `summary` does, and the WARNING adds that Starfield numbers full, medium and light masters separately.) A record whose master index is past the end of the master list counts as new
     (as xEdit and Mutagen read it) with one `WARNING:` line, `, N records past the master list` on the RESULT line and
     `pastMasterList` in `--json`; `check` gives the same text as one `WARNING [ids]` (0.29.0; it was an ERROR per record).
     A stored-traversals component with no `STRD` field, or interior cells outside a block group (layouts the Creation

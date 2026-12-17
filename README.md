@@ -155,8 +155,7 @@ that folder (the output says so). When a plugin needs Starfield.esm and none is 
 Two ways. Each file on the [Releases](https://github.com/taosecurity/sf-mod-check/releases) page has a
 `.sha256` file next to it with its SHA-256 checksum.
 
-- **dotnet tool from nuget.org** (Windows or Linux, needs the [.NET SDK](https://dotnet.microsoft.com/download) 10 or
-  later; since 0.18.0):
+- **dotnet tool from nuget.org** (Windows or Linux, needs the [.NET SDK](https://dotnet.microsoft.com/download) 10; since 0.18.0):
 
       dotnet tool install --global sf-mod-check
 
@@ -492,6 +491,8 @@ A record that Mutagen 0.54.4 can't read (a field written by a newer Creation Kit
 that plugin's group of records of that type, and the rest of the load order is still checked. The report's "Tool
 limits hit" section lists the plugin, the record type and, where Mutagen names it, the record, once each. The RESULT
 line then adds "read problems (records not compared ...)". Run `sf-mod-check check` on that plugin to see the record.
+Since 0.35.0 a record Mutagen can't read is left out and the rest of the plugin's records are still compared: each
+such record is named in the plugin's load-order problem, so plugins that stopped reading now show their full findings.
 
 **What it doesn't check:** the scripts' code and assets other than attached scripts, model paths, materials,
 textures, the `.mesh` geometry of the mods' own models and the sounds of the mods' own sound banks (face data, which only `release` looks for, voice files, music; see the
@@ -1581,6 +1582,8 @@ archive) and its masters and changes nothing.
 - A record whose master index is past the end of the master list (for example index 03 in a plugin with two masters)
   is counted as new, as xEdit (which calls it a HITME) and Mutagen read it, and a `WARNING:` line after the record
   types says so and that how the game reads it is not proven; the RESULT line adds `1 record past the master list`.
+  The WARNING also says that Starfield numbers full, medium and light masters separately (since 0.35.0), and `triage`
+  counts such a record as new, as `summary` does.
 - A plugin with a stored-traversals component that has no `STRD` field, or with interior cells outside a block group,
   is read anyway, with a `WARNING:` line for each (0.29.0; see **read** under the checks). Before 0.29.0 the summary
   stopped part way and listed those record groups under `not read`.
@@ -1996,7 +1999,9 @@ change that the plugin was undoing; the report lists it under "What cleaning giv
 - **Deleted placed references undeleted and disabled**, the way xEdit does: the Deleted flag is cleared, the
   reference is set initially disabled, and its fields are rebuilt from the master. A temporary reference the mod kept in
   another exterior cell goes back into the master's cell, when the plugin holds that cell. A reference that can't be
-  rebuilt is left alone and listed.
+  rebuilt is left alone and listed. Since 0.35.0 this works when the master version comes from a light or medium
+  master (or any master whose FormIDs the plugin writes another way): the version's FormIDs are renumbered for the
+  plugin's master list, and only the values Mutagen reads as links change.
 - **Masters nothing uses any more are dropped**, with the same proofs as `edit --drop-master`.
 - **Header bookkeeping:** the ONAM list loses records the plugin no longer holds, the record count is set right, and
   the next free ID is raised above the plugin's highest own FormID.
@@ -2505,7 +2510,10 @@ Each finding names its check in brackets.
   WARNING each that names the records and says the game's handling is not proven: a `BGSStoredTraversals_Component`
   with no `STRD` field after it (read as an empty list, which the Creation Kit writes as an 8-byte `STRD`), and
   interior cells placed straight in the CELL group instead of in a block group (read as if they were in one). The
-  file itself is not changed. `summary` gives the same WARNING lines and `triage` a LOOK line.
+  file itself is not changed. `summary` gives the same WARNING lines and `triage` a LOOK line. Since 0.35.0 any other
+  record Mutagen can't read (a field out of place in an armor, an empty component name, a scene field) is left out of
+  the read as well, and one `read` WARNING names up to 10 of them (the log lists all), so `check` finishes and checks
+  the rest of the plugin. A localized plugin read from a repaired copy keeps its text.
 - **links**: every link points to a record that exists in the plugin or its masters, of a type that field can hold.
   A link to a deleted record is a WARNING; an override of a record no master has is a WARNING ("injected"); an
   override that changes the record's type is an ERROR (the game keeps whichever record loads first and silently drops
@@ -2814,11 +2822,13 @@ Things found and left alone, because they need an unusual file or setup and no w
 - For a bare plugin, `triage` lists the `Scripts` folder beside it and follows linked folders inside it, unlike the rest of `triage`. A link loop there ends that listing with a logged error.
 - In `--editorid-exceptions`, a line that is only `*` excepts every EditorID, and text before a `*` keeps any spaces in it.
 - The `--editorid-exceptions` WARNING "matches no record the plugin adds; remove the line" also fires for a line that names a record already starting with the prefix, or a `Name*` line whose records an exact-name line already covers. The line isn't needed in either case, so removing it is still right.
+- `clean` renumbers a master version's FormIDs only where Mutagen reads a value as a link. A data value in the same record that equals one of its link values is renumbered too; the proofs then fail and the plugin isn't kept (the original is untouched).
+- A record that holds children (a cell, world, dialogue or quest) and can't be read keeps only its EditorID in the read, so `conflict` may compare it as an override with no fields. No real case has been seen.
 - `find --fields` (text or `--tsv`) prints its "couldn't be read" notes before it looks up the EditorIDs of linked records. A plugin that fails only during that lookup leaves those cells without an EditorID and no note on stderr; `--json` lists it under `unread`.
 
 ## Build from source
 
-Needs the [.NET SDK](https://dotnet.microsoft.com/download) 10 or later (since 0.34.0; the build and the tool target .NET 10).
+Needs the [.NET SDK](https://dotnet.microsoft.com/download) 10 (since 0.34.0; the build and the tool target .NET 10, and the tool needs the .NET 10 runtime).
 
     dotnet build src -c Release
     dotnet test tests/SfModCheck.Tests -c Release

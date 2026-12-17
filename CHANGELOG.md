@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.35.0 (unreleased)
+
+A fix release. The tool stays on .NET 10 and Mutagen 0.55.0; the DMMDeps pin moves to v0.4.4.
+
+### Fixes
+
+- **`release --dmmdeps` no longer reports a false PROBLEM for a game file.** A file DMMDeps matched from its cache that the zip doesn't ship (a vanilla script, say) counts as found when the game's or a master's archives hold it. The "counted as found" NOTE no longer counts files that stay a PROBLEM.
+- **`triage` counts a record whose FormID names a master index past the end of the plugin's master list as new**, as `check` and `summary` do (it said "0 new" where `summary` said 23). The WARNING for such records now adds that Starfield numbers full, medium and light masters separately.
+- **`clean` undeletes a deleted placed reference whose master version comes from a light or medium master** (or any master whose FormIDs the plugin writes another way). It renumbers that version's FormIDs for the plugin's master list, changing only the values Mutagen reads as links, and the proofs check the result. A value it can't tell from a FormID still leaves the reference deleted, with the reason.
+- **`check`, `conflict` and the other read commands go on past a record Mutagen can't read.** They used to stop on the plugin, or skip a whole record group. They now leave out each such record, as `clean` does, and name it in a WARNING (up to 10 named, all in the log); in the load-order commands it is also a load-order problem. Plugins that stopped reading now show their full findings: on one real load order `conflict` found 10 more ITMs (each checked byte for byte against the record it overrides) and took about 13% longer. A localized plugin read from a repaired copy no longer loses its text.
+- `release --dmmdeps` follows DMMDeps v0.4.4: the pinned build is the v0.4.4 `dmmdeps-fat.exe`, and a v0.4.3 exe is refused.
+
+### Changes for builders
+
+- SharpCompress 0.50.12 and K4os.Compression.LZ4 1.3.10; test packages Microsoft.NET.Test.Sdk 18.13.0, xunit 2.9.3 and xunit.runner 4.0.2.
+- The CI workflow pins `actions/checkout` (v7.0.1) and `actions/setup-dotnet` (v6) by commit SHA.
+
+### Example
+
+`sf-mod-check check MyMod.esm` on a plugin with one armor Mutagen can't read (made-up names):
+
+    WARNING  [read] MyMod.esm: 1 record Mutagen could not read was left out: ARMO MyModArmor [01000800]. The rest of the plugin was checked.
+
 ## 0.34.0 (2026-12-15)
 
 `sf-mod-check` gains `clean`, a mod cleaner that does xEdit's Quick Auto Clean and then more. The build moves to .NET 10 and Mutagen 0.55.0.
