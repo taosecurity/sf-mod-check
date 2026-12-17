@@ -116,7 +116,11 @@ public class ReadSkipTests
         Assert.Contains("Made_9", t);
         Assert.DoesNotContain("Made_10", t);
         Assert.Contains("and 2 more (the log lists every one)", t);
-        Assert.StartsWith("Mutagen can't read 1 record of this plugin (1 ARMO), so sf-mod-check left it out and didn't check its", ReadRepair.SkippedText(list.Take(1).ToList()));
+        Assert.EndsWith("xEdit and the Creation Kit may read them; the game's handling is not proven", t);
+        var one = ReadRepair.SkippedText(list.Take(1).ToList());
+        Assert.StartsWith("Mutagen can't read 1 record of this plugin (1 ARMO), so sf-mod-check left it out and didn't check its", one);
+        // 0.35.0 bug hunt: one record is "it", not "them"
+        Assert.EndsWith("xEdit and the Creation Kit may read it; the game's handling is not proven", one);
     }
 
     const string CleanUnreadableTests_Base = CleanUdrTests.Base;

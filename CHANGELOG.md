@@ -10,7 +10,8 @@ A fix release. The tool stays on .NET 10 and Mutagen 0.55.0; the DMMDeps pin mov
 - **`triage` counts a record whose FormID names a master index past the end of the plugin's master list as new**, as `check` and `summary` do (it said "0 new" where `summary` said 23). The WARNING for such records now adds that Starfield numbers full, medium and light masters separately.
 - **`clean` undeletes a deleted placed reference whose master version comes from a light or medium master** (or any master whose FormIDs the plugin writes another way). It renumbers that version's FormIDs for the plugin's master list, changing only the values Mutagen reads as links, and the proofs check the result. A value it can't tell from a FormID still leaves the reference deleted, with the reason.
 - **`check`, `conflict` and the other read commands go on past a record Mutagen can't read.** They used to stop on the plugin, or skip a whole record group. They now leave out each such record, as `clean` does, and name it in a WARNING (up to 10 named, all in the log); in the load-order commands it is also a load-order problem. Plugins that stopped reading now show their full findings: on one real load order `conflict` found 10 more ITMs (each checked byte for byte against the record it overrides) and took about 13% longer. A localized plugin read from a repaired copy no longer loses its text.
-- `release --dmmdeps` follows DMMDeps v0.4.4: the pinned build is the v0.4.4 `dmmdeps-fat.exe`, and a v0.4.3 exe is refused.
+- `release --dmmdeps` follows DMMDeps v0.4.4: the pinned build is the v0.4.4 `dmmdeps-fat.exe`, and a v0.4.3 exe is refused. The refusal now says the SHA-256 it shows is the given file's.
+- **`release --dmmdeps` and `triage --manalyze` start the tool when given just its file name** (`--dmmdeps dmmdeps-fat.exe` in the folder that holds it) or a relative path with forward slashes. Both used to say the tool "could not be started".
 
 ### Changes for builders
 
@@ -21,7 +22,7 @@ A fix release. The tool stays on .NET 10 and Mutagen 0.55.0; the DMMDeps pin mov
 
 `sf-mod-check check MyMod.esm` on a plugin with one armor Mutagen can't read (made-up names):
 
-    WARNING  [read] MyMod.esm: 1 record Mutagen could not read was left out: ARMO MyModArmor [01000800]. The rest of the plugin was checked.
+    WARNING [read] Mutagen can't read 1 record of this plugin (1 ARMO), so sf-mod-check left it out and didn't check its contents or changes: ARMO 01000800 MyModArmor (FLLD: Expected things to be read.). xEdit and the Creation Kit may read it; the game's handling is not proven
 
 ## 0.34.0 (2026-12-15)
 

@@ -140,7 +140,8 @@ public class ReleaseNeedsTests
         Assert.True(d.Count == 1, List(f));
         Assert.Equal(Level.Problem, d[0].Level);
         Assert.Contains("not the reviewed v0.4.4 build", d[0].Text);
-        Assert.Contains(ReleaseNeeds.Sha256(fake), d[0].Text);
+        // 0.35.0 bug hunt: the hash shown is the given file's, and says so (it read like the pinned one)
+        Assert.Contains($"(its SHA-256 is {ReleaseNeeds.Sha256(fake)})", d[0].Text);
         Assert.False(Directory.Exists(Path.Combine(s.Dir, "work", "dmmdeps")), "the scratch folder was made, so DMMDeps was about to run");
     }
 

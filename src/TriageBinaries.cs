@@ -582,9 +582,11 @@ public static class TriageBinaries
 
     const int MaxOutputChars = 4 * 1024 * 1024;
 
-    static (int Code, string Out, string Err, bool TimedOut) RunProcess(string exe, string[] args, string cwd, TimeSpan timeout)
+    internal static (int Code, string Out, string Err, bool TimedOut) RunProcess(string exe, string[] args, string cwd, TimeSpan timeout)
     {
-        var psi = new ProcessStartInfo(exe)
+        // 0.35.0 bug hunt: the program runs in cwd (the work folder), so a relative --manalyze path is made full here;
+        // before, it wasn't found there and the run failed to start
+        var psi = new ProcessStartInfo(Path.GetFullPath(exe))
         {
             UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
             CreateNoWindow = true, WorkingDirectory = cwd,

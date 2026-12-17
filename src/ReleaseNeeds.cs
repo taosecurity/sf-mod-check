@@ -451,14 +451,14 @@ public static class ReleaseNeeds
         try { digest = Sha256(exe); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            findings.Add(new(Level.Problem, "dmmdeps", $"DMMDeps {exe} can't be read ({e.Message}); give --dmmdeps the reviewed v0.4.3 dmmdeps-fat.exe"));
+            findings.Add(new(Level.Problem, "dmmdeps", $"DMMDeps {exe} can't be read ({e.Message}); give --dmmdeps the reviewed v0.4.4 dmmdeps-fat.exe"));
             return;
         }
         if (digest != DmmDepsSha256)
         {
             Log.Write($"dmmdeps: {exe} has SHA-256 {digest}, not {DmmDepsSha256}: not run");
             findings.Add(new(Level.Problem, "dmmdeps",
-                $"{Path.GetFileName(exe)} is not the reviewed v0.4.4 build of DMMDeps (SHA-256 {digest}), so it was not run. " +
+                $"{Path.GetFileName(exe)} is not the reviewed v0.4.4 build of DMMDeps (its SHA-256 is {digest}), so it was not run. " +
                 "Give --dmmdeps the dmmdeps-fat.exe from DMMDeps v0.4.4, or leave --dmmdeps out."));
             return;
         }
@@ -766,9 +766,11 @@ public static class ReleaseNeeds
     }
 
     /// <summary>One DMMDeps run; null when it worked, else what went wrong.</summary>
-    static string? RunDmmDeps(string exe, string pluginCopy, string root, string scratch, string? gameRoot)
+    internal static string? RunDmmDeps(string exe, string pluginCopy, string root, string scratch, string? gameRoot)
     {
-        var psi = new ProcessStartInfo(exe)
+        // 0.35.0 bug hunt: DMMDeps runs with root as its working folder, so a relative --dmmdeps path (hashed from the
+        // current folder) is made full here; before, it wasn't found there and the run failed to start
+        var psi = new ProcessStartInfo(Path.GetFullPath(exe))
         {
             RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
             WorkingDirectory = root,
