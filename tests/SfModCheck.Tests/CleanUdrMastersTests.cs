@@ -51,7 +51,7 @@ public class CleanUdrMastersTests
     /// S_Ref (base S_Misc, so the ref's NAME is one of the master's own FormIDs). Mutagen writes a light or medium
     /// plugin's own IDs FE or FD style; the Creation Kit writes them with a full index (01000D87 and 010061B2
     /// in two real masters), so S_Ref's NAME is rewritten that way, as the real files have it.</summary>
-    static void SecondMaster(World w, PluginStyle style, bool cellIdInX = false)
+    static void SecondMaster(World w, PluginStyle style, bool cellIdInX = false, uint ownIndex = 1)
     {
         using (var g = new GameData(w.Dir))
         {
@@ -77,7 +77,9 @@ public class CleanUdrMastersTests
             var i = fields.FindIndex(f => f.Type == "NAME");
             var v = BitConverter.ToUInt32(fields[i].Data);
             var local = v >> 24 == 0xFE ? v & 0xFFF : v >> 24 == 0xFD ? v & 0xFFFF : throw new InvalidOperationException($"S_Ref's NAME is {v:X8}, not FE or FD style");
-            fields[i] = ("NAME", BitConverter.GetBytes(0x01000000u | local));   // index 1: past its one full master, itself
+            // index 1: past its one full master, itself; ownIndex 2: past the end of its list (a HITME, as fix 12's real
+            // plugin writes its own records), which xEdit and Mutagen also read as the master itself
+            fields[i] = ("NAME", BitConverter.GetBytes((ownIndex << 24) | local));
             changed++;
             return new PluginEdit.RecordChange(rec.FormId, null) { Replace = PluginEdit.PackFields(fields) };
         });
@@ -213,6 +215,37 @@ public class CleanUdrMastersTests
         else Assert.Single(udr.Renumbered);
     }
 
+    // 2e. code review round 1 (0.35.0 public): a light or medium master that writes its own record past the end of its
+    // master list (02xxxxxx with one full master; a HITME, which xEdit and Mutagen read as the master itself). Fix 25
+    // took such a value for "names no file" and copied it unchanged, so the plugin read it as itself: the diff proof
+    // failed and nothing was kept. Now it is renumbered as the master's own record, S_Ref is undeleted with S_Misc as its
+    // base, and the run is kept.
+    [Theory]
+    [InlineData(PluginStyle.Medium)]
+    [InlineData(PluginStyle.Light)]
+    public void Undelete_RenumbersAMastersIdPastItsMasterList(PluginStyle style)
+    {
+        using var w = new World();
+        BaseMaster(w);
+        SecondMaster(w, style, ownIndex: 2);
+        string[] two = [Base, Second];
+        var (path, ids) = MakePlugin(w, "hitme-" + style, two, (g, mod) =>
+            [(Cell)g.Open(Second).EnumerateMajorRecords<ICellGetter>().Single().DeepCopy()]);
+        var (o, udr, keep) = CleanAndProve(w, path, two);
+        Assert.True(o.Failed == null, Shown(o));
+        Assert.True(o.Kept);
+        Assert.Contains(udr.Undeleted, u => u.EditorId == "S_Ref");
+        Assert.Single(udr.Renumbered);
+        using var set = Open(w, two);
+        using var outMod = StarfieldMod.CreateFromBinaryOverlay(keep, StarfieldRelease.Starfield, set.ReadParams());
+        var misc = set.Open(Second).MiscItems.Single().FormKey;
+        Assert.Equal(misc, outMod.EnumerateMajorRecords<IPlacedObjectGetter>().Single(x => x.EditorID == "S_Ref").Base.FormKey);
+        var bytes = File.ReadAllBytes(keep);
+        var rec = PluginEdit.Layout(bytes).Records.Single(x => x.FormId == ids["S_Ref"]);
+        var name = BitConverter.ToUInt32(Subrecords.Parse(PluginEdit.Body(bytes, rec), out _).Single(f => f.Type == "NAME").Data);
+        Assert.Equal(style == PluginStyle.Light ? 0xFE000000u | misc.ID : 0xFD000000u | misc.ID, name);
+    }
+
     // 2b. fix 25: a light second master's version of a Starfield.esm ref (an identical override) names only Starfield.esm,
     // index 0 in both files, so its body is copied as it is: M_Stay and M_Moved are undeleted from it, none renumbered.
     // On the code before fix 25 both were left deleted ("would need its FormIDs renumbered").
@@ -269,6 +302,7 @@ public class CleanUdrMastersTests
         Assert.Equal(0xFE000D87u, recode.Recode(0x01000D87));   // the light master's own record, full index in its own file
         Assert.Equal(0x00012345u, recode.Recode(0x00012345));   // Starfield.esm, index 0 in both
         Assert.Null(recode.Recode(0x01001D87));                 // doesn't fit a light file's 12 bits
+        Assert.Equal(0xFE000D87u, recode.Recode(0x02000D87));   // past the end of its list: the master itself, as Mutagen reads it
         var mediumPlugin = new IdMap(Self, Style.Full, [(Base, Style.Full), (Second, Style.Medium)]);
         Assert.Equal(0xFD00A6BEu, new IdRecode(new IdMap(Second, Style.Medium, [(Base, Style.Full)]), mediumPlugin, f => f == Second ? Style.Medium : Style.Full).Recode(0x0100A6BE));
 

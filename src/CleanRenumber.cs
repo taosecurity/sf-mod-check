@@ -17,23 +17,22 @@ internal sealed class IdRecode(IdMap from, IdMap to, Func<string, Style> fileSty
         return null;
     }
 
-    /// <summary>The file and local ID a value names in the master, or null when it names no file there (an index past
-    /// the end of its list) or its local ID doesn't fit the file's style (a light file's IDs have 12 bits, a medium
-    /// file's 16), so it can't be one of that file's FormIDs.</summary>
+    /// <summary>The file and local ID a value names in the master, or null when its local ID doesn't fit the file's
+    /// style (a light file's IDs have 12 bits, a medium file's 16), so it can't be one of that file's FormIDs. An index
+    /// past the end of the master's list names the master itself, as xEdit and Mutagen read it (IdMap.DecodeAsRead;
+    /// code review round 1 of 0.35.0: fix 12's real plugin writes its own records that way).</summary>
     public (string File, uint Local)? Names(uint v)
     {
-        var d = from.Decode(v);
-        if (d.File == null) return null;
+        var d = from.DecodeAsRead(v);
         var style = d.File.Equals(from.Self, StringComparison.OrdinalIgnoreCase) ? from.SelfStyle : fileStyle(d.File);
         return IdMap.Mask(d.Local, style) == d.Local ? (d.File, d.Local) : null;
     }
 
-    /// <summary>The value as the plugin stores the same FormID: the same number when the master names no file with it
-    /// or the plugin writes it the same way; null when the plugin can't write it (the file isn't one of its masters, or
-    /// the local ID doesn't fit the file's style).</summary>
+    /// <summary>The value as the plugin stores the same FormID: the same number when the plugin writes it the same way;
+    /// null when the plugin can't write it (the file isn't one of its masters, or the local ID doesn't fit the file's
+    /// style).</summary>
     public uint? Recode(uint v)
     {
-        if (from.Decode(v).File == null) return v;
         if (Names(v) is not var (file, local)) return null;
         if (ListOf(file) is not { } written) return null;
         var list = to.List(written);
@@ -48,6 +47,9 @@ internal sealed class IdRecode(IdMap from, IdMap to, Func<string, Style> fileSty
         };
     }
 
+    /// <summary>Whether a value's index is past the end of the master's list (a HITME, read as the master itself).</summary>
+    public bool PastEnd(uint v) => from.Decode(v).File == null;
+
     /// <summary>Whether a value changes when the plugin writes it (or can't be written by the plugin at all).</summary>
     public bool Moves(uint v) => Recode(v) is not { } n || n != v;
 }
@@ -58,8 +60,10 @@ internal static class CleanRenumber
     public static readonly HashSet<string> Rewritten = new(StringComparer.Ordinal) { "XESP", "XTEL" };
 
     /// <summary>Whether a master body holds a value that moves for the plugin and names a FormID of the master's files
-    /// (outside skip): only such a body needs the renumbering and its Mutagen read; any other is copied as it is.</summary>
-    public static bool Needed(List<(string Type, byte[] Data)> fields, IdRecode recode, IReadOnlySet<string> skip)
+    /// (outside skip): only such a body needs the renumbering and its Mutagen read; any other is copied as it is. A
+    /// value past the end of the master's list counts only when it names a real record of the master (namesRecord), so
+    /// numbers such as the float 2.0 (40000000), which name the master's local ID 0 that way, don't ask for the read.</summary>
+    public static bool Needed(List<(string Type, byte[] Data)> fields, IdRecode recode, Func<string, uint, bool> namesRecord, IReadOnlySet<string> skip)
     {
         foreach (var (type, d) in fields)
         {
@@ -67,7 +71,7 @@ internal static class CleanRenumber
             for (int j = 0; j + 4 <= d.Length; j++)
             {
                 var v = BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(j));
-                if (recode.Moves(v) && recode.Names(v) != null) return true;
+                if (recode.Moves(v) && recode.Names(v) is { } n && (!recode.PastEnd(v) || namesRecord(n.File, n.Local))) return true;
             }
         }
         return false;

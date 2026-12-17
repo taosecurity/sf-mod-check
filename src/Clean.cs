@@ -722,6 +722,15 @@ public static class Clean
             foreach (var (k, v) in found) source[k] = (m, v.Sig, v.Body, v.Cell);
         }
 
+        // whether a (file, local ID) is a real record of that file, read raw once per file (a file that can't be found counts as yes)
+        var ownIds = new Dictionary<string, HashSet<uint>?>(StringComparer.OrdinalIgnoreCase);
+        bool NamesRecord(string file, uint local)
+        {
+            if (!ownIds.TryGetValue(file, out var own))
+                ownIds[file] = own = masters.Locate(file) is { } p ? PluginEdit.MasterRecords(file, p, n => StyleOf(n)).Own : null;
+            return own == null || own.Contains(local);
+        }
+
         // 0.35.0 (fix 25): a master whose FormIDs the plugin writes another way (a light or medium master's own records,
         // which it writes with a full index in its own file) gives bodies to renumber. A body with no value that moves
         // and names a FormID is copied as it is; for the others, the links Mutagen reads in that master's version (one
@@ -731,7 +740,12 @@ public static class Clean
         {
             if (sameIds[src.Master] || src.Sig != todo[k].Rec.Sig) continue;
             var fs = Subrecords.Parse(src.Body, out var bad);
-            if (bad != null || !CleanRenumber.Needed(fs, recodes[src.Master], CleanRenumber.Rewritten)) continue;
+            if (bad != null) continue;
+            // a master whose record IDs can't be read counts as needed: Fields then reads them again and skips the ref with why
+            bool needed;
+            try { needed = CleanRenumber.Needed(fs, recodes[src.Master], NamesRecord, CleanRenumber.Rewritten); }
+            catch (Exception e) when (Fatal.Recoverable(e)) { needed = true; }
+            if (!needed) continue;
             if (!needLinks.TryGetValue(src.Master, out var set)) needLinks[src.Master] = set = [];
             set.Add(k);
         }
@@ -756,15 +770,6 @@ public static class Clean
             }
             Log.Write($"clean: undelete: {keys.Count} ref(s) of {m} need their FormIDs renumbered for this plugin's master list; Mutagen read the links of {keys.Count(linksOf.ContainsKey)}");
         }
-        // whether a (file, local ID) is a real record of that file, read raw once per file (a file that can't be found counts as yes)
-        var ownIds = new Dictionary<string, HashSet<uint>?>(StringComparer.OrdinalIgnoreCase);
-        bool NamesRecord(string file, uint local)
-        {
-            if (!ownIds.TryGetValue(file, out var own))
-                ownIds[file] = own = masters.Locate(file) is { } p ? PluginEdit.MasterRecords(file, p, n => StyleOf(n)).Own : null;
-            return own == null || own.Contains(local);
-        }
-
         // the header's ONAM, as keys, for the entries to add
         var fields = Subrecords.Parse(input.AsSpan(24, (int)hsize), out var why);
         if (why != null) throw new EditRefusedException($"The plugin's header fields don't add up ({why}).", "Run `sf-mod-check check` on it; the header is damaged.");
@@ -808,11 +813,12 @@ public static class Clean
                 }
                 List<(string Type, byte[] Data)>? renumbered;
                 string? no;
-                try { renumbered = CleanRenumber.Fields(Subrecords.Parse(body, out _), recodes[src.Master], links, NamesRecord, CleanRenumber.Rewritten, out _, out no); }
+                int count = 0;
+                try { renumbered = CleanRenumber.Fields(Subrecords.Parse(body, out _), recodes[src.Master], links, NamesRecord, CleanRenumber.Rewritten, out count, out no); }
                 catch (Exception e) when (Fatal.Recoverable(e)) { renumbered = null; no = $"a master's record IDs can't be read ({e.GetType().Name}: {SafeText.OneLine(e.Message)})"; }
                 if (renumbered == null) { Skip(rec.Sig, fk, $"its version in {src.Master} needs its FormIDs renumbered for this plugin's master list, and {no}"); continue; }
                 body = PluginEdit.PackFields(renumbered);
-                result.Renumbered.Add(fk);
+                if (count > 0) result.Renumbered.Add(fk);
             }
             var stub = Subrecords.Parse(PluginEdit.Body(input, rec), out _);
             var stubName = stub.FirstOrDefault(f => f.Type == "NAME").Data;
