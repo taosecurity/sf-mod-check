@@ -7,6 +7,7 @@
 // Tests 1 and 2 use only APIs that existed before the change; on the old code (src changes stashed, 2026-12-16) test 1
 // failed with check's ERROR "Mutagen stopped reading the plugin" and test 2 with no load-order problem for the plugin
 // and an armor read error.
+using BuildKit;
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Records;
@@ -121,6 +122,35 @@ public class ReadSkipTests
         Assert.StartsWith("Mutagen can't read 1 record of this plugin (1 ARMO), so sf-mod-check left it out and didn't check its", one);
         // 0.35.0 bug hunt: one record is "it", not "them"
         Assert.EndsWith("xEdit and the Creation Kit may read it; the game's handling is not proven", one);
+    }
+
+    // 6. code review round 2 of 0.35.0: a record left out of one plugin's read hides that plugin's version from every
+    // later plugin too. A later patch that copies the master's armor unchanged undoes stray.esm's change, so it is not an
+    // ITM; conflict compared it with the master alone and called it one. Now a record left out of any plugin's read
+    // isn't compared and is counted under that plugin, as a record a partly read plugin may change (failed before the
+    // fix: UnrPatch.esm's A_Armor listed as an ITM, no "not compared" line).
+    [Fact]
+    public void Conflict_RecordLeftOutOfAnEarlierPlugin_NotComparedNotAnItm()
+    {
+        using var w = new World();
+        CleanUnreadableTests.Build(w, "stray", stray: true);
+        using (var g = new GameData(w.Dir))
+        {
+            var b = g.Open(CleanUnreadableTests_Base);
+            var patch = Plugin.New("UnrPatch.esm", PluginStyle.Full, "test", "made-up patch that copies the master's armor");
+            patch.Armors.GetOrAddAsOverride(b.Armors.Single());
+            PluginWriter.Write(patch, w.Dir, g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName(CleanUnreadableTests_Base)] });
+        }
+        var txt = Path.Combine(w.Sub("profile"), "Plugins.txt");
+        File.WriteAllLines(txt, ["*" + Extra, "*stray.esm", "*UnrPatch.esm"]);
+        var lo = LoadOrderSetup.Build(w.Dir, txt);
+        try
+        {
+            var result = Analyzer.Run(lo.Plugins);
+            Assert.DoesNotContain(result.Itms, i => i.Plugin.Equals("UnrPatch.esm", StringComparison.OrdinalIgnoreCase) && i.EditorID == "A_Armor");
+            Assert.Contains(result.Errors, e => e.StartsWith("stray.esm: 1 other ", StringComparison.OrdinalIgnoreCase) && e.Contains("was not compared", StringComparison.Ordinal));
+        }
+        finally { foreach (var p in lo.Plugins) p.Mod.Dispose(); }
     }
 
     const string CleanUnreadableTests_Base = CleanUdrTests.Base;

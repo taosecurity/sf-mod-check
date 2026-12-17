@@ -727,7 +727,7 @@ public static class Clean
         bool NamesRecord(string file, uint local)
         {
             if (!ownIds.TryGetValue(file, out var own))
-                ownIds[file] = own = masters.Locate(file) is { } p ? PluginEdit.MasterRecords(file, p, n => StyleOf(n)).Own : null;
+                ownIds[file] = own = masters.Locate(file) is { } p ? PluginEdit.MasterRecords(file, p, n => StyleOf(n), asRead: true).Own : null;
             return own == null || own.Contains(local);
         }
 

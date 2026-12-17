@@ -384,6 +384,16 @@ public static class Analyzer
         // (record, type) pairs: a record that mods give two types is compared once as each
         var pairs = targets.Select(t => (t.Key, t.Value)).Concat(otherTypes.SelectMany(o => o.Value.Select(t => (o.Key, t)))).ToList();
         bool IsTarget(FormKey fk, Type type) => targets.TryGetValue(fk, out var t) && (t == type || (otherTypes.TryGetValue(fk, out var more) && more.Contains(type)));
+        // Code review round 2 of 0.35.0: a record left out of a plugin's read (fix 21, ReadRepair) hides that version from
+        // the plugins after it too, which then looked like ITMs or like their own changes. Such a record isn't compared
+        // and is counted under each plugin that left it out, as a record a partly read plugin may change.
+        var leftOut = new Dictionary<FormKey, List<PluginInfo>>();
+        foreach (var p in plugins)
+            foreach (var fk in ReadRepair.LeftOutOf(p.Mod))
+            {
+                if (!leftOut.TryGetValue(fk, out var by)) leftOut[fk] = by = new();
+                by.Add(p);
+            }
         foreach (var group in pairs.GroupBy(t => t.Item2).OrderBy(g => g.Key.Name, StringComparer.Ordinal))
         {
             var type = group.Key;
@@ -463,6 +473,11 @@ public static class Analyzer
             if (++done % 5000 == 0) Info($"  {done}/{pairs.Count}");
             if (OverMemory()) throw MemoryStop($"comparing {TypeShort(type)} records ({done} of {pairs.Count} done)");
             found.TryGetValue(formKey, out var versions);
+            if (leftOut.TryGetValue(formKey, out var leftBy))
+            {
+                foreach (var s in leftBy) notCompared[s.FileName] = notCompared.GetValueOrDefault(s.FileName) + 1;
+                continue;
+            }
             if (versions is { Count: > 0 })
             {
                 // The first record with this FormID is the earlier of the record-type pass's first holder and this

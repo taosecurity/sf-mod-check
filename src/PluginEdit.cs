@@ -736,8 +736,10 @@ public static class PluginEdit
             + $"; the first is {SafeText.OneLine(first.Rec.Sig)} {first.Rec.FormId:X8}'s {TypeOf(first)} field at byte {first.At}";
     }
 
-    /// <summary>A master's own record IDs (raw header index), masked to its style, and the style.</summary>
-    internal static (HashSet<uint> Own, Style Style) MasterRecords(string master, string path, Func<string, Style?> masterStyle)
+    /// <summary>A master's own record IDs (raw header index), masked to its style, and the style. asRead (clean, code
+    /// review round 2 of 0.35.0): a record stored past the end of the master's list counts as its own too, as xEdit and
+    /// Mutagen read it (IdMap.DecodeAsRead; fix 12's real plugin stores its own records that way).</summary>
+    internal static (HashSet<uint> Own, Style Style) MasterRecords(string master, string path, Func<string, Style?> masterStyle, bool asRead = false)
     {
         var head = RawHeader.Read(path) ?? throw new EditRefusedException($"{master} ({path}) is not a plugin.", "Point at the real master file.");
         var own = new HashSet<uint>();
@@ -748,7 +750,7 @@ public static class PluginEdit
                 OnRecord = rec =>
                 {
                     var d = mIds.Decode(rec.FormId);
-                    if (d.File == master) own.Add(IdMap.Mask(d.Local, head.Style));
+                    if (d.File == master || (asRead && d.File == null)) own.Add(IdMap.Mask(d.Local, head.Style));
                 },
             }.Walk();
         return (own, head.Style);

@@ -109,6 +109,7 @@ public static class ReadRepair
         }
         mod.Dispose();
         if (parents.Count > 0) lostChildren.AddOrUpdate(next, parents);
+        leftOutKeys.AddOrUpdate(next, found.Unreadable.Select(u => FormKey.TryFactory(u.FormKey, out var k) ? k : (FormKey?)null).OfType<FormKey>().ToHashSet());
         skipped = SkippedText(found.Unreadable);
         warnings.Add(skipped);
         foreach (var u in found.Unreadable)
@@ -156,6 +157,17 @@ public static class ReadRepair
     /// count that record as a parent, never an ITM.</summary>
     public static bool LostChildren(object? mod, FormKey fk) =>
         mod is not null && lostChildren.TryGetValue(mod, out var s) && s.Contains(fk);
+
+    // Per plugin read: the records left out of it (code review round 2 of 0.35.0). A plugin that loads after it sees the
+    // version before it instead, so conflict doesn't compare those records (LeftOutOf).
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, HashSet<FormKey>> leftOutKeys = new();
+
+    /// <summary>The records left out of mod's read (a read Open returned) because Mutagen can't read them, empty when
+    /// none was.</summary>
+    public static IReadOnlySet<FormKey> LeftOutOf(object? mod) =>
+        mod is not null && leftOutKeys.TryGetValue(mod, out var s) ? s : NoKeys;
+
+    static readonly HashSet<FormKey> NoKeys = [];
 
     /// <summary>The records of bytes (as Mutagen keys them) that hold a record of found.Unreadable among their child
     /// records, read from the view in which those keep only their EditorID (Clean.MutagenView).</summary>

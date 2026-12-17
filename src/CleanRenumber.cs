@@ -82,7 +82,8 @@ internal static class CleanRenumber
     /// record of that file. Each 4-byte window, at every byte, whose value moves is looked at: a link value is
     /// renumbered; one the plugin can't write, or two overlapping link windows where one moves, is a refusal; a value
     /// that isn't a link but names a real record is a refusal (it can't be told whether it is a FormID), unless it
-    /// overlaps a link window; any other value is a number that only looks like a FormID and stays. Fields in skip
+    /// overlaps a link window or its index is past the end of the master's list (Mutagen reads a real such FormID as a
+    /// link, so it is a number); any other value is a number that only looks like a FormID and stays. Fields in skip
     /// (XESP and XTEL: fix 2 rewrites or removes them) aren't looked at. Returns the fields (the same list when nothing
     /// moved) and the number of values renumbered, or null with why.</summary>
     public static List<(string Type, byte[] Data)>? Fields(List<(string Type, byte[] Data)> fields, IdRecode recode, IReadOnlySet<(string, uint)> links,
@@ -114,7 +115,9 @@ internal static class CleanRenumber
                 if (!recode.Moves(v) && !isLink[j]) continue;
                 if (!isLink[j])
                 {
-                    if (!OverlapsLink(j) && recode.Names(v) is { } u && namesRecord(u.File, u.Local))
+                    // a value past the end of the master's list that isn't a link is a number (code review round 2):
+                    // Mutagen reads a real one as the master itself, so it would be among the links
+                    if (!OverlapsLink(j) && !recode.PastEnd(v) && recode.Names(v) is { } u && namesRecord(u.File, u.Local))
                     {
                         why = $"its {fields[f].Type} field holds {v:X8} at byte {j}, which names a record of {u.File} ({u.Local:X6}) that would need renumbering, but Mutagen doesn't read it as a link";
                         return null;

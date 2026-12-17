@@ -493,6 +493,9 @@ limits hit" section lists the plugin, the record type and, where Mutagen names i
 line then adds "read problems (records not compared ...)". Run `sf-mod-check check` on that plugin to see the record.
 Since 0.35.0 a record Mutagen can't read is left out and the rest of the plugin's records are still compared: each
 such record is named in the plugin's load-order problem, so plugins that stopped reading now show their full findings.
+The record itself isn't compared, in any plugin (the plugins after it would be judged against an earlier version, so a
+patch that undoes its change would look like an ITM); the "Tool limits hit" section counts it on that plugin's
+"not compared" line.
 
 **What it doesn't check:** the scripts' code and assets other than attached scripts, model paths, materials,
 textures, the `.mesh` geometry of the mods' own models and the sounds of the mods' own sound banks (face data, which only `release` looks for, voice files, music; see the
@@ -2823,7 +2826,7 @@ Things found and left alone, because they need an unusual file or setup and no w
 - In `--editorid-exceptions`, a line that is only `*` excepts every EditorID, and text before a `*` keeps any spaces in it.
 - The `--editorid-exceptions` WARNING "matches no record the plugin adds; remove the line" also fires for a line that names a record already starting with the prefix, or a `Name*` line whose records an exact-name line already covers. The line isn't needed in either case, so removing it is still right.
 - `clean` renumbers a master version's FormIDs only where Mutagen reads a value as a link. A data value in the same record that equals one of its link values is renumbered too; the proofs then fail and the plugin isn't kept (the original is untouched).
-- A record that holds children (a cell, world, dialogue or quest) and can't be read keeps only its EditorID in the read, so `conflict` may compare it as an override with no fields. No real case has been seen.
+- A record that holds children (a cell, world, dialogue or quest) and can't be read keeps only its EditorID in the read, so its children still read. `conflict` doesn't compare it, but `find` may show that plugin's version with no fields. No real case has been seen.
 - `find --fields` (text or `--tsv`) prints its "couldn't be read" notes before it looks up the EditorIDs of linked records. A plugin that fails only during that lookup leaves those cells without an EditorID and no note on stderr; `--json` lists it under `unread`.
 
 ## Build from source

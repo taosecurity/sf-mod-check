@@ -56,7 +56,8 @@ Since 0.35.0: `clean` also undeletes a deleted placed reference whose master ver
 (it renumbers the version's link FormIDs; a value it can't tell from a FormID leaves the reference deleted, with the
 reason). `check`, `conflict` and the other read commands go on past a record Mutagen can't read: they leave it out, name
 it in a `read` WARNING (up to 10, all in the log) and, in load-order commands, as a load-order problem, so plugins that
-stopped reading now show their full findings. `release --dmmdeps` counts a file DMMDeps matched from its cache as found
+stopped reading now show their full findings. `conflict` doesn't compare a record left out of any plugin (the plugins after
+it would be judged against an earlier version) and counts it on that plugin's "not compared" line. `release --dmmdeps` counts a file DMMDeps matched from its cache as found
 when the game's or a master's archives hold it, so it no longer reports a false PROBLEM for a vanilla file.
 
         sf-mod-check clean "C:\Mods\MyMod.esm"

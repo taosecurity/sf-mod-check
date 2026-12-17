@@ -51,7 +51,7 @@ public class CleanUdrMastersTests
     /// S_Ref (base S_Misc, so the ref's NAME is one of the master's own FormIDs). Mutagen writes a light or medium
     /// plugin's own IDs FE or FD style; the Creation Kit writes them with a full index (01000D87 and 010061B2
     /// in two real masters), so S_Ref's NAME is rewritten that way, as the real files have it.</summary>
-    static void SecondMaster(World w, PluginStyle style, bool cellIdInX = false, uint ownIndex = 1)
+    static void SecondMaster(World w, PluginStyle style, bool cellIdInX = false, uint ownIndex = 1, bool miscPastEnd = false)
     {
         using (var g = new GameData(w.Dir))
         {
@@ -72,6 +72,8 @@ public class CleanUdrMastersTests
         int changed = 0;
         bytes = PluginEdit.Rewrite(bytes, bytes[..(24 + (int)Bytes.U32(bytes, 4))], (rec, stored) =>
         {
+            // miscPastEnd: S_Misc's own FormID stored at ownIndex too, as fix 12's real plugin stores its own records
+            if (miscPastEnd && rec.Sig == "MISC") return new PluginEdit.RecordChange((ownIndex << 24) | (rec.FormId >> 24 == 0xFE ? rec.FormId & 0xFFF : rec.FormId & 0xFFFF), null);
             if (rec.Sig != "REFR") return null;
             var fields = Subrecords.Parse(PluginEdit.Body(bytes, rec), out _);
             var i = fields.FindIndex(f => f.Type == "NAME");
@@ -220,14 +222,19 @@ public class CleanUdrMastersTests
     // took such a value for "names no file" and copied it unchanged, so the plugin read it as itself: the diff proof
     // failed and nothing was kept. Now it is renumbered as the master's own record, S_Ref is undeleted with S_Misc as its
     // base, and the run is kept.
+    // miscPastEnd (code review round 2): S_Misc itself is stored past the end too. The check for a real record of the
+    // master read its records with the plain decode, so S_Misc wasn't one, the body was copied unchanged and nothing
+    // was kept (failed before the fix).
     [Theory]
-    [InlineData(PluginStyle.Medium)]
-    [InlineData(PluginStyle.Light)]
-    public void Undelete_RenumbersAMastersIdPastItsMasterList(PluginStyle style)
+    [InlineData(PluginStyle.Medium, false)]
+    [InlineData(PluginStyle.Light, false)]
+    [InlineData(PluginStyle.Medium, true)]
+    [InlineData(PluginStyle.Light, true)]
+    public void Undelete_RenumbersAMastersIdPastItsMasterList(PluginStyle style, bool miscPastEnd)
     {
         using var w = new World();
         BaseMaster(w);
-        SecondMaster(w, style, ownIndex: 2);
+        SecondMaster(w, style, ownIndex: 2, miscPastEnd: miscPastEnd);
         string[] two = [Base, Second];
         var (path, ids) = MakePlugin(w, "hitme-" + style, two, (g, mod) =>
             [(Cell)g.Open(Second).EnumerateMajorRecords<ICellGetter>().Single().DeepCopy()]);
@@ -316,6 +323,29 @@ public class CleanUdrMastersTests
         Assert.Null(CleanProof.RawUndeleteProblem(Body(0xFE000D87), Body(0x01000D87), true, recode));
         Assert.Equal("its NAME field changed", CleanProof.RawUndeleteProblem(Body(0xFE000D87), Body(0x01000D87), true));
         Assert.StartsWith("its NAME field changed", CleanProof.RawUndeleteProblem(Body(0xFE000D88), Body(0x01000D87), true, recode));
+    }
+
+    // 2f. code review round 2 (0.35.0 public): a value past the end of the master's list that Mutagen doesn't read as a
+    // link is a number (bytes inside a position's floats, such as 6000C2E1 at byte 6 of a real ref's DATA), not a
+    // FormID: Mutagen reads a real past-end FormID as the master itself, so it would be one of the links. Round 1 made
+    // such values name the master, and nine and eleven refs of two real plugins were left deleted ("Mutagen doesn't read
+    // it as a link"). Now they stay as they are and the link is renumbered (failed before the fix: null with that why).
+    [Fact]
+    public void Fields_PastEndNumberThatIsNoLink_Stays()
+    {
+        var plugin = new IdMap(Self, Style.Full, [(Base, Style.Full), (Second, Style.Light)]);
+        var recode = new IdRecode(new IdMap(Second, Style.Light, [(Base, Style.Full)]), plugin, f => f == Second ? Style.Light : Style.Full);
+        byte[] F(params uint[] v) => v.SelectMany(BitConverter.GetBytes).ToArray();
+        var links = new HashSet<(string, uint)> { (Second.ToLowerInvariant(), 0xD87) };
+        List<(string, byte[])> fields = [("NAME", F(0x01000D87)), ("DATA", F(0x60000D88, 0))];
+        var got = CleanRenumber.Fields(fields, recode, links, (file, _) => file.Equals(Second, StringComparison.OrdinalIgnoreCase), CleanRenumber.Rewritten, out var count, out var why);
+        Assert.True(got != null, why);
+        Assert.Equal(1, count);
+        Assert.Equal(F(0xFE000D87), got![0].Item2);
+        Assert.Equal(F(0x60000D88, 0), got[1].Item2);
+        // a value inside the list that names a real record and isn't a link is still a refusal
+        Assert.Null(CleanRenumber.Fields([("NAME", F(0x01000D87)), ("DATA", F(0x01000D88))], recode, links, (file, _) => file.Equals(Second, StringComparison.OrdinalIgnoreCase), CleanRenumber.Rewritten, out _, out var why2));
+        Assert.Contains("Mutagen doesn't read it as a link", why2);
     }
 
     static byte[] Body(uint name) => PluginEdit.PackFields([("NAME", BitConverter.GetBytes(name)), ("XESP", new byte[8] { 0x14, 0, 0, 0, 1, 0, 0, 0 })]);
