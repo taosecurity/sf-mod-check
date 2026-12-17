@@ -236,8 +236,11 @@ public static class TriagePlugins
         {
             OnRecord = rec =>
             {
-                var (origin, local, _) = ids.Decode(rec.FormId);
-                if (origin == null) { p.Undecodable++; return; }   // a master index past the list: the ids check reports it
+                // 0.35.0 (fix 12): a master index past the end of its list is the plugin's own record, as check and
+                // summary count it since 0.29.0 (it used to be left out, so triage said "0 new" where summary said 23);
+                // the ids check's WARNING still reports it, and the unused-master notes stay off for such a plugin
+                var (origin, local, _, past) = ids.DecodeAsRead(rec.FormId);
+                if (past) p.Undecodable++;
                 bool deleted = (rec.Flags & Flags.Deleted) != 0;
                 p.Used.Add(origin);
                 var t = Count(p.ByType, rec.Sig, 3);

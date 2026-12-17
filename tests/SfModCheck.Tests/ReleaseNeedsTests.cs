@@ -121,6 +121,12 @@ public class ReleaseNeedsTests
     }
 
     [Fact]
+    public void The_dmmdeps_pin_is_the_v0_4_4_build()
+    {
+        Assert.Equal("01c3b9ded583f59dd95217c8e516d3661d11d86991713fa3fa937f57296a0f69", ReleaseNeeds.DmmDepsSha256);
+    }
+
+    [Fact]
     public void A_dmmdeps_exe_with_another_hash_is_refused_and_not_run()
     {
         using var s = new Sandbox();
@@ -133,7 +139,7 @@ public class ReleaseNeedsTests
         var d = f.Where(x => x.Rule == "dmmdeps").ToList();
         Assert.True(d.Count == 1, List(f));
         Assert.Equal(Level.Problem, d[0].Level);
-        Assert.Contains("not the reviewed v0.4.3 build", d[0].Text);
+        Assert.Contains("not the reviewed v0.4.4 build", d[0].Text);
         Assert.Contains(ReleaseNeeds.Sha256(fake), d[0].Text);
         Assert.False(Directory.Exists(Path.Combine(s.Dir, "work", "dmmdeps")), "the scratch folder was made, so DMMDeps was about to run");
     }
@@ -153,7 +159,7 @@ public class ReleaseNeedsTests
     [Fact]
     public void Dmmdeps_043_warn_entries_the_zip_does_not_ship_are_dropped()
     {
-        // v0.4.3 lists every vanilla script a mod calls or extends in .achlist_warn; those are references to the game's
+        // DMMDeps (v0.4.3 and later) lists every vanilla script a mod calls or extends in .achlist_warn; those are references to the game's
         // file, not replacements, so only an entry the zip ships may become a "replaces the game's copy" REVIEW.
         var staged = new HashSet<string> { "scripts\\mymod\\own.pex", "scripts\\quest.pex" };
         var warn = new List<string> { "scripts\\actor.pex", "scripts\\debug.pex", "scripts\\quest.pex" };
@@ -195,6 +201,38 @@ public class ReleaseNeedsTests
             new HashSet<string>(StringComparer.OrdinalIgnoreCase), new Dictionary<string, HashSet<string>>()));
         Assert.Contains(findings, f => f.Level == Level.Problem && f.Text.Contains("needs textures\\gone.dds") && f.Text.Contains("Patch-0.1.0.zip"));
         Assert.DoesNotContain(findings, f => f.Text.Contains("actor.pex") || f.Text.Contains("b.pex"));
+    }
+
+    [Fact]
+    public void Dmmdeps_unshipped_stale_match_the_games_archives_hold_counts_as_found()
+    {
+        // 0.35.0 (fixes 27 and 29): DMMDeps' stale cache matched a game script the plugin calls in another mod's archive,
+        // so it moved to keep and came back "needs ... but it is not in the zip", although the game's own archive held it.
+        // A stale match the zip doesn't ship but the game's (or a master's) archives hold is a reference to that copy.
+        using var s = new Sandbox();
+        var plugin = Path.Combine(s.Sub("p"), "Patch.esm");
+        File.WriteAllBytes(plugin, ReleaseRulesTests.Plugin("Starfield.esm"));
+        var sources = new Dictionary<string, string>
+        {
+            ["scripts\\sq_madeupscript.pex"] = "OtherMod - Main.ba2",
+            ["textures\\gone.dds"] = "OtherMod - Textures.ba2",
+            ["meshes\\mine.nif"] = "OtherMod - Main.ba2",
+        };
+        var staged = new HashSet<string> { "meshes\\mine.nif" };
+        var keep = new HashSet<string>(StringComparer.Ordinal);
+        var findings = new List<ReleaseFinding>();
+        var inGame = new HashSet<string> { "scripts\\sq_madeupscript.pex", "meshes\\mine.nif" };
+        var warn = ReleaseNeeds.SortWarn("Patch.esm", plugin, ["scripts\\sq_madeupscript.pex", "textures\\gone.dds", "meshes\\mine.nif"],
+            sources, keep, staged, findings, inGame.Contains);
+        Assert.Empty(warn);
+        findings.AddRange(ReleaseNeeds.MapLists("Patch-0.1.0.zip", staged, [("Patch.esm", keep, warn, new List<string>())],
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase), new Dictionary<string, HashSet<string>>()));
+        var all = List(findings);
+        Assert.DoesNotContain(findings, f => f.Text.Contains("sq_madeupscript.pex"));
+        Assert.Contains(findings, f => f.Level == Level.Problem && f.Text.Contains("needs textures\\gone.dds"));
+        Assert.DoesNotContain(findings, f => f.Level == Level.Problem && f.Text.Contains("mine.nif"));
+        Assert.Single(findings, f => f.Level == Level.Note && f.Text.Contains("2 file(s)") && f.Text.Contains("counted as found"));
+        Assert.True(findings.Count == 2, all);
     }
 
     [Fact]

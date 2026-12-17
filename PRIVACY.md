@@ -53,7 +53,7 @@ temp folder.
 ## Other programs it starts
 
 Only on request, and only the exact build it checks by SHA-256: `release --dmmdeps <exe>` starts DMMDeps
-(`dmmdeps-fat.exe`, v0.4.3) and `release --papyrus <exe>` starts papyrus-tools (v0.16.3). Both are other
+(`dmmdeps-fat.exe`, v0.4.4) and `release --papyrus <exe>` starts papyrus-tools (v0.16.3). Both are other
 people's programs that run on your computer on the temp copy; what they do is covered by their own documents. Without those options it starts nothing.
 
 ## Personal data

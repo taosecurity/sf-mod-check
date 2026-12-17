@@ -1,0 +1,174 @@
+// `clean` fix 2's renumbering (0.35.0, next step 25): a master whose FormIDs the plugin writes another way (a light or
+// medium master's own records, which it writes with a full index in its own file; a master whose master list doesn't
+// start the plugin's) gives a body whose FormIDs must be re-encoded for the plugin's master list before it is copied.
+// Fix 2 renumbers only the values Mutagen reads as links of that record; the raw proof accepts only those changes.
+using System.Buffers.Binary;
+
+namespace SfModCheck;
+
+/// <summary>Re-encodes FormIDs stored in one file (a master) for another file's master list (the plugin).</summary>
+internal sealed class IdRecode(IdMap from, IdMap to, Func<string, Style> fileStyle)
+{
+    /// <summary>The plugin's style list a file is in (null when the plugin doesn't list it).</summary>
+    Style? ListOf(string file)
+    {
+        foreach (var s in new[] { Style.Full, Style.Medium, Style.Light })
+            if (to.List(s).Any(m => m.Equals(file, StringComparison.OrdinalIgnoreCase))) return s;
+        return null;
+    }
+
+    /// <summary>The file and local ID a value names in the master, or null when it names no file there (an index past
+    /// the end of its list) or its local ID doesn't fit the file's style (a light file's IDs have 12 bits, a medium
+    /// file's 16), so it can't be one of that file's FormIDs.</summary>
+    public (string File, uint Local)? Names(uint v)
+    {
+        var d = from.Decode(v);
+        if (d.File == null) return null;
+        var style = d.File.Equals(from.Self, StringComparison.OrdinalIgnoreCase) ? from.SelfStyle : fileStyle(d.File);
+        return IdMap.Mask(d.Local, style) == d.Local ? (d.File, d.Local) : null;
+    }
+
+    /// <summary>The value as the plugin stores the same FormID: the same number when the master names no file with it
+    /// or the plugin writes it the same way; null when the plugin can't write it (the file isn't one of its masters, or
+    /// the local ID doesn't fit the file's style).</summary>
+    public uint? Recode(uint v)
+    {
+        if (from.Decode(v).File == null) return v;
+        if (Names(v) is not var (file, local)) return null;
+        if (ListOf(file) is not { } written) return null;
+        var list = to.List(written);
+        int idx = -1;
+        for (int i = 0; i < list.Count; i++)
+            if (list[i].Equals(file, StringComparison.OrdinalIgnoreCase)) { idx = i; break; }
+        return written switch
+        {
+            Style.Light => 0xFE000000u | ((uint)idx << 12) | local,
+            Style.Medium => 0xFD000000u | ((uint)idx << 16) | local,
+            _ => ((uint)idx << 24) | local,
+        };
+    }
+
+    /// <summary>Whether a value changes when the plugin writes it (or can't be written by the plugin at all).</summary>
+    public bool Moves(uint v) => Recode(v) is not { } n || n != v;
+}
+
+internal static class CleanRenumber
+{
+    /// <summary>XESP and XTEL: fix 2 sets the first to the player and removes the second, so neither is renumbered.</summary>
+    public static readonly HashSet<string> Rewritten = new(StringComparer.Ordinal) { "XESP", "XTEL" };
+
+    /// <summary>Whether a master body holds a value that moves for the plugin and names a FormID of the master's files
+    /// (outside skip): only such a body needs the renumbering and its Mutagen read; any other is copied as it is.</summary>
+    public static bool Needed(List<(string Type, byte[] Data)> fields, IdRecode recode, IReadOnlySet<string> skip)
+    {
+        foreach (var (type, d) in fields)
+        {
+            if (skip.Contains(type)) continue;
+            for (int j = 0; j + 4 <= d.Length; j++)
+            {
+                var v = BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(j));
+                if (recode.Moves(v) && recode.Names(v) != null) return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>A master version's fields renumbered for the plugin (fix 2, 0.35.0). links are the (file, local) keys
+    /// Mutagen reads as this record's links, files in lower case; namesRecord says whether a (file, local) is a real
+    /// record of that file. Each 4-byte window, at every byte, whose value moves is looked at: a link value is
+    /// renumbered; one the plugin can't write, or two overlapping link windows where one moves, is a refusal; a value
+    /// that isn't a link but names a real record is a refusal (it can't be told whether it is a FormID), unless it
+    /// overlaps a link window; any other value is a number that only looks like a FormID and stays. Fields in skip
+    /// (XESP and XTEL: fix 2 rewrites or removes them) aren't looked at. Returns the fields (the same list when nothing
+    /// moved) and the number of values renumbered, or null with why.</summary>
+    public static List<(string Type, byte[] Data)>? Fields(List<(string Type, byte[] Data)> fields, IdRecode recode, IReadOnlySet<(string, uint)> links,
+        Func<string, uint, bool> namesRecord, IReadOnlySet<string> skip, out int renumbered, out string? why)
+    {
+        renumbered = 0;
+        why = null;
+        var result = fields;
+        for (int f = 0; f < fields.Count; f++)
+        {
+            if (skip.Contains(fields[f].Type)) continue;
+            var d = fields[f].Data;
+            if (d.Length < 4) continue;
+            bool IsLink(int j) => recode.Names(BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(j))) is { } n && links.Contains((n.File.ToLowerInvariant(), n.Local));
+            var isLink = new bool[d.Length - 3];
+            for (int j = 0; j < isLink.Length; j++) isLink[j] = IsLink(j);
+            bool OverlapsLink(int j)
+            {
+                for (int k = Math.Max(0, j - 3); k <= Math.Min(isLink.Length - 1, j + 3); k++)
+                    if (k != j && isLink[k]) return true;
+                return false;
+            }
+            byte[]? copy = null;
+            int lastEnd = -1;
+            bool lastMoves = false;
+            for (int j = 0; j < isLink.Length; j++)
+            {
+                var v = BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(j));
+                if (!recode.Moves(v) && !isLink[j]) continue;
+                if (!isLink[j])
+                {
+                    if (!OverlapsLink(j) && recode.Names(v) is { } u && namesRecord(u.File, u.Local))
+                    {
+                        why = $"its {fields[f].Type} field holds {v:X8} at byte {j}, which names a record of {u.File} ({u.Local:X6}) that would need renumbering, but Mutagen doesn't read it as a link";
+                        return null;
+                    }
+                    continue;
+                }
+                bool moves = recode.Moves(v);
+                if (j < lastEnd && (moves || lastMoves))
+                {
+                    why = $"its {fields[f].Type} field holds two overlapping values that both look like FormIDs (at byte {j}), so it can't be told which one to renumber";
+                    return null;
+                }
+                lastEnd = j + 4;
+                lastMoves = moves;
+                if (!moves) continue;
+                if (recode.Recode(v) is not { } n)
+                {
+                    var u = recode.Names(v)!.Value;
+                    why = $"its {fields[f].Type} field links to {u.Local:X6}:{u.File}, which the plugin can't name (that file isn't one of its masters)";
+                    return null;
+                }
+                copy ??= (byte[])d.Clone();
+                BinaryPrimitives.WriteUInt32LittleEndian(copy.AsSpan(j), n);
+                renumbered++;
+            }
+            if (copy != null)
+            {
+                if (ReferenceEquals(result, fields)) result = [.. fields];
+                result[f] = (fields[f].Type, copy);
+            }
+        }
+        return result;
+    }
+
+    /// <summary>The raw proof's rule for one field (0.35.0): the new bytes are the master's, apart from 4-byte windows
+    /// that hold the master's value re-encoded for the plugin (a value that moves). Recode is the proof's own, built
+    /// from the two files' headers.</summary>
+    public static bool OnlyRenumbered(byte[] master, byte[] now, IdRecode? recode)
+    {
+        if (master.Length != now.Length) return false;
+        for (int i = 0; i < master.Length; i++)
+        {
+            if (master[i] == now[i]) continue;
+            if (recode == null) return false;
+            bool explained = false;
+            for (int s = Math.Max(0, i - 3); s <= i && s + 4 <= master.Length; s++)
+            {
+                if (!master.AsSpan(s, i - s).SequenceEqual(now.AsSpan(s, i - s))) continue;
+                var v = BinaryPrimitives.ReadUInt32LittleEndian(master.AsSpan(s));
+                if (recode.Recode(v) is { } n && n != v && n == BinaryPrimitives.ReadUInt32LittleEndian(now.AsSpan(s)))
+                {
+                    i = s + 3;
+                    explained = true;
+                    break;
+                }
+            }
+            if (!explained) return false;
+        }
+        return true;
+    }
+}

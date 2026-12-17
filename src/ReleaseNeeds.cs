@@ -7,7 +7,7 @@
 //                      would otherwise hide a script the release lost. A missing path the overridden master record
 //                      names too is inherited (often Bethesda's own) and not reported, as the assets check does.
 //                      Without DMMDeps, model paths are checked the same way (model-missing, a WARNING).
-//   2. dmmdeps         optional (--dmmdeps <exe>, SHA-256 pinned to the reviewed v0.4.3 build): run as
+//   2. dmmdeps         optional (--dmmdeps <exe>, SHA-256 pinned to the reviewed v0.4.4 build): run as
 //                      the author's earlier Python release check runs it (a cache pass with --gameroot, then the real pass on a scratch
 //                      Data folder holding the zip's loose files and its archives' contents) and its lists mapped
 //                      as the earlier Python check maps them.
@@ -30,8 +30,8 @@ namespace SfModCheck;
 
 public static class ReleaseNeeds
 {
-    /// <summary>DMMDeps v0.4.3 (dmmdeps-fat.exe), reviewed 2026-10-28; the same pin as the author's earlier Python release check.</summary>
-    public const string DmmDepsSha256 = "2b9659fc8af4159ed817fb1d92d224ac2dbf5f530fec213394938e40d61562dc";
+    /// <summary>DMMDeps v0.4.4 (dmmdeps-fat.exe), the release asset's SHA-256 as checked 2026-12-15.</summary>
+    public const string DmmDepsSha256 = "01c3b9ded583f59dd95217c8e516d3661d11d86991713fa3fa937f57296a0f69";
 
     /// <summary>Seconds one DMMDeps run may take.</summary>
     public static int DmmDepsTimeoutSeconds = 900;
@@ -427,7 +427,7 @@ public static class ReleaseNeeds
 
     static readonly Regex Generated = new(@"\.achlist|_deps(_parent|_missing)?\.(csv|json)$");
 
-    /// <summary>True for a file DMMDeps writes (its lists and _deps reports, v0.4.3 names included).</summary>
+    /// <summary>True for a file DMMDeps writes (its lists and _deps reports, v0.4.3 and later names included).</summary>
     internal static bool IsGeneratedName(string name) => Generated.IsMatch(name);
 
     /// <summary>A path the way the earlier Python check compares DMMDeps' lists: lower case, backslashes, no "data\" in front.</summary>
@@ -458,8 +458,8 @@ public static class ReleaseNeeds
         {
             Log.Write($"dmmdeps: {exe} has SHA-256 {digest}, not {DmmDepsSha256}: not run");
             findings.Add(new(Level.Problem, "dmmdeps",
-                $"{Path.GetFileName(exe)} is not the reviewed v0.4.3 build of DMMDeps (SHA-256 {digest}), so it was not run. " +
-                "Give --dmmdeps the dmmdeps-fat.exe from DMMDeps v0.4.3, or leave --dmmdeps out."));
+                $"{Path.GetFileName(exe)} is not the reviewed v0.4.4 build of DMMDeps (SHA-256 {digest}), so it was not run. " +
+                "Give --dmmdeps the dmmdeps-fat.exe from DMMDeps v0.4.4, or leave --dmmdeps out."));
             return;
         }
         var data = Path.GetFullPath(c.DataDir).TrimEnd('\\', '/');
@@ -512,7 +512,8 @@ public static class ReleaseNeeds
                 {
                     var keep = ReadList(Path.Combine(scratch, stem + ".achlist")).ToHashSet(StringComparer.Ordinal);
                     var sources = ReadParentSources(Path.Combine(scratch, stem + "_deps.json"));
-                    var warn = SortWarn(name, plugin, ReadList(Path.Combine(scratch, stem + ".achlist_warn")), sources, keep, staged, findings);
+                    var warn = SortWarn(name, plugin, ReadList(Path.Combine(scratch, stem + ".achlist_warn")), sources, keep, staged, findings,
+                        index == null ? null : index.Has);
                     lists.Add((name, keep, warn, ReadList(Path.Combine(scratch, stem + ".achlist_discard"))));
                 }
                 catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
@@ -636,9 +637,11 @@ public static class ReleaseNeeds
     /// in an official archive stays a "replaces the game's copy" REVIEW; a match in an archive of one of the plugin's
     /// masters is a REVIEW naming that archive; any other match is a stale cache entry, and the file counts as found
     /// (moved to keep), with one NOTE per plugin. A master's file the zip doesn't ship (staged given) is only a reference to
-    /// the master's copy, not a replacement, so it makes no REVIEW. Returns the warn list left for the usual mapping.</summary>
+    /// the master's copy, not a replacement, so it makes no REVIEW. A stale match the zip doesn't ship counts as found only
+    /// when elsewhere (the game's and the masters' archives) holds it; otherwise it moves to keep, so MapLists reports it
+    /// missing, and the NOTE doesn't count it (0.35.0, fixes 27 and 29). Returns the warn list left for the usual mapping.</summary>
     internal static List<string> SortParentMatches(string name, string plugin, List<string> warn, IReadOnlyDictionary<string, string> sources,
-        HashSet<string> keep, List<ReleaseFinding> findings, HashSet<string>? staged = null)
+        HashSet<string> keep, List<ReleaseFinding> findings, HashSet<string>? staged = null, Func<string, bool>? elsewhere = null)
     {
         var masters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try { foreach (var m in ReleaseRules.Masters(plugin)) masters.Add(Path.GetFileNameWithoutExtension(m)); }
@@ -657,11 +660,19 @@ public static class ReleaseNeeds
                 if (staged == null || staged.Contains(p))
                     findings.Add(new(Level.Review, "dmmdeps", $"{name} uses {p}, which is also in its master's archive {file} (DMMDeps): make sure replacing the master mod's copy is deliberate"));
             }
-            else
+            else if (staged == null || staged.Contains(p))
             {
                 keep.Add(p);
                 stale[file] = stale.GetValueOrDefault(file) + 1;
             }
+            // 0.35.0 (fixes 27 and 29): a file the zip doesn't ship but the game's (or a master's) archives hold is a
+            // reference to that copy, found; only a file found in none of them stays in keep, to be a PROBLEM there
+            else if (elsewhere?.Invoke(p) == true)
+            {
+                Log.Write($"dmmdeps: {name}: {p} (matched in {file}) is not in the zip but is in the game's or a master's archives: counted as found");
+                stale[file] = stale.GetValueOrDefault(file) + 1;
+            }
+            else keep.Add(p);
         }
         if (stale.Count > 0)
         {
@@ -672,7 +683,7 @@ public static class ReleaseNeeds
         return left;
     }
 
-    /// <summary>DMMDeps v0.4.3 lists every game script a mod calls or extends in its warn list. An entry the zip doesn't
+    /// <summary>DMMDeps (v0.4.3 and later) lists every game script a mod calls or extends in its warn list. An entry the zip doesn't
     /// ship is a reference to the game's file, not a replacement of it, so it is dropped before any REVIEW is made.</summary>
     internal static List<string> DropUnshipped(List<string> warn, HashSet<string> staged) => warn.Where(staged.Contains).ToList();
 
@@ -680,8 +691,8 @@ public static class ReleaseNeeds
     /// so a file the zip lacks is still a PROBLEM there), then the entries the zip doesn't ship dropped (code review round 4:
     /// dropping them first hid that PROBLEM).</summary>
     internal static List<string> SortWarn(string name, string plugin, List<string> warn, IReadOnlyDictionary<string, string> sources,
-        HashSet<string> keep, HashSet<string> staged, List<ReleaseFinding> findings) =>
-        DropUnshipped(SortParentMatches(name, plugin, warn, sources, keep, findings, staged), staged);
+        HashSet<string> keep, HashSet<string> staged, List<ReleaseFinding> findings, Func<string, bool>? elsewhere = null) =>
+        DropUnshipped(SortParentMatches(name, plugin, warn, sources, keep, findings, staged, elsewhere), staged);
 
     static List<string> ReadList(string path)
     {

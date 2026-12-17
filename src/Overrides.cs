@@ -90,7 +90,10 @@ public static class Overrides
                 // cells, a quest or topic with dialogue) has to be there for its children, even when it changed nothing
                 // itself; xEdit's "Remove ITM" keeps those too. (Sweep 2026-11-09 over three real
                 // plugins, a conflict patch among them.)
-                bool parent = rec is IMajorRecordGetterEnumerable holder && holder.EnumerateMajorRecords().Any(c => c.FormKey != rec.FormKey);
+                // Fix 21 (0.35.0): a parent whose child record was left out of the read (ReadRepair, Mutagen can't
+                // read it) holds that child in the plugin too.
+                bool parent = (rec is IMajorRecordGetterEnumerable holder && holder.EnumerateMajorRecords().Any(c => c.FormKey != rec.FormKey))
+                              || ReadRepair.LostChildren(plugin, rec.FormKey);
                 if (parent && compared == null) { parents++; continue; }
                 var started = tResolve.Elapsed;
                 tResolve.Start();

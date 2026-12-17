@@ -630,7 +630,8 @@ public static class Analyzer
                 // A quest is such a parent only when this plugin's copy holds child records (its topics and dialogue lines);
                 // a quest copied with nothing under it is still an ITM (2026-11-16; matches sfmodcheck check's itm rule).
                 if (intended[i].Count == 0 && !unsure[i] && !versions[i].Plugin.Official && versions[i].Rec is not (ICellGetter or IWorldspaceGetter or IDialogTopicGetter)
-                    && !(versions[i].Rec is IQuestGetter && versions[i].Rec is IMajorRecordGetterEnumerable kids && kids.EnumerateMajorRecords().Any()))
+                    && !(versions[i].Rec is IQuestGetter && versions[i].Rec is IMajorRecordGetterEnumerable kids && kids.EnumerateMajorRecords().Any())
+                    && !ReadRepair.LostChildren(versions[i].Plugin.Mod, formKey))   // fix 21: its child was left out of the read
                 {
                     var r = versions[i].Rec;
                     recItms.Add(new(versions[i].Plugin.FileName, formKey, r.Registration.ClassType.Name, SafeText.OneLine(r.EditorID)));

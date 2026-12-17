@@ -274,6 +274,7 @@ public static class CleanProof
         foreach (var group in versions.GroupBy(v => v.Value.Master, StringComparer.OrdinalIgnoreCase))
         {
             var bodies = MasterBodies(group.Key, group.Select(g => g.Key).ToHashSet(), masters);
+            var recode = Recode(outPath, group.Key, masters);   // the new file's master list (fix 3 may have dropped one)
             foreach (var (key, _) in group)
             {
                 var shown = $"{outIx.Records[key].Sig} [{key.Show(name)}]";
@@ -282,7 +283,7 @@ public static class CleanProof
                 var stored = outBytes.AsSpan((int)info.Offset + 24, (int)BitConverter.ToUInt32(outBytes, (int)info.Offset + 4));
                 var ob = (info.Flags & Flags.Compressed) == 0 ? stored.ToArray() : Subrecords.Decompress(stored, out _);
                 if (ob == null) return $"{shown} was undeleted, but its body doesn't unpack";
-                if (RawUndeleteProblem(ob, mb, (info.Flags & SfModCheck.Clean.PersistentFlag) != 0) is { } why) return $"{shown} was undeleted, but {why} (against {group.Key})";
+                if (RawUndeleteProblem(ob, mb, (info.Flags & SfModCheck.Clean.PersistentFlag) != 0, recode) is { } why) return $"{shown} was undeleted, but {why} (against {group.Key})";
             }
         }
         Log.Write($"clean: proof diff: {versions.Count} undeleted ref(s) re-proved against their master version" +
@@ -363,10 +364,22 @@ public static class CleanProof
         return found;
     }
 
+    /// <summary>The proof's own re-encoding of a master's stored FormIDs for the plugin, from the two files' headers
+    /// (0.35.0, fix 25), or null when a header can't be read.</summary>
+    static IdRecode? Recode(string pluginPath, string master, MasterSet masters)
+    {
+        if (RawHeader.Read(pluginPath) is not { } ph || masters.Locate(master) is not { } mp || RawHeader.Read(mp) is not { } mh) return null;
+        Style StyleOf(string f) => f.Equals(master, StringComparison.OrdinalIgnoreCase) ? mh.Style : masters.Locate(f) is { } p && RawHeader.Read(p) is { } h ? h.Style : Style.Full;
+        var plugin = new IdMap(Path.GetFileName(pluginPath), ph.Style, ph.Masters.Select(m => (m, StyleOf(m))));
+        return new IdRecode(new IdMap(master, mh.Style, mh.Masters.Select(m => (m, StyleOf(m)))), plugin, StyleOf);
+    }
+
     /// <summary>The raw rule for an undeleted ref: its fields are the master version's in the same order and byte for
     /// byte, except that XTEL is gone, XESP is there once (the master's bytes or 8 new ones, with flags 1) and DATA's Z
-    /// (bytes 8 to 12) is -30000 for a temporary ref.</summary>
-    internal static string? RawUndeleteProblem(byte[] outBody, byte[] masterBody, bool persistent)
+    /// (bytes 8 to 12) is -30000 for a temporary ref. 0.35.0 (fix 25): a field may also differ in 4-byte values that
+    /// hold the master's FormID as this plugin writes it (recode; the Mutagen compare before this one proves they are
+    /// links that still name the same records).</summary>
+    internal static string? RawUndeleteProblem(byte[] outBody, byte[] masterBody, bool persistent, IdRecode? recode = null)
     {
         var a = Subrecords.Parse(masterBody, out var pa);
         var b = Subrecords.Parse(outBody, out var pb);
@@ -391,7 +404,7 @@ public static class CleanProof
                 if (System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(rb[i].Data.AsSpan(8)) != SfModCheck.Clean.HiddenZ) return "its DATA's Z isn't -30000";
                 continue;
             }
-            if (!ra[i].Data.AsSpan().SequenceEqual(rb[i].Data)) return $"its {ra[i].Type} field changed";
+            if (!CleanRenumber.OnlyRenumbered(ra[i].Data, rb[i].Data, recode)) return $"its {ra[i].Type} field changed{(recode == null ? "" : " (more than a FormID renumbered for the plugin's master list)")}";
         }
         return null;
     }

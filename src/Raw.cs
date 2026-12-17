@@ -189,7 +189,11 @@ public sealed class IdMap
     {
         var one = count == 1;
         var shown = string.Join(", ", examples.Take(3)) + (count > 3 ? $" and {count - 3} more" : "");
+        // 0.35.0 (fix 12): the note on separate numbering, because a plugin with 3 masters (2 full, 1 light) whose own
+        // records are written at 03 looked like a false warning (its full-style index counts only the 2 full masters)
         return $"{(one ? "1 record has" : $"{count} records have")} a FormID whose master index is past the end of the plugin's master list ({shown}). " +
+               "Starfield numbers full, medium and light masters separately: a full FormID's index counts only the full masters, " +
+               "and the plugin's own records come right after the last of them. " +
                $"sf-mod-check counts {(one ? "it as a new record" : "them as new records")} of this plugin, as xEdit (which calls such a FormID a HITME) " +
                $"and Mutagen read {(one ? "it" : "them")}; how the game reads {(one ? "it" : "them")} is not proven. Renumbering {(one ? "it" : "them")} " +
                "into the plugin's own range (xEdit: right-click > Change FormID) removes the doubt.";

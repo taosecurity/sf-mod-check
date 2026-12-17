@@ -216,6 +216,34 @@ public class TriagePluginsTests
         None(f, TriageLevel.Look, "ONAM");
     }
 
+    /// <summary>0.35.0 (fix 12): a light plugin with two full masters and one light master whose own record is written
+    /// at full index 03 (the count of all its masters, one past its two full masters, as a real plugin had it). Triage
+    /// left such a record out of both counts ("1 records: 0 new, 0 overrides") while check and summary count it as new.</summary>
+    [Fact]
+    public void A_record_past_the_full_master_list_counts_as_new_like_summary_counts_it()
+    {
+        using var game = new Game(dlc: false);
+        game.Mod("TrFull.esm", (m, open) => m.Keywords.AddNew("TrFull_Kw"), style: PluginStyle.Full);
+        game.Mod("TrLight.esm", (m, open) => m.Keywords.AddNew("TrLight_Kw"));
+        var path = game.Mod("TrPast.esm", (m, open) =>
+        {
+            m.Keywords.AddNew("TrPast_Kw");
+            var list = m.FormLists.AddNew("TrPast_List");
+            foreach (var n in new[] { "Starfield.esm", "TrFull.esm", "TrLight.esm" })
+                list.Items.Add(open(n).Keywords.First().FormKey.ToLink<IStarfieldMajorRecordGetter>());
+        });
+        var b = File.ReadAllBytes(path);
+        var head = RawHeader.Read(path)!;
+        Assert.Equal(3, head.Masters.Count);
+        var kw = Bytes.Items(b).Single(i => i.Sig == "KYWD");
+        var stored = 0x03000000u | (Bytes.U32(b, kw.Off + 12) & 0xFFF);
+        Bytes.SetU32(b, kw.Off + 12, stored);
+        File.WriteAllBytes(path, b);
+
+        var f = Run(game.Context());
+        One(f, TriageLevel.Note, "trpast.esm", "2 records: 2 new, 0 overrides of other plugins' records");
+    }
+
     [Fact]
     public void A_missing_master_is_a_look_and_the_rest_is_still_reported()
     {

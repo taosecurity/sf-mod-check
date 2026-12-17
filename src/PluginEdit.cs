@@ -737,7 +737,7 @@ public static class PluginEdit
     }
 
     /// <summary>A master's own record IDs (raw header index), masked to its style, and the style.</summary>
-    static (HashSet<uint> Own, Style Style) MasterRecords(string master, string path, Func<string, Style?> masterStyle)
+    internal static (HashSet<uint> Own, Style Style) MasterRecords(string master, string path, Func<string, Style?> masterStyle)
     {
         var head = RawHeader.Read(path) ?? throw new EditRefusedException($"{master} ({path}) is not a plugin.", "Point at the real master file.");
         var own = new HashSet<uint>();

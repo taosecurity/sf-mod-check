@@ -191,20 +191,46 @@ public class CleanUdrTests
         Assert.Contains(itms, k => r.Skipped.Any(s => s.FormKey == k && s.Reason.Contains("deleted too")));
     }
 
-    // 2. a master whose FormIDs the plugin writes another way (Starfield.esm is index 1 here, but writes itself as index 0)
-    // isn't copied: every ref is left deleted with why, and the bytes are the input's
+    // 2. a master whose FormIDs the plugin writes another way (Starfield.esm is index 1 here, but writes itself as index 0).
+    // 0.34.0 left every ref deleted ("would need its FormIDs renumbered"); 0.35.0 (fix 25) renumbers the links of each
+    // master version (NAME; XESP and XTEL are rewritten or removed anyway): all 5 are undeleted with the master's bases,
+    // and the whole run passes the three proofs.
     [Fact]
-    public void Undelete_SkipsAMasterThatNeedsRenumbering()
+    public void Undelete_RenumbersAMasterWrittenAnotherWay()
     {
         using var w = new World();
         string[] two = [World.Full, Base];
-        var (path, _) = Build(w, "udr-renum", PluginStyle.Full, two);
+        var (path, ids) = Build(w, "udr-renum", PluginStyle.Full, two);
         var input = File.ReadAllBytes(path);
-        using var masters = Open(w, two);
-        var r = Clean.UndeleteRefs(input, Path.GetFileName(path), masters);
-        Assert.Empty(r.Undeleted);
-        Assert.Equal(5, r.Skipped.Count(s => s.Reason.Contains("renumbered")));
-        Assert.Same(input, r.Output);
+        var name = Path.GetFileName(path);
+        using var set = Open(w, two);
+        var udr = Clean.UndeleteRefs(input, name, set);
+        Assert.Equal(["U_Actor", "U_Door", "U_Haz", "U_Keep", "U_Pop"], udr.Undeleted.Select(u => u.EditorId!).Order());
+        Assert.Equal(5, udr.Renumbered.Count);
+        Assert.DoesNotContain(udr.Skipped, s => s.Reason.Contains("renumbered"));
+
+        // the bases as Mutagen reads them are the master's
+        using (var outMod = Read(udr.Output, name, set))
+        {
+            var baseMod = set.Open(Base);
+            foreach (var e in new[] { "U_Pop", "U_Door", "U_Keep" })
+                Assert.Equal(baseMod.EnumerateMajorRecords<IPlacedObjectGetter>().Single(x => x.EditorID == e).Base.FormKey,
+                             outMod.EnumerateMajorRecords<IPlacedObjectGetter>().Single(x => x.EditorID == e).Base.FormKey);
+            Assert.Equal(baseMod.EnumerateMajorRecords<IPlacedNpcGetter>().Single().Base.FormKey, outMod.EnumerateMajorRecords<IPlacedNpcGetter>().Single().Base.FormKey);
+            Assert.Equal(baseMod.EnumerateMajorRecords<IPlacedHazardGetter>().Single().Hazard.FormKey, outMod.EnumerateMajorRecords<IPlacedHazardGetter>().Single().Hazard.FormKey);
+        }
+        // stored: U_Pop's NAME at index 1 (Starfield.esm's place in this plugin)
+        var rec = PluginEdit.Layout(udr.Output).Records.Single(x => x.FormId == ids["U_Pop"]);
+        Assert.Equal(0x01u, BitConverter.ToUInt32(Subrecords.Parse(PluginEdit.Body(udr.Output, rec), out _).Single(f => f.Type == "NAME").Data) >> 24);
+
+        // the whole run, proved
+        var itm = Clean.RemoveItms(udr.Output, name, set);
+        var mast = Clean.DropUnusedMasters(itm.Output, name, set);
+        var h = Clean.FixHeader(input, mast.Output, name, set);
+        var claims = CleanProof.Claims(path, itm, mast, set, udr);
+        var o = CleanProof.Prove(path, h.Output, claims, w.Dir, [w.Dir], dataIsOwnFolder: true, Path.Combine(w.Sub("out-renum"), name));
+        Assert.True(o.Failed == null, Shown(o));
+        Assert.True(o.Kept);
     }
 
     // 3. a compressed deleted ref stays compressed (Choices made overnight: the input's Compressed flag is kept), and an

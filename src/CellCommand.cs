@@ -824,7 +824,7 @@ public static class CellCommand
         } + $" in {plugins.Count} plugins" + (notFoundWhy != null ? $": {notFoundWhy}" : "");
         var hintText = (kind == Kind.EditorId ? "EditorIDs must match exactly (letter case doesn't matter). " : "") +
                        $"The load order searched was {lo.OrderSource}" +
-                       (lo.Problems.Count > 0 ? $", with {lo.Problems.Count} load-order problems (plugins that didn't load are not searched; --verbose lists them)" : "") + ". " +
+                       (lo.Problems.Count > 0 ? $", with {lo.Problems.Count} load-order problems (plugins that didn't load, and records Mutagen can't read, are not searched; --verbose lists them)" : "") + ". " +
                        (input.Plugin != null
                            ? "--plugin searches only that plugin and its masters; to search your whole load order, leave out --plugin (and give --plugins or --mo2)."
                            : "If the mod isn't in that load order, give its Plugins.txt with --plugins (with Mod Organizer 2: --mo2 <MO2 folder>), or name the folder that holds the plugin with --extra-data.") +

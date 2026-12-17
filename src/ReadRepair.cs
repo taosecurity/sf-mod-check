@@ -60,20 +60,84 @@ public static class ReadRepair
     /// <summary>Opens a plugin as Mutagen reads it. When the scan finds one of the two layouts above, Mutagen reads a
     /// repaired copy in memory and warnings lists what was read differently; otherwise it is opened from its path as
     /// before and warnings is empty.</summary>
-    public static IStarfieldModDisposableGetter Open(string path, BinaryReadParameters param, out List<string> warnings)
+    public static IStarfieldModDisposableGetter Open(string path, BinaryReadParameters param, out List<string> warnings) =>
+        Open(path, param, out warnings, out _);
+
+    /// <summary>Open, and skipped: the WARNING text for the records left out because Mutagen can't read them (fix 21;
+    /// also in warnings), null when none was.</summary>
+    public static IStarfieldModDisposableGetter Open(string path, BinaryReadParameters param, out List<string> warnings, out string? skipped)
     {
         var key = ModKey.FromFileName(Path.GetFileName(path));
         warnings = new();
+        skipped = null;
         param = DataFolder.ReadParams(path, param);   // 0.33.0: a mirror copy's text comes from its Data folder
         Plan? plan = null;
         try { plan = Scan(path); }
         catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"read repair: {path}: scan stopped ({e.GetType().Name}: {e.Message}); opened as it is"); }
+        byte[]? bytes = null;
+        IStarfieldModDisposableGetter mod;
         if (plan is not { Any: true })
-            return StarfieldMod.CreateFromBinaryOverlay(new ModPath(key, path), StarfieldRelease.Starfield, param);
-        var bytes = Apply(path, plan);
-        warnings = plan.Warnings();
-        foreach (var w in warnings) Log.Write($"read repair: {key.FileName}: {w}");
-        // Read from memory, Mutagen doesn't know the plugin's folder: point its string tables and archives there.
+            mod = StarfieldMod.CreateFromBinaryOverlay(new ModPath(key, path), StarfieldRelease.Starfield, param);
+        else
+        {
+            bytes = Apply(path, plan);
+            warnings = plan.Warnings();
+            foreach (var w in warnings) Log.Write($"read repair: {key.FileName}: {w}");
+            mod = FromBytes(bytes, path, key, param);
+        }
+        // Fix 21 (0.35.0): a record Mutagen can't read (an FLLD out of place, an empty BFCB name, a PAQO in a scene)
+        // stopped every read command on the plugin, or on its whole record group. As clean does since 0.34.0, those
+        // records are found (Clean.FindUnreadable) and left out of the copy Mutagen reads, and one WARNING names them.
+        if (Readable(mod)) return mod;
+        bytes ??= File.ReadAllBytes(path);
+        var found = Unreadable(bytes, key.FileName, param);
+        if (found is not { Unreadable.Count: > 0 }) return mod;   // can't be found safely: read as before (the callers' fallbacks)
+        HashSet<FormKey> parents;
+        try { parents = ParentsOf(bytes, key.FileName, param, found); }
+        catch (Exception e) when (Fatal.Recoverable(e))
+        {
+            Log.Write($"read repair: {key.FileName}: the parents of the records Mutagen can't read weren't found ({e.GetType().Name}: {e.Message}); read as before");
+            return mod;
+        }
+        var view = LeftOut(bytes, found.Masked);
+        var next = FromBytes(view, path, key, param);
+        if (!Readable(next))
+        {
+            next.Dispose();
+            Log.Write($"read repair: {key.FileName}: still unreadable with {found.Unreadable.Count} record(s) left out; read as before");
+            return mod;
+        }
+        mod.Dispose();
+        if (parents.Count > 0) lostChildren.AddOrUpdate(next, parents);
+        skipped = SkippedText(found.Unreadable);
+        warnings.Add(skipped);
+        foreach (var u in found.Unreadable)
+            Log.Write($"read repair: {key.FileName}: left out {u.Sig} {u.StoredId:X8}{(string.IsNullOrEmpty(u.EditorId) ? "" : " " + u.EditorId)} [{u.FormKey}]: {u.Why}");
+        return next;
+    }
+
+    /// <summary>A Mutagen read of a copy of path held in memory. Mutagen doesn't know the plugin's folder then: its
+    /// string tables and archives are pointed there. Mutagen's read from memory ignores the string tables (BytesView),
+    /// so a localized copy is written to a new temporary folder and read from there with path's string tables (fix 21:
+    /// a localized plugin's text read empty, in the 0.29.0 repaired copies too). The folder is removed at once if
+    /// Mutagen lets go of the file, otherwise when sf-mod-check exits.</summary>
+    static IStarfieldModDisposableGetter FromBytes(byte[] bytes, string path, ModKey key, BinaryReadParameters param)
+    {
+        if (bytes.Length >= 12 && (System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(8)) & Flags.Localized) != 0)
+        {
+            var temp = Path.Combine(Path.GetTempPath(), "sf-mod-check-read-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(temp);
+            IStarfieldModDisposableGetter mod;
+            try
+            {
+                var file = Path.Combine(temp, key.FileName.String);
+                File.WriteAllBytes(file, bytes);
+                mod = StarfieldMod.CreateFromBinaryOverlay(new ModPath(key, file), StarfieldRelease.Starfield, Clean.StreamParams(path, param));
+            }
+            catch { RemoveTemp(temp, atExit: false); throw; }
+            RemoveTemp(temp, atExit: true);
+            return mod;
+        }
         var dir = Path.GetDirectoryName(Path.GetFullPath(path))!;
         var read = new BinaryReadParameters
         {
@@ -81,6 +145,120 @@ public static class ReadRepair
             StringsParam = param.StringsParam ?? new StringsReadParameters { StringsFolderOverride = Path.Combine(dir, "Strings"), BsaFolderOverride = dir },
         };
         return StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(bytes, writable: false), StarfieldRelease.Starfield, key, read);
+    }
+
+    // Per plugin read (the object Open returned): the records whose child group lost a record left out (a cell whose
+    // only ref can't be read). Without its child such a parent can look identical to its master, but it is in the
+    // plugin to hold that child, so the ITM rules keep it (LostChildren).
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, HashSet<FormKey>> lostChildren = new();
+
+    /// <summary>True when mod (a read Open returned) left out a child record of fk's record (fix 21): the ITM rules
+    /// count that record as a parent, never an ITM.</summary>
+    public static bool LostChildren(object? mod, FormKey fk) =>
+        mod is not null && lostChildren.TryGetValue(mod, out var s) && s.Contains(fk);
+
+    /// <summary>The records of bytes (as Mutagen keys them) that hold a record of found.Unreadable among their child
+    /// records, read from the view in which those keep only their EditorID (Clean.MutagenView).</summary>
+    static HashSet<FormKey> ParentsOf(byte[] bytes, string selfName, BinaryReadParameters param, ItmPasses found)
+    {
+        var gone = found.Unreadable.Select(u => u.FormKey).ToHashSet(StringComparer.Ordinal);
+        var parents = new HashSet<FormKey>();
+        using var masked = new BytesView(Clean.MutagenView(bytes, found.Masked), selfName, new BinaryReadParameters { MasterFlagsLookup = param.MasterFlagsLookup }, stringsFrom: null);
+        foreach (var rec in masked.Mod.EnumerateMajorRecords())
+            if (rec is Mutagen.Bethesda.Plugins.Records.IMajorRecordGetterEnumerable holder && !gone.Contains(rec.FormKey.ToString())
+                && holder.EnumerateMajorRecords().Any(c => c.FormKey != rec.FormKey && gone.Contains(c.FormKey.ToString())))
+                parents.Add(rec.FormKey);
+        return parents;
+    }
+
+    static readonly List<string> leftTemp = [];
+
+    /// <summary>Removes a temporary folder of FromBytes now; when Mutagen still holds its file and atExit, when the
+    /// process exits instead.</summary>
+    static void RemoveTemp(string temp, bool atExit)
+    {
+        try { Directory.Delete(temp, true); return; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            if (!atExit) { Log.Write($"read repair: the temporary copy {temp} could not be removed ({e.GetType().Name})"); return; }
+        }
+        lock (leftTemp)
+        {
+            if (leftTemp.Count == 0)
+                AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+                {
+                    lock (leftTemp)
+                        foreach (var t in leftTemp)
+                            try { Directory.Delete(t, true); }
+                            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"read repair: the temporary copy {t} could not be removed at exit ({e.GetType().Name})"); }
+                };
+            leftTemp.Add(temp);
+        }
+    }
+
+    /// <summary>True when Mutagen lists every record of mod without stopping.</summary>
+    static bool Readable(IStarfieldModGetter mod)
+    {
+        try { foreach (var _ in mod.EnumerateMajorRecords()) { } return true; }
+        catch (Exception e) when (Fatal.Recoverable(e)) { return false; }
+    }
+
+    /// <summary>The records of bytes Mutagen can't read (Clean.FindUnreadable), or null when they can't be found
+    /// safely (Mutagen doesn't name one, a FormID is stored twice, too many). The masters' styles come from
+    /// param's MasterFlagsLookup (a master it doesn't hold counts as full, as Mutagen reads it).</summary>
+    static ItmPasses? Unreadable(byte[] bytes, string selfName, BinaryReadParameters param)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            var lookup = param.MasterFlagsLookup;
+            Style StyleOf(string name) =>
+                lookup?.TryGetValue(ModKey.FromFileName(name)) is { } m ? m.MasterStyle switch
+                {
+                    MasterStyle.Small => Style.Light,
+                    MasterStyle.Medium => Style.Medium,
+                    _ => Style.Full,
+                } : Style.Full;
+            var (style, masterNames, _, records) = PluginEdit.Layout(bytes);
+            var byKey = Clean.RawByKey(selfName, style, masterNames, records, StyleOf);
+            var found = new ItmPasses { Output = bytes };
+            Clean.FindUnreadable(bytes, selfName, new BinaryReadParameters { MasterFlagsLookup = lookup },
+                fk => byKey.TryGetValue((fk.ModKey.FileName.String.ToLowerInvariant(), fk.ID), out var l) ? l : null, found, "read repair");
+            Log.Write($"read repair: {selfName}: {found.Unreadable.Count} record(s) Mutagen can't read, found in {sw.Elapsed.TotalSeconds:F1} s");
+            return found;
+        }
+        catch (Exception e) when (Fatal.Recoverable(e))
+        {
+            Log.Write($"read repair: {selfName}: the records Mutagen can't read weren't found ({e.GetType().Name}: {e.Message}); read as before");
+            return null;
+        }
+    }
+
+    // Records with child groups: left in the copy with only their EditorID (Clean.MutagenView), so their children
+    // still read; any other skipped record is left out whole.
+    static readonly HashSet<string> Parents = new(StringComparer.Ordinal) { "CELL", "WRLD", "DIAL", "QUST" };
+
+    /// <summary>The copy Mutagen reads with skip's records (by type and stored FormID) left out: a parent record (CELL,
+    /// WRLD, DIAL, QUST) keeps only its EditorID so its child group still reads; every other one is dropped, so no
+    /// command sees an empty version of it (an override with no fields would look like it removes the master's).</summary>
+    internal static byte[] LeftOut(byte[] bytes, IReadOnlySet<(string Sig, uint FormId)> skip)
+    {
+        var hsize = (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(4));
+        return PluginEdit.Rewrite(bytes, bytes[..(Hdr + hsize)], (rec, stored) => !skip.Contains((rec.Sig, rec.FormId)) ? null
+            : Parents.Contains(rec.Sig)
+                ? new PluginEdit.RecordChange(rec.FormId, b => PluginEdit.PackFields(Subrecords.Parse(b, out _).Where(f => f.Type == "EDID").Take(1))) { Flags = rec.Flags & ~Flags.Compressed }
+                : PluginEdit.RecordChange.Dropped(rec.FormId));
+    }
+
+    /// <summary>The WARNING for the records left out (fix 21): how many, by type, and up to ten of them by type, FormID
+    /// and EditorID with what Mutagen said (every one is in the log).</summary>
+    internal static string SkippedText(IReadOnlyList<UnreadableRecord> list)
+    {
+        var types = string.Join(", ", list.GroupBy(u => u.Sig).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {g.Key}"));
+        var named = string.Join("; ", list.Take(10).Select(u => SafeText.OneLine($"{u.Sig} {u.StoredId:X8}{(string.IsNullOrEmpty(u.EditorId) ? "" : " " + u.EditorId)} ({u.Why})")));
+        return $"Mutagen can't read {(list.Count == 1 ? "1 record" : $"{list.Count} records")} of this plugin ({types}), so sf-mod-check left {(list.Count == 1 ? "it" : "them")} out " +
+               $"and didn't check {(list.Count == 1 ? "its" : "their")} contents or changes: {named}{(list.Count > 10 ? $"; and {list.Count - 10} more (the log lists every one)" : "")}. " +
+               "xEdit and the Creation Kit may read them; the game's handling is not proven";
     }
 
     /// <summary>Finds the two layouts. Null when the file isn't laid out as groups the scan can follow (the normal read

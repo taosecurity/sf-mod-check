@@ -275,13 +275,14 @@ public class LoadOrderSetup
             chain.Pop();
             IStarfieldModDisposableGetter mod;
             var readWarnings = new List<string>();
+            string? skippedRecords = null;
             try
             {
                 var param = new BinaryReadParameters { MasterFlagsLookup = new LoadOrder<IModMasterStyledGetter>(opened.Values.Select(p => (IModMasterStyledGetter)p.Mod)) };
                 // 0.29.0: a mod with a layout Mutagen can't read is read from a repaired copy (ReadRepair); Bethesda's
                 // own files are read as they are (they don't have those layouts, and Starfield.esm is too big to scan)
                 mod = IsOfficial(name) ? SfModCheck.DataFolder.Open(path, param)
-                    : SfModCheck.ReadRepair.Open(path, param, out readWarnings);
+                    : SfModCheck.ReadRepair.Open(path, param, out readWarnings, out skippedRecords);
             }
             catch (Exception e) when (Fatal.Recoverable(e))   // a damaged plugin is skipped, not the whole run (0.5.0)
             {
@@ -293,6 +294,9 @@ public class LoadOrderSetup
             opened[name] = info;
             setup.Plugins.Add(info);
             foreach (var pr in ifLoaded) setup.AddProblem(pr);
+            // Fix 21 (0.35.0): records Mutagen can't read were left out of the read (ReadRepair); every load-order
+            // command lists that with its load-order problems
+            if (skippedRecords != null) setup.AddProblem($"{name}: {skippedRecords}");
             return true;
         }
         foreach (var n in wanted) Open(n, new Stack<string>());

@@ -142,6 +142,8 @@ public sealed class UdrFix
     /// <summary>Undeleted temporary refs left in another grid cell than their master version's: the plugin doesn't hold
     /// that cell, and clean adds none.</summary>
     public List<string> CellKept { get; } = [];
+    /// <summary>Undeleted refs whose master version's FormIDs were renumbered for the plugin's master list (0.35.0).</summary>
+    public List<string> Renumbered { get; } = [];
 }
 
 /// <summary>One deleted record fix 5 or 6 restores (or would restore, when its option isn't given): its type, FormKey
@@ -271,7 +273,7 @@ public static class Clean
     }
 
     /// <summary>Every raw record of a plugin by the FormKey Mutagen gives it: (file, local ID masked to that file's style).</summary>
-    static Dictionary<(string, uint), List<RawRecord>> RawByKey(string selfName, Style style, List<string> masterNames, List<RawRecord> records, Func<string, Style> StyleOf)
+    internal static Dictionary<(string, uint), List<RawRecord>> RawByKey(string selfName, Style style, List<string> masterNames, List<RawRecord> records, Func<string, Style> StyleOf)
     {
         var ids = new IdMap(selfName, style, masterNames.Select(m => (m, StyleOf(m))));
         var byKey = new Dictionary<(string, uint), List<RawRecord>>();
@@ -344,7 +346,7 @@ public static class Clean
     /// one raw record, hiding it doesn't help, or more than MaxUnreadable are found: then it can't be cleaned safely.
     /// The reads are from memory, without the string tables, even for a localized plugin: listing the records never
     /// reads text (C1, code review round 3: a temporary copy per try cost a whole-plugin write per unreadable record).</summary>
-    public static void FindUnreadable(byte[] bytes, string selfName, BinaryReadParameters read, Func<FormKey, List<RawRecord>?> rawOf, ItmPasses result)
+    public static void FindUnreadable(byte[] bytes, string selfName, BinaryReadParameters read, Func<FormKey, List<RawRecord>?> rawOf, ItmPasses result, string logAs = "clean")
     {
         var self = ModKey.FromFileName(selfName);
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -371,11 +373,11 @@ public static class Clean
                 if (result.Unreadable.Count >= MaxUnreadable)
                     throw new EditRefusedException($"Mutagen can't read more than {MaxUnreadable} of its records (the first: {SafeText.OneLine(result.Unreadable[0].FormKey)}: {SafeText.OneLine(result.Unreadable[0].Why)}).", Fix);
                 result.Unreadable.Add(new(hits[0].Sig, hits[0].FormId, fk!.Value.ToString(), eid, why));
-                Log.Write($"clean: unreadable: {hits[0].Sig} {at}: {e.GetType().Name}: {why}; left as it is");
+                Log.Write($"{logAs}: unreadable: {hits[0].Sig} {at}: {e.GetType().Name}: {why}; left as it is");
             }
         }
         if (result.Unreadable.Count > before)
-            Log.Write($"clean: unreadable: {result.Unreadable.Count - before} record(s) Mutagen can't read, found in {sw.Elapsed.TotalSeconds:F1} s ({string.Join(", ", result.Unreadable.Skip(before).GroupBy(u => u.Sig).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {g.Key}"))}); they are left as they are and never removed");
+            Log.Write($"{logAs}: unreadable: {result.Unreadable.Count - before} record(s) Mutagen can't read, found in {sw.Elapsed.TotalSeconds:F1} s ({string.Join(", ", result.Unreadable.Skip(before).GroupBy(u => u.Sig).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {g.Key}"))}); they are left as they are and never removed");
     }
 
     // The record Mutagen names in a read error (the innermost record exception with a FormKey), its EditorID and the
@@ -632,8 +634,10 @@ public static class Clean
     /// position Z set to -30000. A temporary ref of a full or medium master that ONAM doesn't list is added to it (in
     /// FormID order when the list is sorted, else at the end); light-master refs are never added (the Creation Kit leaves
     /// them out). Left deleted and reported: navmeshes, the plugin's own records, refs no master holds undeleted, a master
-    /// version of another type or without a base (NAME), and a master version whose FormIDs would need renumbering for the
-    /// plugin's master list (only a master whose IDs the plugin writes the same way is copied; Starfield.esm always is).
+    /// version of another type or without a base (NAME), and a master version whose FormIDs need renumbering for the
+    /// plugin's master list when that can't be done safely. 0.35.0 (fix 25): a master whose IDs the plugin writes another
+    /// way (SameWriting: every light or medium master) has its version's FormIDs renumbered, only the values Mutagen reads
+    /// as that record's links (CleanRenumber.Fields); a body with none to renumber is copied as it is.
     /// Run before the ITM passes, so the undeleted refs aren't ITM candidates. The HEDR count doesn't change.</summary>
     public static UdrFix UndeleteRefs(byte[] input, string selfName, MasterSet masters)
     {
@@ -678,6 +682,7 @@ public static class Clean
         var source = new Dictionary<(string, uint), (string Master, string Sig, byte[] Body, (string, uint)? Cell)>();
         var deletedThere = new HashSet<(string, uint)>();
         var sameIds = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var recodes = new Dictionary<string, IdRecode>(StringComparer.OrdinalIgnoreCase);
         for (int mi = names.Count - 1; mi >= 0 && source.Count < todo.Count; mi--)
         {
             var m = names[mi];
@@ -689,6 +694,7 @@ public static class Clean
             if (targets.Count == 0) continue;
             var mIds = new IdMap(m, head.Style, head.Masters.Select(x => (x, StyleOf(x))));
             sameIds[m] = SameWriting(mIds, m, head.Style, ids);
+            if (!sameIds[m]) recodes[m] = new IdRecode(mIds, ids, StyleOf);
             var found = new Dictionary<(string, uint), (string Sig, byte[] Body, (string, uint)? Cell)>();
             (string, uint)? KeyInMaster(uint v)
             {
@@ -714,6 +720,49 @@ public static class Clean
                 walker.Walk();
             }
             foreach (var (k, v) in found) source[k] = (m, v.Sig, v.Body, v.Cell);
+        }
+
+        // 0.35.0 (fix 25): a master whose FormIDs the plugin writes another way (a light or medium master's own records,
+        // which it writes with a full index in its own file) gives bodies to renumber. A body with no value that moves
+        // and names a FormID is copied as it is; for the others, the links Mutagen reads in that master's version (one
+        // read of each such master)
+        var needLinks = new Dictionary<string, HashSet<(string, uint)>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (k, src) in source)
+        {
+            if (sameIds[src.Master] || src.Sig != todo[k].Rec.Sig) continue;
+            var fs = Subrecords.Parse(src.Body, out var bad);
+            if (bad != null || !CleanRenumber.Needed(fs, recodes[src.Master], CleanRenumber.Rewritten)) continue;
+            if (!needLinks.TryGetValue(src.Master, out var set)) needLinks[src.Master] = set = [];
+            set.Add(k);
+        }
+        var linksOf = new Dictionary<(string, uint), HashSet<(string, uint)>>();
+        var linkFailure = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (m, keys) in needLinks)
+        {
+            try
+            {
+                foreach (var r in masters.Open(m).EnumerateMajorRecords())
+                {
+                    if (r.IsDeleted) continue;
+                    var key = (r.FormKey.ModKey.FileName.String.ToLowerInvariant(), r.FormKey.ID);
+                    if (!keys.Contains(key) || linksOf.ContainsKey(key)) continue;
+                    linksOf[key] = r.EnumerateFormLinks().Where(l => !l.IsNull).Select(l => (l.FormKey.ModKey.FileName.String.ToLowerInvariant(), l.FormKey.ID)).ToHashSet();
+                }
+            }
+            catch (Exception e) when (Fatal.Recoverable(e))
+            {
+                linkFailure[m] = $"Mutagen can't read {m} ({e.GetType().Name}), so the links in its version can't be told apart from other values";
+                Log.Write($"clean: undelete: {linkFailure[m]}: {SafeText.OneLine(e.Message)}");
+            }
+            Log.Write($"clean: undelete: {keys.Count} ref(s) of {m} need their FormIDs renumbered for this plugin's master list; Mutagen read the links of {keys.Count(linksOf.ContainsKey)}");
+        }
+        // whether a (file, local ID) is a real record of that file, read raw once per file (a file that can't be found counts as yes)
+        var ownIds = new Dictionary<string, HashSet<uint>?>(StringComparer.OrdinalIgnoreCase);
+        bool NamesRecord(string file, uint local)
+        {
+            if (!ownIds.TryGetValue(file, out var own))
+                ownIds[file] = own = masters.Locate(file) is { } p ? PluginEdit.MasterRecords(file, p, n => StyleOf(n)).Own : null;
+            return own == null || own.Contains(local);
         }
 
         // the header's ONAM, as keys, for the entries to add
@@ -745,17 +794,29 @@ public static class Clean
                 continue;
             }
             if (src.Sig != rec.Sig) { Skip(rec.Sig, fk, $"its version in {src.Master} is a {src.Sig}"); continue; }
-            if (!sameIds[src.Master])
-            {
-                Skip(rec.Sig, fk, $"its version in {src.Master} would need its FormIDs renumbered for this plugin's master list, which clean doesn't do yet");
-                continue;
-            }
             var persistent = (rec.Flags & PersistentFlag) != 0;
             var body = Rebuild(rec.Sig, src.Body, persistent, player, out var editorId, out var bad);
             if (body == null) { Skip(rec.Sig, fk, $"its version in {src.Master} {bad}"); continue; }
+            // 0.35.0 (fix 25): the master version's FormIDs written for this plugin's master list (the rebuilt XESP
+            // already names the player the plugin's way)
+            if (needLinks.TryGetValue(src.Master, out var need) && need.Contains(k))
+            {
+                if (!linksOf.TryGetValue(k, out var links))
+                {
+                    Skip(rec.Sig, fk, linkFailure.TryGetValue(src.Master, out var lf) ? lf : $"Mutagen doesn't find its version in {src.Master}, so the links in it can't be told apart from other values");
+                    continue;
+                }
+                List<(string Type, byte[] Data)>? renumbered;
+                string? no;
+                try { renumbered = CleanRenumber.Fields(Subrecords.Parse(body, out _), recodes[src.Master], links, NamesRecord, CleanRenumber.Rewritten, out _, out no); }
+                catch (Exception e) when (Fatal.Recoverable(e)) { renumbered = null; no = $"a master's record IDs can't be read ({e.GetType().Name}: {SafeText.OneLine(e.Message)})"; }
+                if (renumbered == null) { Skip(rec.Sig, fk, $"its version in {src.Master} needs its FormIDs renumbered for this plugin's master list, and {no}"); continue; }
+                body = PluginEdit.PackFields(renumbered);
+                result.Renumbered.Add(fk);
+            }
             var stub = Subrecords.Parse(PluginEdit.Body(input, rec), out _);
             var stubName = stub.FirstOrDefault(f => f.Type == "NAME").Data;
-            var srcName = Subrecords.Parse(src.Body, out _).First(f => f.Type == "NAME").Data;
+            var srcName = Subrecords.Parse(body, out _).First(f => f.Type == "NAME").Data;
             if (stubName != null && !stubName.AsSpan().SequenceEqual(srcName))
             {
                 result.BaseDiffers.Add(fk);
@@ -816,7 +877,8 @@ public static class Clean
             Log.Write($"clean: undelete: {moves.Count} temporary ref(s) moved into the cell their master version sits in, e.g. {string.Join(", ", result.CellMoved.Take(3))}");
         }
         Log.Write($"clean: undelete: {result.Undeleted.Count} ref(s) undeleted and disabled ({string.Join(", ", result.Undeleted.GroupBy(u => u.Sig).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {g.Key}"))}), {result.Undeleted.Count(u => u.Persistent)} persistent; {result.Skipped.Count} left deleted" +
-                  (result.CellKept.Count > 0 ? $"; {result.CellKept.Count} left in another cell than their master version's (that cell isn't in the plugin)" : ""));
+                  (result.CellKept.Count > 0 ? $"; {result.CellKept.Count} left in another cell than their master version's (that cell isn't in the plugin)" : "") +
+                  (result.Renumbered.Count > 0 ? $"; {result.Renumbered.Count} with their master version's FormIDs renumbered for this plugin's master list, e.g. {string.Join(", ", result.Renumbered.Take(3))}" : ""));
         return result;
     }
 
@@ -1344,7 +1406,8 @@ public static class Clean
     /// (and m itself, after its own style's list) is the start of the plugin's list of that style. m's own records are
     /// written with a full index in its own file (index = its full master count, as the IdMap reads it) whatever its style,
     /// so m comes after the full list too: a light or medium master never qualifies, since the plugin writes it FE or FD
-    /// style (before this rule, a real plugin copied its light master's 01000D87 as its own 000D87).</summary>
+    /// style (before this rule, a real plugin copied its light master's 01000D87 as its own 000D87). Fix 2 renumbers the
+    /// bodies of a master that doesn't qualify (0.35.0); fix 7 leaves its near-ITMs alone.</summary>
     internal static bool SameWriting(IdMap source, string m, Style mStyle, IdMap plugin)
     {
         foreach (var s in new[] { Style.Full, Style.Medium, Style.Light })
@@ -1373,7 +1436,7 @@ public static class Clean
         var both = itm.Removed.Select(r => r.FormKey).Where(undeleted.Contains).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (both.Count == 0) return;
         udr.Undeleted.RemoveAll(u => both.Contains(u.FormKey));
-        foreach (var l in new[] { udr.OnamAdded, udr.BaseDiffers, udr.CellMoved, udr.CellKept }) l.RemoveAll(both.Contains);
+        foreach (var l in new[] { udr.OnamAdded, udr.BaseDiffers, udr.CellMoved, udr.CellKept, udr.Renumbered }) l.RemoveAll(both.Contains);
         for (int i = 0; i < itm.Removed.Count; i++)
             if (both.Contains(itm.Removed[i].FormKey)) itm.Removed[i] = itm.Removed[i] with { Deleted = true, MasterDisables = true };
         Log.Write($"clean: undelete: {both.Count} deleted ref(s) removed instead: their master version is already undeleted and disabled, e.g. {string.Join(", ", both.Take(3))}");

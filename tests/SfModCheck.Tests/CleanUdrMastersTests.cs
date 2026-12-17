@@ -6,7 +6,8 @@
 //      deleted"). Now it looks in the cell the masters hold it in.
 //   2. A light or medium master writes its own records with a full index in its own file (01000D87 in a real light master,
 //      for one), which the plugin reads as another file (its own, or its second full master). Fix 2 copied such a body
-//      unchanged (in two real plugins); now it leaves the ref deleted ("would need its FormIDs renumbered").
+//      unchanged (in two real plugins); 0.34.0 left the ref deleted ("would need its FormIDs renumbered"), and 0.35.0
+//      (fix 25) renumbers the values Mutagen reads as links (tests 2 to 2d).
 using System.Text;
 using BuildKit;
 using Mutagen.Bethesda;
@@ -50,7 +51,7 @@ public class CleanUdrMastersTests
     /// S_Ref (base S_Misc, so the ref's NAME is one of the master's own FormIDs). Mutagen writes a light or medium
     /// plugin's own IDs FE or FD style; the Creation Kit writes them with a full index (01000D87 and 010061B2
     /// in two real masters), so S_Ref's NAME is rewritten that way, as the real files have it.</summary>
-    static void SecondMaster(World w, PluginStyle style)
+    static void SecondMaster(World w, PluginStyle style, bool cellIdInX = false)
     {
         using (var g = new GameData(w.Dir))
         {
@@ -58,7 +59,10 @@ public class CleanUdrMastersTests
             var m = Plugin.New(Second, style, "test", "made-up second master with its own ref");
             var misc = m.MiscItems.AddNew("S_Misc");
             var c = new Cell(m) { EditorID = "S_Cell" };
-            c.Temporary.Add(new PlacedObject(m) { EditorID = "S_Ref", Base = misc.ToNullableLink<IPlaceableObjectGetter>(), Position = new P3Float(1, 1, 1) });
+            // cellIdInX: position X holds the bits of S_Cell's FormID as the Creation Kit writes it in a light or medium
+            // master (index 01): a number Mutagen reads as a float, which names a real record
+            var x = cellIdInX ? BitConverter.Int32BitsToSingle((int)(0x01000000u | c.FormKey.ID)) : 1;
+            c.Temporary.Add(new PlacedObject(m) { EditorID = "S_Ref", Base = misc.ToNullableLink<IPlaceableObjectGetter>(), Position = new P3Float(x, 1, 1) });
             m.Cells.Add(Block(c));
             PluginWriter.Write(m, w.Dir, g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName(Base)] });
         }
@@ -167,14 +171,15 @@ public class CleanUdrMastersTests
 
     // 2. a deleted ref of the second master, whose NAME is one of that master's own records. A full second master writes
     // its IDs as the plugin does (index 1 here and there): S_Ref is undeleted with S_Misc as its base, and kept. A light or
-    // medium one writes its own records as index 01 in its own file, which the plugin reads as itself: S_Ref is left
-    // deleted with why, and the rest of the run is kept. On the code before this step the light and medium cases
-    // undeleted S_Ref with the plugin's own 000xxx as its base, and the diff proof failed ("differs ... in Base").
+    // medium one writes its own records as index 01 in its own file, which the plugin reads as itself. 0.34.0 left S_Ref
+    // deleted ("would need its FormIDs renumbered"); 0.35.0 (fix 25) renumbers its NAME to the plugin's FE or FD style,
+    // undeletes it with S_Misc as its base, and every proof passes. On the code before fix 25 the light and medium cases
+    // failed: S_Ref wasn't undeleted.
     [Theory]
     [InlineData(PluginStyle.Full)]
     [InlineData(PluginStyle.Medium)]
     [InlineData(PluginStyle.Light)]
-    public void Undelete_SkipsALightOrMediumMastersOwnIds(PluginStyle style)
+    public void Undelete_RenumbersALightOrMediumMastersOwnIds(PluginStyle style)
     {
         using var w = new World();
         BaseMaster(w);
@@ -189,22 +194,97 @@ public class CleanUdrMastersTests
         Assert.True(o.Failed == null, Shown(o));
         Assert.True(o.Kept);
         Assert.Contains(udr.Undeleted, u => u.EditorId == "M_Stay");   // Starfield.esm is index 0 everywhere
-        if (style == PluginStyle.Full)
-        {
-            Assert.Contains(udr.Undeleted, u => u.EditorId == "S_Ref");
-            using var set = Open(w, two);
-            using var outMod = StarfieldMod.CreateFromBinaryOverlay(keep, StarfieldRelease.Starfield, set.ReadParams());
-            var misc = set.Open(Second).MiscItems.Single().FormKey;
-            Assert.Equal(misc, outMod.EnumerateMajorRecords<IPlacedObjectGetter>().Single(x => x.EditorID == "S_Ref").Base.FormKey);
-        }
-        else
-        {
-            Assert.DoesNotContain(udr.Undeleted, u => u.EditorId == "S_Ref");
-            Assert.Contains(udr.Skipped, s => s.Reason.Contains("renumbered") && s.Reason.Contains(Second));
-            var stored = PluginEdit.Layout(File.ReadAllBytes(keep)).Records.Single(r => r.FormId == ids["S_Ref"]);
-            Assert.NotEqual(0u, stored.Flags & Flags.Deleted);
-        }
+        Assert.Contains(udr.Undeleted, u => u.EditorId == "S_Ref");
+        Assert.DoesNotContain(udr.Skipped, s => s.FormKey.Contains(Second, StringComparison.OrdinalIgnoreCase));
+        using var set = Open(w, two);
+        using var outMod = StarfieldMod.CreateFromBinaryOverlay(keep, StarfieldRelease.Starfield, set.ReadParams());
+        var misc = set.Open(Second).MiscItems.Single().FormKey;
+        var r = outMod.EnumerateMajorRecords<IPlacedObjectGetter>().Single(x => x.EditorID == "S_Ref");
+        Assert.Equal(misc, r.Base.FormKey);
+        Assert.False(r.IsDeleted);
+
+        // stored: the base as the plugin writes Second (its index 1 full, or index 0 of its medium or light list)
+        var bytes = File.ReadAllBytes(keep);
+        var rec = PluginEdit.Layout(bytes).Records.Single(x => x.FormId == ids["S_Ref"]);
+        var name = BitConverter.ToUInt32(Subrecords.Parse(PluginEdit.Body(bytes, rec), out _).Single(f => f.Type == "NAME").Data);
+        var local = misc.ID;
+        Assert.Equal(style switch { PluginStyle.Light => 0xFE000000u | local, PluginStyle.Medium => 0xFD000000u | local, _ => 0x01000000u | local }, name);
+        if (style == PluginStyle.Full) Assert.Empty(udr.Renumbered);
+        else Assert.Single(udr.Renumbered);
     }
+
+    // 2b. fix 25: a light second master's version of a Starfield.esm ref (an identical override) names only Starfield.esm,
+    // index 0 in both files, so its body is copied as it is: M_Stay and M_Moved are undeleted from it, none renumbered.
+    // On the code before fix 25 both were left deleted ("would need its FormIDs renumbered").
+    [Fact]
+    public void Undelete_CopiesALightMastersBodyThatNeedsNoRenumbering()
+    {
+        using var w = new World();
+        BaseMaster(w);
+        using (var g = new GameData(w.Dir))
+        {
+            var m = Plugin.New(Second, PluginStyle.Light, "test", "made-up light master that overrides a Starfield.esm cell");
+            m.Cells.Add(Block((Cell)g.Open(Base).EnumerateMajorRecords<ICellGetter>().Single(c => c.EditorID == "M_CellA").DeepCopy()));
+            PluginWriter.Write(m, w.Dir, g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName(Base)] });
+        }
+        string[] two = [Base, Second];
+        var (path, _) = MakePlugin(w, "lightover", two, (g, mod) =>
+            [(Cell)g.Open(Base).EnumerateMajorRecords<ICellGetter>().Single(c => c.EditorID == "M_CellA").DeepCopy()]);
+        var (o, udr, _) = CleanAndProve(w, path, two);
+        Assert.True(o.Failed == null, Shown(o));
+        Assert.True(o.Kept);
+        Assert.Equal(["M_Moved", "M_Stay"], udr.Undeleted.Select(u => u.EditorId!).Order());
+        Assert.All(udr.Undeleted, u => Assert.Equal(Second, u.Source));
+        Assert.Empty(udr.Renumbered);
+        Assert.Empty(udr.Skipped);
+    }
+
+    // 2c. fix 25's refusal: S_Ref's position X holds the bits of a real record's FormID of the light master (S_Cell,
+    // written 01xxxxxx), which the plugin would write another way, and Mutagen reads it as a float, not a link. It can't be
+    // told whether it is a FormID, so S_Ref stays deleted with why, and the rest of the run is kept.
+    [Fact]
+    public void Undelete_LeavesARefWithAnUnreadIdLookalike()
+    {
+        using var w = new World();
+        BaseMaster(w);
+        SecondMaster(w, PluginStyle.Light, cellIdInX: true);
+        string[] two = [Base, Second];
+        var (path, ids) = MakePlugin(w, "lookalike", two, (g, mod) =>
+            [(Cell)g.Open(Second).EnumerateMajorRecords<ICellGetter>().Single().DeepCopy()]);
+        var (o, udr, keep) = CleanAndProve(w, path, two);
+        Assert.True(o.Failed == null, Shown(o));
+        Assert.DoesNotContain(udr.Undeleted, u => u.EditorId == "S_Ref");
+        Assert.Contains(udr.Skipped, s => s.Reason.Contains("doesn't read it as a link") && s.Reason.Contains("DATA"));
+        var stored = PluginEdit.Layout(udr.Output).Records.Single(r => r.FormId == ids["S_Ref"]);
+        Assert.NotEqual(0u, stored.Flags & Flags.Deleted);
+    }
+
+    // 2d. the proof's rule (fix 25): a field may differ from the master's only in values re-encoded for the plugin.
+    [Fact]
+    public void Proof_AcceptsOnlyRenumberedIds()
+    {
+        var plugin = new IdMap(Self, Style.Full, [(Base, Style.Full), (Second, Style.Light)]);
+        var styles = (string f) => f == Second ? Style.Light : Style.Full;
+        var recode = new IdRecode(new IdMap(Second, Style.Light, [(Base, Style.Full)]), plugin, styles);
+        Assert.Equal(0xFE000D87u, recode.Recode(0x01000D87));   // the light master's own record, full index in its own file
+        Assert.Equal(0x00012345u, recode.Recode(0x00012345));   // Starfield.esm, index 0 in both
+        Assert.Null(recode.Recode(0x01001D87));                 // doesn't fit a light file's 12 bits
+        var mediumPlugin = new IdMap(Self, Style.Full, [(Base, Style.Full), (Second, Style.Medium)]);
+        Assert.Equal(0xFD00A6BEu, new IdRecode(new IdMap(Second, Style.Medium, [(Base, Style.Full)]), mediumPlugin, f => f == Second ? Style.Medium : Style.Full).Recode(0x0100A6BE));
+
+        byte[] F(params uint[] v) => v.SelectMany(BitConverter.GetBytes).ToArray();
+        Assert.True(CleanRenumber.OnlyRenumbered(F(7, 0x01000D87), F(7, 0xFE000D87), recode));
+        Assert.False(CleanRenumber.OnlyRenumbered(F(7, 0x01000D87), F(7, 0xFE000D88), recode));   // another record
+        Assert.False(CleanRenumber.OnlyRenumbered(F(7, 0x01000D87), F(8, 0xFE000D87), recode));   // a value changed too
+        Assert.False(CleanRenumber.OnlyRenumbered(F(7, 0x01000D87), F(7, 0xFE000D87), null));
+        Assert.False(CleanRenumber.OnlyRenumbered(F(0x00012345), F(0x00012346), recode));
+        // the whole raw rule: the NAME renumbered passes only with the proof's re-encoding
+        Assert.Null(CleanProof.RawUndeleteProblem(Body(0xFE000D87), Body(0x01000D87), true, recode));
+        Assert.Equal("its NAME field changed", CleanProof.RawUndeleteProblem(Body(0xFE000D87), Body(0x01000D87), true));
+        Assert.StartsWith("its NAME field changed", CleanProof.RawUndeleteProblem(Body(0xFE000D88), Body(0x01000D87), true, recode));
+    }
+
+    static byte[] Body(uint name) => PluginEdit.PackFields([("NAME", BitConverter.GetBytes(name)), ("XESP", new byte[8] { 0x14, 0, 0, 0, 1, 0, 0, 0 })]);
 
     // 4. B11 (code-review round 1, finding 4): a plugin without Starfield.esm among its masters can't name the player,
     // XESP's enable parent. The code before wrote 00000014, which that plugin reads as its first master's 000014 (here

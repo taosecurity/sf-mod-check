@@ -32,7 +32,7 @@ public class CleanUnreadableTests
     /// master and the plugin are localized, A_Misc is named "Lucky Rock" and the plugin overrides it unchanged (one more
     /// ITM, its name only in the string tables). Without deleteRef, A_Ref is overridden with all its fields kept (the
     /// stray fields added at the end), so no fix changes it.</summary>
-    static (string Path, Dictionary<string, uint> Ids) Build(World w, string file, bool stray, (string Type, byte[] Data)[]? refStray = null, bool localized = false, bool deleteRef = true)
+    internal static (string Path, Dictionary<string, uint> Ids) Build(World w, string file, bool stray, (string Type, byte[] Data)[]? refStray = null, bool localized = false, bool deleteRef = true)
     {
         var m = Plugin.New(Base, PluginStyle.Full, "test", "made-up master with an armor", localized: localized);
         m.Armors.AddNew("A_Armor").WorldModel = Models();
@@ -226,15 +226,18 @@ public class CleanUnreadableTests
     }
 
     // 4. (B11, found with test 3) check on the same input: its ITM step reads the cells' children again and stopped
-    // the whole check at the stub (on the old code Checker.Run threw); now it reports an ERROR and finishes
+    // the whole check at the stub (on the old code Checker.Run threw); 0.34.0 reported an ERROR and finished. Fix 21
+    // (0.35.0): check leaves the stub out of its read (ReadRepair), names it in a WARNING and counts the three ITMs.
     [Fact]
     public void Check_UnreadableRefInACell_ItmStepReportsAndFinishes()
     {
         using var w = new World();
         var (path, _) = Build(w, "stubcheck", stray: false, refStray: [("BFCB", [])]);
         var r = Checker.Run(new Options { Plugin = path, DataDir = w.Dir, DataIsOwnFolder = true, MastersDirs = [w.Dir], NoAssets = true });
-        Assert.Contains(r.Findings, f => f.Severity == "ERROR" && f.Check == "read" && f.Text.StartsWith("ITMs not checked: Mutagen stopped reading the plugin: ", StringComparison.Ordinal));
-        Assert.Equal(0, r.Itms);
+        Assert.DoesNotContain(r.Findings, f => f.Text.Contains("stopped reading", StringComparison.Ordinal));
+        Assert.Contains(r.Findings, f => f.Severity == "WARNING" && f.Check == "read" && f.Text.StartsWith("Mutagen can't read 1 record of this plugin (1 REFR)", StringComparison.Ordinal));
+        Assert.False(r.ItmsNotChecked);
+        Assert.Equal(3, r.Itms);
     }
 
     // 5. (C1, code review round 3, finding 1) a localized plugin with records Mutagen can't read and a localized ITM:
@@ -287,7 +290,9 @@ public class CleanUnreadableTests
     // 7. (C1, code review round 3, finding 2) a ref Mutagen can't read that no fix changes: check's ITM step stops in
     // the input and in the new file alike. check marks the ITMs as not checked (its summary says so, not "0 ITM"), and
     // clean's check proof says check couldn't count them instead of "0 ITM(s) left". On the old code the proof read
-    // "... 0 ITM(s) left, 0 in the input" (checked 2026-12-15, src change stashed).
+    // "... 0 ITM(s) left, 0 in the input" (checked 2026-12-15, src change stashed). Fix 21 (0.35.0): check now leaves
+    // that ref out of its read and counts the ITMs, so the proof counts them too; the "couldn't count" wording stays
+    // for a read that still stops (a record FindUnreadable can't place).
     [Fact]
     public void Check_ItmStepStopped_ProofSaysTheItmsWerentCounted()
     {
@@ -295,9 +300,9 @@ public class CleanUnreadableTests
         using var outs = new World();
         var (path, _) = Build(w, "notcounted", stray: false, refStray: [("BFCB", [])], deleteRef: false);
         var c = Checker.Run(new Options { Plugin = path, DataDir = w.Dir, DataIsOwnFolder = true, MastersDirs = [w.Dir], NoAssets = true });
-        Assert.True(c.ItmsNotChecked);
-        Assert.Contains("(ITMs not checked)", c.Summary);
-        Assert.DoesNotContain("ITM)", c.Summary);
+        Assert.False(c.ItmsNotChecked);
+        Assert.DoesNotContain("(ITMs not checked)", c.Summary);
+        Assert.Contains("(3 ITM)", c.Summary);
 
         var j = Run(path, "--data", w.Dir, "--json", "--preview", "--out", outs.Sub("json"));
         Assert.True(j.Exit == 0, j.Out + j.Err);
@@ -305,8 +310,8 @@ public class CleanUnreadableTests
         var r = doc.RootElement.GetProperty("plugins")[0];
         var check = r.GetProperty("proofs").EnumerateArray().Single(x => x.GetProperty("name").GetString() == "check");
         var why = check.GetProperty("reason").GetString()!;
-        Assert.DoesNotContain("ITM(s) left", why);
-        Assert.Contains("check couldn't count the ITMs", why);
+        Assert.DoesNotContain("check couldn't count the ITMs", why);
+        Assert.Contains("ITM(s) left", why);
     }
 
     // 2. the view Mutagen reads hides only the named records: they keep their header (type, flags, FormID) and EDID,
