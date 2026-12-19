@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.35.1 (unreleased)
+## 0.35.1 (2026-12-18)
 
 A fix release: Bethesda's own plugins now load in the order the game uses.
 
@@ -8,7 +8,7 @@ A fix release: Bethesda's own plugins now load in the order the game uses.
 
 Every command that reads a load order (`conflict`, `find`, `overrides`, `patch`, `cell`, `lines`, `scenes`, `triage`, `clean` with a load order and the others) now loads the files the game loads without Plugins.txt in the game's own order: Starfield.esm, Constellation.esm, OldMars.esm, ShatteredSpace.esm, SFBGS00D.esm, SFBGS050.esm, SFBGS003.esm, SFBGS004.esm, SFBGS006.esm, SFBGS007.esm, SFBGS008.esm, SFBGS047.esm. Bethesda's Creations (such as the Trackers Alliance ones), then the mods, then the BlueprintShips files follow, as before.
 
-Up to 0.35.0 the order was Starfield.esm, Constellation.esm, OldMars.esm, SFBGS007, SFBGS008, SFBGS006, SFBGS003, SFBGS004 and ShatteredSpace.esm, with SFBGS00D, SFBGS047 and SFBGS050 after the Creations, by name. So Terran Armada (SFBGS050.esm) loaded last of Bethesda's files, and a record that SFBGS050 and SFBGS008 (or SFBGS003) both hold showed SFBGS050's copy winning, where the game uses SFBGS008's.
+Up to 0.35.0 the order was Starfield.esm, Constellation.esm, OldMars.esm, SFBGS007, SFBGS008, SFBGS006, SFBGS003, SFBGS004 and ShatteredSpace.esm, with SFBGS00D, SFBGS047 and SFBGS050 after the Creations that Plugins.txt lists, by name. So Terran Armada (SFBGS050.esm) loaded after SFBGS003 and SFBGS008, and a record that SFBGS050 and SFBGS008 (or SFBGS003) both hold showed SFBGS050's copy winning, where the game uses SFBGS008's.
 
 ### Example
 
@@ -30,6 +30,7 @@ Up to 0.35.0 the order was Starfield.esm, Constellation.esm, OldMars.esm, SFBGS0
 ### Fixes
 
 - **Bethesda's own plugins load in the game's order** (above). On a real 169-plugin load order, 53 records are held by two or more Bethesda files besides Starfield.esm, and 40 of them change winner among Bethesda's files (26 cells, 7 locations, 6 worldspaces and 1 navigation mesh info map, all in SFBGS003, SFBGS008 and SFBGS050; SFBGS008 or SFBGS003 now wins where SFBGS050 did, and SFBGS008 where SFBGS003 did). 20 of the 40 are also overridden by a mod, which still wins.
+- **A console FormID of a record in SFBGS003, SFBGS006, SFBGS004, SFBGS007 or SFBGS008 names the record the game means.** Their medium and light slots were swapped (SFBGS006 had FD00 and SFBGS003 FD01; SFBGS007, SFBGS008 and SFBGS004 had FE000 to FE002). Real run: `find FD000CA1`, the Trackers Alliance HQ location as the game numbers it, found a placed reference in SFBGS006.esm in 0.35.0 and now finds SFBGS003TrackersAllianceHQLocation. The full slots (00 to 03) were already right.
 - `find --versions` and `overrides --records` list Bethesda's copies in the new order, and "built on" can name another master: a mod with both SFBGS003 and SFBGS008 as masters is now built on SFBGS008's copy, which loads later.
 - `conflict` on that load order gives the same results apart from one entry: Akila City's location record (CityAkilaCityLocation), where a mod's added enable point references match SFBGS003's copy. Terran Armada's entries there were "forwardable" (a patch could restore them) and are now "a choice", because the mod's nearest master copy is now SFBGS008's, whose list differs. The ITMs, lost-change counts and every other entry are the same.
 - Only the order changes: a Plugins.txt line that turns off SFBGS00D.esm, SFBGS047.esm or SFBGS050.esm still leaves that file (and its BlueprintShips file) out, as in 0.35.0, and a line can't turn off the other files on the list, as before.
