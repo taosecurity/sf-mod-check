@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.35.1 (unreleased)
+
+A fix release: Bethesda's own plugins now load in the order the game uses.
+
+### What's new
+
+Every command that reads a load order (`conflict`, `find`, `overrides`, `patch`, `cell`, `lines`, `scenes`, `triage`, `clean` with a load order and the others) now loads the files the game loads without Plugins.txt in the game's own order: Starfield.esm, Constellation.esm, OldMars.esm, ShatteredSpace.esm, SFBGS00D.esm, SFBGS050.esm, SFBGS003.esm, SFBGS004.esm, SFBGS006.esm, SFBGS007.esm, SFBGS008.esm, SFBGS047.esm. Bethesda's Creations (such as the Trackers Alliance ones), then the mods, then the BlueprintShips files follow, as before.
+
+Up to 0.35.0 the order was Starfield.esm, Constellation.esm, OldMars.esm, SFBGS007, SFBGS008, SFBGS006, SFBGS003, SFBGS004 and ShatteredSpace.esm, with SFBGS00D, SFBGS047 and SFBGS050 after the Creations, by name. So Terran Armada (SFBGS050.esm) loaded last of Bethesda's files, and a record that SFBGS050 and SFBGS008 (or SFBGS003) both hold showed SFBGS050's copy winning, where the game uses SFBGS008's.
+
+### Example
+
+`sf-mod-check find CityCydoniaMainLevel --versions` on a real load order (the mod's name made generic). Before, the copies were listed as SFBGS008, SFBGS003, SFBGS050; now:
+
+    versions: 5 copies, the last one wins
+      1. Starfield.esm: defines it
+      2. SFBGS050.esm (partial form): built on Starfield.esm, no changes
+      3. SFBGS003.esm (partial form): built on Starfield.esm, no changes
+      4. SFBGS008.esm: built on Starfield.esm, 2 changes
+      5. MyPatch.esm (winner): built on Starfield.esm, 3 changes
+
+### How we know
+
+- The running game's own load-order slots (an SFSE plugin's log from 2026-11-18) give full slots 00 Starfield, 01 ShatteredSpace, 02 SFBGS00D, 03 SFBGS050; medium FD00 SFBGS003, FD01 SFBGS006; light FE000 SFBGS004, FE001 SFBGS007, FE002 SFBGS008, FE003 SFBGS047. Each size has its own slots, and these follow the one list above.
+- SFSearch 2.6.3 uses the same list, read from the game's memory, and its load order matched that log slot for slot.
+- Not proven: that the game picks a record's winner by this one list across full, medium and light files. The slots follow it, so it is the likely rule.
+
+### Fixes
+
+- **Bethesda's own plugins load in the game's order** (above). On a real 169-plugin load order, 53 records are held by two or more Bethesda files besides Starfield.esm, and 40 of them change winner among Bethesda's files (26 cells, 7 locations, 6 worldspaces and 1 navigation mesh info map, all in SFBGS003, SFBGS008 and SFBGS050; SFBGS008 or SFBGS003 now wins where SFBGS050 did, and SFBGS008 where SFBGS003 did). 20 of the 40 are also overridden by a mod, which still wins.
+- `find --versions` and `overrides --records` list Bethesda's copies in the new order, and "built on" can name another master: a mod with both SFBGS003 and SFBGS008 as masters is now built on SFBGS008's copy, which loads later.
+- `conflict` on that load order gives the same results apart from one entry: Akila City's location record (CityAkilaCityLocation), where a mod's added enable point references match SFBGS003's copy. Terran Armada's entries there were "forwardable" (a patch could restore them) and are now "a choice", because the mod's nearest master copy is now SFBGS008's, whose list differs. The ITMs, lost-change counts and every other entry are the same.
+- SFBGS00D.esm, SFBGS047.esm and SFBGS050.esm now always load when they are in Data, as the game loads every file on its list without Plugins.txt. They are treated like ShatteredSpace.esm and the other files on the list, which a Plugins.txt line never turned off. Before, a Plugins.txt line that turned one of these three off left it out.
+
 ## 0.35.0 (2026-12-17)
 
 A fix release. The tool stays on .NET 10 and Mutagen 0.55.0; the DMMDeps pin moves to v0.4.4.

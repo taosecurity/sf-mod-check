@@ -22,12 +22,14 @@ public record PluginInfo(int Index, string FileName, bool Official, List<string>
 
 public class LoadOrderSetup
 {
-    // Bethesda's own files. Starfield.esm always loads first; the rest follow in this order unless Plugins.txt lists them.
+    // The files the game loads without Plugins.txt, in the game's own order, before every other plugin (0.35.1: the
+    // running game's load-order slots, 2026-11-18, and SFSearch 2.6.3's list give this order; 0.35.0 and earlier had
+    // the SFBGS files in another order and SFBGS00D, SFBGS047 and SFBGS050 after them by name).
     // BlueprintShips-*.esm files aren't here: the game loads them after every plugin (0.12.0; see BlueprintShipsLast).
     static readonly string[] OfficialOrder =
     [
-        "Starfield.esm", "Constellation.esm", "OldMars.esm",
-        "SFBGS007.esm", "SFBGS008.esm", "SFBGS006.esm", "SFBGS003.esm", "SFBGS004.esm", "ShatteredSpace.esm",
+        "Starfield.esm", "Constellation.esm", "OldMars.esm", "ShatteredSpace.esm", "SFBGS00D.esm", "SFBGS050.esm",
+        "SFBGS003.esm", "SFBGS004.esm", "SFBGS006.esm", "SFBGS007.esm", "SFBGS008.esm", "SFBGS047.esm",
     ];
 
     // What Bethesda's files are. Source: Arthmoor, "Starfield ESM modules - what are they?", AFK Mods

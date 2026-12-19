@@ -1004,7 +1004,9 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   `plugins.txt`, and plugins, archives and loose files from `--extra-data`, then MO2's Overwrite, then the enabled
   mods from the top of `modlist.txt` down, then `Documents\My Games\Starfield\Data` when it exists (0.16.1), then Data (`--data`, else `<gamePath>\Data` from the ini, else Steam's).
   `--mo2` with `--plugins`, or `--profile` without `--mo2`, is exit 2. `loadOrderSource` then starts `MO2 profile `.
-  An enabled mod with no folder is a `loadOrderProblems` line. Profile-local INIs aren't read (give `--ini`). Bethesda's own files load first,
+  An enabled mod with no folder is a `loadOrderProblems` line. Profile-local INIs aren't read (give `--ini`). Bethesda's own files load first
+  (since 0.35.1 in the game's own order: Starfield.esm, Constellation.esm, OldMars.esm, ShatteredSpace.esm, SFBGS00D.esm,
+  SFBGS050.esm, SFBGS003.esm, SFBGS004.esm, SFBGS006.esm, SFBGS007.esm, SFBGS008.esm, SFBGS047.esm, then Creations),
   except the official `BlueprintShips-*.esm` files, which load after every plugin, oldest file first (since 0.12.0,
   as the game does; a Plugins.txt line for one doesn't move it). A change lost to one of them is a `lost` entry
   with that file as `Winner`; its recommendation says no load order or patch brings it back, and `patch` lists the

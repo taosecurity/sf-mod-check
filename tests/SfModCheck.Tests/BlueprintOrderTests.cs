@@ -89,6 +89,39 @@ public class BlueprintOrderTests
     static List<string> Problems(JsonElement json) =>
         json.GetProperty("loadOrderProblems").EnumerateArray().Select(p => p.GetString() ?? "").ToList();
 
+    /// <summary>0.35.1: Bethesda's own files load in the game's order (the running game's load-order slots and SFSearch
+    /// 2.6.3's list), before a Creation that Plugins.txt lists and the mods. 0.35.0 put SFBGS007, SFBGS008 and SFBGS006
+    /// first, and SFBGS00D, SFBGS047 and SFBGS050 after the listed Creation, by name; so a record SFBGS050 and SFBGS008
+    /// both hold was SFBGS050's in game but 0.35.0 showed SFBGS008's copy losing to it.</summary>
+    [Fact]
+    public void Bethesdas_own_files_load_in_the_games_order()
+    {
+        using var game = new Game();
+        // Written in another order than the game's, so neither the write order nor the file names give the answer.
+        foreach (var name in new[] { "SFBGS047.esm", "SFBGS007.esm", "SFBGS006.esm", "SFBGS004.esm", "SFBGS003.esm",
+                                     "SFBGS00D.esm", "ShatteredSpace.esm", "sfta01.esm" })
+            game.Full(name, (m, open) => m.Keywords.AddNew($"{Path.GetFileNameWithoutExtension(name)}_K"));
+        // SFBGS008 and SFBGS050 (written by Game) both hold B_K0; the game loads SFBGS008 later, so its copy wins.
+        game.Full("SFBGS008.esm", (m, open) => m.Keywords.GetOrAddAsOverride(open("Starfield.esm").Keywords.First()));
+        game.Full("SFBGS050.esm", (m, open) => { m.Keywords.AddNew("TA_K"); m.Keywords.GetOrAddAsOverride(open("Starfield.esm").Keywords.First()); });
+        game.Mod("ModA.esm", (m, open) => m.Keywords.AddNew("ModA_K"));
+        var txt = game.PluginsTxt("*sfta01.esm", "*ModA.esm");
+        string[] expected =
+        [
+            "Starfield.esm", "ShatteredSpace.esm", "SFBGS00D.esm", "SFBGS050.esm", "SFBGS003.esm", "SFBGS004.esm", "SFBGS006.esm",
+            "SFBGS007.esm", "SFBGS008.esm", "SFBGS047.esm", "sfta01.esm", "ModA.esm",
+        ];
+        var (code, stdout, _, json) = game.Conflict(txt);
+        Assert.True(code == 0, stdout);
+        Assert.Equal(expected, Order(json));
+        // find --versions lists the copies in that order, so the last one listed is the game's winner.
+        var (fcode, fout, ferr) = ExeTests.RunSplit("find", "B_K0", "--versions", "--data", game.Data, "--plugins", txt);
+        Assert.True(fcode == 0, fout + ferr);
+        Assert.Contains("winner: SFBGS008.esm (planet surface maps and city map markers)", fout);
+        Assert.Contains("    2. SFBGS050.esm: built on Starfield.esm, no changes", fout);
+        Assert.Contains("    3. SFBGS008.esm (winner): built on Starfield.esm, no changes", fout);
+    }
+
     [Fact]
     public void A_mod_change_to_a_ship_that_a_BlueprintShips_file_also_changes_loses_to_that_file()
     {
@@ -286,14 +319,17 @@ public class BlueprintOrderTests
     [Fact]
     public void A_BlueprintShips_file_whose_plugin_is_turned_off_is_left_out()
     {
+        // A Creation switched off in the game's Creations menu (0.35.1: SFBGS050.esm, used here before, is one of the
+        // files the game loads whatever Plugins.txt says).
         using var game = new Game();
-        game.Full("BlueprintShips-SFBGS050.esm", (m, open) => m.Keywords.AddNew("BP050_K"));
+        game.Full("sfta03.esm", (m, open) => m.Keywords.AddNew("TA03_K"));
+        game.Full("BlueprintShips-sfta03.esm", (m, open) => m.Keywords.AddNew("BP03_K"));
         game.Mod("ModA.esm", (m, open) => m.Keywords.AddNew("ModA_K"));
-        var txt = game.PluginsTxt("SFBGS050.esm", "*ModA.esm");
+        var txt = game.PluginsTxt("sfta03.esm", "*ModA.esm");
         var (code, stdout, stderr, json) = game.Conflict(txt, "--verbose");
         Assert.True(code == 0, stdout);
-        Assert.Equal(["Starfield.esm", "ModA.esm"], Order(json));
-        Assert.Contains("load order: BlueprintShips-SFBGS050.esm left out: its plugin SFBGS050.esm is turned off in Plugins.txt", stderr);
+        Assert.Equal(["Starfield.esm", "SFBGS050.esm", "ModA.esm"], Order(json));
+        Assert.Contains("load order: BlueprintShips-sfta03.esm left out: its plugin sfta03.esm is turned off in Plugins.txt", stderr);
     }
 
     [Fact]

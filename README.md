@@ -362,6 +362,9 @@ Then open `sf-mod-check-conflict\report.html` in a browser.
 - `--plugins`: the load order to check (default: the game's own, `%LOCALAPPDATA%\Starfield\Plugins.txt`, which
   Vortex and the game's Creations menu keep up to date). Only the lines marked active (`*`) count. Bethesda's own files
   (the DLCs, updates and Creations such as the Trackers Alliance ones) are always loaded first, as the game does.
+  Since 0.35.1 the files the game loads without Plugins.txt come in the game's own order: Starfield.esm,
+  Constellation.esm, OldMars.esm, ShatteredSpace.esm, SFBGS00D.esm, SFBGS050.esm, SFBGS003.esm, SFBGS004.esm,
+  SFBGS006.esm, SFBGS007.esm, SFBGS008.esm and SFBGS047.esm (each one that is in Data), then Bethesda's Creations.
   Without `--plugins` and without the game's file, it stops and asks for one rather than guess an order.
 - `--mo2 <MO2 folder>` and `--profile <name>` (0.16.0): read the load order and the mods from a Mod Organizer 2
   profile instead (see "Mod Organizer 2" below). `--mo2` takes the MO2 instance folder, the one that holds
