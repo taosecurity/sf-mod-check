@@ -32,6 +32,11 @@ public class LoadOrderSetup
         "SFBGS003.esm", "SFBGS004.esm", "SFBGS006.esm", "SFBGS007.esm", "SFBGS008.esm", "SFBGS047.esm",
     ];
 
+    // The files of that list that a Plugins.txt line marked off still leaves out, as 0.35.0 did when they loaded by name
+    // with the other Bethesda files (0.35.1 code review round 2: whether the game honors such a line isn't proven, so
+    // 0.35.1 changes only the order).
+    static readonly HashSet<string> TurnedOffLineHonored = new(["SFBGS00D.esm", "SFBGS047.esm", "SFBGS050.esm"], StringComparer.OrdinalIgnoreCase);
+
     // What Bethesda's files are. Source: Arthmoor, "Starfield ESM modules - what are they?", AFK Mods
     // (https://www.afkmods.com/index.php?/topic/10297-starfield-esm-modules-what-are-they/, read 2026-10-28).
     static readonly Dictionary<string, string> OfficialNames = new(StringComparer.OrdinalIgnoreCase)
@@ -193,7 +198,7 @@ public class LoadOrderSetup
         // An exact order (find --plugin): the listed plugins only, in the listed order.
         if (exact) foreach (var n in listed) Add(n);
         // The game loads Bethesda's files whether or not Plugins.txt lists them (SFBGS00D etc. usually are not listed).
-        else foreach (var o in OfficialOrder) if (onDisk.ContainsKey(o)) Add(o);
+        else foreach (var o in OfficialOrder) if (onDisk.ContainsKey(o) && !(turnedOff.Contains(o) && TurnedOffLineHonored.Contains(o))) Add(o);
         // A listed BlueprintShips line doesn't move the file: the game places those files itself (below).
         foreach (var n in listed.Where(n => !exact && IsOfficial(n) && !IsBlueprint(n))) Add(n);
         // Other Bethesda files in Data load too, unless Plugins.txt lists them turned off (a Creation switched off in
@@ -203,13 +208,12 @@ public class LoadOrderSetup
                      .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)) Add(n);
         foreach (var n in listed.Where(n => !exact && !IsOfficial(n))) Add(n);
         // The official BlueprintShips files load after every plugin, oldest file first (0.12.0; C13: 26 DeepScan runs,
-        // LOOT, libloadorder). A ship-blueprint file goes with its plugin: left out when Plugins.txt turns that off, unless
-        // the plugin is one the game always loads (0.35.1 code review: SFBGS050.esm then loads, so its file does too).
+        // LOOT, libloadorder). A ship-blueprint file goes with its plugin: left out when Plugins.txt turns that off.
         var blueprintFiles = new List<string>();
         foreach (var f in onDisk.Keys.Where(f => !exact && IsBlueprint(f) && f.EndsWith(".esm", StringComparison.OrdinalIgnoreCase)))
         {
             var owner = f["BlueprintShips-".Length..];
-            if (turnedOff.Contains(owner) && !OfficialOrder.Contains(owner, StringComparer.OrdinalIgnoreCase))
+            if (turnedOff.Contains(owner))
                 Log.Write($"load order: {f} left out: its plugin {owner} is turned off in Plugins.txt");
             else blueprintFiles.Add(f);
         }

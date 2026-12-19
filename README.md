@@ -327,8 +327,7 @@ patch for you (0.9.0); the report also gives the steps for xEdit and a prompt yo
 order (each plugin after its masters), then the official `BlueprintShips-*.esm` files (Bethesda's ship blueprints)
 after every plugin, oldest file first (by the file's modified time, then by name). That last rule is new in 0.12.0;
 earlier versions put the BlueprintShips files with Bethesda's other files. A Plugins.txt line for a BlueprintShips
-file doesn't move it, and a BlueprintShips file is left out when its plugin, a Creation, is turned off (since 0.35.1
-a line can't turn off SFBGS050.esm or the other files the game always loads, so their BlueprintShips files stay). A mod that has a
+file doesn't move it, and a BlueprintShips file is left out when its plugin is turned off. A mod that has a
 BlueprintShips file as a master gets a load-order problem, because the game loads that master after the mod. It is
 still loaded and compared (`triage` says so too), and what it changes is judged against that master's version, which
 its author saw. A BlueprintShips file whose master is a BlueprintShips file that loads after it gets a load-order

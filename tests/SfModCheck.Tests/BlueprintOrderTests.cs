@@ -319,32 +319,16 @@ public class BlueprintOrderTests
     [Fact]
     public void A_BlueprintShips_file_whose_plugin_is_turned_off_is_left_out()
     {
-        // A Creation switched off in the game's Creations menu (0.35.1: SFBGS050.esm, used here before, is one of the
-        // files the game loads whatever Plugins.txt says).
-        using var game = new Game();
-        game.Full("sfta03.esm", (m, open) => m.Keywords.AddNew("TA03_K"));
-        game.Full("BlueprintShips-sfta03.esm", (m, open) => m.Keywords.AddNew("BP03_K"));
-        game.Mod("ModA.esm", (m, open) => m.Keywords.AddNew("ModA_K"));
-        var txt = game.PluginsTxt("sfta03.esm", "*ModA.esm");
-        var (code, stdout, stderr, json) = game.Conflict(txt, "--verbose");
-        Assert.True(code == 0, stdout);
-        Assert.Equal(["Starfield.esm", "SFBGS050.esm", "ModA.esm"], Order(json));
-        Assert.Contains("load order: BlueprintShips-sfta03.esm left out: its plugin sfta03.esm is turned off in Plugins.txt", stderr);
-    }
-
-    /// <summary>0.35.1 code review: a Plugins.txt line that turns off a file the game always loads (SFBGS050.esm)
-    /// leaves both it and its BlueprintShips file in, so they never split.</summary>
-    [Fact]
-    public void A_turned_off_line_for_a_file_the_game_always_loads_keeps_it_and_its_BlueprintShips_file()
-    {
+        // 0.35.1: SFBGS050.esm is now on the list of files loaded in the game's order, and a turned-off line still
+        // leaves it (and so its BlueprintShips file) out, as in 0.35.0.
         using var game = new Game();
         game.Full("BlueprintShips-SFBGS050.esm", (m, open) => m.Keywords.AddNew("BP050_K"));
         game.Mod("ModA.esm", (m, open) => m.Keywords.AddNew("ModA_K"));
         var txt = game.PluginsTxt("SFBGS050.esm", "*ModA.esm");
         var (code, stdout, stderr, json) = game.Conflict(txt, "--verbose");
         Assert.True(code == 0, stdout);
-        Assert.Equal(["Starfield.esm", "SFBGS050.esm", "ModA.esm", "BlueprintShips-SFBGS050.esm"], Order(json));
-        Assert.DoesNotContain("left out", stderr);
+        Assert.Equal(["Starfield.esm", "ModA.esm"], Order(json));
+        Assert.Contains("load order: BlueprintShips-SFBGS050.esm left out: its plugin SFBGS050.esm is turned off in Plugins.txt", stderr);
     }
 
     [Fact]
