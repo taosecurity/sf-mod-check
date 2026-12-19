@@ -203,12 +203,13 @@ public class LoadOrderSetup
                      .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)) Add(n);
         foreach (var n in listed.Where(n => !exact && !IsOfficial(n))) Add(n);
         // The official BlueprintShips files load after every plugin, oldest file first (0.12.0; C13: 26 DeepScan runs,
-        // LOOT, libloadorder). A ship-blueprint file goes with its plugin: left out when Plugins.txt turns that off.
+        // LOOT, libloadorder). A ship-blueprint file goes with its plugin: left out when Plugins.txt turns that off, unless
+        // the plugin is one the game always loads (0.35.1 code review: SFBGS050.esm then loads, so its file does too).
         var blueprintFiles = new List<string>();
         foreach (var f in onDisk.Keys.Where(f => !exact && IsBlueprint(f) && f.EndsWith(".esm", StringComparison.OrdinalIgnoreCase)))
         {
             var owner = f["BlueprintShips-".Length..];
-            if (turnedOff.Contains(owner))
+            if (turnedOff.Contains(owner) && !OfficialOrder.Contains(owner, StringComparer.OrdinalIgnoreCase))
                 Log.Write($"load order: {f} left out: its plugin {owner} is turned off in Plugins.txt");
             else blueprintFiles.Add(f);
         }
