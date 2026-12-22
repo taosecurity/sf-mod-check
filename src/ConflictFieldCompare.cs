@@ -83,11 +83,72 @@ public static class FieldCompare
     /// when such a field reads as set in a copy that holds nothing.</summary>
     public static bool IsHeld(IMajorRecordGetter r, PropertyInfo p)
     {
-        Func<object, bool>? held;
-        var key = (r.GetType(), p.Name);
+        return TestOf(r.GetType(), p.Name) is not { } held || held(r);
+    }
+
+    static Func<object, bool>? TestOf(Type t, string field)
+    {
         lock (HeldBy)
-            if (!HeldBy.TryGetValue(key, out held)) HeldBy[key] = held = HeldTest(key.Item1, p.Name);
-        return held is null || held(r);
+            return HeldBy.TryGetValue((t, field), out var held) ? held : HeldBy[(t, field)] = HeldTest(t, field);
+    }
+
+    /// <summary>One field a partial copy holds only part of (0.36.0): the copy (an index into the versions), the parts it
+    /// leaves out, each as the names that lead to it, and the earlier copy that holds them.</summary>
+    public sealed record PartOnly(string Field, int At, int From, List<string[]> LeftOut)
+    {
+        public string Text => string.Join(", ", LeftOut.Select(p => string.Concat(p.Select((n, i) => i > 0 && n[0] != '[' ? "." + n : n))));
+    }
+
+    /// <summary>The first field that a partial copy above index `after` holds only part of (0.36.0). Mutagen builds some
+    /// fields from several subrecords (a model from its mesh, light layer and material swaps), and a partial copy may hold
+    /// just one of them; the others then read as empty or 0, as if it set them so. The parts are compared with the copy the
+    /// field came from before it. A list counts as one value: a partial copy that holds a list holds it whole.</summary>
+    public static PartOnly? HeldInPart(IReadOnlyList<IMajorRecordGetter> copies, PropertyInfo p, int after = -1)
+    {
+        for (int at = copies.Count - 1; at > 0 && at > after; at--)
+        {
+            if (!IsPartial(copies[at]) || !Provides(copies[at], p, out var part)) continue;
+            for (int from = at - 1; from >= 0 && copies[from].GetType() == copies[at].GetType(); from--)
+            {
+                if (!Provides(copies[from], p, out var whole)) continue;
+                var left = new List<string[]>();
+                AddLeftOut(part, whole, [p.Name], left);
+                if (left.Count > 0) return new(p.Name, at, from, left);
+                break;
+            }
+        }
+        return null;
+    }
+
+    // a male and a female value, each from subrecords of its own; Mutagen's class for the two is a list as well
+    static bool IsGendered(Type t) => t.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IGenderedItemGetter<>));
+
+    static void AddLeftOut(object? part, object? whole, string[] path, List<string[]> left)
+    {
+        if (part is null || whole is null || part.GetType() != whole.GetType()) return;
+        // the weather reader's two lists of fixed length, an entry for each cloud layer
+        if (part is IEnumerable a && whole is IEnumerable b && !IsGendered(part.GetType()))
+        {
+            if (path.Length > 1 || path[0] is not ("CloudTextures" or "Clouds")) return;
+            int i = 0;
+            foreach (var (x, y) in a.Cast<object?>().Zip(b.Cast<object?>()))
+            {
+                string[] at = [.. path, $"[{i++}]"];
+                if (x is null && y is not null) left.Add(at); else AddLeftOut(x, y, at, left);
+            }
+            return;
+        }
+        if (part.GetType().Namespace?.StartsWith("Mutagen") != true || part is Mutagen.Bethesda.Plugins.IFormLinkGetter) return;
+        // a reader with this method reads subrecords; the others read one struct, where an empty value is one it holds
+        bool several = part.GetType().GetMethod("FillRecordType") is not null;
+        foreach (var n in NestedProperties(part.GetType()))
+        {
+            object? x = n.GetValue(part), y = n.GetValue(whole);
+            var held = TestOf(part.GetType(), n.Name);
+            // a list has no marker: it is just empty when the file has none of its entries
+            if (held is null ? (several ? IsEmpty(x) : x is null) && !IsEmpty(y) : !held(part) && held(whole) && !DeepEq(x, y, 0)) left.Add([.. path, n.Name]);
+            else AddLeftOut(x, y, [.. path, n.Name], left);
+        }
     }
 
     static readonly Dictionary<(Type, string), Func<object, bool>?> HeldBy = new();

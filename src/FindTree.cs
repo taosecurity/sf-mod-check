@@ -56,6 +56,19 @@ internal static class FindTree
         return (nodes, b.NotShown);
     }
 
+    /// <summary>0.36.0: says at the place `path` leads to that the value isn't the record's own: a partial form left it out,
+    /// and Mutagen gives it as empty or 0 (FieldCompare.HeldInPart).</summary>
+    public static void MarkLeftOut(List<TreeNode> nodes, string[] path, string text)
+    {
+        for (int i = 0; i < path.Length; i++)
+        {
+            var n = nodes.Find(x => x.Name == path[i]);
+            if (n is null) nodes.Add(n = new TreeNode { Name = path[i] });
+            if (i == path.Length - 1) { n.Text = text; n.Children = null; n.IsList = false; return; }
+            nodes = n.Children ??= new();
+        }
+    }
+
     /// <summary>Adds a leaf while the budget lasts; past it the leaf is counted as not shown.</summary>
     static int Add(List<TreeNode>? into, TreeNode leaf, Budget b)
     {

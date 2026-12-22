@@ -482,6 +482,9 @@ public static class PatchCommand
             foreach (var pk in picks.Where(pk => pk.Used && pk.Overruled is not null))
                 Console.Error.WriteLine($"WARNING: --pick {pk.FormKey}{(pk.Field is null ? "" : ":" + pk.Field)}={pk.Plugin} was not used: {pk.Overruled}");
 
+            // 0.36.0: said in the RESULT line, because such a record would have gone in with a wrong value before
+            int inPart = plan.NotBuilt.Count(n => n.Why.Contains(InPartWords, StringComparison.Ordinal));
+            var inPartText = inPart == 0 ? "" : $" ({inPart} because {InPartWords} a field)";
             var reportPath = Path.Combine(outDir, "patch-report.md");
             var patchPath = Path.Combine(outDir, name);
             var withPatchTxt = Path.Combine(outDir, "Plugins-with-patch.txt");
@@ -496,7 +499,7 @@ public static class PatchCommand
                 if (File.Exists(sourcesPath)) File.Delete(sourcesPath);
                 WriteReport(reportPath, plan, lo, name, null, null, version, input.Mo2, input.RerunOptions());
                 resultPrinted = true;
-                Console.WriteLine($"RESULT: OK, nothing to patch: {plan.Forwarded} forwardable fields, {plan.NotBuilt.Count} records not built " +
+                Console.WriteLine($"RESULT: OK, nothing to patch: {plan.Forwarded} forwardable fields, {plan.NotBuilt.Count} records not built{inPartText} " +
                                   $"(report: {reportPath}; {sw.Elapsed.TotalSeconds:F0} s)");
                 return 0;
             }
@@ -520,7 +523,7 @@ public static class PatchCommand
             var listsMerged = plan.Choices.Count(c => c.Merged);
             var head = mismatches.Count == 0 ? "RESULT: OK" : $"RESULT: FAILED, {mismatches.Count} read-back differences (don't use this patch)";
             Console.WriteLine($"{head}, patch {patchPath}: {plan.Records.Count} records, {plan.Forwarded} fields forwarded, {plan.Choices.Count(c => c.Picked && !c.Merged)} picks used, {listsMerged} shared lists merged, " +
-                              $"{choiceKept} choice{(choiceKept == 1 ? "" : "s")} kept the winner's value, {plan.NotBuilt.Count} record{(plan.NotBuilt.Count == 1 ? "" : "s")} not built, " +
+                              $"{choiceKept} choice{(choiceKept == 1 ? "" : "s")} kept the winner's value, {plan.NotBuilt.Count} record{(plan.NotBuilt.Count == 1 ? "" : "s")} not built{inPartText}, " +
                               $"{masters.Count} masters (report: {reportPath}; {sw.Elapsed.TotalSeconds:F0} s)");
             Fatal.AfterResult(() => Log.Write($"result: {plan.Records.Count} records, {plan.Forwarded} forwarded, {mismatches.Count} read-back differences, {sw.Elapsed.TotalSeconds:F1} s"));
             return mismatches.Count == 0 ? 0 : 1;
@@ -793,7 +796,7 @@ public static class PatchCommand
             try { BuildRecord(g.Key, g.ToList(), vs, picks, plan, MastersOf, Name, g.First().RecordType, g.First().EditorID); }
             catch (Exception e) when (Fatal.Recoverable(e) && e is not MeshPickConflict)
             {
-                plan.NotBuilt.Add(new(g.Key, g.First().RecordType, g.First().EditorID, $"it could not be built ({e.GetType().Name}: {SafeText.OneLine(e.Message)})", fwd));
+                plan.NotBuilt.Add(new(g.Key, g.First().RecordType, g.First().EditorID, $"it could not be built ({WhyText(e)})", fwd));
                 Log.Write($"patch: {g.Key} not built: {e}");
             }
         }
@@ -811,7 +814,7 @@ public static class PatchCommand
                 try { BuildRecord(fk, new(), vs, picks, plan, MastersOf, Name, targets[fk].ClassName, SafeText.OneLine(vs[^1].Rec.EditorID)); }
                 catch (Exception e) when (Fatal.Recoverable(e) && e is not MeshPickConflict)
                 {
-                    whyNot = $"the record could not be built ({e.GetType().Name}: {SafeText.OneLine(e.Message)})";
+                    whyNot = $"the record could not be built ({WhyText(e)})";
                     Log.Write($"patch: {fk} (named by --pick) not built: {e}");
                 }
             if (whyNot is null) continue;
@@ -856,7 +859,7 @@ public static class PatchCommand
                     try { (rec, source, _) = Compose(vs!, new Copies(vs!)); }
                     catch (Exception e) when (Fatal.Recoverable(e))
                     {
-                        whyNot = $"its cell {c} could not be built ({e.GetType().Name}: {SafeText.OneLine(e.Message)})";
+                        whyNot = $"its cell {c} could not be built ({WhyText(e)})";
                         Log.Write($"patch: parent cell {c} could not be built: {e}");
                     }
                 if (whyNot is not null)
@@ -919,7 +922,7 @@ public static class PatchCommand
                 catch (Exception e) when (Fatal.Recoverable(e))
                 {
                     Log.Write($"patch: parent worldspace {w} could not be built: {e}");
-                    DropCellsOfLostWorld(plan, w, cells, $"could not be built ({e.GetType().Name}: {SafeText.OneLine(e.Message)})");
+                    DropCellsOfLostWorld(plan, w, cells, $"could not be built ({WhyText(e)})");
                     continue;
                 }
                 var edid = vs[^1].Rec.EditorID;
@@ -1147,7 +1150,7 @@ public static class PatchCommand
                 }
                 catch (Exception e) when (Fatal.Recoverable(e))
                 {
-                    whyNot = $"its {parentWord} {k} could not be built ({e.GetType().Name}: {SafeText.OneLine(e.Message)})";
+                    whyNot = $"its {parentWord} {k} could not be built ({WhyText(e)})";
                     Log.Write($"patch: parent {parentWord} {k} could not be built: {e}");
                 }
             if (whyNot is not null) { DropDialogChildren(plan, kids, whyNot); continue; }
@@ -1261,6 +1264,22 @@ public static class PatchCommand
     /// 0.13.0, round 7). Always null in a real run.</summary>
     internal static readonly AsyncLocal<Func<FormKey, bool>?> ComposeFailsForTest = new();
 
+    const string InPartWords = "a partial form holds only part of";
+
+    /// <summary>0.36.0: a partial form holds only part of a field that several subrecords make up (a model's light layer
+    /// without its mesh). Taking the field from it would lose the earlier copy's parts, so the record is not built.</summary>
+    sealed class HeldInPartException(string message) : Exception(message);
+
+    static string WhyText(Exception e) => e is HeldInPartException ? SafeText.OneLine(e.Message) : $"{e.GetType().Name}: {SafeText.OneLine(e.Message)}";
+
+    static void RefuseHeldInPart(List<(PluginInfo Plugin, IMajorRecordGetter Rec)> vs, PropertyInfo[] fields, int after)
+    {
+        var copies = vs.Select(v => v.Rec).ToList();
+        foreach (var p in fields)
+            if (FieldCompare.HeldInPart(copies, p, after) is { } h)
+                throw new HeldInPartException($"{InPartWords} {h.Field}: the copy in {vs[h.At].Plugin.FileName} leaves out {h.Text}, which {vs[h.From].Plugin.FileName}'s copy has");
+    }
+
     /// <summary>The record as the game uses it today: the last full version, with each later (partial) version's own
     /// fields laid over it. Source says which version each field's value comes from (an index into vs).</summary>
     static (IMajorRecord Rec, Dictionary<string, int> Source, PropertyInfo[] Fields) Compose(List<(PluginInfo Plugin, IMajorRecordGetter Rec)> vs, Copies copies)
@@ -1274,6 +1293,7 @@ public static class PatchCommand
         // where in the file a group starts) has no counterpart in the record and is never copied.
         var getterFields = FieldCompare.Fields(vs[^1].Rec.GetType())
             .Where(p => p.Name == "MajorRecordFlagsRaw" || rec.GetType().GetProperty(p.Name) is not null).ToArray();
+        RefuseHeldInPart(vs, getterFields, baseIdx);
         // Values are compared as the plugins hold them, the way conflict compares them, never as Mutagen's in-memory
         // copies (an empty list and no list read back the same).
         var source = getterFields.ToDictionary(p => p.Name, _ => baseIdx);
@@ -1293,6 +1313,8 @@ public static class PatchCommand
     {
         var copies = new Copies(vs);
         var (rec, source, getterFields) = Compose(vs, copies);
+        // an older partial copy too: its value of the field may be the one to forward
+        RefuseHeldInPart(vs, getterFields, -1);
         var byName = getterFields.ToDictionary(p => p.Name);
         var today = new Dictionary<string, int>(source);
         object? Held(string field, int i) => FieldCompare.Get(byName[field], vs[i].Rec);

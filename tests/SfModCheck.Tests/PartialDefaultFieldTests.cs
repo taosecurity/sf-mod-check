@@ -69,7 +69,7 @@ public class PartialDefaultFieldTests
     }
 
     /// <summary>Takes every subrecord but these out of every record of a plugin.</summary>
-    static void KeepOnly(string path, params string[] keep)
+    internal static void KeepOnly(string path, params string[] keep)
     {
         var bytes = File.ReadAllBytes(path);
         File.WriteAllBytes(path, PluginEdit.Rewrite(bytes, bytes[..(24 + (int)Bytes.U32(bytes, 4))], (rec, _) =>
@@ -117,7 +117,7 @@ public class PartialDefaultFieldTests
 
     /// <summary>Patches four copies of one record: PdBase.esm and PdC.esm hold it as `make` gives it for "Base", PdA.esm
     /// for "A", and PdThin.esm holds a partial copy, as made for "Thin", with only the subrecords in `keep`.</summary>
-    static (string Folder, string Said) RunPatch<T>(Sandbox s, Func<StarfieldMod, IGroup<T>> group, Func<FormKey, string, T> make, params string[] keep) where T : class, IStarfieldMajorRecord
+    internal static (string Folder, string Said) RunPatch<T>(Sandbox s, Func<StarfieldMod, IGroup<T>> group, Func<FormKey, string, T> make, params string[] keep) where T : class, IStarfieldMajorRecord
     {
         var data = s.Sub("Data");
         var key = FormKey.Factory("000800:PdBase.esm");
@@ -142,7 +142,7 @@ public class PartialDefaultFieldTests
     }
 
     /// <summary>RunPatch, and the one record of the patch it wrote.</summary>
-    static T PatchOf<T>(Sandbox s, Func<StarfieldMod, IGroup<T>> group, Func<FormKey, string, T> make, params string[] keep) where T : class, IStarfieldMajorRecord
+    internal static T PatchOf<T>(Sandbox s, Func<StarfieldMod, IGroup<T>> group, Func<FormKey, string, T> make, params string[] keep) where T : class, IStarfieldMajorRecord
     {
         var (output, said) = RunPatch(s, group, make, keep);
         Assert.True(File.Exists(Path.Combine(output, "ConflictPatch.esm")), said);

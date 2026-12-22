@@ -689,11 +689,20 @@ public static class FindCommand
                 Log.Write($"stages: {m.Key}: {m.Stages.Stages.Count} stage(s), {m.Stages.Stages.Sum(s => s.LogEntries.Count)} log entries, " +
                           $"{m.Stages.Objectives.Count} objective(s), from {m.Stages.StagesFrom}");
             }
+            // 0.36.0: a field the partial winning copy (or a partial copy under it) holds only part of
+            var recs = m.Copies.Select(c => c.Rec).ToList();
+            var lastFull = recs.FindLastIndex(r => !FieldCompare.IsPartial(r));
+            foreach (var p in FieldCompare.Fields(m.Winner.Rec.GetType()))
+                try { if (FieldCompare.HeldInPart(recs, p, lastFull) is { } h) m.InPart.Add(h); }
+                catch (Exception e) when (Fatal.Recoverable(e)) { }   // an unreadable field: its own line says so
             if (!full) continue;
             // 0.20.0: --full, every nested value as a tree (FindTree.cs)
             var sw = Stopwatch.StartNew();
             Analyzer.Where = $"building the --full tree of {m.Key} from {m.Winner.Plugin.FileName}";
             (m.Tree, m.TreeNotShown) = FindTree.Build(m.Winner.Rec, Link, p => GameValue(m.Copies, p, null));
+            foreach (var h in m.InPart)
+                foreach (var path in h.LeftOut)
+                    FindTree.MarkLeftOut(m.Tree, path, $"(left out by the partial form in {SafeText.OneLine(m.Copies[h.At].Plugin.FileName)}; {SafeText.OneLine(m.Copies[h.From].Plugin.FileName)}'s copy has it)");
             Log.Write($"full: {m.Key}: {Count(m.Tree)} nodes, {m.TreeNotShown} not shown, {sw.Elapsed.TotalSeconds:F1} s");
             // 0.22.0: a topic's lines (its INFO children are records of their own, so they aren't in the tree)
             if (m.Winner.Rec is IDialogTopicGetter)
@@ -1046,6 +1055,8 @@ public static class FindCommand
         /// <summary>0.32.0: the earlier plugins whose copies gave the fields a partial winning copy leaves out (empty when
         /// the winner is a full copy).</summary>
         public List<string> FieldsFrom = new();
+        /// <summary>0.36.0: the fields a partial form holds only part of.</summary>
+        public List<FieldCompare.PartOnly> InPart = new();
     }
 
     /// <summary>The plugin a console FormID points at, by the load order's runtime index: full plugins 00 to FC, medium
@@ -1385,6 +1396,9 @@ public static class FindCommand
                                : m.Copies.Count < 2 ? ", and no earlier copy of them is loaded"
                                : m.Copies[^2].Rec.GetType() == rec.GetType() ? ", and no earlier copy holds a field it leaves out"
                                : $", and the copy before it, in {SafeText.OneLine(m.Copies[^2].Plugin.FileName)}, is another record type, so find shows only the winning copy's own values"));
+        foreach (var h in m.InPart)
+            Console.WriteLine($"  held in part: {h.Field}: the partial form in {SafeText.OneLine(m.Copies[h.At].Plugin.FileName)} leaves out {h.Text}, which " +
+                              $"{SafeText.OneLine(m.Copies[h.From].Plugin.FileName)}'s copy has; find shows the partial form's part");
         if (m.Tree != null)
         {
             // --full (0.20.0) replaces the fields block
@@ -1439,6 +1453,11 @@ public static class FindCommand
                     // 0.32.0 (partial-winner guard): only for a partial winner, so other JSON is unchanged
                     o["winnerPartial"] = true;
                     o["fieldsFrom"] = new JsonArray(m.FieldsFrom.Select(f => (JsonNode)f).ToArray());
+                    if (m.InPart.Count > 0)   // 0.36.0
+                        o["heldInPart"] = new JsonArray(m.InPart.Select(h => (JsonNode)new JsonObject
+                        {
+                            ["field"] = h.Field, ["plugin"] = m.Copies[h.At].Plugin.FileName, ["leavesOut"] = h.Text, ["heldBy"] = m.Copies[h.From].Plugin.FileName,
+                        }).ToArray());
                 }
                 if (m.Tree != null)
                 {

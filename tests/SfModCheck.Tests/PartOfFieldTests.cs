@@ -1,0 +1,245 @@
+// A partial copy that holds only part of a field Mutagen builds from several subrecords (0.36.0, CRIT s2 of 2026-12-22):
+// an item's light layer without its mesh. `patch` took the whole field from it, wrote the item without its mesh and ended
+// RESULT: OK. Made-up plugins only; no game data.
+using System.Collections;
+using System.Reflection;
+using System.Text.Json;
+using BuildKit;
+using Mutagen.Bethesda;
+using Mutagen.Bethesda.Plugins;
+using Mutagen.Bethesda.Plugins.Records;
+using Mutagen.Bethesda.Starfield;
+using Noggog;
+using SfModCheck.Conflict;
+using Xunit;
+
+namespace SfModCheck.Tests;
+
+public class PartOfFieldTests
+{
+    const string Why = "(1 because a partial form holds only part of a field)";
+
+    /// <summary>The run said in its RESULT line that a record was left out for this reason, the report names the field and
+    /// what is missing, and no patch was written.</summary>
+    static void Refused((string Folder, string Said) run, string reason)
+    {
+        Assert.Contains("1 records not built " + Why, run.Said);
+        Assert.Contains(reason, File.ReadAllText(Path.Combine(run.Folder, "patch-report.md")).Replace("\\", ""));
+        Assert.False(File.Exists(Path.Combine(run.Folder, "ConflictPatch.esm")));
+    }
+
+    static MiscItem Item(FormKey key, string who) => new(key, StarfieldRelease.Starfield)
+    {
+        EditorID = "PF_Item", Name = who == "A" ? "A" : "Base",
+        Model = new() { File = who == "Thin" ? "pf\\thin.nif" : "pf\\base.nif", LightLayer = who == "Thin" ? 9u : 7u },
+    };
+
+    [Theory]
+    [InlineData("FLLD", "Model.File")]
+    [InlineData("MODL", "Model.LightLayer")]
+    public void Patch_leaves_out_an_item_whose_partial_copy_holds_part_of_the_model(string held, string missing)
+    {
+        using var s = new Sandbox();
+        Refused(PartialDefaultFieldTests.RunPatch(s, m => m.MiscItems, Item, "EDID", held),
+            $"a partial form holds only part of Model: the copy in PdThin.esm leaves out {missing}, which PdC.esm's copy has");
+    }
+
+    [Fact]
+    public void Patch_uses_a_model_that_a_partial_copy_holds_whole()
+    {
+        using var s = new Sandbox();
+        var item = PartialDefaultFieldTests.PatchOf(s, m => m.MiscItems, Item, "EDID", "MODL", "FLLD");
+        Assert.Equal(("A", 9u), (item.Name?.String, item.Model?.LightLayer));
+        Assert.EndsWith("thin.nif", item.Model!.File.GivenPath);
+    }
+
+    /// <summary>The same field in a plugin before the last full copy: its value may be the one to forward.</summary>
+    [Fact]
+    public void Patch_leaves_out_an_item_whose_older_partial_copy_holds_part_of_the_model()
+    {
+        using var s = new Sandbox();
+        PartialDefaultFieldTests.RunPatch(s, m => m.MiscItems, Item, "EDID", "FLLD");
+        var txt = Path.Combine(s.Dir, "Plugins.txt");
+        File.WriteAllLines(txt, ["*PdBase.esm", "*PdA.esm", "*PdThin.esm", "*PdC.esm"]);
+        var output = Path.Combine(s.Dir, "patch2");
+        var (code, o, e) = ExeTests.RunSplit(["patch", "--data", Path.Combine(s.Dir, "Data"), "--plugins", txt, "--quiet", "--out", output]);
+        Assert.True(code == 0, o + e);
+        Refused((output, o + e), "the copy in PdThin.esm leaves out Model.File, which PdA.esm's copy has");
+    }
+
+    [Fact]
+    public void Patch_leaves_out_a_worldspace_whose_partial_copy_holds_the_parent_without_its_flags()
+    {
+        using var s = new Sandbox();
+        Refused(PartialDefaultFieldTests.RunPatch(s, m => m.Worldspaces, (key, who) => new Worldspace(key, StarfieldRelease.Starfield)
+        {
+            EditorID = who == "A" ? "PF_WorldA" : "PF_World",
+            Parent = new() { Worldspace = FormKey.Factory(who == "Thin" ? "000A51:PdBase.esm" : "000A50:PdBase.esm").ToLink<IWorldspaceGetter>(), Flags = (WorldspaceParent.Flag)3 },
+        }, "WNAM"), "the copy in PdThin.esm leaves out Parent.Flags, which PdC.esm's copy has");
+    }
+
+    /// <summary>Only the cloud speeds of a weather: its 32 cloud layers are always there in Mutagen, so each one's parts
+    /// count.</summary>
+    [Fact]
+    public void Patch_leaves_out_a_weather_whose_partial_copy_holds_only_the_cloud_speeds()
+    {
+        using var s = new Sandbox();
+        var (folder, said) = PartialDefaultFieldTests.RunPatch(s, m => m.Weathers, (key, who) =>
+        {
+            var w = new Weather(key, StarfieldRelease.Starfield) { EditorID = who == "A" ? "PF_WeatherA" : "PF_Weather" };
+            foreach (var c in w.Clouds) (c.Enabled, c.XSpeed, c.YSpeed, c.Alphas) = (true, 1, 1, new() { Sunrise = 1, Day = 1, Sunset = 1, Night = 1 });
+            return w;
+        }, "RNAM", "QNAM");
+        Assert.Contains("not built " + Why, said);
+        Assert.Contains("a partial form holds only part of Clouds: the copy in PdThin.esm leaves out Clouds", File.ReadAllText(Path.Combine(folder, "patch-report.md")).Replace("\\", ""));
+    }
+
+    /// <summary>A map marker with only its flags, on an object placed in a cell. Its cell isn't needed then either.</summary>
+    [Fact]
+    public void Patch_leaves_out_a_placed_object_whose_partial_copy_holds_part_of_the_map_marker()
+    {
+        using var s = new Sandbox();
+        var data = s.Sub("Data");
+        string[] files = ["PdBase.esm", "PdA.esm", "PdC.esm", "PdThin.esm"];
+        foreach (var file in files)
+        {
+            var m = Plugin.New(file, PluginStyle.Full, "test", "made-up");
+            var thin = file == "PdThin.esm";
+            var cell = new Cell(FormKey.Factory("000801:PdBase.esm"), StarfieldRelease.Starfield) { EditorID = "PF_Cell", Flags = Cell.Flag.IsInteriorCell };
+            cell.Persistent.Add(new PlacedObject(FormKey.Factory("000800:PdBase.esm"), StarfieldRelease.Starfield)
+            {
+                EditorID = file == "PdA.esm" ? "PF_RefA" : "PF_Ref", MajorRecordFlagsRaw = 0x400 | (thin ? FieldCompare.PartialFormFlag : 0),
+                MapMarker = new() { Flags = (PlacedObjectMapMarker.Flag)(thin ? 1 : 3), Name = "Town", Type = 12 },
+            });
+            m.Cells.Add(new CellBlock
+            {
+                BlockNumber = 0, GroupType = GroupTypeEnum.InteriorCellBlock,
+                SubBlocks = new ExtendedList<CellSubBlock> { new() { BlockNumber = 0, GroupType = GroupTypeEnum.InteriorCellSubBlock, Cells = new ExtendedList<Cell> { cell } } },
+            });
+            using var g = new GameData(data);
+            if (file != "PdBase.esm") g.Open("PdBase.esm");
+            PluginWriter.Write(m, data, g, new WriteOptions { GapCheck = false, FixEffects = false });
+        }
+        PartialDefaultFieldTests.KeepOnly(Path.Combine(data, "PdThin.esm"), "XMRK", "FNAM");
+        var txt = Path.Combine(s.Dir, "Plugins.txt");
+        File.WriteAllLines(txt, files.Select(f => "*" + f));
+        var output = Path.Combine(s.Dir, "patch");
+        var (code, o, e) = ExeTests.RunSplit(["patch", "--data", data, "--plugins", txt, "--quiet", "--out", output]);
+        Assert.True(code == 0, o + e);
+        Refused((output, o + e), "a partial form holds only part of MapMarker: the copy in PdThin.esm leaves out MapMarker.Name, MapMarker.Type, which PdC.esm's copy has");
+    }
+
+    [Fact]
+    public void Find_says_which_parts_a_partial_copy_leaves_out()
+    {
+        using var s = new Sandbox();
+        PartialDefaultFieldTests.RunPatch(s, m => m.MiscItems, Item, "EDID", "FLLD");
+        string[] find = ["find", "PF_Item", "--data", Path.Combine(s.Dir, "Data"), "--plugins", Path.Combine(s.Dir, "Plugins.txt"), "--quiet"];
+        var (code, o, e) = ExeTests.RunSplit([.. find, "--full"]);
+        Assert.True(code == 0, o + e);
+        Assert.Contains("held in part: Model: the partial form in PdThin.esm leaves out Model.File, which PdC.esm's copy has", o);
+        Assert.Contains("File: (left out by the partial form in PdThin.esm; PdC.esm's copy has it)", o);
+        Assert.Contains("LightLayer: 9", o);
+        (code, o, e) = ExeTests.RunSplit([.. find, "--json"]);
+        Assert.True(code == 0, o + e);
+        var part = Assert.Single(JsonDocument.Parse(o).RootElement.GetProperty("matches")[0].GetProperty("heldInPart").EnumerateArray());
+        Assert.Equal(("Model", "PdThin.esm", "Model.File", "PdC.esm"), (part.GetProperty("field").GetString(), part.GetProperty("plugin").GetString(),
+            part.GetProperty("leavesOut").GetString(), part.GetProperty("heldBy").GetString()));
+    }
+
+    /// <summary>A value Mutagen gives as 0 is not shown as one the partial copy sets.</summary>
+    [Fact]
+    public void Find_does_not_show_a_left_out_zero_as_set()
+    {
+        using var s = new Sandbox();
+        PartialDefaultFieldTests.RunPatch(s, m => m.Worldspaces, (key, who) => new Worldspace(key, StarfieldRelease.Starfield)
+        { EditorID = "PF_World", Parent = new() { Worldspace = FormKey.Factory("000A50:PdBase.esm").ToLink<IWorldspaceGetter>(), Flags = (WorldspaceParent.Flag)3 } }, "WNAM");
+        var (code, o, e) = ExeTests.RunSplit(["find", "PF_World", "--full", "--data", Path.Combine(s.Dir, "Data"), "--plugins", Path.Combine(s.Dir, "Plugins.txt"), "--quiet"]);
+        Assert.True(code == 0, o + e);
+        Assert.Contains("Flags: (left out by the partial form in PdThin.esm; PdC.esm's copy has it)", o);
+    }
+
+    /// <summary>Every field of every record type that Mutagen writes as two or more kinds of subrecord, lists aside (a copy
+    /// holds a list whole): a partial copy with exactly one of them never passes for the whole field. The field reads as
+    /// left out, or HeldInPart names what is missing. A copy with all of them is never refused.
+    /// Fails for a field it can't fill or read, unless a list below names it.</summary>
+    [Fact]
+    public void A_partial_copy_with_one_part_of_a_field_never_passes_for_the_whole_field()
+    {
+        using var box = new Sandbox();
+        var covered = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        List<string> unfilled = [], unread = [], wrong = [], refused = [];
+        int parts = 0, named = 0;
+        foreach (var t in typeof(StarfieldMod).Assembly.GetTypes().Where(t => !t.IsAbstract && typeof(StarfieldMajorRecord).IsAssignableFrom(t)))
+        {
+            IMajorRecord New()
+            {
+                var r = (IMajorRecord)System.Activator.CreateInstance(t, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null,
+                    [FormKey.Factory("000800:X.esm"), StarfieldRelease.Starfield], null)!;
+                r.EditorID = "X_X";
+                // Mutagen doesn't write these two without it
+                if (r is Note note) note.Data = new NoteVoice();
+                if (r is InstanceNamingRules rules) rules.Rules = new ArmorInstanceNamingRules();
+                return r;
+            }
+            static bool IsList(Type f) => typeof(IList).IsAssignableFrom(f) || f.IsGenericType && f.GetGenericTypeDefinition() == typeof(IDictionary<,>);
+            static List<(string Sig, byte[] Bytes)> Fields(byte[] body) => Subrecords.Parse(body, out _).Select(f => (f.Item1, f.Item2)).ToList();
+            string sig;
+            Dictionary<string, int> blank;
+            try
+            {
+                (sig, var body) = MadeRecords.Write(New());
+                blank = Fields(body).CountBy(f => f.Sig).ToDictionary();
+            }
+            catch (Exception) { unfilled.Add(t.Name); continue; }
+            foreach (var p in FieldCompare.Fields(t))
+            {
+                if (p.Name is "EditorID" or "MajorRecordFlagsRaw" || p.PropertyType != typeof(CloudLayer[]) && IsList(p.PropertyType)) continue;
+                var name = $"{t.Name}.{p.Name}";
+                var r = New();
+                List<(string Sig, byte[] Bytes)> fields;
+                try
+                {
+                    if (!MadeRecords.Set(r, p, 0)) continue;   // worked out from another field, no value of its own
+                    fields = Fields(MadeRecords.Write(r).Body);
+                }
+                catch (Exception) { unfilled.Add(name); continue; }
+                var own = fields.CountBy(f => f.Sig).Where(c => c.Value > blank.GetValueOrDefault(c.Key)).Select(c => c.Key).ToList();
+                if (own.Count < 2) continue;
+                IMajorRecordGetter? Copy(int flags, Func<string, bool> holds) =>
+                    MadeRecords.Read(box.Dir, t, sig, flags, PluginEdit.PackFields(fields.Where(f => holds(f.Sig))));
+                var full = Copy(0, _ => true);
+                var same = Copy(FieldCompare.PartialFormFlag, _ => true);
+                if (full is null || same is null || full.GetType().GetProperty(p.Name) is not { } g) { unread.Add(name); continue; }
+                covered[p.Name] = covered.GetValueOrDefault(p.Name) + 1;
+                if (!FieldCompare.Provides(same, g, out _) || FieldCompare.HeldInPart([full, same], g) is not null) refused.Add(name);
+                foreach (var one in own)
+                {
+                    parts++;
+                    var thin = Copy(FieldCompare.PartialFormFlag, f => f == one || !own.Contains(f));
+                    if (thin is null || thin.GetType() != full.GetType()) { unread.Add(name); continue; }
+                    if (!FieldCompare.Provides(thin, g, out var v)) continue;
+                    if (FieldCompare.HeldInPart([full, thin], g) is not null) named++;
+                    else if (!FieldCompare.DeepEq(v, FieldCompare.Get(g, full), 0)) wrong.Add($"{name} with only {one}");
+                }
+            }
+        }
+        Assert.True(wrong.Count == 0, $"{wrong.Count} taken as whole: {string.Join(", ", wrong)}");
+        // Mutagen knows these two parts of a race by the subrecords before them, which this made-up race doesn't have
+        Assert.Equal("Race.HeadPartsAndBoneModifiers", string.Join(" ", refused));
+        // Mutagen's grids, records it can't write, two kinds of option data it doesn't write alone, and an angle that isn't 0 to 1
+        Assert.Equal("Cell.MaxHeightData ContainerModification DeletedObjectModification GameplayOption.Data GameplayOptionsGroup " +
+            "SurfacePattern.Blocks SurfacePattern.MasterBlockRotations SurfacePattern.MasterBlocks " +
+            "SurfacePattern.OverrideBlockRotations SurfacePattern.OverrideBlocks UnknownObjectModification " +
+            "Weather.WindDirection", string.Join(" ", unfilled.Order(StringComparer.Ordinal)));
+        // some of their parts alone (a male or female value without its marker) make a record Mutagen can't read, which the
+        // commands count as not read
+        Assert.Equal("Faction.FormationRadius Faction.Herd Race.ChargenAndSkintones Race.HeadPartsAndBoneModifiers " +
+            "Race.SkeletalModel", string.Join(" ", unread.Distinct().Order(StringComparer.Ordinal)));
+        Assert.Equal("AltSkeleton, Aurora, BodyData, ChargenAndSkintones, Clouds, CurrentZoneCell, DebugText, DefaultStartMarker, " +
+            "Destructible 12, FirstPersonModel 2, FormationRadius, GroupedPackIn, HeadPartsAndBoneModifiers, Herd, " +
+            "IdleAnimations, MapMarker, Model 44, Morphs, OnBegin, OnChange, OnEnd, Parent, Patrol, SkeletalModel, " +
+            "SkinTexture, Water, Weather, WorldModel 2; 638 parts, 444 named",
+             string.Join(", ", covered.Select(c => c.Value == 1 ? c.Key : $"{c.Key} {c.Value}")) + $"; {parts} parts, {named} named");
+    }
+}

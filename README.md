@@ -570,6 +570,12 @@ How it builds each record:
 4. A record that would end up the same as today's is left out (no "identical to master" records).
 5. It writes the patch, then reads it back and compares every field with the plugin it was copied from.
 
+A record isn't built either when a partial form holds only part of a field that several subrecords make up (0.36.0): a
+model's light layer without its mesh, a map marker's flags without its name, a worldspace's parent without the parent
+flags. Taking the field from the partial form would lose the other parts. The report lists the record under "Not built"
+and names the plugin and the missing parts, and the RESULT line says `1 records not built (1 because a partial form holds
+only part of a field)`. Copy the field by hand in xEdit.
+
 A record whose change is lost to an official `BlueprintShips-*.esm` file isn't built (0.12.0): the game loads those
 files after every plugin, the patch too, so their version would still win. The report lists it under "Not built"
 with that reason, and the RESULT line counts it among the records not built. There is nothing to do by hand for it
@@ -1149,6 +1155,9 @@ Since 0.32.0, when the winning copy is a [partial form](#words-used-here) (it ho
 DLC and update plugins ship many), each field it leaves out comes from the newest earlier copy that holds it, as the
 game merges them, and so do the name and EditorID in the heading and `--full`'s tree. A `partial form:` line under
 the heading names the plugins those values came from (`--json`: `winnerPartial` and `fieldsFrom`, only on such a match).
+Since 0.36.0 a `held in part:` line names a field that a partial form holds only part of, such as a model's light layer
+without its mesh, and `--full` marks the missing parts: `File: (left out by the partial form in MyPatch.esm; MyMod.esm's
+copy has it)` (`--json`: `heldInPart`, only when there is one).
 
 Exit codes: 0 found, 1 not found (with `--plugin` and no record: the plugin holds no records, or none of that
 `--type`), 2 couldn't run (a bad option, no load order, a missing folder or master). An EditorID search reads every
@@ -2860,7 +2869,8 @@ Things found and left alone, because they need an unusual file or setup and no w
 - In `ba2 find`, a link loop inside a linked folder can list a name twice, and a glob with about ten `*` can hit the 2-second regex limit and end with CANNOT CHECK. A junction folder might be dropped by a glob on a PC without the tool's redirection guard; this is unproven.
 - `ba2 extract --force` over an existing file deletes that file when the new entry fails to unpack, and two entry names that differ only in case go to one file. Archives written by the Creation Kit or Archive2 don't hold such pairs.
 - `ba2 extract` was checked on textures from PC archives. A console archive's textures (`_xbox.ba2`, `_ps.ba2`) may be stored in the console's own layout, which `extract` doesn't convert, so such a `.dds` can look scrambled.
-- `conflict`, `patch` and `find --versions` take a 0 or false that a partial copy sets as left out, so `patch` keeps the earlier copy's value there. So do `find --where`, `find --fields` and `summary`, except in an optional field, where they read it as set. None of 172 real plugins checked on 2026-12-22 sets an optional field to 0 or false in a partial copy.
+- `conflict`, `patch` and `find --versions` take a 0, a false or an empty list that a partial copy sets as left out, so `patch` keeps the earlier copy's value there. So do `find` (its fields, `--full`, `--where` and `--fields`) and `summary`, except for a 0 or false in an optional field, which they read as set. None of 172 real plugins checked on 2026-12-22 sets an optional field to 0 or false in a partial copy.
+- When a partial form holds only part of a field (a model's light layer without its mesh), `conflict`, `find --versions`, `find --where`, `find --fields` and `summary` read the missing parts as empty or 0. `patch` doesn't build such a record, and `find` names the parts. When the partial form holds a later part without the one that opens the field (a worldspace's parent flags without the parent), Mutagen doesn't read it, so every command takes the field as left out and nothing says so. A partial form that holds a list is read as holding the whole list. None of the 143 partial records in 172 plugins checked on 2026-12-22 holds part of a field.
 - `release` and `triage` read a quest's scripts from the first of a plugin's own archives that holds them. It matters only when two archives of one plugin hold different copies of a script.
 - `quest-fragment-cast` doesn't follow the order of a function's code or who calls it. A fragment that calls through the cast and tests it only later gets the WARNING, and a helper function in a fragment script is checked even when no fragment calls it. Neither came up in the 38 installed mods checked on 2026-12-22. It also counts a script that the quest lists with the Removed flag as carried.
 - `edit --drop-master` refuses a plugin whose weapons hold effect-sequence data (REFL), because the FormIDs inside it are raw bytes whose layout isn't known. The refusal is clear, and such plugins are rare.

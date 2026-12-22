@@ -948,7 +948,9 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   ever added. Since 0.32.0, when the winning copy is a partial form (flag 0x4000), the name, EditorID, `fields`,
   `entries` and `--full`'s tree take each value it leaves out from the newest earlier copy that holds it, a
   `partial form:` line under the heading names those plugins, and the match gains `winnerPartial: true` and
-  `fieldsFrom` (the plugins). With `--plugin` and no record (0.16.1), the text lists every record (at most `--max`), then
+  `fieldsFrom` (the plugins). Since 0.36.0 `heldInPart` [{`field`, `plugin`, `leavesOut`, `heldBy`}] (text: `held in part:`)
+  names a field a partial form holds only part of (a model's light layer without its mesh); it is there only when needed,
+  and `--full` says `(left out by the partial form in <plugin>; <plugin>'s copy has it)` in place of each missing part. With `--plugin` and no record (0.16.1), the text lists every record (at most `--max`), then
   `... and n more records (...)` when some were left out, then `<plugin> holds n records: n new, n overrides; by
   type: ...`, then `RESULT: FOUND n record(s) in <plugin>[, n listed] (n s)`; the JSON adds `plugin`, `total`,
   `listed` and `byType`, and `query` is null. Exit codes: 0 = found, 1 = not found (or a plugin with no records of
@@ -1075,7 +1077,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   old one there is removed, with its `Plugins-with-patch.txt` and `patch-sources.json`. On stdout: `ERROR [patch]`
   lines for read-back differences, then always one last line `RESULT: OK, patch <path>: <n> records, <n> fields
   forwarded, <n> picks used, <n> shared lists merged, <n> choices kept the winner's value, <n> records not built, <n> masters (report: <path>;
-  <s> s)`, or `RESULT: OK, nothing to patch: ...`, `RESULT: FAILED, <n> read-back differences (don't use this patch),
+  <s> s)` (0.36.0: `<n> records not built (<n> because a partial form holds only part of a field)` when that is why; the
+  report's "Not built" row names the plugin and the missing parts), or `RESULT: OK, nothing to patch: ...`, `RESULT: FAILED, <n> read-back differences (don't use this patch),
   ...`, `RESULT: CANNOT BUILD (...)` or `RESULT: STOPPED (...)`. Exit codes: 0 = written (or nothing to patch); 1 =
   written, but the read-back found a difference (don't use it); 2 = couldn't run; 3 = stopped at `--max-memory`.
 - **patch check input** (0.15.0): `sf-mod-check patch check <patch.esm>` with `--manifest <patch-sources.json>`
