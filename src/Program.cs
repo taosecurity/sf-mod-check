@@ -363,6 +363,9 @@ namespace SfModCheck
     {
         public static string Current { get; } = Of(typeof(ProgramVersion).Assembly);
 
+        /// <summary>The loaded Mutagen.Bethesda.Starfield package's version, for labels and cache keys.</summary>
+        public static string Mutagen { get; } = Of(typeof(global::Mutagen.Bethesda.Starfield.StarfieldMod).Assembly);
+
         public static string Of(System.Reflection.Assembly a) =>
             Clean(System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(a)?.InformationalVersion
                   ?? (a.GetName().Version is { } v ? (v.Build >= 0 ? v.ToString(3) : v.ToString()) : "unknown"));   // ToString(3) throws on a two-part version (review)

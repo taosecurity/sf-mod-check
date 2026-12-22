@@ -254,7 +254,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     packaging rules (a root `README.md` with no mod name, more than one plugin in a zip, `.psc` sources in the zip,
     private files such as `PERMISSION.md`), which `basic` shows as WARNING lines. A patch whose master mod's scripts
     live in that mod's archive: `--master-archive "C:\Mods\MainMod - Main.ba2"`. To also find files the plugin uses
-    that the zip lacks, give the reviewed DMMDeps v0.4.4 build (any other build is refused):
+    that the zip lacks, give the reviewed DMMDeps v0.4.5 build (any other build is refused):
     `--dmmdeps C:\Tools\dmmdeps-fat.exe`. Every line has its rule in brackets; the README lists them.
 
     To confirm the release is the build that was tested, and that its archives hold every staged file (0.15.0):

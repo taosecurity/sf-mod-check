@@ -151,9 +151,9 @@ public static class Recommend
         sb.AppendLine();
         sb.AppendLine("Requirements:");
         if (Mo2 is var (inst, _))
-            sb.AppendLine($"- Read the plugins where my MO2 instance ({inst}) keeps them: each mod in its own folder under its mods folder, then Overwrite, then the game's Data folder ({DataDir}). If you write code, Mutagen.Bethesda.Starfield 0.54.4 reads and writes these plugins.");
+            sb.AppendLine($"- Read the plugins where my MO2 instance ({inst}) keeps them: each mod in its own folder under its mods folder, then Overwrite, then the game's Data folder ({DataDir}). If you write code, Mutagen.Bethesda.Starfield {ProgramVersion.Mutagen} reads and writes these plugins.");
         else
-            sb.AppendLine($"- Read the plugins from my game's Data folder ({DataDir}). If you write code, Mutagen.Bethesda.Starfield 0.54.4 reads and writes these plugins.");
+            sb.AppendLine($"- Read the plugins from my game's Data folder ({DataDir}). If you write code, Mutagen.Bethesda.Starfield {ProgramVersion.Mutagen} reads and writes these plugins.");
         sb.AppendLine("- Make the patch a light (ESL-flagged) plugin that only overrides these records; no new records, and no other fields changed.");
         sb.AppendLine($"- Masters: whatever the copied records need ({string.Join(", ", items.SelectMany(x => new[] { x.l.Winner, x.l.Loser }).Distinct().Select(P))} and their masters). It must load after all of them, so put it at the end of the load order.");
         sb.AppendLine("- This is for my own game only; do not publish it (it contains other authors' data).");

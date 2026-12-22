@@ -30,7 +30,7 @@ public static class LearnedCache
         var masters = Directory.Exists(full) ? Checker.OfficialMasters(full) : new List<string>();
         if (masters.Count == 0) return loaded[full] = null;
 
-        var key = new List<string> { $"# key: scenes rule {SceneRuleVersion}, Mutagen 0.54.4" };
+        var key = new List<string> { $"# key: scenes rule {SceneRuleVersion}, Mutagen {ProgramVersion.Mutagen}" };
         foreach (var m in masters)
         {
             var fi = new FileInfo(System.IO.Path.Combine(full, m));

@@ -121,9 +121,9 @@ public class ReleaseNeedsTests
     }
 
     [Fact]
-    public void The_dmmdeps_pin_is_the_v0_4_4_build()
+    public void The_dmmdeps_pin_is_the_v0_4_5_build()
     {
-        Assert.Equal("01c3b9ded583f59dd95217c8e516d3661d11d86991713fa3fa937f57296a0f69", ReleaseNeeds.DmmDepsSha256);
+        Assert.Equal("41fced21f9a22254e8a724e5444ed4c136450202a1e31f82d91b97095086681b", ReleaseNeeds.DmmDepsSha256);
     }
 
     [Fact]
@@ -139,7 +139,7 @@ public class ReleaseNeedsTests
         var d = f.Where(x => x.Rule == "dmmdeps").ToList();
         Assert.True(d.Count == 1, List(f));
         Assert.Equal(Level.Problem, d[0].Level);
-        Assert.Contains("not the reviewed v0.4.4 build", d[0].Text);
+        Assert.Contains("not the reviewed v0.4.5 build", d[0].Text);
         // 0.35.0 bug hunt: the hash shown is the given file's, and says so (it read like the pinned one)
         Assert.Contains($"(its SHA-256 is {ReleaseNeeds.Sha256(fake)})", d[0].Text);
         Assert.False(Directory.Exists(Path.Combine(s.Dir, "work", "dmmdeps")), "the scratch folder was made, so DMMDeps was about to run");
@@ -243,6 +243,7 @@ public class ReleaseNeedsTests
         {
             "meshes\\mod\\a.nif", "meshes\\actors\\character\\facegendata\\facegeom\\mod.esm\\00000801.nif", "scripts\\nons.pex",
             "scripts\\mod\\base.pex", "sound\\voice\\mod.esm\\wwise.dat", "textures\\old.dds", "readme-mod.md",
+            "meshes\\vanilla.nif",   // shipped and on the warn list: one REVIEW, not a second "didn't find it used" (0.36.0)
         };
         var keep = new HashSet<string> { "meshes\\mod\\a.nif", "materials\\mod\\b.mat", "scripts\\mod\\missing.pex" };
         var lists = new[] { ("Mod.esm", keep, new List<string> { "meshes\\vanilla.nif" }, new List<string> { "textures\\gone.dds" }) };
@@ -252,7 +253,7 @@ public class ReleaseNeedsTests
         Assert.Contains("needs materials\\mod\\b.mat", One(Level.Problem, "b.mat"));
         Assert.Contains("found nowhere", One(Level.Problem, "gone.dds"));
         Assert.Contains("also in the game's archives", One(Level.Review, "vanilla.nif"));
-        Assert.Contains("FaceGen mesh (#176)", One(Level.Review, "00000801.nif"));
+        Assert.Contains("FaceGen mesh: a face for another plugin's NPC?", One(Level.Review, "00000801.nif"));
         Assert.Contains("unreferenced: stale leftover?", One(Level.Review, "base.pex"));
         Assert.Contains("unreferenced: stale leftover?", One(Level.Review, "old.dds"));
         Assert.Contains("by design (#176)", One(Level.Note, "wwise.dat"));

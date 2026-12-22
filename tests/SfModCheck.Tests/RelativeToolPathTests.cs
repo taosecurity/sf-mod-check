@@ -73,6 +73,6 @@ public class RelativeToolPathTests
         var d = Assert.Single(f, x => x.Rule == "dmmdeps");
         Assert.Equal(Level.Problem, d.Level);
         Assert.Contains("can't be read", d.Text);
-        Assert.Contains("the reviewed v0.4.4 dmmdeps-fat.exe", d.Text);
+        Assert.Contains("the reviewed v0.4.5 dmmdeps-fat.exe", d.Text);
     }
 }

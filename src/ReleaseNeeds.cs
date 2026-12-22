@@ -7,7 +7,7 @@
 //                      would otherwise hide a script the release lost. A missing path the overridden master record
 //                      names too is inherited (often Bethesda's own) and not reported, as the assets check does.
 //                      Without DMMDeps, model paths are checked the same way (model-missing, a WARNING).
-//   2. dmmdeps         optional (--dmmdeps <exe>, SHA-256 pinned to the reviewed v0.4.4 build): run as
+//   2. dmmdeps         optional (--dmmdeps <exe>, SHA-256 pinned to the reviewed v0.4.5 build): run as
 //                      the author's earlier Python release check runs it (a cache pass with --gameroot, then the real pass on a scratch
 //                      Data folder holding the zip's loose files and its archives' contents) and its lists mapped
 //                      as the earlier Python check maps them.
@@ -30,8 +30,8 @@ namespace SfModCheck;
 
 public static class ReleaseNeeds
 {
-    /// <summary>DMMDeps v0.4.4 (dmmdeps-fat.exe), the release asset's SHA-256 as checked 2026-12-15.</summary>
-    public const string DmmDepsSha256 = "01c3b9ded583f59dd95217c8e516d3661d11d86991713fa3fa937f57296a0f69";
+    /// <summary>DMMDeps v0.4.5 (dmmdeps-fat.exe), the release asset's SHA-256 as checked 2026-12-20.</summary>
+    public const string DmmDepsSha256 = "41fced21f9a22254e8a724e5444ed4c136450202a1e31f82d91b97095086681b";
 
     /// <summary>Seconds one DMMDeps run may take.</summary>
     public static int DmmDepsTimeoutSeconds = 900;
@@ -174,7 +174,7 @@ public static class ReleaseNeeds
                     }
                     else if (m.Kind == "face")
                     {
-                        // a NOTE (P3 in the baton: Bethesda's own NPCs aren't always baked); DMMDeps can't see face files
+                        // a NOTE (P3 in the baton: Bethesda's own NPCs aren't always baked); DMMDeps doesn't report a missing face file
                         // (KnownGaps), so face-missing runs with --dmmdeps too (0.14.0)
                         reported.Add(m.Path);
                         Add(m, new(Level.Note, "face-missing", $"{name}: {m.FaceText}. Looked in {Zips(c)} loose files and archives, " +
@@ -413,10 +413,10 @@ public static class ReleaseNeeds
     // Files DMMDeps can't see (named by convention, not by a string in the plugin). Same list as the earlier Python check.
     internal static readonly (Regex Rx, string Why)[] KnownGaps =
     [
-        (new(@"^meshes/actors/character/facegendata/"), "FaceGen mesh (#176)"),
-        (new(@"^geometries/"), "geometry used by a NIF it didn't walk (#176)"),
-        (new(@"^textures/actors/character/facecustomization/"), "FaceGen texture (#176)"),
-        (new(@"^materials/actors/human/faces/"), "face material (#176)"),
+        (new(@"^meshes/actors/character/facegendata/"), "FaceGen mesh: a face for another plugin's NPC?"),
+        (new(@"^geometries/"), "geometry used by a NIF it didn't walk, such as a face for another plugin's NPC, or an unused file"),
+        (new(@"^textures/actors/character/facecustomization/"), "FaceGen texture: a face for another plugin's NPC?"),
+        (new(@"^materials/actors/human/faces/"), "face material: a face for another plugin's NPC?"),
     ];
 
     // Files DMMDeps leaves out on purpose; a copy in the zip is a NOTE.
@@ -451,15 +451,15 @@ public static class ReleaseNeeds
         try { digest = Sha256(exe); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            findings.Add(new(Level.Problem, "dmmdeps", $"DMMDeps {exe} can't be read ({e.Message}); give --dmmdeps the reviewed v0.4.4 dmmdeps-fat.exe"));
+            findings.Add(new(Level.Problem, "dmmdeps", $"DMMDeps {exe} can't be read ({e.Message}); give --dmmdeps the reviewed v0.4.5 dmmdeps-fat.exe"));
             return;
         }
         if (digest != DmmDepsSha256)
         {
             Log.Write($"dmmdeps: {exe} has SHA-256 {digest}, not {DmmDepsSha256}: not run");
             findings.Add(new(Level.Problem, "dmmdeps",
-                $"{Path.GetFileName(exe)} is not the reviewed v0.4.4 build of DMMDeps (its SHA-256 is {digest}), so it was not run. " +
-                "Give --dmmdeps the dmmdeps-fat.exe from DMMDeps v0.4.4, or leave --dmmdeps out."));
+                $"{Path.GetFileName(exe)} is not the reviewed v0.4.5 build of DMMDeps (its SHA-256 is {digest}), so it was not run. " +
+                "Give --dmmdeps the dmmdeps-fat.exe from DMMDeps v0.4.5, or leave --dmmdeps out."));
             return;
         }
         var data = Path.GetFullPath(c.DataDir).TrimEnd('\\', '/');
@@ -572,7 +572,10 @@ public static class ReleaseNeeds
         }
         var plugins = string.Join(", ", lists.Select(l => l.Plugin));
         int rootFiles = 0;
-        foreach (var p in staged.Where(p => !keepAll.Contains(p)).Order(StringComparer.Ordinal))
+        // 0.36.0: a warn entry is used (and has its own REVIEW above), so it isn't also reported as unused. DMMDeps 0.4.5
+        // lists a mod's face meshes there when the game's archives hold the same names.
+        var warned = lists.SelectMany(l => l.Warn).ToHashSet(StringComparer.Ordinal);
+        foreach (var p in staged.Where(p => !keepAll.Contains(p) && !warned.Contains(p)).Order(StringComparer.Ordinal))
         {
             // Files at the zip's root (README-<mod>.md, LICENSE, FOMOD notes) aren't game data DMMDeps could find.
             if (!p.Contains('\\')) { rootFiles++; continue; }

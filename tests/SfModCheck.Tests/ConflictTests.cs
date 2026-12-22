@@ -658,6 +658,9 @@ public partial class ConflictTests
         {
             Recommend.ReportDir = @"C:\first";
             Assert.Contains(@"C:\first", Recommend.ForGroup(g, lo, a).Single(r => r.Prompt is not null).Prompt);
+            // 0.36.0: the prompt names the Mutagen that is loaded, not a number typed into the source
+            Assert.NotEqual("0.54.4", ProgramVersion.Mutagen);
+            Assert.Contains($"Mutagen.Bethesda.Starfield {ProgramVersion.Mutagen} reads", Recommend.ForGroup(g, lo, a).Single(r => r.Prompt is not null).Prompt);
             Recommend.ReportDir = @"C:\second";
             Assert.Contains(@"C:\second", Recommend.ForGroup(g, lo, a).Single(r => r.Prompt is not null).Prompt);
             Assert.Same(Recommend.ForGroup(g, lo, a), Recommend.ForGroup(g, lo, a));   // and cached while nothing changes
