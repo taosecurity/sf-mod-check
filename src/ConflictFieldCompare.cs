@@ -71,7 +71,53 @@ public static class FieldCompare
     public static bool Provides(IMajorRecordGetter r, PropertyInfo p, out object? value)
     {
         value = Get(p, r);
-        return !(IsPartial(r) && IsEmpty(value));
+        return !(IsPartial(r) && (IsEmpty(value) || IsBlank(r, p, value)));
+    }
+
+    /// <summary>Whether a value is only what Mutagen gives for a field the file doesn't hold (0.36.0): a size of zeros, a
+    /// light's field of view of 90, an empty description. Such a field is never null, so IsEmpty can't tell. It is
+    /// compared with the same field of a made-up record of that type that holds no fields. A copy that stores that very
+    /// value reads the same.</summary>
+    public static bool IsBlank(IMajorRecordGetter r, PropertyInfo p, object? value)
+    {
+        if (value is null || BlankOf(r) is not { } blank) return false;
+        object? none;
+        try { none = Get(p, blank); }
+        catch (Exception e) when (Fatal.Recoverable(e)) { return false; }   // an NPC's Flags and Level: no default to mistake
+        return DeepEq(value, none, 0);
+    }
+
+    static readonly Dictionary<Type, IMajorRecordGetter?> Blanks = new();
+
+    // A record of r's type that holds no fields, read the way a plugin's own records are, or null when Mutagen can't
+    // read such a record or r isn't of a type with a group of its own (a placed object, a dialogue line: none of those
+    // has a field like this).
+    static IMajorRecordGetter? BlankOf(IMajorRecordGetter r)
+    {
+        var t = r.GetType();
+        lock (Blanks)
+        {
+            if (Blanks.TryGetValue(t, out var made)) return made;
+            try { made = SfModCheck.Checker.SigsOf(t)?.Select(ReadBlank).FirstOrDefault(b => b?.GetType() == t); }
+            catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"no empty {r.Registration.ClassType.Name} to compare partial copies with: {e.GetType().Name}"); }
+            return Blanks[t] = made;
+        }
+    }
+
+    // A plugin in memory: its header (HEDR), then one group with one record of the type and no fields.
+    static IMajorRecordGetter? ReadBlank(string sig)
+    {
+        var type = System.Text.Encoding.ASCII.GetBytes(sig);
+        byte[] file =
+        [
+            .. "TES4"u8, 18, 0, 0, 0, .. new byte[12], 0x45, 2, 0, 0,
+            .. "HEDR"u8, 12, 0, .. BitConverter.GetBytes(0.96f), 1, 0, 0, 0, 0, 9, 0, 0,
+            .. "GRUP"u8, 48, 0, 0, 0, .. type, .. new byte[12],
+            .. type, .. new byte[8], 0, 8, 0, 0, 0, 0, 0, 0, 0x45, 2, 0, 0,
+        ];
+        return Mutagen.Bethesda.Starfield.StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(file, writable: false),
+            Mutagen.Bethesda.Starfield.StarfieldRelease.Starfield, Mutagen.Bethesda.Plugins.ModKey.FromFileName("Blank.esm"), null)
+            .EnumerateMajorRecords().FirstOrDefault();
     }
 
     /// <summary>Provides for the commands that show one record's values (find, summary): a nullable field (an optional
