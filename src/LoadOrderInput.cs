@@ -66,7 +66,8 @@ public sealed class LoadOrderInput : IDisposable
     public List<string> MastersDirs { get; } = new();
     string? dataOption, mo2Option, profileOption;
     PluginOrderOfOne? single;
-    readonly bool allowPlugin;
+    /// <summary>The options this command takes (Options below).</summary>
+    readonly Param[] options;
 
     /// <param name="allowPlugin">take --plugin and --masters-dir (find, 0.16.1); other commands leave them to their own
     /// unknown-option message</param>
@@ -80,7 +81,7 @@ public sealed class LoadOrderInput : IDisposable
     public LoadOrderInput(bool allowPlugin = false, ArchiveInput.Use archives = ArchiveInput.Use.Refuse, string command = "this command",
                           bool manyPlugins = false, bool positionalPlugin = false)
     {
-        this.allowPlugin = allowPlugin;
+        options = Options(allowPlugin, archives, manyPlugins);
         this.archives = archives;
         this.command = command;
         this.manyPlugins = manyPlugins;
@@ -169,40 +170,55 @@ public sealed class LoadOrderInput : IDisposable
     public static string GamePluginsTxt() =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Starfield", "Plugins.txt");
 
+    /// <summary>The load-order options as this command takes them, for its place in the command table (0.36.0).</summary>
+    public static Param[] Options(bool allowPlugin = false, ArchiveInput.Use archives = ArchiveInput.Use.Refuse, bool manyPlugins = false)
+    {
+        var archive = archives != ArchiveInput.Use.Refuse;
+        var options = new List<Param>
+        {
+            CommonOptions.Plugins, CommonOptions.Mo2, CommonOptions.Profile, CommonOptions.Data,
+            archive ? CommonOptions.ExtraData with { Help = "A folder or a mod archive with more plugins, archives and files, which win over the Data folder's.",
+                Accepts = [Accepts.Folder, Accepts.Archive], What = "a folder or a mod archive (.zip, .7z or .rar)" } : CommonOptions.ExtraData,
+        };
+        if (allowPlugin)
+        {
+            var plugin = archive ? CommonOptions.Plugin with { Help = "Read only this plugin, or the plugins of this mod archive, and their masters, with no Plugins.txt.",
+                Accepts = [Accepts.Plugin, Accepts.Archive], What = "a plugin file (.esm, .esp or .esl) or a mod archive (.zip, .7z or .rar)" } : CommonOptions.Plugin;
+            options.Add(plugin with { Repeatable = manyPlugins });
+            options.Add(CommonOptions.MastersDir with { What = "a folder that holds the plugin's masters", Needs = ["--plugin"] });
+        }
+        return options.ToArray();
+    }
+
     /// <summary>Takes a[i] if it is a load-order option: true when taken (i is moved past its value), false when its
-    /// value is missing (the error is printed), null when a[i] isn't a load-order option.</summary>
+    /// value is missing or refused (the error is printed), null when a[i] isn't a load-order option.</summary>
     public bool? TryOption(string[] a, ref int i, string usage)
     {
-        switch (a[i])
+        var name = a[i];
+        if (Array.Find(options, o => o.Name == name) is not { } option) return null;
+        var problem = OptionReader.TakeValue(a, ref i) is { } v ? Take(option.Name, v) : OptionReader.Missing(a, i, option);
+        problem?.Print(usage);
+        return problem == null;
+    }
+
+    /// <summary>Keeps the value of one of Options, or says why it can't be used.</summary>
+    ArgProblem? Take(string option, string value)
+    {
+        if (option == CommonOptions.Plugins.Name) PluginsTxt = value;
+        else if (option == CommonOptions.Data.Name) dataOption = value;
+        else if (option == CommonOptions.ExtraData.Name) ExtraDir = value;
+        else if (option == CommonOptions.Mo2.Name) mo2Option = value;
+        else if (option == CommonOptions.Profile.Name) profileOption = value;
+        else if (option == CommonOptions.MastersDir.Name) MastersDirs.Add(value);
+        else if (option == CommonOptions.Plugin.Name)
         {
-            case "--plugins":
-                if (Cli.Value(a, ref i, "a Plugins.txt file", usage) is not { } p) return false;
-                PluginsTxt = p; return true;
-            case "--data":
-                if (Cli.Value(a, ref i, "the game's Data folder", usage) is not { } d) return false;
-                dataOption = d; return true;
-            case "--extra-data":
-                if (Cli.Value(a, ref i, archives == ArchiveInput.Use.Refuse ? "a folder" : "a folder or a mod archive (.zip, .7z or .rar)", usage) is not { } x) return false;
-                ExtraDir = x; return true;
-            case "--mo2":
-                if (Cli.Value(a, ref i, "the MO2 instance folder (the one with ModOrganizer.ini)", usage) is not { } m) return false;
-                mo2Option = m; return true;
-            case "--profile":
-                if (Cli.Value(a, ref i, "an MO2 profile name", usage) is not { } pr) return false;
-                profileOption = pr; return true;
-            case "--plugin" when allowPlugin:
-                if (Cli.Value(a, ref i, archives == ArchiveInput.Use.Refuse ? "a plugin file (.esm, .esp or .esl)" : "a plugin file (.esm, .esp or .esl) or a mod archive (.zip, .7z or .rar)", usage) is not { } pl) return false;
-                if (!manyPlugins && pluginInputs.Count > 0)
-                {
-                    Console.Error.WriteLine($"--plugin was given twice ({SafeText.OneLine(pluginInputs[0])} and {SafeText.OneLine(pl)}), and {command} takes one --plugin ({(archives == ArchiveInput.Use.Refuse ? "one plugin" : "one plugin or one mod archive")}): run it once for each.");
-                    return false;
-                }
-                Plugin = pl; pluginInputs.Add(pl); return true;
-            case "--masters-dir" when allowPlugin:
-                if (Cli.Value(a, ref i, "a folder that holds the plugin's masters", usage) is not { } md) return false;
-                MastersDirs.Add(md); return true;
-            default: return null;
+            if (!manyPlugins && pluginInputs.Count > 0)
+                return new($"--plugin was given twice ({SafeText.OneLine(pluginInputs[0])} and {SafeText.OneLine(value)}), and {command} takes one --plugin ({(archives == ArchiveInput.Use.Refuse ? "one plugin" : "one plugin or one mod archive")}): run it once for each.");
+            Plugin = value;
+            pluginInputs.Add(value);
         }
+        else throw new InvalidOperationException($"{option} is a load-order option, but nothing keeps its value");
+        return null;
     }
 
     static bool Stop(out string cantWhy, string why, string message, string log)

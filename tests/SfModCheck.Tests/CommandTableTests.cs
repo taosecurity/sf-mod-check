@@ -1,0 +1,168 @@
+// The option table (0.36.0; CommandTable.cs) and the reader that takes a command's arguments from it (OptionReader.cs).
+using System.Text.RegularExpressions;
+using Xunit;
+
+namespace SfModCheck.Tests;
+
+public class CommandTableTests
+{
+    static readonly CommandSpec Sample = new("sample", "A made-up command.")
+    {
+        Arguments = [new("input", "The input.", Accepts.File)],
+        Options =
+        [
+            new("--name", "A name.", Accepts.Text) { What = "a name", Example = "Rose" },
+            new("--loud", "Say it loudly.", Accepts.Switch),
+        ],
+    };
+
+    static string Src(string file)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "src", "Program.cs"))) dir = dir.Parent;
+        Assert.True(dir != null, "src\\Program.cs not found above " + AppContext.BaseDirectory);
+        return File.ReadAllText(Path.Combine(dir.FullName, "src", file));
+    }
+
+    /// <summary>Reads args as the sample command: what was taken, in order, and the problem.</summary>
+    static (string Taken, ArgProblem? Problem, bool Help) Read(params string[] args)
+    {
+        var taken = new List<string>();
+        var r = new OptionReader(Sample);
+        r.Value("--name", v => { taken.Add("name=" + v); });
+        r.Switch("--loud", () => taken.Add("loud"));
+        r.Argument(v => { taken.Add("arg=" + v); return v == "bad" ? new ArgProblem("that one is bad") : null; });
+        var problem = r.Read(args, out var help);
+        return (string.Join(" ", taken), problem, help);
+    }
+
+    [Fact]
+    public void The_reader_takes_values_switches_and_arguments_in_order()
+    {
+        var (taken, problem, help) = Read("a.txt", "--name", "-5", "--loud", "b.txt", "--name", "x");
+        Assert.Equal("arg=a.txt name=-5 loud arg=b.txt name=x", taken);
+        Assert.Null(problem);
+        Assert.False(help);
+    }
+
+    [Theory]
+    [InlineData("--name needs a name after it, for example: --name Rose", "--name")]
+    [InlineData("--name needs a name after it, for example: --name Rose", "--name", "--loud")]
+    [InlineData("--name needs a name after it (it was given an empty value), for example: --name Rose", "--name", " ")]
+    [InlineData("unknown option --nmae", "--nmae", "x")]
+    [InlineData("unknown option --NAME", "--NAME", "x")]
+    public void A_missing_value_or_unknown_option_is_refused_with_the_usage(string message, params string[] args)
+    {
+        var (taken, problem, _) = Read(args);
+        Assert.Equal(message, problem?.Message);
+        Assert.True(problem!.ShowUsage);
+        Assert.Equal("", taken);
+    }
+
+    [Fact]
+    public void Reading_stops_at_the_first_problem_and_at_help()
+    {
+        var (taken, problem, _) = Read("--loud", "bad", "--nope");
+        Assert.Equal("loud arg=bad", taken);
+        Assert.Equal("that one is bad", problem?.Message);
+        Assert.True(Read("--loud", "-h", "--nope").Help);
+        Assert.True(Read("--help").Help);
+        Assert.False(Read("--nope", "--help").Help);
+    }
+
+    [Fact]
+    public void An_option_the_table_or_the_command_leaves_out_stops_the_program()
+    {
+        var r = new OptionReader(Sample);
+        Assert.Contains("--volume isn't in the command table", Assert.Throws<InvalidOperationException>(() => r.Switch("--volume", () => { })).Message);
+        Assert.Contains("--loud is a switch", Assert.Throws<InvalidOperationException>(() => r.Value("--loud", _ => { })).Message);
+        Assert.Contains("--name takes a value", Assert.Throws<InvalidOperationException>(() => r.Switch("--name", () => { })).Message);
+        r.Switch("--loud", () => { });
+        r.Argument(_ => null);
+        Assert.Contains("--name is in the command table, but the command doesn't read it", Assert.Throws<InvalidOperationException>(() => r.Read([], out _)).Message);
+    }
+
+    // The rules a list must follow beyond its schema (the command list page, "What a tool must test").
+    [Fact]
+    public void Every_command_in_the_table_is_well_formed()
+    {
+        Assert.Equal(CommandTable.All.Length, CommandTable.All.Select(c => c.Name).Distinct().Count());
+        foreach (var c in CommandTable.All)
+        {
+            Assert.True(c.Summary != "" && !c.Summary.Contains('\n'), c.Name);
+            Assert.True(c.Returns.Length > 0 && c.ExitCodes.Length > 0, c.Name);
+            Assert.Equal(c.ExitCodes.Length, c.ExitCodes.Select(e => e.Code).Distinct().Count());
+            var all = c.Arguments.Concat(c.Options).ToList();
+            var names = all.Select(p => p.Name).ToHashSet();
+            Assert.Equal(all.Count, names.Count);
+            Assert.All(c.Options, o => Assert.Matches(@"^--[a-z][a-z0-9-]*\z", o.Name));
+            Assert.All(c.Arguments, o => Assert.Matches(@"^[a-z][a-z0-9-]*\z", o.Name));
+            foreach (var p in all)
+            {
+                var at = $"{c.Name} {p.Name}";
+                Assert.True(p.Help != "" && p.Accepts.Length > 0, at);
+                Assert.True(p.Accepts.Length == 1 || !p.Accepts.Any(t => t is Accepts.Switch or Accepts.Group), at);
+                Assert.True(p.Accepts.Contains(Accepts.Choice) == (p.Choices.Length > 0), at);
+                Assert.True(p.Accepts.Contains(Accepts.Group) == (p.Parts.Length > 0), at);
+                Assert.True(!p.IsSwitch || p.Default == null && !p.Repeatable && !p.Output, at);
+                Assert.All(p.Needs.Concat(p.Excludes).Concat(p.BelongsTo != null ? [p.BelongsTo] : []), n => Assert.True(names.Contains(n) && n != p.Name, $"{at}: {n}"));
+            }
+            Assert.All(c.OneOf.SelectMany(g => g).Concat(c.Returns.SelectMany(r => r.With)).Concat(c.Returns.Select(r => r.Where).Where(w => w != "stdout")),
+                n => Assert.True(names.Contains(n), $"{c.Name}: {n}"));
+            if (c.WritesTo != null) Assert.True(c.Option(c.WritesTo)?.Output, $"{c.Name}: {c.WritesTo}");
+            if (c.Preview != null) Assert.True(c.Option(c.Preview.Option)?.IsSwitch, $"{c.Name}: {c.Preview.Option}");
+            Assert.DoesNotContain(c.Arguments.SkipWhile(p => p.Required), p => p.Required);
+            Assert.DoesNotContain(c.Arguments.SkipLast(1), p => p.Repeatable);
+        }
+    }
+
+    // Each file joins this list when its command moves onto the table.
+    [Theory]
+    [InlineData("Program.cs")]
+    [InlineData("CheckCli.cs")]
+    [InlineData("LoadOrderInput.cs")]
+    public void A_file_on_the_table_reads_no_option_by_hand(string file) => Assert.DoesNotMatch(new Regex(@"case\s+""--"), Src(file));
+
+    [Fact]
+    public void Checks_arguments_reach_its_options()
+    {
+        Assert.Null(CheckCli.Parse(["--data", "D", "--masters-dir", "M1", "My.esm", "--masters-dir", "M2", "--max", "7", "--ini", "a.ini", "--ini", "b.ini",
+            "--language", "de", "--editorid-prefix", "Bej", "--no-hints", "--no-assets", "--quiet", "--verbose", "--log", "log.txt"], out var c));
+        Assert.Equal("My.esm", c.Plugin);
+        Assert.True(c is { DataGiven: true, Quiet: true, Verbose: true, Hints: false, Help: false, LogFile: "log.txt" });
+        var o = c.Options;
+        Assert.Equal("D", o.DataDir);
+        Assert.Equal(["M1", "M2"], o.MastersDirs);
+        Assert.Equal(["a.ini", "b.ini"], o.Inis);
+        Assert.True(o is { MaxPerCheck: 7, Language: "de", EditorIdPrefix: "Bej", NoAssets: true });
+    }
+
+    [Fact]
+    public void Checks_defaults_are_the_ones_in_the_table()
+    {
+        Assert.Null(CheckCli.Parse(["My.esm"], out var c));
+        Assert.Equal(CheckCli.Spec.Option("--max")!.Default, c.Options.MaxPerCheck.ToString());
+        Assert.Equal(CheckCli.Spec.Option("--language")!.Default, c.Options.Language);
+        Assert.True(c is { DataGiven: false, Quiet: false, Verbose: false, Hints: true, LogFile: null });
+    }
+
+    [Fact]
+    public void Load_order_options_follow_what_the_command_takes()
+    {
+        Assert.Equal(["--plugins", "--mo2", "--profile", "--data", "--extra-data"], LoadOrderInput.Options().Select(o => o.Name));
+        var find = LoadOrderInput.Options(allowPlugin: true, ArchiveInput.Use.PluginsOnly).ToDictionary(o => o.Name);
+        Assert.Equal(7, find.Count);
+        Assert.Equal([Accepts.Plugin, Accepts.Archive], find["--plugin"].Accepts);
+        Assert.Equal([Accepts.Folder, Accepts.Archive], find["--extra-data"].Accepts);
+        Assert.False(find["--plugin"].Repeatable);
+        Assert.True(LoadOrderInput.Options(allowPlugin: true, manyPlugins: true).Single(o => o.Name == "--plugin").Repeatable);
+
+        using var conflict = new LoadOrderInput(command: "conflict");
+        int i = 0;
+        Assert.Null(conflict.TryOption(["--plugin", "My.esm"], ref i, ""));
+        Assert.Equal(0, i);
+        Assert.True(conflict.TryOption(["--plugins", "p.txt"], ref i, ""));
+        Assert.Equal(1, i);
+        Assert.Equal("p.txt", conflict.PluginsTxt);
+    }
+}

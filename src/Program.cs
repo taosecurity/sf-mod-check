@@ -40,34 +40,6 @@ using SfModCheck;
 var Version = ProgramVersion.Current;
 // Attribution (the author's request, 2026-11-11): stderr at the start of a check (not with --quiet), and --version.
 var Byline = "sf-mod-check " + Version + " by Richard Bejtlich - GPL-3.0 - https://github.com/taosecurity/sf-mod-check";
-const string Usage =
-    "usage: sf-mod-check check <plugin> [--data <Data folder>] [--masters-dir <folder>]... [--max <lines per check>] [--quiet] [--no-hints]\n" +
-    "                                 [--no-assets] [--ini <file>]... [--language <code>] [--verbose] [--log <file>]\n" +
-    "                                 [--editorid-prefix <prefix> [--editorid-exceptions <file>]]\n" +
-    "       sf-mod-check conflict [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]] [--data <Data folder>] [--extra-data <folder or archive>]\n" +
-    "                           [--out <folder>] [--max-memory <GB>] [--no-assets] [--no-priorities] [--ini <file>]... [--language <code>]\n" +
-    "                           [--quiet] [--verbose] [--log <file>]\n" +
-    "       sf-mod-check release <zip>... [--profile basic|house|creations] [--dmmdeps <exe>] [...]   (sf-mod-check release --help)\n" +
-    "       sf-mod-check triage <mod.zip | .7z | .rar | folder | plugin> [--game <folder>] [--out <folder>] [...]   (sf-mod-check triage --help)\n" +
-    "       sf-mod-check clean <plugin | mod.zip | folder> [--out <folder>] [--preview] [--restore-deleted] [--restore-navmesh] [--remove-noise] [...]   (sf-mod-check clean --help)\n" +
-    "       sf-mod-check patch [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]] [--only <a.esm>,<b.esm>] [--pick <FormKey>=<plugin>]... [--out <folder>] [...]   (sf-mod-check patch --help)\n" +
-    "       sf-mod-check patch check <patch.esm> [--plugins <Plugins.txt>] [--json <file>] [...]   (sf-mod-check patch check --help)\n" +
-    "       sf-mod-check diff <old> <new> [--data <Data folder>] [--json] [--out <file>] [...]   (sf-mod-check diff --help)\n" +
-    "       sf-mod-check gap <plugin> [--data <Data folder>] [--masters-dir <folder>]... [--quiet] [...]   (sf-mod-check gap --help)\n" +
-    "       sf-mod-check find <EditorID | FormKey | FormID> [--type <SIG>] [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]] [--json] [...]   (sf-mod-check find --help)\n" +
-    "       sf-mod-check find --type <SIG> --where \"<field> <op> [<value>]\"... [--editorid-match <regex>] [--plugins <Plugins.txt> | --plugin <file>] [--max <n>] [--json] [...]   (sf-mod-check find --help)\n" +
-    "       sf-mod-check overrides [--plugins <Plugins.txt> | --mo2 <MO2 folder> | --plugin <plugin or archive>...] [--type <SIG>,...] [--min <n>] [--records <file>] [--json] [...]   (sf-mod-check overrides --help)\n" +
-    "       sf-mod-check summary <plugin or archive> [--data <Data folder>] [--masters-dir <folder>]... [--max <n>] [--json] [...]   (sf-mod-check summary --help)\n" +
-    "       sf-mod-check text <plugin | archive> [--data <Data folder>] [--masters-dir <folder>]... [--type <SIG>,...] [--json] [--out <file>] [...]   (sf-mod-check text --help)\n" +
-    "       sf-mod-check cell <cell> | --ref <reference> | --near <worldspace> <x> <y> <radius> [--plugins <Plugins.txt> | --plugin <file>] [--max <n>] [--json] [...]   (sf-mod-check cell --help)\n" +
-    "       sf-mod-check lines <NPC EditorID | FormKey | FormID> [--plugin <plugin file or archive>] [--type <name>] [--json] [...]   (sf-mod-check lines --help)\n" +
-    "       sf-mod-check scenes <NPC | quest> [--plugin <plugin file or archive>] [--out <file.md>] [--json] [--max <n>] [...]   (sf-mod-check scenes --help)\n" +
-    "       sf-mod-check voice-lines <plugin> [--out <file>] [--voice <voice type EditorID>]... [--utf8] [...]   (sf-mod-check voice-lines --help)\n" +
-    "       sf-mod-check ba2 list <archive> [<pattern>]   |   ba2 extract <archive> <pattern> --out <folder> [--force] [...]   (sf-mod-check ba2 --help)\n" +
-    "       sf-mod-check ba2 find <pattern> [--plugins <Plugins.txt> | --mo2 <MO2 folder>] [--archives <folder>] [--json] [...]   (sf-mod-check ba2 find --help)\n" +
-    "       sf-mod-check voice-format <plugin | archive.ba2 | folder>... [--quiet] [--verbose] [--log <file>]   (sf-mod-check voice-format --help)\n" +
-    "       sf-mod-check edit <plugin> --out <new plugin> [--drop-master <master>] [--set-light] [--set-text <record> --text \"<text>\"]... [--json] [...]   (sf-mod-check edit --help)\n" +
-    "       sf-mod-check --version";
 // A plugin past this many records (the header's count) gets the memory note on stderr. Mods stay far below it; the
 // official Starfield.esm has about 3.8 million and needs over 30 GB of memory to check.
 const int LargeRecordCount = 500_000;
@@ -114,7 +86,7 @@ int Dispatch(string[] args)
             Console.WriteLine("RESULT: CANNOT CHECK (SFMODCHECK_MIRROR is not a usable folder path)");
             return 2;
         }
-        // every command spells it --quiet, and no option takes a value starting with "--" (Cli.Value)
+        // every command spells it --quiet, and no option takes a value starting with "--" (OptionReader.TakeValue)
         DataFolder.Quiet = args.Contains("--quiet");
     }
     if (args.Length == 1 && args[0] == "--version")
@@ -229,94 +201,21 @@ int CheckLogged(string[] a, out bool resultPrinted, out string cantWhy)
 {
     resultPrinted = false;
     cantWhy = "bad arguments; see the message above";
-    string? plugin = null;
-    var o = new Options { Plugin = "" };
-    bool quiet = false, hints = true, dataGiven = false, verbose = false;
-    string? logFile = null;
-    // An option's value; null (after an error naming the option and the fix) when it is missing.
-    string? Value(ref int i, string what) => Cli.Value(a, ref i, what, Usage);
-    for (int i = 0; i < a.Length; i++)
-    {
-        switch (a[i])
-        {
-            case "--data":
-                if (Value(ref i, "the game's Data folder") is not { } d) return 2;
-                o.DataDir = d; dataGiven = true; break;
-            case "--masters-dir":
-                if (Value(ref i, "a folder") is not { } m) return 2;
-                o.MastersDirs.Add(m); break;
-            case "--max":
-                if (Value(ref i, "a number") is not { } n) return 2;
-                if (!int.TryParse(n, out var max) || max < 0)
-                {
-                    Console.Error.WriteLine($"--max needs a whole number of lines (0 or more), not \"{n}\", for example: --max 20");
-                    return 2;
-                }
-                o.MaxPerCheck = max; break;
-            case "--log":
-                if (Value(ref i, "a file name") is not { } lf) return 2;
-                logFile = lf; break;
-            case "--verbose": verbose = true; break;
-            case "--quiet": quiet = true; break;
-            case "--no-hints": hints = false; break;
-            case "--no-assets": o.NoAssets = true; break;
-            case "--ini":
-                if (Value(ref i, "an INI file") is not { } ini) return 2;
-                o.Inis.Add(ini); break;
-            case "--language":
-                if (Value(ref i, "a language code such as en or de") is not { } lang) return 2;
-                if (lang.Length is < 2 or > 6 || !lang.All(char.IsAsciiLetter))   // 6: zhhans (code review 2026-11-18)
-                {
-                    Console.Error.WriteLine($"--language needs a voice language code as in the archive names (en, de, fr, es, it, ja, pl, ptbr, zhhans), not \"{lang}\"");
-                    return 2;
-                }
-                o.Language = lang; break;
-            case "--editorid-prefix":   // 0.31.0 (EditorIdPrefix.cs)
-                if (Value(ref i, "the prefix every new record's EditorID starts with") is not { } pre) return 2;
-                if (EditorIdPrefix.BadPrefix(pre) is { } badPre) { Console.Error.WriteLine(badPre); return 2; }
-                o.EditorIdPrefix = pre; break;
-            case "--editorid-exceptions":
-                if (Value(ref i, "a text file of EditorIDs that keep their names") is not { } exf) return 2;
-                if (EditorIdPrefix.Read(exf, out var exError) is not { } ex) { Console.Error.WriteLine(exError); return 2; }
-                o.EditorIdExceptions = ex; break;
-            // Help that was asked for: stdout, exit 0, no RESULT line (0.13.0; until then exit 2 with a RESULT line).
-            case "-h": case "--help": Console.WriteLine(Usage); return 0;
-            default:
-                if (a[i].StartsWith("--"))
-                {
-                    Console.Error.WriteLine($"unknown option {a[i]}");
-                    Console.Error.WriteLine(Usage);
-                    return 2;
-                }
-                if (a[i].Trim().Length == 0)
-                {
-                    Console.Error.WriteLine("the plugin name is empty: give the path of the .esm to check, for example: " +
-                                            "sf-mod-check check \"C:\\Program Files (x86)\\Steam\\steamapps\\common\\Starfield\\Data\\MyMod.esm\"");
-                    return 2;
-                }
-                if (plugin != null)
-                {
-                    Console.Error.WriteLine($"only one plugin per run: got {plugin} and {a[i]}. Run sf-mod-check once for each plugin " +
-                                            "(a path with spaces needs quotes around it).");
-                    return 2;
-                }
-                plugin = a[i];
-                break;
-        }
-    }
-    if (o.EditorIdExceptions != null && o.EditorIdPrefix == null)
-    {
-        Console.Error.WriteLine("--editorid-exceptions works only with --editorid-prefix (it lists the records that keep a name without the prefix); add --editorid-prefix <prefix> or leave it out");
-        return 2;
-    }
+    if (CheckCli.Parse(a, out var given) is { } problem) { problem.Print(CheckCli.Usage); return 2; }
+    // Help that was asked for: stdout, exit 0, no RESULT line (0.13.0; until then exit 2 with a RESULT line).
+    if (given.Help) { Console.WriteLine(CheckCli.Usage); return 0; }
+    var o = given.Options;
+    var plugin = given.Plugin;
+    bool quiet = given.Quiet, dataGiven = given.DataGiven;
+    var logFile = given.LogFile;
     if (plugin == null)
     {
-        Console.Error.WriteLine(Usage);
+        Console.Error.WriteLine(CheckCli.Usage);
         if (a.Length == 0) Console.Error.WriteLine("To check a plugin, drag its .esm file onto sf-mod-check.exe, or run: sf-mod-check check MyMod.esm");
         return 2;
     }
     if (!quiet) Console.Error.WriteLine(Byline);
-    if (verbose) Log.ToStderr();
+    if (given.Verbose) Log.ToStderr();
     // 0.31.0 bug hunt: the log never goes over the --editorid-exceptions file the run reads; 0.31.1 (next step 8): nor
     // over an --ini file (a name ending .ini was refused already; this catches any other name and a link)
     if (logFile != null && Log.ToFile(logFile, EditorIdPrefix.KeepFromLog(o.EditorIdExceptions).Concat(Log.KeepInis(o.Inis)).ToArray()) is { } logError) { Console.Error.WriteLine(logError); cantWhy = Log.FailWhy; return 2; }
@@ -444,7 +343,7 @@ int CheckLogged(string[] a, out bool resultPrinted, out string cantWhy)
         foreach (var f in g.Take(o.MaxPerCheck)) Console.WriteLine($"{f.Severity} [{f.Check}] {SafeText.OneLine(f.Text)}");
         if (g.Count() > o.MaxPerCheck) Console.WriteLine($"{g.Key.Severity} [{g.Key.Check}] ... and {g.Count() - o.MaxPerCheck} more");
         // The hint comes once, after the check's last group (a check can have an ERROR group and a WARNING group).
-        if (hints && !groups.Skip(gi + 1).Any(x => x.Key.Check == g.Key.Check) && Hints.For(g.Key.Check) is { } hint)
+        if (given.Hints && !groups.Skip(gi + 1).Any(x => x.Key.Check == g.Key.Check) && Hints.For(g.Key.Check) is { } hint)
             Console.WriteLine($"HINT [{g.Key.Check}] {hint}");
     }
     if (Ships.Summary(r.ShipListings) is { } shipLine) Console.WriteLine(shipLine);

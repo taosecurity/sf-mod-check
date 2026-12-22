@@ -1,0 +1,106 @@
+// The one table of commands and options (0.36.0). Each command declares itself once, as a CommandSpec beside its code;
+// OptionReader.cs reads the command line from it, and "commands --json" will print it. The fields are those of the PMT
+// command list v1 (https://taosecurity.github.io/starfield-pmt-guide/appendix/command-list.html), which says what each
+// one means. Commands join All as they move onto the table.
+namespace SfModCheck;
+
+/// <summary>The types of value an argument or option takes ("accepts" in the list).</summary>
+public enum Accepts { Plugin, Archive, Folder, File, LoadOrder, Mo2Folder, DataFolder, Record, RecordType, Text, Integer, Number, Choice, Switch, Group }
+
+/// <summary>What a command writes when it runs with only what it needs.</summary>
+public enum WriteKind { Nothing, File, Folder }
+
+public enum OutputKind { Text, Json, Tsv, Html, Markdown, Plugin, Files }
+
+public enum ExitResult { Ok, Attention, Failed }
+
+/// <summary>One value of a Choice.</summary>
+public sealed record ParamChoice(string Value, string? Help = null);
+
+/// <summary>An option (its name starts with dashes), an argument (a plain word) or one part of a group.</summary>
+public sealed record Param(string Name, string Help, params Accepts[] Accepts)
+{
+    public bool Required { get; init; }
+    public bool Repeatable { get; init; }
+    public string? Default { get; init; }
+    public string? ValueName { get; init; }
+    public char? Separator { get; init; }
+    /// <summary>The option names a file or folder the command writes.</summary>
+    public bool Output { get; init; }
+    public string? BelongsTo { get; init; }
+    public string[] Needs { get; init; } = [];
+    public string[] Excludes { get; init; } = [];
+    public string[] RecordTypes { get; init; } = [];
+    public string[] Extensions { get; init; } = [];
+    public double? Minimum { get; init; }
+    public double? Maximum { get; init; }
+    public ParamChoice[] Choices { get; init; } = [];
+    public Param[] Parts { get; init; } = [];
+
+    /// <summary>For the message when the value is missing, not for the list: "--data needs {What} after it, for example:
+    /// --data {Example}".</summary>
+    public string What { get; init; } = "a value";
+    public string Example { get; init; } = "<value>";
+
+    public bool IsSwitch => Accepts is [SfModCheck.Accepts.Switch];
+}
+
+/// <summary>How to try a command first: the switch, and what the preview itself writes.</summary>
+public sealed record CommandPreview(string Option, WriteKind Writes);
+
+/// <summary>One thing a run gives back. Where is "stdout" or the option that names the file or folder.</summary>
+public sealed record CommandOutput(OutputKind Kind, string Where)
+{
+    public string[] With { get; init; } = [];
+    public string? File { get; init; }
+    public string? Records { get; init; }
+}
+
+public sealed record CommandExit(int Code, ExitResult Result, string Meaning);
+
+/// <summary>One command: its words, its arguments and options, and what it writes and returns.</summary>
+public sealed record CommandSpec(string Name, string Summary)
+{
+    public string? Help { get; init; }
+    public Param[] Arguments { get; init; } = [];
+    public Param[] Options { get; init; } = [];
+    public string[][] OneOf { get; init; } = [];
+    public WriteKind Writes { get; init; }
+    public string? WritesTo { get; init; }
+    public CommandPreview? Preview { get; init; }
+    public CommandOutput[] Returns { get; init; } = [];
+    public CommandExit[] ExitCodes { get; init; } = [];
+
+    /// <summary>The option with this exact name, or null.</summary>
+    public Param? Option(string name) => Array.Find(Options, o => o.Name == name);
+}
+
+public static class CommandTable
+{
+    /// <summary>Every command on the table, in the order a menu shows them.</summary>
+    public static readonly CommandSpec[] All = [CheckCli.Spec];
+}
+
+/// <summary>Options that several commands share, declared once. A command that needs another wording or type copies one
+/// with "with { ... }".</summary>
+public static class CommonOptions
+{
+    public static readonly Param Plugins = new("--plugins", "The load order to read. Without it, the game's own Plugins.txt is read.", Accepts.LoadOrder)
+        { What = "a Plugins.txt file", Example = "\"%LOCALAPPDATA%\\Starfield\\Plugins.txt\"" };
+    public static readonly Param Data = new("--data", "The game's Data folder. Without it, Steam's usual folder is used.", Accepts.DataFolder)
+        { What = "the game's Data folder", Example = "\"D:\\XboxGames\\Starfield\\Content\\Data\"" };
+    public static readonly Param ExtraData = new("--extra-data", "A folder with more plugins, archives and files, which win over the Data folder's.", Accepts.Folder)
+        { What = "a folder", Example = "\"C:\\MyBuild\\out\"" };
+    public static readonly Param Mo2 = new("--mo2", "Read the load order of a Mod Organizer 2 profile. Give the folder that holds ModOrganizer.ini.", Accepts.Mo2Folder)
+        { What = "the MO2 instance folder (the one with ModOrganizer.ini)", Example = "\"C:\\Modding\\MO2\"", Excludes = ["--plugins"] };
+    public static readonly Param Profile = new("--profile", "The Mod Organizer 2 profile's name. Without it, the profile selected in ModOrganizer.ini is read.", Accepts.Text)
+        { What = "an MO2 profile name", Needs = ["--mo2"] };
+    public static readonly Param Plugin = new("--plugin", "Read only this plugin and its masters, with no Plugins.txt.", Accepts.Plugin)
+        { What = "a plugin file (.esm, .esp or .esl)", Excludes = ["--plugins", "--mo2", "--profile", "--extra-data"] };
+    public static readonly Param MastersDir = new("--masters-dir", "A folder to look for masters in before the Data folder.", Accepts.Folder)
+        { What = "a folder", Example = "\"C:\\MyBuild\\out\"", Repeatable = true };
+    public static readonly Param Log = new("--log", "Write a log to this file, for a bug report.", Accepts.File)
+        { What = "a file name", Example = "sf-mod-check-log.txt", Output = true };
+    public static readonly Param Verbose = new("--verbose", "Also print the log on standard error.", Accepts.Switch);
+    public static readonly Param Quiet = new("--quiet", "Leave out the tool's name and version line.", Accepts.Switch);
+}

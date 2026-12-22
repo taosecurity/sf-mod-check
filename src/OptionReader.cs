@@ -1,0 +1,78 @@
+// Reads one command's arguments from its CommandSpec (CommandTable.cs, 0.36.0). The command says what to do with each
+// declared option; the reader walks the command line, takes the values, and words the errors every command shares. An
+// option that is declared but not handled, or handled but not declared, stops the program, so the table and the code
+// can't drift apart.
+namespace SfModCheck;
+
+/// <summary>Why an argument was refused: the message, the reason for the RESULT line (null = the command's usual "bad
+/// arguments"), and whether the usage text follows the message.</summary>
+public sealed record ArgProblem(string Message, string? Why = null, bool ShowUsage = false)
+{
+    public void Print(string usage)
+    {
+        Console.Error.WriteLine(Message);
+        if (ShowUsage) Console.Error.WriteLine(usage);
+    }
+}
+
+public sealed class OptionReader(CommandSpec spec)
+{
+    readonly Dictionary<string, Func<string, ArgProblem?>> values = new(StringComparer.Ordinal);
+    readonly Dictionary<string, Action> switches = new(StringComparer.Ordinal);
+    Func<string, ArgProblem?>? argument;
+
+    /// <summary>What to do with an option's value: null when it is taken, or why it isn't.</summary>
+    public void Value(string name, Func<string, ArgProblem?> take)
+    {
+        if (Declared(name).IsSwitch) throw new InvalidOperationException($"{spec.Name}: {name} is a switch in the command table");
+        values.Add(name, take);
+    }
+
+    /// <summary>An option whose every value is taken.</summary>
+    public void Value(string name, Action<string> take) => Value(name, v => { take(v); return null; });
+
+    public void Switch(string name, Action set)
+    {
+        if (!Declared(name).IsSwitch) throw new InvalidOperationException($"{spec.Name}: {name} takes a value in the command table");
+        switches.Add(name, set);
+    }
+
+    /// <summary>What to do with each word that isn't an option. Every command needs it: one without arguments refuses the
+    /// word in its own terms.</summary>
+    public void Argument(Func<string, ArgProblem?> take) => argument = take;
+
+    Param Declared(string name) => spec.Option(name) ?? throw new InvalidOperationException($"{spec.Name}: {name} isn't in the command table");
+
+    /// <summary>Reads the arguments from left to right. Stops at the first problem, which it returns, or at -h or --help
+    /// (help is then true); null without help when every argument was taken.</summary>
+    public ArgProblem? Read(string[] a, out bool help)
+    {
+        help = false;
+        foreach (var o in spec.Options)
+            if (!values.ContainsKey(o.Name) && !switches.ContainsKey(o.Name))
+                throw new InvalidOperationException($"{spec.Name}: {o.Name} is in the command table, but the command doesn't read it");
+        if (argument == null) throw new InvalidOperationException($"{spec.Name}: the command doesn't say what it does with an argument");
+        for (int i = 0; i < a.Length; i++)
+        {
+            if (a[i] is "-h" or "--help") { help = true; return null; }
+            if (switches.TryGetValue(a[i], out var set)) { set(); continue; }
+            ArgProblem? problem;
+            if (values.TryGetValue(a[i], out var take))
+                problem = TakeValue(a, ref i) is { } v ? take(v) : Missing(a, i, Declared(a[i]));
+            else if (a[i].StartsWith("--")) problem = new($"unknown option {a[i]}", ShowUsage: true);
+            else problem = argument(a[i]);
+            if (problem != null) return problem;
+        }
+        return null;
+    }
+
+    /// <summary>The value after option a[i] (and moves i past it), or null when it is missing: at the end, before another
+    /// option, or when it is empty ("" from a script, or a variable that wasn't set; 0.5.0).</summary>
+    public static string? TakeValue(string[] a, ref int i) =>
+        i + 1 < a.Length && !a[i + 1].StartsWith("--") && a[i + 1].Trim().Length > 0 ? a[++i] : null;
+
+    /// <summary>The problem with option a[i] when TakeValue found no value.</summary>
+    public static ArgProblem Missing(string[] a, int i, Param o) => new(
+        $"{o.Name} needs {o.What} after it{(i + 1 < a.Length && a[i + 1].Trim().Length == 0 ? " (it was given an empty value)" : "")}, for example: {o.Name} {o.Example}",
+        ShowUsage: true);
+}
