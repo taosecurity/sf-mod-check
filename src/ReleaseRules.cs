@@ -182,8 +182,8 @@ public static class ReleaseRules
                     "players need only the compiled .pex; rebuild the zip without the .psc files",
                     RuleKind.House));
 
-            // ---- house: root .md names ----
-            foreach (var f in p.Files.Where(f => p.IsZip && GenericRootMd(f)))
+            // ---- house: root .md names (0.36.0: at the top of the Data folder, when the zip has one) ----
+            foreach (var f in p.GameFiles.Where(f => p.IsZip && GenericRootMd(f)).Select(f => p.DataPrefix + f))
                 o.Add(new(Level.Problem, "root-md",
                     $"{zip}: root .md without the mod's name (overwrites other mods' copy in Data): {Show(f)}; rename it, e.g. README-<ModName>.md",
                     RuleKind.House));

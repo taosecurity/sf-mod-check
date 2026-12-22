@@ -25,7 +25,7 @@ A made-up mod whose quest has a fragment script made for another quest, and a to
 
 ### Fixes
 
-- **`release` reads a zip whose game files sit under a `Data` folder** (beside files such as a README) as it reads a flat zip, including `--stage` (whose folder may have the `Data` folder too), `--tested`, loose sound banks, DMMDeps and the Papyrus lint. Such a zip's loose sound banks now get `sound-bank-manifest-missing` and `sound-bank-name`, which never ran on them. It could report files as missing that the zip holds.
+- **`release` reads a zip whose game files sit under a `Data` folder** (beside files such as a README) as it reads a flat zip, including `--stage` (whose folder may have the `Data` folder too), `--tested`, loose sound banks, DMMDeps and the Papyrus lint. Such a zip's loose sound banks now get `sound-bank-manifest-missing` and `sound-bank-name`, which never ran on them, and `root-md` looks in the `Data` folder, not beside it. It could report files as missing that the zip holds.
 - **`edit --set-light` and `clean`'s light-slot verdict count a record stored past the end of the master list as the plugin's own.** `edit --set-text` finds such a record by its FormKey or console FormID, and `diff` and `release --moved-since` compare such a reference.
 - **`find --where` and `summary` read a 0 or false in a partial copy's optional field as set.**
 - **A record with a field Mutagen can't read is named.** `check`, `conflict`, `find --refs` and `clean` read every field of every record once, so a plugin can get a new `read` WARNING. The record stays in the read. A field Mutagen drops without an error is still not found.

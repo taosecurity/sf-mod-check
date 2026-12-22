@@ -147,6 +147,23 @@ public class ReleaseDataRootTests
         Assert.Equal(flat, Lint("rooted", "Data/"));
     }
 
+    /// <summary>0.36.0 code review: root-md is about the files that land at the top of the game's Data folder. In a zip
+    /// with a Data folder those are the ones in it; a README beside it is never installed over another mod's.</summary>
+    [Fact]
+    public void Root_md_looks_inside_the_Data_folder_and_not_beside_it()
+    {
+        using var s = new Sandbox();
+        var zip = Path.Combine(s.Dir, "RnRoot-1.0.0.zip");
+        using (var z = ZipFile.Open(zip, ZipArchiveMode.Create))
+            foreach (var name in new[] { "README.md", "Data/RnRoot.esm", "Data/LICENSE.md", "Data/README-RnRoot.md", "Data/Docs/NOTES.md" })
+            {
+                using var w = z.CreateEntry(name).Open();
+                w.WriteByte(1);
+            }
+        var found = Assert.Single(ReleaseRules.Run(Context(s, zip, "run")), f => f.Rule == "root-md");
+        Assert.Contains($": {Path.Combine("Data", "LICENSE.md")};", found.Text);   // the zip's own spelling
+    }
+
     [Theory]
     [InlineData(@"data\", @"data\mymod.esm", @"data\mymod - main.ba2", "readme.md", @"docs\notes.txt")]
     [InlineData(@"data\", @"data\meshes\a.nif")]
