@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.36.0 (unreleased)
+## 0.36.0 (2026-12-22)
 
 `check` finds two more kinds of mistake that the game doesn't forgive (a quest fragment's cast to a script the quest lacks, and a copied dialogue topic), every command's options are now one declared table that `commands --json` prints, and `ba2 extract` writes textures. Mutagen stays at 0.55.0; BuildKit moves to 0.9.1 and the DMMDeps pin to v0.4.5.
 
