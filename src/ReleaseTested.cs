@@ -54,8 +54,11 @@ public static class ReleaseTested
                 }
             }
             var gameRoot = pkg.GameRoot;
+            // pkg.GameFiles holds lower-case names; the files on disk keep the zip's own spelling, which matters on Linux
+            var onDisk = Directory.EnumerateFiles(gameRoot, "*", SearchOption.AllDirectories)
+                .GroupBy(f => Ba2Names.Normalize(Path.GetRelativePath(gameRoot, f))).ToDictionary(g => g.Key, g => g.First());
             foreach (var rel in pkg.GameFiles.Where(f => f.EndsWith(".pex", StringComparison.Ordinal)))
-                fresh[rel] = new Script($"{pkg.Name}:{rel}", ReadLoose(Path.Combine(gameRoot, rel.Replace('\\', Path.DirectorySeparatorChar)), out var why), why);
+                fresh[rel] = new Script($"{pkg.Name}:{rel}", ReadLoose(onDisk.GetValueOrDefault(rel) ?? Path.Combine(gameRoot, rel), out var why), why);
         }
 
         // the tested build's scripts and plugins
