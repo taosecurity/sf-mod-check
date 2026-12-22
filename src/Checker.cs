@@ -59,6 +59,10 @@ public sealed class Result
     /// <summary>C1 (code review round 3): the ITM step stopped on a record Mutagen can't read, so Itms counts nothing
     /// (an ERROR says so); the summary and clean's check proof say the ITMs weren't counted.</summary>
     public bool ItmsNotChecked;
+    /// <summary>0.36.0: the links in fields that may hold any record, so their target's type isn't tested.</summary>
+    public int LinksOfAnyType;
+    /// <summary>"12 links, 3 with no type to test": the count is printed, so a pass doesn't hide it.</summary>
+    public string LinksText => $"{Links} links" + (LinksOfAnyType == 0 ? "" : $", {LinksOfAnyType} with no type to test");
     public TimeSpan Elapsed;
     public bool CannotCheckLinks;
     /// <summary>Official scenes in the plugin the scenes rule skipped because no quirk list covers their master
@@ -309,7 +313,7 @@ public static class Checker
         {
             r.Elapsed = sw.Elapsed;
             Log.Write($"stage done: {sw.Elapsed.TotalSeconds:F1} s");
-            r.Summary = $"{h?.Style.ToString().ToLower() ?? "?"}{((h?.Flags ?? 0) & Flags.Master) switch { 0 => "", _ => " master" }}, {h?.Masters.Count ?? 0} masters, {r.Records} records, {r.Overrides} overrides ({(r.ItmsNotChecked ? "ITMs not checked" : $"{r.Itms} ITM")}), {r.Links} links";
+            r.Summary = $"{h?.Style.ToString().ToLower() ?? "?"}{((h?.Flags ?? 0) & Flags.Master) switch { 0 => "", _ => " master" }}, {h?.Masters.Count ?? 0} masters, {r.Records} records, {r.Overrides} overrides ({(r.ItmsNotChecked ? "ITMs not checked" : $"{r.Itms} ITM")}), {r.LinksText}";
             return r;
         }
     }
@@ -554,7 +558,7 @@ public static class Checker
                 continue;
             }
             var allowed = AllowedSigs(l.Type);
-            if (allowed == null) notTyped[TypeName(l.Type)] = notTyped.GetValueOrDefault(TypeName(l.Type)) + 1;
+            if (allowed == null) { r.LinksOfAnyType++; notTyped[TypeName(l.Type)] = notTyped.GetValueOrDefault(TypeName(l.Type)) + 1; }
             else if (!allowed.Contains(t.Sig) && !SeenInMasters(l.Type, t.Sig))
                 // Where the official masters already use types outside Mutagen's list, Mutagen's list is known to be
                 // incomplete for this link type, so an unusual type is only a WARNING there.
@@ -563,6 +567,9 @@ public static class Checker
                     + (MutagenListIncomplete(l.Type, allowed) ? $" or what the official masters use there: {Short(Seen.Value[l.Type.Name].Where(s => !s.StartsWith('~')).ToHashSet())})" : ")"));
             if (t.Deleted) add("WARNING", "links", $"{Name(from)} links to {l.FormKey} ({t.Sig}), which is deleted");
         }
+
+        Stage($"link types: {links.Count} links, {r.LinksOfAnyType} not tested because the field may hold any record"
+            + (notTyped.Count == 0 ? "" : $" ({string.Join(", ", notTyped.OrderBy(n => n.Key).Select(n => $"{n.Key} {n.Value}"))})"));
 
         // 3a. copied topics (0.36.0)
         CopiedTopics.Check(selfKey, records, fk => topicsOfLine.TryGetValue(K(fk), out var at) ? at : [], Name, add);
@@ -853,12 +860,23 @@ public static class Checker
             {
                 s = new();
                 foreach (var reg in res.Registrations)
-                    if (SigsOf(reg.GetterType) is { } g) s.UnionWith(g);
+                    if (TypesOf(reg.GetterType) is { } g) s.UnionWith(g);
                     else { s = null; break; }
             }
-            else s = SigsOf(t);
+            else s = TypesOf(t);
             return allowedCache[t] = s;
         }
+    }
+
+    /// <summary>The record types of one Mutagen type. A type without its own (0.36.0: IAObjectModificationGetter, every object
+    /// mod) stands for the types derived from it; until then one such type in a link's list made the link untested. null =
+    /// any record.</summary>
+    static HashSet<string>? TypesOf(Type t)
+    {
+        if (SigsOf(t) is { } own) return own;
+        if (t.IsAssignableFrom(typeof(IStarfieldMajorRecordGetter))) return null;
+        var derived = t.Assembly.GetTypes().Where(x => x.IsInterface && t.IsAssignableFrom(x)).SelectMany(x => SigsOf(x) ?? []).ToHashSet();
+        return derived.Count > 0 ? derived : null;
     }
 
     internal static HashSet<string>? SigsOf(Type t)

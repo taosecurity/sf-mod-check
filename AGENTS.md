@@ -903,7 +903,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   why; not counted in RESULT); `HINT [check] ...` lines (how to fix that check's findings in xEdit or the Creation Kit);
   a `SHIPS: <n> ships listed: ...` count line only when the plugin adds or overrides a ship (0.10.0; the per-ship
   listing of modules by system, class, weapon slots and missing systems is in the `--verbose`/`--log` log; missing
-  systems on an added ship with a cockpit are a `WARNING [ships]` line); and always one last line `RESULT: OK|FAILED|CANNOT CHECK ...`. Scripts should read only the exit code and the lines
+  systems on an added ship with a cockpit are a `WARNING [ships]` line); and always one last line `RESULT: OK|FAILED|CANNOT CHECK ...` (since 0.36.0 it adds `, <n> with no type to test` after the link count, for links in fields that may hold any record). Scripts should read only the exit code and the lines
   starting with `ERROR `, `WARNING ` and `RESULT: `.
 - **stderr:** notes (very large plugin, no Starfield.esm found), error messages for bad arguments, and the
   `--verbose` log lines (`log: ...`).

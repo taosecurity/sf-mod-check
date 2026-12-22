@@ -283,6 +283,7 @@ plugin's full path.
   every required system, those missing one, and one-piece hulls. The full listing is in the log (see the ships check).
 - `RESULT: OK|FAILED, <n> errors, <n> warnings (...)`: always the last line. It adds "links not checked" when a
   master is missing, and "official scenes not checked" when the scene list couldn't be learned (see the scenes check).
+  Since 0.36.0 it also counts the links "with no type to test" (see the links check).
 
 ### Exit codes
 
@@ -2547,6 +2548,11 @@ Each finding names its check in brackets.
   every field once, and one more `read` WARNING names up to 10 records with a field that stops Mutagen. Those records
   are checked like any other, apart from the named fields.
 - **links**: every link points to a record that exists in the plugin or its masters, of a type that field can hold.
+  A wrong type is an ERROR, or a WARNING where Mutagen's list of types for that kind of link is known to be incomplete
+  (a recipe's created object and a placed object's base, for example). Some fields may hold any record (as far as Mutagen says), such as a form
+  list's entries, a script property or a condition's reference. Their links have no type to test, so the summary and
+  RESULT lines count them (`12 links, 3 with no type to test`) and the log says how many.
+  Up to 0.35.1 a link that may go to an object mod or to a placed trap wasn't tested either, and nothing said so.
   A link to a deleted record is a WARNING; an override of a record no master has is a WARNING ("injected"); an
   override that changes the record's type is an ERROR (the game keeps whichever record loads first and silently drops
   the other), except an armor record on an armor addon's FormID or the other way round, a WARNING (the game lets
@@ -2784,7 +2790,7 @@ What the run prints on stderr (unless `--quiet`), and writes to the log:
   records. sf-mod-check sees this only when an ID lands past a master list or past the plugin's own range.
 - **Partial forms** (record flag 0x4000) hold only some fields on purpose; the scenes check uses the last full version
   of a quest for that reason.
-- **Mutagen's link-type lists are incomplete** for Starfield (found on 0.54.4, not rechecked on 0.55.0), so "wrong
+- **Mutagen's link-type lists are incomplete** for Starfield (0.54.4 and 0.55.0), so "wrong
   type" also accepts any type the official masters themselves link to (`data\link-types-seen.txt`). After a game update that list can be out of date
   until a new sf-mod-check release relearns it.
 - **BlueprintShips files load last** (0.12.0): the game loads the official `BlueprintShips-*.esm` files after every

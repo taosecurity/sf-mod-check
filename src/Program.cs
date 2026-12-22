@@ -344,7 +344,7 @@ int CheckLogged(string[] a, out bool resultPrinted, out string cantWhy)
     var note = r.CannotCheckLinks ? "; links not checked" : "";
     if (r.ScenesNotChecked > 0) note += $"; {r.ScenesNotChecked} official scene{(r.ScenesNotChecked == 1 ? "" : "s")} not checked ({r.ScenesNotCheckedWhy})";
     var verdict = r.Errors > 0 ? "FAILED" : "OK";
-    Console.WriteLine($"RESULT: {verdict}, {r.Errors} errors, {r.Warnings} warnings{note} ({SafeText.OneLine(Path.GetFileName(plugin))}: {r.Records} records, {r.Links} links; {r.Elapsed.TotalSeconds:F1} s)");
+    Console.WriteLine($"RESULT: {verdict}, {r.Errors} errors, {r.Warnings} warnings{note} ({SafeText.OneLine(Path.GetFileName(plugin))}: {r.Records} records, {r.LinksText}; {r.Elapsed.TotalSeconds:F1} s)");
     if (Log.On)
     {
         foreach (var g in r.Findings.GroupBy(f => (f.Severity, f.Check)).OrderBy(g => g.Key.Check))
