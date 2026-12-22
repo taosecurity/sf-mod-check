@@ -8,6 +8,15 @@ namespace SfModCheck.Tests;
 
 public class Leftovers0360Tests
 {
+    // code review round 2: `text --out` without a value suggested conflict's report folder
+    [Fact]
+    public void Text_out_without_a_value_suggests_a_file()
+    {
+        var (code, _, e) = ExeTests.RunSplit("text", "MyMod.esm", "--out");
+        Assert.Equal(2, code);
+        Assert.Contains("--out mod-text.txt", e);
+    }
+
     /// <summary>A Data folder with one plugin, a Plugins.txt that lists it, and the command line that reads them.</summary>
     static string[] Command(Sandbox s, string command)
     {

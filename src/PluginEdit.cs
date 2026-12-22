@@ -931,8 +931,8 @@ public static class PluginEdit
     /// <summary>The FormKey (as text) of a stored FormID.</summary>
     static string KeyOf(IdMap ids, uint fid)
     {
-        var (file, local, _) = ids.Decode(fid);
-        return file == null ? $"{fid:X8} (no such master)" : $"{local & 0xFFFFFF:X6}:{file}";
+        var (file, local, _, _) = ids.DecodeAsRead(fid);
+        return $"{local & 0xFFFFFF:X6}:{file}";
     }
 
     /// <summary>Finds the one INFO or MESG stored in this plugin that the user named: an EditorID, a FormKey
@@ -961,7 +961,7 @@ public static class PluginEdit
             if (overrides.Count > 0)
                 throw new EditRefusedException($"--set-text {fid:X8} could mean an override {selfName} carries ({string.Join(", ", overrides.Take(5))}), and a console FormID keeps only its local part.",
                     "Name the record by its FormKey (six hex digits, a colon and the plugin's file name) or its EditorID.");
-            hits = records.Where(r => ids.Decode(r.FormId) is var d && d.File == selfName && IdMap.Mask(d.Local, ids.SelfStyle) == IdMap.Mask(local, ids.SelfStyle)).ToList();
+            hits = records.Where(r => ids.DecodeAsRead(r.FormId) is var d && d.File == selfName && IdMap.Mask(d.Local, ids.SelfStyle) == IdMap.Mask(local, ids.SelfStyle)).ToList();
         }
         else if (forced == null && q.Contains(':'))
         {
@@ -970,8 +970,8 @@ public static class PluginEdit
             what = $"record {key}";
             hits = records.Where(r =>
             {
-                var d = ids.Decode(r.FormId);
-                if (d.File == null || !d.File.Equals(key.ModKey.FileName.String, StringComparison.OrdinalIgnoreCase)) return false;
+                var d = ids.DecodeAsRead(r.FormId);   // as check names it (0.36.0)
+                if (!d.File.Equals(key.ModKey.FileName.String, StringComparison.OrdinalIgnoreCase)) return false;
                 var style = d.File == selfName ? ids.SelfStyle : StyleOf(ids, d.File);
                 return IdMap.Mask(d.Local, style) == key.ID;
             }).ToList();

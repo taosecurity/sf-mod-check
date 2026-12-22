@@ -3,7 +3,7 @@
 // that script or a script that extends it, and then every call through it fails: no reward, no completed mission. It
 // happens when a fragment script made for one quest is attached to another.
 //   ERROR    a stage the quest has runs a fragment that calls through such a cast
-//   WARNING  the fragment tests the cast first, or never uses it, so nothing has to go wrong
+//   WARNING  the fragment tests the cast first, or never calls through it (it may still hand it to a function)
 //   NOTE     a script needed to tell couldn't be found or read: those quests are named as not checked, never passed
 // Scripts are read as the quest-stage check reads them (QuestStages.ScriptSource). For an official plugin the findings
 // go to the log only.
@@ -65,7 +65,7 @@ public static class QuestFragmentCasts
                     .Select(g => $"{g.Key} ({Where(g.Select(c => c.Function), stagesOf)})"));
                 var text = SafeText.OneLine($"{name(q)}: fragment script {group.Key} casts the quest to {what}, but the quest carries " +
                            $"{(carried.Count == 0 ? "no script" : string.Join(", ", carried))}, so the cast gives None" +
-                           (sev == "ERROR" ? " and the calls through it fail" : " (the fragment tests it first or doesn't use it)"));
+                           (sev == "ERROR" ? " and the calls through it fail" : " (the fragment tests it first or never calls through it)"));
                 if (official) Log.Write($"quest fragment casts: {sev} {text} (official plugin: log only)");
                 else add(sev, "quest-fragment-cast", text);
             }

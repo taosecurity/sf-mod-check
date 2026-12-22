@@ -85,7 +85,7 @@ public static class Hints
             "the calls through it fail. This happens when a fragment script made for one quest is used on another. CK: " +
             "open the quest's Scripts tab and add the script the fragment expects, or give the quest its own fragments " +
             "that use the script it has, and compile them. A WARNING means the fragment tests the cast first or never " +
-            "uses it. A NOTE names quests that weren't checked because a script couldn't be found or read.",
+            "calls through it. A NOTE names quests that weren't checked because a script couldn't be found or read.",
         ["topic-info-list"] =
             "A topic's list of lines names lines that sit under another topic. This happens when a tool or script copies a " +
             "topic and keeps the original's list. Every topic in Starfield.esm lists only its own lines. If a tool wrote the " +

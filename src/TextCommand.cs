@@ -58,7 +58,7 @@ public static class TextCommand
             new("--json", "Print one JSON object instead of the text.", Accepts.Switch),
             new("--out", "Write the text (or the JSON) to this file, replacing it, and print only the counts. A mod file, a program, an .ini, " +
                          "a loose asset, a link to one, the --log file or a folder is refused.", Accepts.File)
-                { What = "a file name", Example = "conflict-report", Output = true },
+                { What = "a file name", Example = "mod-text.txt", Output = true },
             CommonOptions.QuietHeading,
             CommonOptions.Verbose,
             CommonOptions.Log,

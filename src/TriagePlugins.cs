@@ -537,6 +537,7 @@ public static class TriagePlugins
         var oldProgress = Analyzer.Progress;
         try
         {
+            foreach (var x in lo.NotRead) Log.Write($"triage plugins: load order: {x}");
             foreach (var pr in lo.Problems)
             {
                 Log.Write($"triage plugins: load order: {pr}");

@@ -101,6 +101,18 @@ public class QuestFragmentCastTests
         Assert.DoesNotContain(r.Findings, f => f.Check == Rule && f.Severity == "ERROR");
     }
 
+    // code review round 2: a cast that is only handed to another function is used, so the WARNING mustn't say it isn't
+    [Fact]
+    public void A_cast_only_passed_to_a_function_is_a_warning_that_does_not_call_it_unused()
+    {
+        using var w = new World();
+        Write(w, Fragments, "Quest", Fragment(Stage10, "SFM:Other", PIns.CallStatic("SFM:Lib", "Reward", "::NoneVar", PV.Id("kmyQuest"))));
+        var r = w.Check(w.Build("passed", m => AddQuest(m, "SFM_PassedQuest", [], (10, Stage10))));
+        var f = Assert.Single(r.Findings, f => f.Check == Rule);
+        Assert.Equal("WARNING", f.Severity);
+        Assert.EndsWith("so the cast gives None (the fragment tests it first or never calls through it)", f.Text);
+    }
+
     [Fact]
     public void A_cast_of_something_else_and_a_fragment_no_stage_runs_are_left_out()
     {

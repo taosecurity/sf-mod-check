@@ -67,6 +67,31 @@ public class ReadSkipTests
         finally { foreach (var p in lo.Plugins) p.Mod.Dispose(); }
     }
 
+    // code review round 2: triage and clean log the records left out of their load order too (0.35.1 did)
+    [Fact]
+    public void Triage_and_clean_log_the_records_left_out_of_their_load_order()
+    {
+        using var w = new World();
+        var (path, _) = CleanUnreadableTests.Build(w, "stray", stray: true);
+        var txt = Path.Combine(w.Sub("profile"), "Plugins.txt");
+        File.WriteAllLines(txt, ["*" + Extra, "*stray.esm"]);
+        using var game = new Sandbox();
+        using var reports = new Sandbox();
+        var data = game.Sub("Data");
+        foreach (var f in Directory.GetFiles(w.Dir, "*.esm")) File.Copy(f, Path.Combine(data, Path.GetFileName(f)));
+        const string left = "stray.esm: Mutagen can't read 2 records of this plugin (2 ARMO)";
+        string Logged(string name, params string[] args)
+        {
+            var log = Path.Combine(w.Dir, name + ".log");
+            var (_, o, e) = ExeTests.RunSplit([.. args, "--log", log]);
+            Assert.True(File.Exists(log), o + e);
+            return File.ReadAllText(log);
+        }
+        Assert.Contains("triage plugins: load order: " + left, Logged("triage", "triage", path, "--game", game.Dir, "--out", Path.Combine(reports.Dir, "report")));
+        var clean = Logged("clean", "clean", path, "--preview", "--plugins", txt, "--data", w.Dir).Split('\n');
+        Assert.Contains("records not read in full: " + left, Assert.Single(clean, x => x.Contains("clean: load order for what cleaning gives back")));
+    }
+
     // 3. LeftOut: a skipped record without children is dropped whole (no empty override that would look like it
     // removes the master's fields); a skipped parent (a CELL) keeps only its EditorID, so its child ref still reads
     [Fact]

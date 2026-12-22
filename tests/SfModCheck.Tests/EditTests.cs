@@ -232,6 +232,25 @@ public class EditTests
         Assert.Equal("set-text", Assert.Single(Apply(w, input, Text($"FE012{local:X3}", "same")).Changes).Edit);
     }
 
+    // 0.36.0 code review round 2: a record stored past the end of the master list is the plugin's own, as check names it
+    [Fact]
+    public void SetText_FindsARecordStoredPastTheEndOfTheMasterList()
+    {
+        using var w = new World();
+        var b = File.ReadAllBytes(w.Build("lines", Lines));
+        var msg = Bytes.Items(b).Single(i => !i.Group && i.Sig == "MESG");
+        var local = Bytes.U32(b, msg.Off + 12) & 0xFFF;
+        Bytes.SetU32(b, msg.Off + 12, 0xFE002000 | local);   // the plugin has one light master, so its own index is 1
+        var past = Path.Combine(w.Dir, "past.esm");
+        File.WriteAllBytes(past, b);
+        foreach (var name in new[] { $"{local:X6}:past.esm", $"FE012{local:X3}", "SFM_Message" })
+        {
+            var r = Apply(w, past, Text(name, "found"));
+            Assert.Equal($"{local:X6}:past.esm", Assert.Single(r.Changes).Record);
+            Assert.Contains("found\0", System.Text.Encoding.UTF8.GetString(r.Output));
+        }
+    }
+
     // code review 0.25.0 round 5: a console FormID keeps only its local part, so it is refused when that part also
     // matches an override the plugin carries (it could mean either record); the FormKey still names each one
     [Fact]

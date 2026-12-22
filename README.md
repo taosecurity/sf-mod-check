@@ -2607,12 +2607,12 @@ Each finding names its check in brackets.
   - Stages that another mod's scripts or the game's engine set can't be seen, so read each WARNING as "check this".
     Bethesda's own plugins aren't checked, and `--no-assets` skips this check too. `--verbose` lists each quest, each
     setter found and each call left unresolved.
-- **quest stage fragments** (0.36.0, rule `quest-fragment-cast`): a quest's stage fragments reach the quest's script by
-  casting the quest to it. When the quest doesn't carry that script (or a child of it), the cast gives None and the
+- **quest stage fragments** (0.36.0, rule `quest-fragment-cast`): a quest's stage fragments reach the quest's script
+  by casting the quest to it. When the quest doesn't carry that script (or a child of it), the cast gives None and the
   calls through it fail: an ERROR, or a WARNING when the fragment tests the cast first (or the quest, with `is`) or
-  never uses it, and a NOTE
-  naming the quests whose scripts couldn't be found or read. It reads the compiled scripts from the same places as the
-  assets check, so `--no-assets` skips it. `release` and `triage` run it too.
+  never calls through it (it may still pass the cast to a function), and a NOTE naming the quests whose scripts
+  couldn't be found or read. It reads the compiled scripts from the same places as the assets check, so `--no-assets`
+  skips it. `release` and `triage` run it too.
 - **copied dialogue topics** (0.36.0): `topic-info-list` (ERROR) for a topic whose list of lines names lines that sit
   under another topic, and `topic-group-shared` (WARNING) for a group header that has lines of its own but still links
   a master's shared line. Both usually come from copying a topic and keeping the original's lists.
@@ -2718,7 +2718,7 @@ What each check's findings mean and how to fix them. These are the same lines sf
 - **scenes**: A scene uses a quest alias its quest doesn't have, or has no quest. CK: open the scene's quest, check the Quest Aliases tab, then fix each scene actor, action and condition that names the alias (or set the scene's quest). xEdit: compare the scene's alias IDs with the quest's alias list.
 - **quest-stage-unset**: A stage of a quest the plugin adds is never set: no start stage, dialogue response, scene or script SetStage call sets it, so its log entry and fragment never run. CK: open the quest's Quest Stages tab, then set the stage from a topic info's or scene's 'Set Parent Quest Stage' field or a script (SetStage), or mark it Run On Start. If another mod's script or the game's engine sets it, ignore this. A NOTE means a script's stage number or the script itself couldn't be read, so the stages weren't checked. A WARNING that says the check stopped is not about a stage: any error inside the check can cause it (for example a script that couldn't be read); run again with --verbose and report it.
 - **quest-stage-missing**: A script sets a quest stage the quest doesn't have, so the call does nothing. CK: add the stage on the quest's Quest Stages tab, or fix the number in the script (or in the script property the record sets) and compile it again.
-- **quest-fragment-cast**: A quest's stage fragment casts the quest to a script the quest doesn't have, so the cast gives None and the calls through it fail. This happens when a fragment script made for one quest is used on another. CK: open the quest's Scripts tab and add the script the fragment expects, or give the quest its own fragments that use the script it has, and compile them. A WARNING means the fragment tests the cast first or never uses it. A NOTE names quests that weren't checked because a script couldn't be found or read.
+- **quest-fragment-cast**: A quest's stage fragment casts the quest to a script the quest doesn't have, so the cast gives None and the calls through it fail. This happens when a fragment script made for one quest is used on another. CK: open the quest's Scripts tab and add the script the fragment expects, or give the quest its own fragments that use the script it has, and compile them. A WARNING means the fragment tests the cast first or never calls through it. A NOTE names quests that weren't checked because a script couldn't be found or read.
 - **topic-info-list**: A topic's list of lines names lines that sit under another topic. This happens when a tool or script copies a topic and keeps the original's list. Every topic in Starfield.esm lists only its own lines. If a tool wrote the plugin, make it write each topic's own list. xEdit: make the DIAL's TIFL entries the INFOs under it, in their order.
 - **topic-group-shared**: The header of a dialogue group has lines of its own but still links a master's shared line, usually because it was copied from a header that plays another character's lines. The game may play those lines instead (not proven). xEdit: remove the INFO's DNAM. Ignore this if you meant the group to use the shared line.
 - **scene-phase-missing**: A dialogue line starts a scene at a part (phase) name the scene doesn't have (letter case aside), so the jump goes to the wrong place. CK: open the topic info and pick the scene's real phase in its Start Scene phase field, or rename the scene's phase to match. xEdit: set the INFO's TPLS (phase name) to the name of one of the scene's phases, spaces included.
@@ -2853,6 +2853,9 @@ Things found and left alone, because they need an unusual file or setup and no w
 - A mod-archive input folder that is fully left out stays in the internal override and asset folder lists. No wrong output has been seen.
 - In `ba2 find`, a link loop inside a linked folder can list a name twice, and a glob with about ten `*` can hit the 2-second regex limit and end with CANNOT CHECK. A junction folder might be dropped by a glob on a PC without the tool's redirection guard; this is unproven.
 - `ba2 extract --force` over an existing file deletes that file when the new entry fails to unpack, and two entry names that differ only in case go to one file. Archives written by the Creation Kit or Archive2 don't hold such pairs.
+- `ba2 extract` was checked on textures from PC archives. A console archive's textures (`_xbox.ba2`, `_ps.ba2`) may be stored in the console's own layout, which `extract` doesn't convert, so such a `.dds` can look scrambled.
+- `conflict`, `patch` and `find --versions` take a 0 or false that a partial copy sets in an optional field as left out. None of 172 real plugins checked on 2026-12-22 does that. `find --where`, `find --fields` and `summary` read it as set.
+- `release` and `triage` read a quest's scripts from the first of a plugin's own archives that holds them. It matters only when two archives of one plugin hold different copies of a script.
 - `edit --drop-master` refuses a plugin whose weapons hold effect-sequence data (REFL), because the FormIDs inside it are raw bytes whose layout isn't known. The refusal is clear, and such plugins are rare.
 - The `edit` proofs compare messages as a set, so a faulty edit that duplicates an existing message would pass. No case is known.
 - A partial-form DIAL copy would replace the full topic in `lines`, `scenes` and `voice-lines`. None exists in the 152 real plugins checked on 2026-11-27.

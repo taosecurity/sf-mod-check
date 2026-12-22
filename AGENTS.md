@@ -21,8 +21,8 @@ lacks a required system (a ship only NPCs fly can ignore it). Since 0.19.0 it wa
 script call that sets a stage the quest doesn't have. Both are WARNINGs, never errors; a quest or plugin whose
 scripts can't be fully read gets one `NOTE [quest-stage-unset]` line instead. Since 0.36.0 three more rules can FAIL a
 plugin that was OK in 0.35.1, with exit code 1: `quest-fragment-cast` (a stage fragment casts the quest to a script it
-doesn't carry: ERROR; a WARNING when the fragment tests the cast first or never uses it; a NOTE when a script couldn't
-be read), `topic-info-list` (ERROR: a dialogue topic's list of lines names another topic's lines) and, as a WARNING
+doesn't carry: ERROR; a WARNING when the fragment tests the cast first or never calls through it; a NOTE when a script
+couldn't be read), `topic-info-list` (ERROR: a dialogue topic's list of lines names another topic's lines) and, as a WARNING
 that leaves exit code 0, `topic-group-shared` (a group header with lines of its own still links a master's shared
 line). It is a command-line cousin of part of
 xEdit's "Check for Errors".

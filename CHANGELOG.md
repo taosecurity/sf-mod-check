@@ -17,7 +17,7 @@ A made-up mod whose quest has a fragment script made for another quest, and a to
 
 ### What's new
 
-- **Rule `quest-fragment-cast`.** A stage fragment that casts the quest to a script it doesn't carry (or a child of one) is an ERROR, a WARNING when the fragment tests the cast first or never uses it, and a NOTE when a script can't be found or read. `check`, `release` and `triage` run it (`triage`: a LOOK). The two quest-stage WARNING rules (`quest-stage-unset`, `quest-stage-missing`) still run only in `check`.
+- **Rule `quest-fragment-cast`.** A stage fragment that casts the quest to a script it doesn't carry (or a child of one) is an ERROR, a WARNING when the fragment tests the cast first or never calls through it, and a NOTE when a script can't be found or read. `check`, `release` and `triage` run it (`triage`: a LOOK). The two quest-stage WARNING rules (`quest-stage-unset`, `quest-stage-missing`) still run only in `check`.
 - **Rules `topic-info-list` (ERROR) and `topic-group-shared` (WARNING)** for a copied dialogue topic. A topic whose list of lines names lines of another topic fails; a group header with lines of its own that still links a master's shared line is a WARNING.
 - **`sf-mod-check commands [--json]`** lists the commands; `--json` prints every command, option and exit code in the PMT command list v1 format. Each command reads its options from the same table. A 0.35.1 exe answers `commands` with exit code 2.
 - **`ba2 extract` writes textures from texture archives** as complete `.dds` files (exit 2 before). `ba2 list` now gives a texture's size with that 148-byte header.
@@ -26,7 +26,7 @@ A made-up mod whose quest has a fragment script made for another quest, and a to
 ### Fixes
 
 - **`release` reads a zip whose game files sit under a `Data` folder** (beside files such as a README) as it reads a flat zip, including `--stage` (whose folder may have the `Data` folder too), `--tested`, loose sound banks, DMMDeps and the Papyrus lint. Such a zip's loose sound banks now get `sound-bank-manifest-missing` and `sound-bank-name`, which never ran on them. It could report files as missing that the zip holds.
-- **`edit --set-light` and `clean`'s light-slot verdict count a record stored past the end of the master list as the plugin's own.**
+- **`edit --set-light` and `clean`'s light-slot verdict count a record stored past the end of the master list as the plugin's own.** `edit --set-text` finds such a record by its FormKey or console FormID, and `diff` and `release --moved-since` compare such a reference.
 - **`find --where` and `summary` read a 0 or false in a partial copy's optional field as set.**
 - **A record with a field Mutagen can't read is named.** `check`, `conflict`, `find --refs` and `clean` read every field of every record once, so a plugin can get a new `read` WARNING. The record stays in the read. A field Mutagen drops without an error is still not found.
 - **Records Mutagen can't read are counted apart from load-order problems** ("N records not read in full"). Scripts that read `loadOrderProblems` for them must read `recordsNotRead` now.
@@ -35,7 +35,7 @@ A made-up mod whose quest has a fragment script made for another quest, and a to
 - `release --moved-since` gives a NOTE for a release without a plugin, not a WARNING or PROBLEM.
 - `gap` and `patch check` say "(it was given an empty value)" for an empty option value, as the other commands do. `gap`'s help and messages say that Mutagen 0.55.0 loses the same fields as 0.54.4.
 - `find --full` on a cell lists its `Ownership` first, so a long tree's cut doesn't hide the owner. A quest Mutagen can't read is marked a partial form, so `find` says so. When a repaired copy of a plugin can't be made, it is read as before.
-- `lines --type` without a value suggests `--type Combat`; it suggested `LCTN`, which `lines` refuses.
+- `lines --type` without a value suggests `--type Combat`; it suggested `LCTN`, which `lines` refuses. `text --out` without a value suggests a file name.
 - `find --help` says where `--full` and `--stages` take a partial form's missing fields from.
 
 ### `release --dmmdeps`

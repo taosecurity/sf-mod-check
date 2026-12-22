@@ -66,6 +66,27 @@ public class MovedRefsTests
         Assert.EndsWith(MovedRefs.Advice, line);
     }
 
+    // 0.36.0 code review round 2: a reference stored past the end of the master list is the plugin's own, as check reads it
+    [Fact]
+    public void A_moved_reference_stored_past_the_end_of_the_master_list_is_listed()
+    {
+        using var s = new Sandbox();
+        RefPlaces Read(bool v2)
+        {
+            var path = Build(s, v2 ? "v2" : "v1", v2);
+            var b = File.ReadAllBytes(path);
+            var moved = Bytes.Items(b).Single(i => !i.Group && i.Sig == "REFR" && (Bytes.U32(b, i.Off + 12) & 0xFFFFFF) == 0x822);
+            Bytes.SetU32(b, moved.Off + 12, 0x05000822);
+            File.WriteAllBytes(path, b);
+            var r = MovedRefs.Read(path, _ => null, out var error);
+            Assert.Null(error);
+            return r!;
+        }
+        var r = MovedRefs.Compare(Read(false), Read(true));
+        Assert.Equal([0x822u, 0x823u, 0x824u], r.Moved.Select(m => m.Local));
+        Assert.Equal(5, r.Compared);
+    }
+
     [Theory]
     [InlineData(0f, 6.2831855f, false)]    // a full turn is the same angle
     [InlineData(-3.14159f, 3.14159f, false)]

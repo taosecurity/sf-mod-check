@@ -59,10 +59,9 @@ public static class MovedRefs
         foreach (var m in h.Masters)
             if (!styles.ContainsKey(m)) styles[m] = (BuildKit.GameData.IsPlainPluginName(m) ? masterHeader(m) : null)?.Style ?? Style.Full;
         var ids = new IdMap("", h.Style, h.Masters.Select(m => (m, styles[m])));
-        RecKey? KeyOf(uint fid)
+        RecKey KeyOf(uint fid)
         {
-            var (file, local, _) = ids.Decode(fid);
-            if (file == null) return null;
+            var (file, local, _, _) = ids.DecodeAsRead(fid);   // past the end of the master list: the plugin's own (0.36.0)
             return file.Length == 0 ? new RecKey("", IdMap.Mask(local, h.Style)) : new RecKey(file.ToLowerInvariant(), IdMap.Mask(local, styles[file]));
         }
         var places = new RefPlaces { Path = path };
@@ -72,7 +71,7 @@ public static class MovedRefs
         {
             bool placed = PlacedTypes.Contains(rec.Sig);
             if (!placed && rec.Sig != "CELL") return;
-            if (rec.Sig == "CELL" && w.CurrentGroupType == 1 && KeyOf(rec.FormId) is { } pc) places.WorldPersistentCells.Add(pc);
+            if (rec.Sig == "CELL" && w.CurrentGroupType == 1) places.WorldPersistentCells.Add(KeyOf(rec.FormId));
             if (KeyOf(rec.FormId) is not { Own: true } key) return;
             byte[]? body = Body(f, rec);
             if (rec.Sig == "CELL")

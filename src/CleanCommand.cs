@@ -749,7 +749,8 @@ public static class CleanCommand
             if (!input.Resolve(out cant)) { input.Dispose(); return null; }
             var setup = input.Build();
             SfModCheck.Log.Write($"clean: load order for what cleaning gives back: {setup.OrderSource}, {setup.Plugins.Count} plugins" +
-                                 (setup.Problems.Count > 0 ? $"; problems: {string.Join("; ", setup.Problems)}" : ""));
+                                 (setup.Problems.Count > 0 ? $"; problems: {string.Join("; ", setup.Problems)}" : "") +
+                                 (setup.NotRead.Count > 0 ? $"; records not read in full: {string.Join("; ", setup.NotRead)}" : ""));
             return (input, setup);
         }
         catch (Exception e) when (Fatal.Recoverable(e))
