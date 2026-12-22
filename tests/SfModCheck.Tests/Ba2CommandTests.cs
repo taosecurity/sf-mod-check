@@ -1,6 +1,6 @@
 // sf-mod-check ba2 list / extract (0.22.0, F) on made-up archives built here: one file, a glob, stored, zlib and LZ4
 // entries, a missing file (exit 2), every kind of path escape refused, no overwrite without --force, the size cap,
-// a texture archive (listed, not extracted) and a damaged entry. Each fails on 0.21.0, which has no ba2 command.
+// textures written as complete .dds files (0.36.0) and a damaged entry. Each fails on 0.21.0, which has no ba2 command.
 using System.IO.Compression;
 using System.Text;
 using K4os.Compression.LZ4;
@@ -256,16 +256,117 @@ public class Ba2CommandTests
         Assert.False(File.Exists(l.OutFile(@"sound\c.pex")));
     }
 
-    [Fact]
-    public void A_texture_archive_is_listed_but_not_extracted()
+    /// <summary>A made-up texture: its record's fields and its chunks as they unpack.</summary>
+    sealed record Tex(string Name, int Width, int Height, int Mips, int Format, bool Cube, Pack How, params byte[][] Chunks);
+
+    /// <summary>A texture (DX10) BA2: version 3 naming LZ4 when any texture is LZ4, else version 1. sizeFix changes the
+    /// unpacked size a chunk's record states (texture, chunk, size).</summary>
+    static byte[] Dx10(Func<int, int, uint, uint>? sizeFix, params Tex[] files)
     {
-        using var b = new Box(AssetsTests.Ba2("DX10", @"textures\made\a.dds", @"textures\made\b.dds"));
+        bool lz4 = files.Any(f => f.How == Pack.Lz4);
+        byte[] Packed(byte[] d, Pack how)
+        {
+            if (how == Pack.Stored) return d;
+            if (how == Pack.Lz4)
+            {
+                var t = new byte[LZ4Codec.MaximumOutputSize(d.Length)];
+                return t[..LZ4Codec.Encode(d, t)];
+            }
+            var m = new MemoryStream();
+            using (var z = new ZLibStream(m, CompressionLevel.Optimal, leaveOpen: true)) z.Write(d);
+            return m.ToArray();
+        }
+        var stored = files.Select(f => f.Chunks.Select(c => Packed(c, f.How)).ToList()).ToList();
+        long at = (lz4 ? 36 : 24) + files.Sum(f => 24L + 24L * f.Chunks.Length);
+        var o = new MemoryStream();
+        var w = new BinaryWriter(o);
+        w.Write(Encoding.ASCII.GetBytes("BTDX")); w.Write(lz4 ? 3u : 1u); w.Write(Encoding.ASCII.GetBytes("DX10")); w.Write((uint)files.Length);
+        w.Write((ulong)(at + stored.Sum(s => s.Sum(c => (long)c.Length))));
+        if (lz4) { w.Write(0UL); w.Write(3u); }
+        for (int i = 0; i < files.Length; i++)
+        {
+            var f = files[i];
+            w.Write(0u); w.Write(Encoding.ASCII.GetBytes("dds\0")); w.Write(0u);
+            w.Write((byte)0); w.Write((byte)f.Chunks.Length); w.Write((ushort)24);
+            w.Write((ushort)f.Height); w.Write((ushort)f.Width); w.Write((byte)f.Mips); w.Write((byte)f.Format); w.Write((byte)(f.Cube ? 1 : 0)); w.Write((byte)8);
+            for (int k = 0; k < f.Chunks.Length; k++)
+            {
+                var size = (uint)f.Chunks[k].Length;
+                w.Write((ulong)at); w.Write(f.How == Pack.Stored ? 0u : (uint)stored[i][k].Length); w.Write(sizeFix?.Invoke(i, k, size) ?? size);
+                w.Write((ushort)k); w.Write((ushort)k); w.Write(0xBAADF00Du);
+                at += stored[i][k].Length;
+            }
+        }
+        foreach (var c in stored.SelectMany(s => s)) w.Write(c);
+        foreach (var f in files) { var b = Encoding.UTF8.GetBytes(f.Name); w.Write((ushort)b.Length); w.Write(b); }
+        w.Flush();
+        return o.ToArray();
+    }
+
+    /// <summary>The 148 bytes a .dds file starts with, from the values Microsoft's DDS_HEADER and DDS_HEADER_DXT10 give
+    /// them, written out in order.</summary>
+    static byte[] Dds(uint flags, uint height, uint width, uint pitch, uint mips, uint caps2, uint format, uint misc)
+    {
+        const uint Dds = 0x20534444, Dx10 = 0x30315844;   // "DDS " and "DX10"
+        uint[] v = [Dds, 124, flags, height, width, pitch, 0, mips, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            32, 4, Dx10, 0, 0, 0, 0, 0, 0x401008, caps2, 0, 0, 0, format, 3, misc, 1, 0];
+        return v.SelectMany(BitConverter.GetBytes).ToArray();
+    }
+
+    static byte[] Pixels(int n, int seed) => Enumerable.Range(0, n).Select(i => (byte)(i / 7 * seed)).ToArray();
+
+    // BC7 16 x 8 with 2 mips in two chunks (128 and 32 bytes); RGBA8 5 x 3; BC1 8 x 8 cube map (6 faces of 32 bytes)
+    static readonly Tex Block = new(@"textures\made\wall_color.dds", 16, 8, 2, 98, false, Pack.Lz4, Pixels(128, 3), Pixels(32, 5));
+    static readonly Tex Plain = new(@"textures\made\plain.dds", 5, 3, 1, 28, false, Pack.Zlib, Pixels(60, 7));
+    static readonly Tex Cube = new(@"textures\made\sky.dds", 8, 8, 1, 71, true, Pack.Stored, Pixels(192, 11));
+
+    [Theory]
+    [InlineData(true)]    // version 3 with an LZ4 texture
+    [InlineData(false)]   // version 1 with zlib
+    public void A_texture_is_extracted_as_a_complete_dds_file(bool lz4)
+    {
+        var block = lz4 ? Block : Block with { How = Pack.Zlib };
+        var plain = lz4 ? Plain with { How = Pack.Lz4 } : Plain;   // an archive has one kind of compression
+        using var b = new Box(Dx10(null, block, plain, Cube));
         var list = b.Ba2("list", b.Archive);
         Assert.Equal(0, list.Code);
-        Assert.Contains(@"texture  textures\made\a.dds", list.Stdout);
-        var x = b.Ba2("extract", b.Archive, "*", "--out", b.Out);
-        Assert.Equal(2, x.Code);
-        Assert.Contains("texture (DX10) archive", x.Stdout);
+        Assert.Contains(@"308  texture  textures\made\wall_color.dds", list.Stdout);   // 148 + 128 + 32
+        var (code, stdout, _) = b.Ba2("extract", b.Archive, "*", "--out", b.Out);
+        Assert.True(code == 0, stdout);
+        Assert.Contains("wall_color.dds (308 bytes)", stdout);
+        Assert.Contains("RESULT: OK (wrote 3 of 3 files, 856 bytes", stdout);   // 308 + 208 + 340
+        Assert.Equal([.. Dds(0xA1007, 8, 16, 128, 2, 0, 98, 0), .. Block.Chunks[0], .. Block.Chunks[1]], File.ReadAllBytes(b.OutFile(Block.Name)));
+        Assert.Equal([.. Dds(0x2100F, 3, 5, 20, 1, 0, 28, 0), .. Plain.Chunks[0]], File.ReadAllBytes(b.OutFile(Plain.Name)));
+        Assert.Equal([.. Dds(0xA1007, 8, 8, 32, 1, 0xFE00, 71, 4), .. Cube.Chunks[0]], File.ReadAllBytes(b.OutFile(Cube.Name)));
+    }
+
+    [Fact]
+    public void The_size_cap_counts_a_textures_header()
+    {
+        using var b = new Box(Dx10(null, Plain));   // 60 bytes of pixels, 208 with the header
+        var over = b.Ba2("extract", b.Archive, "*", "--out", b.Out, "--max-size", "0.0000002");
+        Assert.Equal(2, over.Code);
+        Assert.Contains("add up to 208 bytes, more than --max-size allows (200 bytes)", over.Stdout);
+        Assert.Equal(0, b.Ba2("extract", b.Archive, "*", "--out", b.Out, "--max-size", "0.00000021").Code);
+    }
+
+    [Theory]
+    [InlineData(1, "chunk 2 of 2 ")]    // the record says one byte more than the chunk holds
+    [InlineData(-1, "chunk 2 of 2 ")]   // or one byte less
+    [InlineData(int.MaxValue, "")]      // or the data runs past the end of the archive
+    public void A_texture_with_a_damaged_chunk_is_not_written_and_the_rest_are(int change, string names)
+    {
+        foreach (var how in new[] { Pack.Zlib, Pack.Lz4, Pack.Stored })
+        {
+            if (how == Pack.Stored != (change == int.MaxValue)) continue;   // a stored chunk has no size of its own to disagree with
+            using var b = new Box(Dx10((i, k, s) => i == 0 && k == 1 ? (uint)(s + (long)change) : s, Block with { How = how }, Plain with { How = how }));
+            var (code, stdout, _) = b.Ba2("extract", b.Archive, "*", "--out", b.Out, "--max-size", "10");
+            Assert.True(code == 1, stdout);
+            Assert.Contains(@"ERROR: textures\made\wall_color.dds: not written, " + names, stdout);
+            Assert.Contains("wrote 1 of 2 files", stdout);
+            Assert.False(File.Exists(b.OutFile(Block.Name)));
+            Assert.True(File.Exists(b.OutFile(Plain.Name)));
+        }
     }
 
     [Fact]

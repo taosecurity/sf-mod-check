@@ -614,8 +614,9 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     `list` prints each file's unpacked size, how it is stored (`stored`, `zlib`, `lz4`, `texture`) and its name, then
     `RESULT: n of m files listed (GNRL|DX10)`; exit 0, 1 (nothing matched) or 2. `extract` writes the files the pattern
     matches under `--out`, keeping the archive's folders; the pattern is an exact name or a glob (`*` any characters,
-    folders included; `?` one; case and `/` versus `\` don't matter). **General (GNRL) archives only:** a texture (DX10)
-    archive can be listed, but `extract` refuses it (exit 2). It never leaves `--out` (names with `..`, rooted, drive or
+    folders included; `?` one; case and `/` versus `\` don't matter). A file from a texture (DX10)
+    archive is written as a complete `.dds` file with a rebuilt DX10 header (0.36.0; before, exit 2), and `list` gives
+    that file's size. It never leaves `--out` (names with `..`, rooted, drive or
     network paths, reserved Windows names or links are refused), never overwrites a file without `--force`, and stops
     with exit 2 before writing anything if the files add up to more than `--max-size` GB (default 2). Exit 0 all written,
     1 some refused or failed, 2 could not run. Game archives are the game's: extract only what you need for a test and

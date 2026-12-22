@@ -61,7 +61,7 @@ commands:
   `.zip`, `.7z` or `.rar` where they take a plugin (`--plugin`) or an extra folder (`--extra-data`), so you can look at a
   mod before you install it. See [Archives as input](#archives-as-input-since-0260).
 - [`ba2`](#list-or-extract-the-files-in-a-ba2-archive-sf-mod-check-ba2) lists a BA2 archive's files and extracts
-  files from a general archive.
+  them, textures included.
 - [`voice-format`](#voice-file-formats-sf-mod-check-voice-format) reports the codec, channels and sample rate of the
   voice files in a plugin, an archive or a folder, and whether each line has its lip file.
 - [`edit`](#make-a-small-safe-change-to-a-plugin-sf-mod-check-edit) (0.25.0) makes a few narrow changes to a finished
@@ -1924,10 +1924,12 @@ file to compare with your own, or a script from a mod's archive. It never change
   character. Letter case doesn't matter and `/` is the same as `\`. Quote it so your shell doesn't expand it. `list`
   with no pattern lists every file.
 - **`list`** prints each file: its unpacked size, how it is stored (`stored`, `zlib`, `lz4` or `texture`) and its name,
-  then `RESULT: n of m files listed (GNRL)`. It reads general (GNRL) and texture (DX10) archives.
-- **`extract`** writes each matched file under `--out` (made if needed), keeping the archive's folders. It works on
-  **general (GNRL) archives only**: a texture (DX10) archive can be listed but not extracted, because its files would
-  need their DDS headers rebuilt (exit 2). Stored, zlib and LZ4 files are unpacked.
+  then `RESULT: n of m files listed (GNRL)`. It reads general (GNRL) and texture (DX10) archives. A texture's size is
+  that of the `.dds` file `extract` writes.
+- **`extract`** writes each matched file under `--out` (made if needed), keeping the archive's folders. Stored,
+  zlib and LZ4 files are unpacked. A texture (DX10) archive keeps its textures without a file header, so `extract`
+  rebuilds it and writes each one as a complete `.dds` file. The header is always the newer DX10 kind, which some old
+  image viewers can't open.
 - **Safety:** a name inside an archive is untrusted. A name that would leave `--out` (`..`, a root, drive or network
   path, a stream, a reserved Windows name such as `CON` or `NUL`) is refused with an `ERROR:` line, and the other files
   are still written (exit 1). A folder link (junction or symbolic link) inside `--out` is never followed. An existing
@@ -1936,7 +1938,7 @@ file to compare with your own, or a script from a mod's archive. It never change
 - `--quiet`, `--verbose`, `--log <file>`: as for `check`. `--verbose` also logs the archive header and each file.
 
 Exit codes: `list` 0 listed, 1 nothing matched, 2 couldn't run. `extract` 0 all written, 1 some refused or failed,
-2 couldn't run (no archive, a damaged archive, nothing matched, a texture archive, over `--max-size`, an unusable
+2 couldn't run (no archive, a damaged archive, nothing matched, over `--max-size`, an unusable
 `--out`).
 
 Example, on a made-up archive `Demo - Main.ba2` with two scripts:

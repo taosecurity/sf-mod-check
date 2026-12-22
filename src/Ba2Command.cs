@@ -5,13 +5,14 @@
 //   sf-mod-check ba2 extract <archive> <pattern> --out <folder> [--force] [--max-size <GB>] [--quiet] [--verbose] [--log <file>]
 //   sf-mod-check ba2 find <pattern> [load-order options] ... (0.27.0: which loaded archives hold a name; Ba2Find.cs)
 // General (GNRL) archives are extracted: stored entries, zlib entries and (version 3 headers that say so) LZ4 blocks.
-// Texture (DX10) archives are listed but not extracted (their DDS headers would have to be rebuilt).
+// A texture (DX10) archive keeps each texture as chunks with no file header; extract writes a complete .dds file, with
+// the header rebuilt from the texture's record (0.36.0; DdsHeader, ported from our sf-pex-tools ba2_extract.py).
 // An archive's file names are untrusted: a name that would leave --out (.., a rooted, drive or network path, a
 // reserved Windows name, a control character, a part ending in a dot or space) is refused, an existing file is never
 // overwritten without --force, a folder link (junction or symbolic link) inside --out is never followed, and the
 // files' total size is checked against --max-size before anything is written.
 // Exit codes: list 0 = listed (1 = the pattern matched no file); extract 0 = every match written, 1 = some refused or
-// failed (the rest written), 2 = could not run (no archive, damaged header, no match, texture archive, over the cap).
+// failed (the rest written), 2 = could not run (no archive, damaged header, no match, over the cap).
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
@@ -29,8 +30,8 @@ public static class Ba2Command
         "            uses (sf-mod-check ba2 find --help).\n" +
         "  list      prints each file in the archive (or each one the pattern matches): its size, how it is stored\n" +
         "            (stored, zlib, lz4 or texture) and its name.\n" +
-        "  extract   writes each file the pattern matches under --out, keeping the archive's folders. General archives\n" +
-        "            only; texture (DX10) archives can be listed but not extracted.\n" +
+        "  extract   writes each file the pattern matches under --out, keeping the archive's folders. A file\n" +
+        "            from a texture (DX10) archive is written as a complete .dds file.\n" +
         "  <pattern> a file name inside the archive (\"sound\\voice\\mymod.esm\\npcmvoice\\0001a2b3_1.wem\"), or a glob:\n" +
         "            * matches any characters (folders included) and ? one character. Case doesn't matter, and / is\n" +
         "            the same as \\. Quote it so the shell doesn't expand it.\n" +
@@ -39,7 +40,7 @@ public static class Ba2Command
         "  --max-size  the most the files may add up to, in GB (default 2). Checked before anything is written.\n" +
         "File names that would leave --out (.., rooted, drive or network paths, reserved Windows names) are refused.\n" +
         "Exit: list 0 = listed, 1 = nothing matched, 2 = could not run; extract 0 = all written, 1 = some refused or\n" +
-        "failed, 2 = could not run (no archive, damaged archive, nothing matched, texture archive, over --max-size).";
+        "failed, 2 = could not run (no archive, damaged archive, nothing matched, over --max-size).";
 
     /// <summary>The default --max-size: 2 GB.</summary>
     public const long DefaultMaxBytes = 2_000_000_000L;
@@ -63,8 +64,8 @@ public static class Ba2Command
 
     public static readonly CommandSpec ExtractSpec = new("ba2 extract", "Extract files from a BA2 archive into a folder.")
     {
-        Help = "Writes each file the pattern matches and keeps the archive's folders. It reads general archives only: a texture archive can be " +
-               "listed but not extracted. A file name that would leave the output folder is refused.",
+        Help = "Writes each file the pattern matches and keeps the archive's folders. A file from a texture archive is written as a " +
+               "complete .dds file. A file name that would leave the output folder is refused.",
         Arguments = [Archive, new("pattern", $"The files to extract: {PatternHelp}", Accepts.Text) { Required = true }],
         Options =
         [
@@ -92,8 +93,15 @@ public static class Ba2Command
     public const long MaxPackedInMemory = 1L << 30;
 
     /// <summary>One file in the archive. RawName is as the archive stores it (untrusted); Name as Ba2Names gives it.
-    /// Size is the unpacked size; Packed is 0 for a stored entry. A texture entry's Size is its chunks' total.</summary>
-    public sealed record Item(string RawName, string Name, ulong Offset, uint Packed, long Size);
+    /// Size is the unpacked size; Packed is 0 for a stored entry. A texture's data is in its Texture's chunks (Offset and
+    /// Packed are 0), and its Size is that of the .dds file extract writes: the header plus the unpacked chunks.</summary>
+    public sealed record Item(string RawName, string Name, ulong Offset, uint Packed, long Size, Texture? Texture = null);
+
+    /// <summary>A texture (DX10) record. Format is the DXGI format number.</summary>
+    public sealed record Texture(int Width, int Height, int Mips, int Format, bool Cube, List<Chunk> Chunks);
+
+    /// <summary>One piece of a file's data in the archive. Packed is 0 when it is stored as it is.</summary>
+    public sealed record Chunk(ulong Offset, uint Packed, long Size);
 
     /// <summary>An archive's header and file list.</summary>
     public sealed record Index(uint Version, string Type, uint Method, List<Item> Items)
@@ -221,11 +229,6 @@ public static class Ba2Command
                 : $"RESULT: {picked.Count:N0} of {index.Items.Count:N0} files listed ({index.Type})");
             return picked.Count == 0 ? 1 : 0;
         }
-        if (index.Type != "GNRL")
-        {
-            Console.WriteLine($"RESULT: CANNOT CHECK ({SafeText.OneLine(Path.GetFileName(archive))} is a texture (DX10) archive; ba2 extract reads general archives only, because a texture's DDS header would have to be rebuilt. ba2 list shows its names.)");
-            return 2;
-        }
         if (picked.Count == 0)
         {
             Console.WriteLine($"RESULT: CANNOT CHECK (no file in {SafeText.OneLine(Path.GetFileName(archive))} matches {SafeText.OneLine(pattern)}; run ba2 list to see the names)");
@@ -314,41 +317,21 @@ public static class Ba2Command
         {
             return $"not written ({SafeText.OneLine(e.Message)})";
         }
-        var stored = it.Packed != 0 ? it.Packed : (ulong)it.Size;
-        if (it.Offset > (ulong)f.Length || it.Offset + stored > (ulong)f.Length) return $"not written, its data at byte {it.Offset} runs past the end of the archive";
-        if (it.Packed != 0 && (it.Packed > MaxPackedInMemory || it.Size > MaxPackedInMemory)) return $"not written, a compressed file larger than {MaxPackedInMemory:N0} bytes isn't unpacked";
+        var chunks = it.Texture?.Chunks ?? [new Chunk(it.Offset, it.Packed, it.Size)];
+        foreach (var c in chunks)
+        {
+            var stored = c.Packed != 0 ? c.Packed : (ulong)c.Size;
+            if (c.Offset > (ulong)f.Length || c.Offset + stored > (ulong)f.Length) return $"not written, its data at byte {c.Offset} runs past the end of the archive";
+            if (c.Packed != 0 && (c.Packed > MaxPackedInMemory || c.Size > MaxPackedInMemory)) return $"not written, a compressed file larger than {MaxPackedInMemory:N0} bytes isn't unpacked";
+        }
         FileStream? o = null;
         try
         {
             o = new FileStream(dest, force ? FileMode.Create : FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            f.Seek((long)it.Offset, SeekOrigin.Begin);
+            if (it.Texture != null) o.Write(DdsHeader(it.Texture));
             string? why = null;
-            if (it.Packed == 0) why = Copy(f, o, it.Size);
-            else
-            {
-                var raw = new byte[it.Packed];
-                f.ReadExactly(raw);
-                if (index.Method == 3)
-                {
-                    var data = new byte[it.Size];
-                    int got;
-                    try { got = K4os.Compression.LZ4.LZ4Codec.Decode(raw, data); }
-                    catch (Exception e) when (e is ArgumentException or InvalidOperationException or IndexOutOfRangeException) { got = -1; }
-                    if (got < 0) why = "not written, it won't unpack (LZ4: the data is damaged, or it unpacks to more than its record says)";
-                    else if (got != it.Size) why = $"not written, it unpacks to {got:N0} bytes, not the {it.Size:N0} its record says";
-                    else o.Write(data);
-                }
-                else
-                {
-                    try
-                    {
-                        using var z = new ZLibStream(new MemoryStream(raw), CompressionMode.Decompress);
-                        why = Copy(z, o, it.Size);
-                        if (why == null && z.Read(new byte[1], 0, 1) != 0) why = $"not written, it unpacks to more than the {it.Size:N0} bytes its record says";
-                    }
-                    catch (InvalidDataException e) { why = $"not written, it won't unpack (zlib: {SafeText.OneLine(e.Message)})"; }
-                }
-            }
+            for (int i = 0; i < chunks.Count && why == null; i++)
+                why = WriteChunk(f, o, index.Method, chunks[i], it.Texture == null ? "it" : $"chunk {i + 1} of {chunks.Count}");
             o.Dispose();
             if (why != null) TryDelete(dest);
             return why;
@@ -365,14 +348,91 @@ public static class Ba2Command
         }
     }
 
-    static string? Copy(Stream from, Stream to, long size)
+    /// <summary>Unpacks one chunk into the file; null when it unpacks to exactly its recorded size, else why not. what
+    /// is how the message names it.</summary>
+    static string? WriteChunk(FileStream f, FileStream o, uint method, Chunk c, string what)
+    {
+        f.Seek((long)c.Offset, SeekOrigin.Begin);
+        if (c.Packed == 0) return Copy(f, o, c.Size, what);
+        var raw = new byte[c.Packed];
+        f.ReadExactly(raw);
+        if (method == 3)
+        {
+            var data = new byte[c.Size];
+            int got;
+            try { got = K4os.Compression.LZ4.LZ4Codec.Decode(raw, data); }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException or IndexOutOfRangeException) { got = -1; }
+            if (got < 0) return $"not written, {what} won't unpack (LZ4: the data is damaged, or it unpacks to more than its record says)";
+            if (got != c.Size) return $"not written, {what} unpacks to {got:N0} bytes, not the {c.Size:N0} its record says";
+            o.Write(data);
+            return null;
+        }
+        try
+        {
+            using var z = new ZLibStream(new MemoryStream(raw), CompressionMode.Decompress);
+            var why = Copy(z, o, c.Size, what);
+            if (why == null && z.Read(new byte[1], 0, 1) != 0) why = $"not written, {what} unpacks to more than the {c.Size:N0} bytes its record says";
+            return why;
+        }
+        catch (InvalidDataException e) { return $"not written, {what} won't unpack (zlib: {SafeText.OneLine(e.Message)})"; }
+    }
+
+    /// <summary>The size of DdsHeader: the 128-byte DDS header and its 20-byte DX10 extension.</summary>
+    const int DdsHeaderSize = 148;
+
+    /// <summary>The header of a texture's .dds file, always in the DX10 form, which can name every DXGI format.</summary>
+    static byte[] DdsHeader(Texture t)
+    {
+        var h = new byte[DdsHeaderSize];
+        void Put(int at, uint v) => BinaryPrimitives.WriteUInt32LittleEndian(h.AsSpan(at), v);
+        uint w = (uint)t.Width, height = (uint)t.Height, block = BlockBytes(t.Format);
+        "DDS "u8.CopyTo(h);
+        Put(4, 124);                                            // the header's size
+        Put(8, 0x21007u | (block > 0 ? 0x80000u : 0x8u));       // caps, height, width, pixel format, mip count; linear size or pitch
+        Put(12, height);
+        Put(16, w);
+        Put(20, block > 0 ? Math.Max(1, (w + 3) / 4) * Math.Max(1, (height + 3) / 4) * block : (w * BitsPerPixel(t.Format) + 7) / 8);
+        Put(28, (uint)t.Mips);
+        Put(76, 32);                                            // the pixel format's size
+        Put(80, 0x4);                                           // it is named by four letters
+        "DX10"u8.CopyTo(h.AsSpan(84));
+        Put(108, 0x401008);                                     // complex, texture, mipmap
+        Put(112, t.Cube ? 0xFE00u : 0u);                        // a cube map with all six faces
+        Put(128, (uint)t.Format);
+        Put(132, 3);                                            // a 2D texture
+        Put(136, t.Cube ? 0x4u : 0u);
+        Put(140, 1);                                            // one texture (or one cube)
+        return h;
+    }
+
+    /// <summary>Bytes per 4x4 block of a block-compressed DXGI format (BC1 to BC7), or 0 for any other format.</summary>
+    static uint BlockBytes(int format) => format switch
+    {
+        >= 70 and <= 72 or >= 79 and <= 81 => 8,                                    // BC1, BC4
+        >= 73 and <= 78 or >= 82 and <= 84 or >= 94 and <= 99 => 16,                // BC2, BC3, BC5, BC6H, BC7
+        _ => 0,
+    };
+
+    /// <summary>Bits per pixel of an uncompressed DXGI format (32 for one not listed here).</summary>
+    static uint BitsPerPixel(int format) => format switch
+    {
+        >= 1 and <= 4 => 128,
+        >= 5 and <= 8 => 96,
+        >= 9 and <= 22 => 64,
+        >= 48 and <= 59 or 85 or 86 or 115 => 16,
+        >= 60 and <= 65 => 8,
+        66 => 1,
+        _ => 32,
+    };
+
+    static string? Copy(Stream from, Stream to, long size, string what)
     {
         var buf = new byte[1 << 16];
         long left = size;
         while (left > 0)
         {
             int n = from.Read(buf, 0, (int)Math.Min(buf.Length, left));
-            if (n <= 0) return $"not written, it holds less than the {size:N0} bytes its record says";
+            if (n <= 0) return $"not written, {what} holds less than the {size:N0} bytes its record says";
             to.Write(buf, 0, n);
             left -= n;
         }
@@ -458,7 +518,8 @@ public static class Ba2Command
     }
 
     /// <summary>The archive's header and file list. GNRL records are 36 bytes (offset at 16, packed size at 24, size
-    /// at 28); DX10 records are 24 bytes (chunk count at 13, chunk header size at 14) plus their chunks (unpacked size
+    /// at 28); DX10 records are 24 bytes (chunk count at 13, chunk header size at 14, height at 16, width at 18, mip
+    /// count at 20, DXGI format at 21, cube map flag at 22) plus their chunks (offset at 0, packed size at 8, unpacked size
     /// at 12). The header is 24 bytes, plus 8 in version 2 and 12 in version 3, whose last 4 name the compression
     /// (3 = LZ4 block, else zlib). Throws InvalidDataException, naming the file, when they don't add up.</summary>
     public static Index Read(string path)
@@ -525,18 +586,22 @@ public static class Ba2Command
             }
             Take(24, $"its texture records (entry {i + 1} of {raw.Count})");
             int chunks = buf[13];
+            var texture = new Texture(BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(18)), BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(16)),
+                buf[20], buf[21], (buf[22] & 1) != 0, new List<Chunk>(chunks));
             int chunkHdr = BinaryPrimitives.ReadUInt16LittleEndian(buf.AsSpan(14));
             if (chunkHdr == 0) chunkHdr = 24;
             if (chunkHdr < 16) throw new InvalidDataException($"{file}: entry {i + 1} has a chunk header size of {chunkHdr} bytes, too small to hold its sizes");
-            long size = 0;
+            long size = DdsHeaderSize;
             for (int k = 0; k < chunks; k++)
             {
                 Take(16, $"the chunks of entry {i + 1} of {raw.Count}");
-                size += BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(12));
+                var chunk = new Chunk(BinaryPrimitives.ReadUInt64LittleEndian(buf), BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(8)), BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(12)));
+                texture.Chunks.Add(chunk);
+                size += chunk.Size;
                 if (f.Position - 16 + chunkHdr > (long)nameOfs) throw new InvalidDataException($"{file}: the chunks of entry {i + 1} of {raw.Count} run into the name table");
                 f.Seek(chunkHdr - 16, SeekOrigin.Current);
             }
-            items.Add(new Item(raw[i], Ba2Names.Normalize(raw[i]), 0, 0, size));
+            items.Add(new Item(raw[i], Ba2Names.Normalize(raw[i]), 0, 0, size, texture));
         }
         return new Index(version, type, method, items);
     }
