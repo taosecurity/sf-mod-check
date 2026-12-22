@@ -669,11 +669,14 @@ public static class Checker
             var source = new QuestStages.ScriptSource(index, QuestStages.ArchivesFor(index, self, game.LoadOrder.Select(m => m.ModKey.FileName.String), o.DataDir));
             QuestStages.Check(questMod, QuestOf, source.Get, Name, add);
             Stage("quest stages");
+            // 7b. (0.36.0) stage fragments that cast the quest to a script it doesn't carry (QuestFragmentCasts.cs)
+            QuestFragmentCasts.Check(questMod, QuestOf, source.Get, Name, add);
+            Stage("quest fragment casts");
         }
         catch (Exception e) when (Fatal.Recoverable(e))
         {
             var why = $"{e.GetType().Name}: {SafeText.OneLine(e.Message)}";
-            add("WARNING", "quest-stage-unset", $"the quest-stage check stopped ({why}), so quest stages were not checked");
+            add("WARNING", "quest-stage-unset", $"the quest-stage check stopped ({why}), so quest stages and stage fragments were not checked or only partly checked");
             Log.Write($"quest stages: stopped ({e})");
         }
     }

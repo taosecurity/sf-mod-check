@@ -80,6 +80,12 @@ public static class Hints
             "A script sets a quest stage the quest doesn't have, so the call does nothing. CK: add the stage on the " +
             "quest's Quest Stages tab, or fix the number in the script (or in the script property the record sets) and " +
             "compile it again.",
+        ["quest-fragment-cast"] =
+            "A quest's stage fragment casts the quest to a script the quest doesn't have, so the cast gives None and " +
+            "the calls through it fail. This happens when a fragment script made for one quest is used on another. CK: " +
+            "open the quest's Scripts tab and add the script the fragment expects, or give the quest its own fragments " +
+            "that use the script it has, and compile them. A WARNING means the fragment tests the cast first or never " +
+            "uses it. A NOTE names quests that weren't checked because a script couldn't be found or read.",
         ["scene-phase-missing"] =
             "A dialogue line starts a scene at a part (phase) name the scene doesn't have (letter case " +
             "aside), so the jump goes to the wrong place. CK: open the topic info and pick the scene's real phase in " +
