@@ -20,7 +20,7 @@ public sealed class ReleaseStatics
 static class TestSetup
 {
     /// <summary>A run-wide temp folder the caches use until a test points them at its own folder.</summary>
-    public static readonly string RunDir = Directory.CreateTempSubdirectory("sf-mod-check-run-").FullName;
+    public static readonly string RunDir = NewTempFolder("sf-mod-check-run-");
 
     [ModuleInitializer]
     internal static void Init()
@@ -32,6 +32,11 @@ static class TestSetup
         AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Directory.Delete(RunDir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } };
     }
 
+    /// <summary>A new folder in the temp folder whose name has no dot. .NET's CreateTempSubdirectory ends names with a
+    /// random extension on Windows, which once was .hkx and tripped the --out guard.</summary>
+    public static string NewTempFolder(string prefix) =>
+        Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), prefix + Guid.NewGuid().ToString("N"))).FullName;
+
     public static void PointCaches(string dir)
     {
         LearnedCache.Root = Path.Combine(dir, "cache");
@@ -41,7 +46,7 @@ static class TestSetup
 /// <summary>A test's own temp folder; the caches point into it while the test runs.</summary>
 public class Sandbox : IDisposable
 {
-    public string Dir { get; } = Directory.CreateTempSubdirectory("sf-mod-check-test-").FullName;
+    public string Dir { get; } = TestSetup.NewTempFolder("sf-mod-check-test-");
 
     public Sandbox() => TestSetup.PointCaches(Dir);
 

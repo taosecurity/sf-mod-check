@@ -44,7 +44,8 @@ internal static class FindTree
         var b = new Budget { Left = MaxNodes };
         var nodes = new List<TreeNode>();
         var t = rec.GetType();
-        foreach (var p in FieldCompare.Fields(t))
+        // 0.36.0: a cell's owner first; after its large blocks it fell past the text view's line cap
+        foreach (var p in FieldCompare.Fields(t).OrderBy(p => rec is ICellGetter && p.Name == nameof(ICellGetter.Ownership) ? 0 : 1))
         {
             if (p.Name is "EditorID" or "Name" || DeepCompare.IsPadding(t, p.Name)) continue;
             object? v;

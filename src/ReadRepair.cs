@@ -89,18 +89,22 @@ public static class ReadRepair
         // stopped every read command on the plugin, or on its whole record group. As clean does since 0.34.0, those
         // records are found (Clean.FindUnreadable) and left out of the copy Mutagen reads, and one WARNING names them.
         if (Readable(mod)) return mod;
-        bytes ??= File.ReadAllBytes(path);
-        var found = Unreadable(bytes, key.FileName, param);
-        if (found is not { Unreadable.Count: > 0 }) return mod;   // can't be found safely: read as before (the callers' fallbacks)
+        ItmPasses? found;
         HashSet<FormKey> parents;
-        try { parents = ParentsOf(bytes, key.FileName, param, found); }
+        IStarfieldModDisposableGetter next;
+        try
+        {
+            bytes ??= File.ReadAllBytes(path);
+            found = Unreadable(bytes, key.FileName, param);
+            if (found is not { Unreadable.Count: > 0 }) return mod;   // can't be found safely: read as before (the callers' fallbacks)
+            parents = ParentsOf(bytes, key.FileName, param, found);
+            next = FromBytes(LeftOut(bytes, found.Masked), path, key, param);
+        }
         catch (Exception e) when (Fatal.Recoverable(e))
         {
-            Log.Write($"read repair: {key.FileName}: the parents of the records Mutagen can't read weren't found ({e.GetType().Name}: {e.Message}); read as before");
+            Log.Write($"read repair: {key.FileName}: the records Mutagen can't read couldn't be left out ({e.GetType().Name}: {e.Message}); read as before");
             return mod;
         }
-        var view = LeftOut(bytes, found.Masked);
-        var next = FromBytes(view, path, key, param);
         if (!Readable(next))
         {
             next.Dispose();
@@ -260,13 +264,16 @@ public static class ReadRepair
 
     /// <summary>The copy Mutagen reads with skip's records (by type and stored FormID) left out: a parent record (CELL,
     /// WRLD, DIAL, QUST) keeps only its EditorID so its child group still reads; every other one is dropped, so no
-    /// command sees an empty version of it (an override with no fields would look like it removes the master's).</summary>
+    /// command sees an empty version of it (an override with no fields would look like it removes the master's). A
+    /// QUST kept that way is marked a partial form, so check's alias rules and find take its fields from an earlier
+    /// copy instead of reading a quest with no aliases.</summary>
     internal static byte[] LeftOut(byte[] bytes, IReadOnlySet<(string Sig, uint FormId)> skip)
     {
         var hsize = (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(4));
         return PluginEdit.Rewrite(bytes, bytes[..(Hdr + hsize)], (rec, stored) => !skip.Contains((rec.Sig, rec.FormId)) ? null
             : Parents.Contains(rec.Sig)
-                ? new PluginEdit.RecordChange(rec.FormId, b => PluginEdit.PackFields(Subrecords.Parse(b, out _).Where(f => f.Type == "EDID").Take(1))) { Flags = rec.Flags & ~Flags.Compressed }
+                ? new PluginEdit.RecordChange(rec.FormId, b => PluginEdit.PackFields(Subrecords.Parse(b, out _).Where(f => f.Type == "EDID").Take(1)))
+                    { Flags = (rec.Flags & ~Flags.Compressed) | (rec.Sig == "QUST" ? (uint)Conflict.FieldCompare.PartialFormFlag : 0) }
                 : PluginEdit.RecordChange.Dropped(rec.FormId));
     }
 

@@ -90,6 +90,7 @@ public class ReadSkipTests
         var c = Assert.Single(recs.OfType<ICellGetter>());
         Assert.Equal("A_Cell", c.EditorID);
         Assert.Single(c.Temporary);   // the child ref still reads
+        Assert.False(FieldCompare.IsPartial(c));
         Assert.Equal(PluginEdit.Layout(bytes).Records.Count - 1, PluginEdit.Layout(view).Records.Count);
     }
 
@@ -108,6 +109,48 @@ public class ReadSkipTests
         Assert.Contains(skipped, warnings);
         var misc = Assert.Single(mod.EnumerateMajorRecords().OfType<IMiscItemGetter>());
         Assert.Equal("Lucky Rock", misc.Name?.String);
+    }
+
+    // 4b. 0.36.0: a skipped quest keeps only its EditorID, marked a partial form, so check takes its aliases from an
+    // earlier copy instead of reading a quest with none
+    [Fact]
+    public void LeftOut_MarksAQuestsEditorIdOnlyCopyAPartialForm()
+    {
+        using var w = new World();
+        var bytes = File.ReadAllBytes(w.Build("quest"));
+        var quest = PluginEdit.Layout(bytes).Records.Single(r => r.Sig == "QUST");
+        var view = ReadRepair.LeftOut(bytes, new HashSet<(string, uint)> { (quest.Sig, quest.FormId) });
+
+        using var set = DataFolder.MastersFor(w.Dir);
+        foreach (var master in new[] { World.Full, World.Medium, World.Light }) set.Open(master);
+        using var mod = StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(view, writable: false), StarfieldRelease.Starfield, ModKey.FromFileName("quest.esm"), set.ReadParams());
+        var q = Assert.Single(mod.Quests);
+        Assert.Equal("SFM_Quest", q.EditorID);
+        Assert.Empty(q.Aliases ?? []);
+        Assert.True(FieldCompare.IsPartial(q));
+    }
+
+    // 4c. 0.36.0: when the copy without the skipped records can't be made (here the temporary folder for a localized
+    // plugin can't be), the plugin is read as before instead of stopping the command
+    [Fact]
+    public void Open_ReadsAsBeforeWhenTheCopyCannotBeMade()
+    {
+        using var w = new World();
+        var (path, _) = CleanUnreadableTests.Build(w, "loc", stray: true, localized: true);
+        using var set = DataFolder.MastersFor(w.Dir);
+        set.Open(CleanUnreadableTests_Base);
+        set.Open(Extra);
+        var notAFolder = Path.Combine(w.Dir, "not-a-folder");
+        File.WriteAllText(notAFolder, "x");
+        string[] names = ["TMP", "TEMP", "TMPDIR"];
+        var old = names.Select(Environment.GetEnvironmentVariable).ToArray();
+        try
+        {
+            foreach (var n in names) Environment.SetEnvironmentVariable(n, notAFolder);
+            using var mod = ReadRepair.Open(path, set.ReadParams(), out _, out var skipped);
+            Assert.Null(skipped);
+        }
+        finally { for (int i = 0; i < names.Length; i++) Environment.SetEnvironmentVariable(names[i], old[i]); }
     }
 
     // 5. the WARNING names at most ten records and counts the rest; every one goes to the log

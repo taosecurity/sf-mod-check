@@ -21,6 +21,7 @@ permissions:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SDK_VERSION: "10.0.405"   # the same as global.json, which disables roll-forward
 
 jobs:
   test:
@@ -33,7 +34,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73   # v6
         with:
-          dotnet-version: "10.0.405"   # pinned: global.json disables roll-forward
+          dotnet-version: ${{ env.DOTNET_SDK_VERSION }}
+      - name: The pinned SDK is the one in use
+        shell: bash
+        run: v=$(dotnet --version); echo "dotnet $v"; [ "$v" = "$DOTNET_SDK_VERSION" ] || { echo "dotnet uses SDK $v, not $DOTNET_SDK_VERSION"; exit 1; }
       - name: Restore (lock files must match)
         run: dotnet restore tests/SfModCheck.Tests/SfModCheck.Tests.csproj --locked-mode
       - name: Tests
@@ -49,15 +53,24 @@ jobs:
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: test
-    runs-on: ubuntu-latest
+    # Windows, so the zip's exe is built where it runs (the test job builds and runs it there first).
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
     permissions:
       contents: write   # the GitHub release
       id-token: write   # nuget.org Trusted Publishing
     steps:
+      - name: Check out with LF line endings, as on Linux (the zip's docs and the release notes)
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73   # v6
         with:
-          dotnet-version: "10.0.405"   # pinned: global.json disables roll-forward
+          dotnet-version: ${{ env.DOTNET_SDK_VERSION }}
+      - name: The pinned SDK is the one in use
+        shell: bash
+        run: v=$(dotnet --version); echo "dotnet $v"; [ "$v" = "$DOTNET_SDK_VERSION" ] || { echo "dotnet uses SDK $v, not $DOTNET_SDK_VERSION"; exit 1; }
       - name: Tag, project version and CHANGELOG agree
         run: |
           version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/sfmodcheck.csproj)
@@ -75,11 +88,11 @@ jobs:
           dotnet publish src/sfmodcheck.csproj -c Release -r win-x64 -o build/exe -p:SfModCheckStandalone=true -p:RestoreLockedMode=true
           mkdir -p build/zip
           cp build/exe/sf-mod-check.exe packaging/sfmodcheck.cmd "packaging/Clean a mod.cmd" README.md AGENTS.md LICENSE NOTICE PRIVACY.md CHANGELOG.md build/zip/
-          (cd build/zip && zip -9 -X "../../out/sf-mod-check-$VERSION-win-x64.zip" *)
+          (cd build/zip && 7z a -tzip -mx=9 "../../out/sf-mod-check-$VERSION-win-x64.zip" *)   # the Windows runner has no zip
       - name: Checksums
         working-directory: out
         run: |
-          for f in *.nupkg *.zip; do sha256sum "$f" > "$f.sha256"; done
+          for f in *.nupkg *.zip; do sha256sum --text "$f" > "$f.sha256"; done   # --text: "hash  name", as before
           sha256sum -c ./*.sha256
       # The GitHub release comes first, so a failed nuget.org push leaves it standing and a rerun finishes the job. A
       # rerun never replaces a published file, because a rebuild isn't byte-identical.

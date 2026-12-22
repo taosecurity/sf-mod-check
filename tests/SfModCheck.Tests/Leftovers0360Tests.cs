@@ -113,4 +113,34 @@ public class Leftovers0360Tests
         Assert.True(code == 0, stdout + stderr);
         Assert.Contains("RESULT: OK", stdout);
     }
+
+    /// <summary>A CELL's owner prints even when the --full text is cut: 0.35.1 listed it after the large blocks, so in a
+    /// big cell it fell past the line cap.</summary>
+    [Fact]
+    public void A_cells_owner_is_not_lost_to_the_full_text_cut()
+    {
+        var mod = new StarfieldMod(Mutagen.Bethesda.Plugins.ModKey.FromFileName("Own.esm"), StarfieldRelease.Starfield);
+        var faction = mod.Factions.AddNew("OWN_Faction");
+        var cell = new Cell(mod) { EditorID = "OWN_Cell", Lighting = new CellLighting(), Ownership = new Ownership() };
+        cell.Ownership.Owner.SetTo(faction.FormKey);
+        var lines = FindTree.MaxLines;
+        try
+        {
+            FindTree.MaxLines = 4;
+            var (nodes, notShown) = FindTree.Build(cell, l => "OWN_Faction");
+            var text = FindTree.Lines(nodes, notShown, "");
+            Assert.Contains("not shown", text[^1]);   // the tree was cut
+            Assert.Contains(text, t => t.Trim() == "Owner: OWN_Faction");
+        }
+        finally { FindTree.MaxLines = lines; }
+    }
+
+    /// <summary>A test folder's name has no extension: a random one could be .hkx, which --out refuses by name.</summary>
+    [Fact]
+    public void Test_folder_names_have_no_extension()
+    {
+        using var s = new Sandbox();
+        Assert.Equal("", Path.GetExtension(s.Dir));
+        Assert.Equal("", Path.GetExtension(TestSetup.RunDir));
+    }
 }
