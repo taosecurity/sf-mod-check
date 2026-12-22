@@ -203,6 +203,10 @@ public class CommandTableTests
     [InlineData("OverridesCommand.cs")]
     [InlineData("VoiceLinesCommand.cs")]
     [InlineData("VoiceFormatCommand.cs")]
+    [InlineData("ConflictCommand.cs")]
+    [InlineData("PatchCommand.cs")]
+    [InlineData("PatchCheck.cs")]
+    [InlineData("GapCheck.cs")]
     public void A_file_on_the_table_reads_no_option_by_hand(string file) => Assert.DoesNotMatch(new Regex(@"case\s+""--"), Src(file));
 
     [Fact]
@@ -237,6 +241,17 @@ public class CommandTableTests
         Assert.Equal($"{SummaryCommand.DefaultMax}", SummaryCommand.Spec.Option("--max")!.Default);
         Assert.Equal($"{OverridesCommand.DefaultMax}", OverridesCommand.Spec.Option("--max")!.Default);
         Assert.Contains($"the limit is {FindCommand.DefaultMax}", FindCommand.Spec.Option("--max")!.Help);
+        Assert.Equal(PatchCommand.DefaultName, PatchCommand.Spec.Option("--name")!.Default);
+    }
+
+    [Theory]   // 0.36.0: gap and patch check left this out while they read their own options
+    [InlineData("gap")]
+    [InlineData("patch", "check")]
+    public void An_empty_value_is_named_as_empty(params string[] command)
+    {
+        var (code, _, stderr) = ExeTests.RunSplit([.. command, "My.esm", "--log", ""]);
+        Assert.Equal(2, code);
+        Assert.Contains("--log needs a file name after it (it was given an empty value), for example: --log sf-mod-check-log.txt", stderr);
     }
 
     [Fact]

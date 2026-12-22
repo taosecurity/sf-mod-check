@@ -22,6 +22,32 @@ public static class PatchCheck
         "  --json <file> writes the findings as JSON; a mod file, a link to one, the patch's patch-sources.json, Plugins.txt, the --log file, a file stream or a folder is refused (exit 2)\n" +
         "  exit 0 = up to date, 1 = something to rebuild or review, 2 = nothing checked (the patch isn't active) or can't check";
 
+    public static readonly CommandSpec Spec = new("patch check", "Check whether a conflict patch is still up to date.")
+    {
+        Help = "Compares the patch-sources.json that patch wrote beside the patch with the load order as it is now, and says whether to " +
+               "rebuild. It changes nothing.",
+        Arguments = [new("patch", "The patch to check.", Accepts.Plugin) { Required = true }],
+        Options =
+        [
+            new("--manifest", "The patch's patch-sources.json. Without it, the one beside the patch.", Accepts.File)
+                { What = "a patch-sources.json file", Example = "\"C:\\MyPatch\\patch-sources.json\"" },
+            CommonOptions.Plugins,
+            CommonOptions.Data,
+            CommonOptions.ExtraData,
+            new("--json", "Also write the findings as JSON to this file.", Accepts.File) { What = "a file name", Example = "patch-check.json", Output = true },
+            CommonOptions.Quiet with { Help = "Leave out the tool's name and version line and the progress line." },
+            CommonOptions.Verbose,
+            CommonOptions.Log,
+        ],
+        Returns = [new(OutputKind.Text, "stdout"), new(OutputKind.Json, "--json") { With = ["--json"] }],
+        ExitCodes =
+        [
+            new(0, ExitResult.Ok, "The patch is up to date."),
+            new(1, ExitResult.Attention, "Something needs the patch rebuilt or a look."),
+            new(2, ExitResult.Failed, "Nothing was checked: the patch isn't active, or it could not run."),
+        ],
+    };
+
     /// <summary>How many FormKeys a finding's text shows; the JSON lists them all.</summary>
     public const int Shown = 5;
 
@@ -75,47 +101,32 @@ public static class PatchCheck
         {
             Console.Error.WriteLine(message);
             Console.Error.WriteLine(Usage);
+            return BadArgsResult();
+        }
+        int BadArgsResult()
+        {
             Console.WriteLine("RESULT: CANNOT CHECK (bad arguments; see the message above)");
             return 2;
         }
-        for (int i = 0; i < a.Length; i++)
+        var reader = new OptionReader(Spec);
+        reader.Value("--manifest", v => { manifestPath = v; });
+        reader.Value("--plugins", v => { pluginsTxt = v; });
+        reader.Value("--data", v => { dataDir = v; });
+        reader.Value("--extra-data", v => { extraDir = v; });
+        reader.Value("--json", v => { json = v; });
+        reader.Value("--log", v => { logFile = v; });
+        reader.Switch("--quiet", () => quiet = true);
+        reader.Switch("--verbose", () => verbose = true);
+        reader.Argument(v =>
         {
-            string? Value(string what)
-            {
-                if (i + 1 < a.Length && !a[i + 1].StartsWith("--") && a[i + 1].Trim().Length > 0) return a[++i];
-                return null;
-            }
-            string Needs(string what) => $"{a[i]} needs {what} after it, for example: {a[i]} {Cli.Example(a[i])}";
-            switch (a[i])
-            {
-                case "--manifest":
-                    if (Value("a patch-sources.json file") is not { } m) return BadArgs(Needs("a patch-sources.json file"));
-                    manifestPath = m; break;
-                case "--plugins":
-                    if (Value("a Plugins.txt file") is not { } p) return BadArgs(Needs("a Plugins.txt file"));
-                    pluginsTxt = p; break;
-                case "--data":
-                    if (Value("the game's Data folder") is not { } d) return BadArgs(Needs("the game's Data folder"));
-                    dataDir = d; break;
-                case "--extra-data":
-                    if (Value("a folder") is not { } x) return BadArgs(Needs("a folder"));
-                    extraDir = x; break;
-                case "--json":
-                    if (Value("a file name") is not { } j) return BadArgs(Needs("a file name"));
-                    json = j; break;
-                case "--log":
-                    if (Value("a file name") is not { } l) return BadArgs(Needs("a file name"));
-                    logFile = l; break;
-                case "--quiet": quiet = true; break;
-                case "--verbose": verbose = true; break;
-                case "-h": case "--help": Console.WriteLine(Usage); return 0;   // asked-for help: stdout, exit 0, no RESULT line
-                default:
-                    if (a[i].StartsWith('-')) return BadArgs($"unknown option {a[i]}");
-                    if (a[i].Trim().Length == 0) return BadArgs("the patch name is empty: give the patch, for example: sf-mod-check patch check sf-mod-check-patch\\ConflictPatch.esm");
-                    if (patch != null) return BadArgs($"patch check reads one patch per run, not {patch} and {a[i]} (a path with spaces needs quotes around it)");
-                    patch = a[i]; break;
-            }
-        }
+            if (v.StartsWith('-')) return new($"unknown option {v}", ShowUsage: true);
+            if (v.Trim().Length == 0) return new("the patch name is empty: give the patch, for example: sf-mod-check patch check sf-mod-check-patch\\ConflictPatch.esm", ShowUsage: true);
+            if (patch != null) return new($"patch check reads one patch per run, not {patch} and {v} (a path with spaces needs quotes around it)", ShowUsage: true);
+            patch = v;
+            return null;
+        });
+        if (reader.Read(a, out var help) is { } problem) { problem.Print(Usage); return BadArgsResult(); }
+        if (help) { Console.WriteLine(Usage); return 0; }   // asked-for help: stdout, exit 0, no RESULT line
         if (patch == null) return BadArgs("give the patch to check, for example: sf-mod-check patch check sf-mod-check-patch\\ConflictPatch.esm");
         if (json != null)
         {

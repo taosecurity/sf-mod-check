@@ -348,7 +348,7 @@ public class PatchCheckTests
             Assert.True(readme.Contains("`[" + rule + "]`"), $"README.md doesn't name patch check's [{rule}]");
             Assert.True(agents.Contains("`[" + rule + "]`"), $"AGENTS.md doesn't name patch check's [{rule}]");
         }
-        foreach (var o in new[] { "--manifest", "--json", "--extra-data", "--plugins" })
+        foreach (var o in PatchCheck.Spec.Options.Select(o => o.Name).Where(o => o is not ("--quiet" or "--verbose" or "--log" or "--data")))
         {
             Assert.Contains(o, PatchCheck.Usage);
             Assert.True(readme.Contains("`" + o), $"README.md doesn't mention patch check's {o}");

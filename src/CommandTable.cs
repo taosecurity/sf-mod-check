@@ -79,7 +79,8 @@ public static class CommandTable
 {
     /// <summary>Every command on the table, in the order a menu shows them.</summary>
     public static readonly CommandSpec[] All = [CheckCli.Spec, FindCommand.Spec, CellCommand.Spec, LinesCommand.Spec, ScenesCommand.Spec,
-        SummaryCommand.Spec, TextCommand.Spec, OverridesCommand.Spec, VoiceLinesCommand.Spec, VoiceFormatCommand.Spec];
+        SummaryCommand.Spec, TextCommand.Spec, OverridesCommand.Spec, VoiceLinesCommand.Spec, VoiceFormatCommand.Spec,
+        ConflictCommand.Spec, PatchCommand.Spec, PatchCheck.Spec, GapCheck.Spec];
 }
 
 /// <summary>Options that several commands share, declared once. A command that needs another wording or type copies one
@@ -104,7 +105,13 @@ public static class CommonOptions
     public static readonly Param MastersDirOfPlugin = MastersDir with { What = "a folder that holds the plugin's masters" };
     public static readonly Param Log = new("--log", "Write a log to this file, for a bug report.", Accepts.File)
         { What = "a file name", Example = "sf-mod-check-log.txt", Output = true };
-    public static readonly Param Verbose = new("--verbose", "Also print the log on standard error.", Accepts.Switch);
+    public static readonly Param Ini = new("--ini", "Also read this INI's [Archive] lists for the archives the game loads.", Accepts.File)
+        { What = "an INI file", Repeatable = true };
+    public static readonly Param Language = new("--language", "The voice language whose archives count: en, de, fr, es, it, ja, pl, ptbr or zhhans.", Accepts.Text)
+        { What = "a language code such as en or de", Default = "en" };
+    public static readonly Param MaxMemory = new("--max-memory", "Stop, with exit code 3, when the run uses more than this many GB of memory. Without it, there is no limit.", Accepts.Number)
+        { What = "a number of GB", Example = "8", ValueName = "GB", Minimum = 0.000001, Maximum = 1_000_000 };
+    public static readonly Param Verbose = new("--verbose","Also print the log on standard error.", Accepts.Switch);
     public static readonly Param Quiet = new("--quiet", "Leave out the tool's name and version line.", Accepts.Switch);
     /// <summary>--quiet of the commands that read a load order and print a heading.</summary>
     public static readonly Param QuietHeading = Quiet with { Help = "Leave out the tool's name and version line, the heading and the progress lines." };

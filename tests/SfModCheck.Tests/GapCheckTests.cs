@@ -364,10 +364,9 @@ public class GapCheckTests
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null && !File.Exists(Path.Combine(dir.FullName, "src", "GapCheck.cs"))) dir = dir.Parent;
         Assert.True(dir != null, "src\\GapCheck.cs not found above " + AppContext.BaseDirectory);
-        var options = System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(dir!.FullName, "src", "GapCheck.cs")), @"case ""(--[a-z-]+)"":")
-            .Select(m => m.Groups[1].Value).Where(o => o != "--help").ToHashSet();
+        var options = GapCheck.Spec.Options.Select(o => o.Name).ToHashSet();   // 0.36.0: from the option table
         Assert.Equal(new[] { "--data", "--log", "--masters-dir", "--quiet", "--verbose" }, options.Order());
-        var readme = File.ReadAllText(Path.Combine(dir.FullName, "README.md"));
+        var readme = File.ReadAllText(Path.Combine(dir!.FullName, "README.md"));
         var agents = File.ReadAllText(Path.Combine(dir.FullName, "AGENTS.md"));
         var changelog = File.ReadAllText(Path.Combine(dir.FullName, "CHANGELOG.md"));
         Assert.Contains("## Check a plugin for Mutagen losses: `sf-mod-check gap`", readme);

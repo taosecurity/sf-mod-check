@@ -47,6 +47,47 @@ public static class PatchCommand
         "       sf-mod-check patch check <patch.esm> [...]   (is a patch still up to date? sf-mod-check patch check --help)";
 
     public const string DefaultName = "ConflictPatch.esm";
+
+    public static readonly CommandSpec Spec = new("patch", "Build a conflict patch for a load order.")
+    {
+        Help = "Writes one light plugin that loads last and brings back the changes that the load order throws away. Where two plugins " +
+               "changed the same field, it keeps the winner's value unless --pick names the other. It writes only its output folder.",
+        Options =
+        [
+            ..LoadOrderInput.Options(),
+            new("--out", "The folder for the patch and its report. Without it, sf-mod-check-patch in the current folder. The Data folder and " +
+                         "the other plugin folders are refused.", Accepts.Folder) { What = "a folder", Example = "\"C:\\MyPatch\"", Output = true },
+            new("--name", "The patch's file name, ending in .esm or .esp. Give a name with no folder.", Accepts.Text)
+                { What = "a plugin file name such as MyPatch.esm", ValueName = "plugin file name", Default = DefaultName },
+            new("--only", "Patch only the changes of these active plugins, given by file name with commas between them.", Accepts.Text)
+                { What = "plugin file names, separated by commas", ValueName = "plugin file names", Separator = ',', Repeatable = true },
+            new("--pick", "Take one plugin's value: <FormKey>=<plugin> for a record's choices, or <FormKey>:<Field>=<plugin> for one field, " +
+                          "for example 064F3C:Starfield.esm:Value=ModA.esm.", Accepts.Text)
+                { What = "<FormKey>=<plugin> or <FormKey>:<Field>=<plugin>", ValueName = "FormKey=plugin", Repeatable = true },
+            new("--include-official", "Also bring back changes that one official plugin loses to another.", Accepts.Switch) { Excludes = ["--only"] },
+            CommonOptions.MaxMemory with { Help = "Stop, with exit code 3, when the run uses more than this many GB of memory. Without it, there is no limit." },
+            CommonOptions.Quiet with { Help = "Leave out the tool's name and version line and the progress lines." },
+            CommonOptions.Verbose,
+            CommonOptions.Log,
+        ],
+        Writes = WriteKind.Folder,
+        WritesTo = "--out",
+        Returns =
+        [
+            new(OutputKind.Text, "stdout"),
+            new(OutputKind.Plugin, "--out") { File = "*.es*" },
+            new(OutputKind.Markdown, "--out") { File = "patch-report.md" },
+            new(OutputKind.Json, "--out") { File = PatchSources.FileName },
+            new(OutputKind.Files, "--out") { File = "Plugins-with-patch.txt" },
+        ],
+        ExitCodes =
+        [
+            new(0, ExitResult.Ok, "The patch was written, or there was nothing to patch."),
+            new(1, ExitResult.Failed, "Reading the patch back found a difference, so don't use it."),
+            new(2, ExitResult.Failed, "It could not run."),
+            new(3, ExitResult.Failed, "It stopped at --max-memory, so no patch was written."),
+        ],
+    };
     const int PartialFlag = FieldCompare.PartialFormFlag;
     const int CompressedFlag = 0x40000;
 
@@ -231,54 +272,30 @@ public static class PatchCommand
         bool quiet = false, verbose = false, includeOfficial = false;
         var only = new List<string>();
         var picks = new List<Pick>();
-        string? Value(ref int i, string what, string? example = null) => Cli.Value(a, ref i, what, Usage, example);
-        for (int i = 0; i < a.Length; i++)
+        var reader = new OptionReader(Spec);
+        input.Register(reader);
+        reader.Value("--out", v => { outDir = v; });
+        reader.Value("--name", v => { name = v; named = true; });
+        reader.Value("--only", v => only.AddRange(v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
+        reader.Value("--pick", pk =>
         {
-            if (input.TryOption(a, ref i, Usage) is { } taken) { if (!taken) return 2; continue; }
-            switch (a[i])
-            {
-                case "--out":
-                    if (Value(ref i, "a folder", "\"C:\\MyPatch\"") is not { } o) return 2;
-                    outDir = o; break;
-                case "--name":
-                    if (Value(ref i, "a plugin file name such as MyPatch.esm") is not { } n) return 2;
-                    name = n; named = true; break;
-                case "--only":
-                    if (Value(ref i, "plugin file names, separated by commas") is not { } ol) return 2;
-                    only.AddRange(ol.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-                    break;
-                case "--pick":
-                    if (Value(ref i, "<FormKey>=<plugin> or <FormKey>:<Field>=<plugin>") is not { } pk) return 2;
-                    if (ParsePick(pk) is not { } pick)
-                    {
-                        Console.Error.WriteLine($"--pick needs <FormKey>=<plugin> or <FormKey>:<Field>=<plugin>, for example --pick 064F3C:Starfield.esm=ModA.esm " +
-                                                $"or --pick 064F3C:Starfield.esm:Value=ModA.esm (the patch report prints ready-made lines), not \"{SafeText.OneLine(pk)}\"");
-                        return 2;
-                    }
-                    picks.Add(pick); break;
-                case "--max-memory":
-                    if (Value(ref i, "a number of GB") is not { } m) return 2;
-                    if (!double.TryParse(m, NumberStyles.Float, CultureInfo.InvariantCulture, out maxGb) || !double.IsFinite(maxGb) || maxGb < 0.000001 || maxGb > 1_000_000)
-                    {
-                        Console.Error.WriteLine($"--max-memory needs a number of GB from 0.000001 to 1000000, not \"{m}\", for example: --max-memory 8");
-                        return 2;
-                    }
-                    break;
-                case "--log":
-                    if (Value(ref i, "a file name") is not { } lf) return 2;
-                    logFile = lf; break;
-                case "--verbose": verbose = true; break;
-                case "--include-official": includeOfficial = true; break;
-                case "--quiet": quiet = true; break;
-                case "-h": case "--help":   // help that was asked for: stdout, exit 0, no RESULT line (0.13.0)
-                    Console.WriteLine(Usage);
-                    return 0;
-                default:
-                    Console.Error.WriteLine(a[i].StartsWith("--") ? $"unknown option {a[i]}" : $"unexpected argument {a[i]} (patch reads the whole load order; give its Plugins.txt with --plugins, or with MO2 the instance folder with --mo2)");
-                    Console.Error.WriteLine(Usage);
-                    return 2;
-            }
-        }
+            if (ParsePick(pk) is not { } pick)
+                return new($"--pick needs <FormKey>=<plugin> or <FormKey>:<Field>=<plugin>, for example --pick 064F3C:Starfield.esm=ModA.esm " +
+                           $"or --pick 064F3C:Starfield.esm:Value=ModA.esm (the patch report prints ready-made lines), not \"{SafeText.OneLine(pk)}\"");
+            picks.Add(pick);
+            return null;
+        });
+        reader.Value("--max-memory", m => double.TryParse(m, NumberStyles.Float, CultureInfo.InvariantCulture, out maxGb) && double.IsFinite(maxGb) && maxGb >= 0.000001 && maxGb <= 1_000_000
+            ? null
+            : new($"--max-memory needs a number of GB from 0.000001 to 1000000, not \"{m}\", for example: --max-memory 8"));
+        reader.Value("--log", v => { logFile = v; });
+        reader.Switch("--verbose", () => verbose = true);
+        reader.Switch("--include-official", () => includeOfficial = true);
+        reader.Switch("--quiet", () => quiet = true);
+        reader.Argument(v => new($"unexpected argument {v} (patch reads the whole load order; give its Plugins.txt with --plugins, or with MO2 the instance folder with --mo2)", ShowUsage: true));
+        if (reader.Read(a, out var help) is { } problem) { problem.Print(Usage); return 2; }
+        // help that was asked for: stdout, exit 0, no RESULT line (0.13.0)
+        if (help) { Console.WriteLine(Usage); return 0; }
         if (!quiet) Console.Error.WriteLine(byline);
         if (verbose) Log.ToStderr();
         if (logFile != null && Log.ToFile(logFile) is { } logError) { Console.Error.WriteLine(logError); cantWhy = Log.FailWhy; return 2; }

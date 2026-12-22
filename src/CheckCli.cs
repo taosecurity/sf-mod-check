@@ -56,9 +56,8 @@ public static class CheckCli
                 { What = "a number", Example = "20", Minimum = 0, Default = "100" },
             new("--no-hints", "Leave out the HINT lines.", Accepts.Switch),
             new("--no-assets", "Skip the check for missing scripts, models, materials, textures and sounds.", Accepts.Switch),
-            new("--ini", "Also read this INI's [Archive] lists for the archives the game loads.", Accepts.File) { What = "an INI file", Repeatable = true },
-            new("--language", "The voice language whose archives count: en, de, fr, es, it, ja, pl, ptbr or zhhans.", Accepts.Text)
-                { What = "a language code such as en or de", Default = "en" },
+            CommonOptions.Ini,
+            CommonOptions.Language,
             new("--editorid-prefix", "Report every new record whose EditorID doesn't start with this prefix.", Accepts.Text)
                 { What = "the prefix every new record's EditorID starts with" },
             new("--editorid-exceptions", "A text file of EditorIDs that keep a name without the prefix.", Accepts.File)

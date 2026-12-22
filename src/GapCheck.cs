@@ -144,6 +144,28 @@ public static class GapCheck
         "         The last line is RESULT: OK (0 errors, n warnings), RESULT: FAIL (n errors, n warnings) or RESULT: CANNOT CHECK (...).\n" +
         "         exit 0 = no errors (warnings allowed), 1 = errors, 2 = can't check (a missing plugin or master, a bad argument)";
 
+    public static readonly CommandSpec Spec = new("gap", "Check a plugin for what the Mutagen library loses.")
+    {
+        Help = "Compares every record the plugin overrides with its master's copy and reports what the Mutagen library is known to lose " +
+               "when it writes a plugin. It changes nothing.",
+        Arguments = [new("plugin", "The plugin to check.", Accepts.Plugin) { Required = true }],
+        Options =
+        [
+            CommonOptions.Data,
+            CommonOptions.MastersDir,
+            CommonOptions.Quiet with { Help = "Leave out the tool's name and version line, and the WARNING lines when there are errors." },
+            CommonOptions.Verbose,
+            CommonOptions.Log,
+        ],
+        Returns = [new(OutputKind.Text, "stdout")],
+        ExitCodes =
+        [
+            new(0, ExitResult.Ok, "No errors. It can have warnings."),
+            new(1, ExitResult.Attention, "The plugin has errors."),
+            new(2, ExitResult.Failed, "It could not check: a missing plugin or master, or a bad argument."),
+        ],
+    };
+
     /// <summary>"sf-mod-check gap": the gap check on one plugin, with the --gap-check lines and a RESULT line.</summary>
     public static int Command(string[] a, string version, string byline)
     {
@@ -179,39 +201,29 @@ public static class GapCheck
         {
             Console.Error.WriteLine(message);
             Console.Error.WriteLine(Usage);
+            return BadArgsResult();
+        }
+        int BadArgsResult()
+        {
             Console.WriteLine("RESULT: CANNOT CHECK (bad arguments; see the message above)");
             return 2;
         }
-        for (int i = 0; i < a.Length; i++)
+        var reader = new OptionReader(Spec);
+        reader.Value("--data", v => { data = v; });
+        reader.Value("--masters-dir", mastersDirs.Add);
+        reader.Value("--log", v => { logFile = v; });
+        reader.Switch("--quiet", () => quiet = true);
+        reader.Switch("--verbose", () => verbose = true);
+        reader.Argument(v =>
         {
-            string? Value(string what)
-            {
-                if (i + 1 < a.Length && !a[i + 1].StartsWith("--") && a[i + 1].Trim().Length > 0) return a[++i];
-                return null;
-            }
-            string Needs(string what) =>
-                $"{a[i]} needs {what} after it, for example: {a[i]} {SfModCheck.Cli.Example(a[i])}";
-            switch (a[i])
-            {
-                case "--data":
-                    if (Value("the game's Data folder") is not { } d) return BadArgs(Needs("the game's Data folder"));
-                    data = d; break;
-                case "--masters-dir":
-                    if (Value("a folder") is not { } m) return BadArgs(Needs("a folder"));
-                    mastersDirs.Add(m); break;
-                case "--log":
-                    if (Value("a file name") is not { } l) return BadArgs(Needs("a file name"));
-                    logFile = l; break;
-                case "--quiet": quiet = true; break;
-                case "--verbose": verbose = true; break;
-                case "-h": case "--help": Console.WriteLine(Usage); return 0;   // asked-for help: stdout, exit 0, no RESULT line
-                default:
-                    if (a[i].StartsWith('-')) return BadArgs($"unknown option {a[i]}");
-                    if (a[i].Trim().Length == 0) return BadArgs("the plugin name is empty: give a plugin, for example: sf-mod-check gap MyMod.esm");
-                    if (plugin != null) return BadArgs($"gap checks one plugin per run, not {plugin} and {a[i]} (a path with spaces needs quotes around it)");
-                    plugin = a[i]; break;
-            }
-        }
+            if (v.StartsWith('-')) return new($"unknown option {v}", ShowUsage: true);
+            if (v.Trim().Length == 0) return new("the plugin name is empty: give a plugin, for example: sf-mod-check gap MyMod.esm", ShowUsage: true);
+            if (plugin != null) return new($"gap checks one plugin per run, not {plugin} and {v} (a path with spaces needs quotes around it)", ShowUsage: true);
+            plugin = v;
+            return null;
+        });
+        if (reader.Read(a, out var help) is { } problem) { problem.Print(Usage); return BadArgsResult(); }
+        if (help) { Console.WriteLine(Usage); return 0; }   // asked-for help: stdout, exit 0, no RESULT line
         if (plugin == null) return BadArgs("give the plugin to check, for example: sf-mod-check gap MyMod.esm --masters-dir out");
         if (!quiet) Console.Error.WriteLine(byline);
         if (verbose) Log.ToStderr();

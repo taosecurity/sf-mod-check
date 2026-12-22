@@ -20,6 +20,41 @@ public static class ConflictCommand
         "  --extra-data  a folder, or a mod archive (.zip, .7z or .rar, unpacked to a temporary folder that is deleted afterwards);\n" +
         "                its files win over the Data folder's, and a plugin in it that Plugins.txt doesn't list is read as the last plugin";
 
+    public static readonly CommandSpec Spec = new("conflict", "Report the changes a load order throws away.")
+    {
+        Help = "Reads the whole load order and reports the official changes that mods undo, the changes one mod loses to another, " +
+               "identical-to-master records and load-order problems, with a recommendation for each. It writes only its report folder.",
+        Options =
+        [
+            ..LoadOrderInput.Options(archives: ArchiveInput.Use.Everything),
+            new("--out", "The folder for the report. Without it, sf-mod-check-conflict in the current folder.", Accepts.Folder)
+                { What = "a folder", Example = "conflict-report", Output = true },
+            CommonOptions.MaxMemory,
+            new("--no-assets", "Skip the check for missing scripts, models, materials, textures and sounds. The archives are still counted.", Accepts.Switch),
+            new("--no-priorities", "Count every differing field as a lost change, without the field priorities that show benign ones apart.", Accepts.Switch),
+            CommonOptions.Ini,
+            CommonOptions.Language,
+            CommonOptions.QuietHeading,
+            CommonOptions.Verbose,
+            CommonOptions.Log,
+        ],
+        Writes = WriteKind.Folder,
+        WritesTo = "--out",
+        Returns =
+        [
+            new(OutputKind.Text, "stdout"),
+            new(OutputKind.Html, "--out") { File = "report.html" },
+            new(OutputKind.Markdown, "--out") { File = "report.md" },
+            new(OutputKind.Json, "--out") { File = "conflicts.json", Records = "lost" },
+        ],
+        ExitCodes =
+        [
+            new(0, ExitResult.Ok, "The report was written."),
+            new(2, ExitResult.Failed, "It could not run."),
+            new(3, ExitResult.Failed, "It stopped at --max-memory, so no report was written."),
+        ],
+    };
+
     public static int Run(string[] a, string version, string byline)
     {
         try
@@ -159,50 +194,29 @@ public static class ConflictCommand
         var inis = new List<string>();
         var language = "en";
         using var input = new LoadOrderInput(archives: ArchiveInput.Use.Everything, command: "conflict");
-        string? Value(ref int i, string what) => Cli.Value(a, ref i, what, Usage);
-        for (int i = 0; i < a.Length; i++)
+        var reader = new OptionReader(Spec);
+        input.Register(reader);
+        reader.Value("--out", v => { outDir = v; });
+        reader.Value("--max-memory", m => double.TryParse(m, NumberStyles.Float, CultureInfo.InvariantCulture, out maxGb) && double.IsFinite(maxGb) && maxGb >= 0.000001 && maxGb <= 1_000_000
+            ? null   // under 1 KB rounds toward no limit; tiny values stop at once on purpose (tests use 0.000001)
+            : new($"--max-memory needs a number of GB from 0.000001 to 1000000, not \"{m}\", for example: --max-memory 8"));
+        reader.Value("--log", v => { logFile = v; });
+        reader.Switch("--verbose", () => verbose = true);
+        reader.Switch("--quiet", () => quiet = true);
+        reader.Switch("--no-assets", () => noAssets = true);
+        reader.Switch("--no-priorities", () => noPriorities = true);
+        reader.Value("--ini", inis.Add);
+        reader.Value("--language", lang =>
         {
-            if (input.TryOption(a, ref i, Usage) is { } taken) { if (!taken) return 2; continue; }
-            switch (a[i])
-            {
-                case "--out":
-                    if (Value(ref i, "a folder") is not { } o) return 2;
-                    outDir = o; break;
-                case "--max-memory":
-                    if (Value(ref i, "a number of GB") is not { } m) return 2;
-                    if (!double.TryParse(m, NumberStyles.Float, CultureInfo.InvariantCulture, out maxGb) || !double.IsFinite(maxGb) || maxGb < 0.000001 || maxGb > 1_000_000)   // under 1 KB rounds toward no limit; tiny values stop at once on purpose (tests use 0.000001)
-                    {
-                        Console.Error.WriteLine($"--max-memory needs a number of GB from 0.000001 to 1000000, not \"{m}\", for example: --max-memory 8");
-                        return 2;
-                    }
-                    break;
-                case "--log":
-                    if (Value(ref i, "a file name") is not { } lf) return 2;
-                    logFile = lf; break;
-                case "--verbose": verbose = true; break;
-                case "--quiet": quiet = true; break;
-                case "--no-assets": noAssets = true; break;
-                case "--no-priorities": noPriorities = true; break;
-                case "--ini":
-                    if (Value(ref i, "an INI file") is not { } ini) return 2;
-                    inis.Add(ini); break;
-                case "--language":
-                    if (Value(ref i, "a language code such as en or de") is not { } lang) return 2;
-                    if (lang.Length is < 2 or > 6 || !lang.All(char.IsAsciiLetter))   // 6: zhhans (code review 2026-11-18)
-                    {
-                        Console.Error.WriteLine($"--language needs a voice language code as in the archive names (en, de, fr, es, it, ja, pl, ptbr, zhhans), not \"{lang}\"");
-                        return 2;
-                    }
-                    language = lang; break;
-                case "-h": case "--help":   // help that was asked for: stdout, exit 0, no RESULT line (0.13.0)
-                    Console.WriteLine(Usage);
-                    return 0;
-                default:
-                    Console.Error.WriteLine(a[i].StartsWith("--") ? $"unknown option {a[i]}" : $"unexpected argument {a[i]} (conflict reads the whole load order; give its Plugins.txt with --plugins, or with MO2 the instance folder with --mo2)");
-                    Console.Error.WriteLine(Usage);
-                    return 2;
-            }
-        }
+            if (lang.Length is < 2 or > 6 || !lang.All(char.IsAsciiLetter))   // 6: zhhans (code review 2026-11-18)
+                return new($"--language needs a voice language code as in the archive names (en, de, fr, es, it, ja, pl, ptbr, zhhans), not \"{lang}\"");
+            language = lang;
+            return null;
+        });
+        reader.Argument(v => new($"unexpected argument {v} (conflict reads the whole load order; give its Plugins.txt with --plugins, or with MO2 the instance folder with --mo2)", ShowUsage: true));
+        if (reader.Read(a, out var help) is { } problem) { problem.Print(Usage); return 2; }
+        // help that was asked for: stdout, exit 0, no RESULT line (0.13.0)
+        if (help) { Console.WriteLine(Usage); return 0; }
         if (!quiet) Console.Error.WriteLine(byline);
         if (verbose) Log.ToStderr();
         // 0.31.1 (next step 8): the log never goes over an --ini file the run reads

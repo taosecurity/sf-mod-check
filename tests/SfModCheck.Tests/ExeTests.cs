@@ -344,13 +344,9 @@ public class ExeTests
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null && !File.Exists(Path.Combine(dir.FullName, "src", "Program.cs"))) dir = dir.Parent;
         Assert.True(dir != null, "src\\Program.cs not found above " + AppContext.BaseDirectory);
-        HashSet<string> Options(string file) =>
-            System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(Path.Combine(dir!.FullName, "src", file)), @"case ""(--[a-z0-9-]+)"":")
-                .Select(m => m.Groups[1].Value).Where(o => o != "--help").ToHashSet();
         var check = CheckCli.Spec.Options.Select(o => o.Name).ToHashSet();   // 0.36.0: from the option table
         Assert.Equal(new[] { "--data", "--editorid-exceptions", "--editorid-prefix", "--ini", "--language", "--log", "--masters-dir", "--max", "--no-assets", "--no-hints", "--quiet", "--verbose" }, check.Order());   // --editorid-*: 0.31.0
-        // 0.16.0: conflict's load-order options (with --mo2 and --profile) are read by LoadOrderInput.cs
-        var conflict = Options("ConflictCommand.cs").Union(LoadOrderInput.Options().Select(o => o.Name)).ToHashSet();
+        var conflict = ConflictCommand.Spec.Options.Select(o => o.Name).ToHashSet();
         Assert.Equal(new[] { "--data", "--extra-data", "--ini", "--language", "--log", "--max-memory", "--mo2", "--no-assets", "--no-priorities", "--out", "--plugins", "--profile", "--quiet", "--verbose" }, conflict.Order());
         var (_, usage) = Run("check");
         var (_, conflictUsage) = Run("conflict", "--help");
