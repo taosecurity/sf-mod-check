@@ -139,6 +139,8 @@ public static class QuestFragmentCasts
                     }
                     if (i.Name is "callmethod" or "propget" or "propset") Note(i.Args[1], called);
                     if (i.Name is "jmpt" or "jmpf") Note(i.Args[0], tested);
+                    // "If !kmyQuest": the compiler negates the quest variable itself, with no cast to Bool first
+                    if (i.Name == "not") Note(i.Args[1], tested);
                     // "__temp is MyScript": the quest is tested for that script before the cast
                     if (i.Name == "is" && i.Args[1].IsIdent && holds.ContainsKey(i.Args[1].Text)) tested.Add(i.Args[2].Text);
                     if (i.Name.StartsWith("cmp_", StringComparison.Ordinal)) { Note(i.Args[1], tested); Note(i.Args[2], tested); }

@@ -207,6 +207,23 @@ public class QuestFragmentCastTests
         }
     }
 
+    // code review round 8: the compiler writes "If !kmyQuest", "Return" as "not" on the quest's own variable, with no
+    // cast to Bool first, and that guards the calls after it as "If kmyQuest" does
+    [Fact]
+    public void A_cast_guarded_by_not_and_return_is_a_warning()
+    {
+        using var w = new World();
+        Write(w, Fragments, "Quest", Fragment(Stage10, "SFM:Guarded",
+            new PIns(OpCode("not"), [PV.Id("::temp2"), PV.Id("kmyQuest")]),
+            new PIns(OpCode("jmpf"), [PV.Id("::temp2"), PV.Int(3)]),
+            new PIns(OpCode("return"), [PV.Id("::NoneVar")]),
+            new PIns(OpCode("jmp"), [PV.Int(1)]),
+            Call));
+        var r = w.Check(w.Build("notok", m => AddQuest(m, "SFM_NotQuest", [], (10, Stage10))));
+        Expect.Finding(r, "WARNING", Rule, "casts the quest to SFM:Guarded (stage 10)");
+        Assert.DoesNotContain(r.Findings, f => f.Check == Rule && f.Severity == "ERROR");
+    }
+
     static byte OpCode(string name) => (byte)Array.FindIndex(Pex.Opcodes, o => o.Name == name);
 
     // ShatteredSpace.esm's partial copies of vanilla quests add scripts, and a mod's own partial copy comes on top: the
