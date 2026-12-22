@@ -250,9 +250,10 @@ public static class ConflictCommand
         try
         {
             var mods = lo.Plugins.Count(p => !p.Official);
-            Log.Write($"loaded {lo.Plugins.Count} plugins ({lo.Plugins.Count - mods} official, {mods} mods), {lo.Problems.Count} load-order problems");
-            foreach (var p in lo.Problems) Log.Write($"load-order problem: {p}");   // one line already (LoadOrderSetup.Build)
-            if (!quiet) Console.Error.WriteLine($"Loaded {lo.Plugins.Count} plugins ({lo.Problems.Count} load-order problems) in {sw.Elapsed.TotalSeconds:F0} s");
+            lo.ReadInFull();   // 0.36.0: names the records whose fields can't all be compared
+            Log.Write($"loaded {lo.Plugins.Count} plugins ({lo.Plugins.Count - mods} official, {mods} mods), {lo.ProblemCounts}");
+            lo.LogProblems();
+            if (!quiet) Console.Error.WriteLine($"Loaded {lo.Plugins.Count} plugins ({lo.ProblemCounts}) in {sw.Elapsed.TotalSeconds:F0} s");
 
             Analysis analysis;
             try { analysis = Analyzer.Run(lo.Plugins); }
@@ -344,12 +345,12 @@ public static class ConflictCommand
             if (analysis.Errors.Count > 5) Console.Error.WriteLine($"note: ... and {analysis.Errors.Count - 5} more (the report's \"Tool limits hit\" section)");
             Console.WriteLine($"RESULT: OK, {analysis.Lost.Count} lost-change entries ({official} official, {analysis.Lost.Count - official} mod vs mod), " +
                               BenignPart(analysis) +
-                              $"{analysis.Itms.Count} ITMs, {lo.Problems.Count} load-order problems" +
+                              $"{analysis.Itms.Count} ITMs, {lo.ProblemCounts}" +
                               $"{(analysis.TypeChanges.Count is var tcn and > 0 ? $", {tcn} override{(tcn == 1 ? "" : "s")} that change{(tcn == 1 ? "s" : "")} a record's type" : "")}" +
                               MissingAssetsPart(analysis) + ArchiveLimitPart(analysis) +
                               ErrorsPart(analysis) + " " +
                               $"(report: {Path.Combine(outDir, "report.html")}; {sw.Elapsed.TotalSeconds:F0} s)");
-            Fatal.AfterResult(() => Log.Write($"result: {analysis.Lost.Count} lost-change entries, {analysis.Itms.Count} ITMs, {lo.Problems.Count} load-order problems, " +
+            Fatal.AfterResult(() => Log.Write($"result: {analysis.Lost.Count} lost-change entries, {analysis.Itms.Count} ITMs, {lo.ProblemCounts}, " +
                       $"{analysis.TypeChanges.Count} type-changing overrides, " +
                       (analysis.AssetsChecked ? $"{analysis.MissingAssets.Count} missing assets, " : "assets not checked, ") +
                       $"{analysis.GnrlArchives} general and {analysis.Dx10Archives} texture archives, " +

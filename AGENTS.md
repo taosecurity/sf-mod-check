@@ -55,8 +55,11 @@ the user to send the report to the author and not to upload the cleaned copy. Ex
 Since 0.35.0: `clean` also undeletes a deleted placed reference whose master version comes from a light or medium master
 (it renumbers the version's link FormIDs; a value it can't tell from a FormID leaves the reference deleted, with the
 reason). `check`, `conflict` and the other read commands go on past a record Mutagen can't read: they leave it out, name
-it in a `read` WARNING (up to 10, all in the log) and, in load-order commands, as a load-order problem, so plugins that
-stopped reading now show their full findings. `conflict` doesn't compare a record left out of any plugin (the plugins after
+it in a `read` WARNING (up to 10, all in the log) and, in load-order commands, as a record not read in full (0.36.0; a
+load-order problem before; JSON `recordsNotRead`), so plugins that stopped reading now show their full findings.
+Since 0.36.0 `check`, `conflict`, `find --refs` and `clean` also read every field once and name each record with a
+field that stops Mutagen; that record stays in the read (`check`: a `read` WARNING; `find --refs`: a note on stderr;
+`clean --json`: `partlyRead`). `conflict` doesn't compare a record left out of any plugin (the plugins after
 it would be judged against an earlier version) and counts it on that plugin's "not compared" line. `release --dmmdeps` counts a file DMMDeps matched from its cache as found
 when the game's or a master's archives hold it, so it no longer reports a false PROBLEM for a vanilla file.
 
@@ -831,7 +834,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     loose file replaces an archived copy only when the INIs set `[Archive] bInvalidateOlderFiles=1` and
     `sResourceDataDirsFinal=`; without both, a name that is loose and in a loaded archive gets a `note:` line that the
     game may use the archived copy (`--ini` adds a mod manager's INI). Exit
-    0 = a file matched, 1 = none, 2 = couldn't run.  `--json` has `tool`, `version`, `pattern`, `loadOrder`, `files` (each with `name` and `holders`: `kind`, `archive` or `path`, `why`, `type`, `loaded`, `served`, `winner`), `listed`, `total`, `archivesRead`, `looseFilesReplaceArchives` (whether the INIs read set both keys), `skipped` (archives left out, such as another language's voices, each with `archive` and `why`), `unreadable` (each with `archive` and `why`) and `loadOrderProblems` (one text per problem; a plugin that didn't load has its archives left out, and the text output prints each as a `load-order problem:` line). Linked loose files and folders (symlinks, junctions) count; a link whose target is gone doesn't.
+    0 = a file matched, 1 = none, 2 = couldn't run.  `--json` has `tool`, `version`, `pattern`, `loadOrder`, `files` (each with `name` and `holders`: `kind`, `archive` or `path`, `why`, `type`, `loaded`, `served`, `winner`), `listed`, `total`, `archivesRead`, `looseFilesReplaceArchives` (whether the INIs read set both keys), `skipped` (archives left out, such as another language's voices, each with `archive` and `why`), `unreadable` (each with `archive` and `why`) and `loadOrderProblems` (one text per problem; a plugin that didn't load has its archives left out, and the text output prints each as a `load-order problem:` line) and `recordsNotRead` (0.36.0; the plugins with records Mutagen can't read, which doesn't change this answer). Linked loose files and folders (symlinks, junctions) count; a link whose target is gone doesn't.
 
 30b. (0.28.1) `--out` of `text`, `scenes` and `voice-lines`, and `--json` of `patch check`, refuse a mod file's name
     (plugin, archive, string file, script, DLL), a file stream and a folder with exit 2. A `--plugin` given twice to a command that
@@ -865,7 +868,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     is read from its string files (English only); if they all read empty, a `WARNING` says its string files weren't
     found, and a second `WARNING` names each localized master whose strings all read empty (no `was:` text from it). `--type <SIG>,...` keeps those record types (unknown ones are refused). `--json` has `tool`, `version`,
     `result`, `plugins` (`name`, `localized`, `fromArchive`, `warning`, `masterWarning`, `records` with `type`, `formKey`, `editorId`,
-    `kind` and `strings` with `field`, `text`, `was`), `unread` and `loadOrderProblems`. `--out <file>` writes the
+    `kind` and `strings` with `field`, `text`, `was`), `unread`, `loadOrderProblems` and `recordsNotRead`. `--out <file>` writes the
     output to a file (replacing it; a plugin, BA2, archive, string-file, script or DLL name, also with trailing dots or spaces, a name with a colon, or a folder, is refused). Exit 0 = listed (also when
     nothing is found), 2 = couldn't run; last line `RESULT: text: 2 strings in 1 record (1 new, 0 changed) in
     Mod.esm`. It lists text, it doesn't judge it. Quote text for the user as the plugin holds it; `triage` doesn't list text.
@@ -1020,7 +1023,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   against that master's version; `triage` reports that line as a load-order note, not as "left out". A patch whose
   copied values point into a BlueprintShips file gets it as a master and says so in the report's Notes.
 - **conflict output:** a report folder (`--out`, default `sf-mod-check-conflict`) with `report.html` (to read),
-  `report.md` and `conflicts.json` (for scripts: `lost`, `itms`, `loadOrderProblems`, `typeChanges`, `Errors`, and
+  `report.md` and `conflicts.json` (for scripts: `lost`, `itms`, `loadOrderProblems`, `recordsNotRead`, `typeChanges`, `Errors`, and
   since 0.6.0 `assetsChecked` (false with `--no-assets`), `archivesRead`, `inheritedAssetUses` (missing-path uses
   left out because the version they override names them too), `assetsFailed` (why the assets step stopped part
   way, else null), `missingAssets` (each with `plugin`,

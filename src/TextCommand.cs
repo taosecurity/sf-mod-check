@@ -229,8 +229,8 @@ public static class TextCommand
         }
         try
         {
-            Log.Write($"loaded {lo.Plugins.Count} plugins, {lo.Problems.Count} load-order problems");
-            foreach (var p in lo.Problems) Log.Write($"load-order problem: {p}");
+            Log.Write($"loaded {lo.Plugins.Count} plugins, {lo.ProblemCounts}");
+            lo.LogProblems();
             var wanted = input.ArchivePlugins.Count > 0
                 ? new HashSet<string>(input.ArchivePlugins, StringComparer.OrdinalIgnoreCase)
                 : new HashSet<string>([Path.GetFileName(input.Plugin!)], StringComparer.OrdinalIgnoreCase);
@@ -253,9 +253,9 @@ public static class TextCommand
                 all.Add(pt);
                 Log.Write($"text: {t.FileName}: {pt.Strings} strings in {pt.Records.Count} records ({pt.New} new, {pt.Changed} changed, {pt.NoMaster} with no master version), {psw.Elapsed.TotalSeconds:F1} s");
             }
-            foreach (var p in lo.Problems) if (!quiet && !json) Console.Error.WriteLine($"note: load-order problem: {SafeText.OneLine(p)}");
+            foreach (var l in lo.ProblemLines) if (!quiet && !json) Console.Error.WriteLine($"note: {l}");
             var result = ResultText(all);
-            string body = json ? Json(version, all, lo.Problems) : TextBody(version, lo.OrderSource, all, quiet && outFile == null);
+            string body = json ? Json(version, all, lo) : TextBody(version, lo.OrderSource, all, quiet && outFile == null);
             if (outFile != null)
             {
                 try { File.WriteAllText(outFile, body, new UTF8Encoding(false)); }
@@ -607,7 +607,7 @@ public static class TextCommand
         return sb.ToString();
     }
 
-    internal static string Json(string version, List<PluginText> all, IReadOnlyList<string> problems)
+    internal static string Json(string version, List<PluginText> all, LoadOrderSetup lo)
     {
         JsonNode Plugin(PluginText p)
         {
@@ -638,7 +638,8 @@ public static class TextCommand
             ["version"] = version,
             ["result"] = "done",
             ["plugins"] = new JsonArray(all.Select(Plugin).ToArray()),
-            ["loadOrderProblems"] = new JsonArray(problems.Select(p => (JsonNode)p).ToArray()),
+            ["loadOrderProblems"] = new JsonArray(lo.Problems.Select(p => (JsonNode)p).ToArray()),
+            ["recordsNotRead"] = new JsonArray(lo.NotRead.Select(p => (JsonNode)p).ToArray()),
         };
         return root.ToJsonString(Indented);
     }

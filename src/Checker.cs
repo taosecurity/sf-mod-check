@@ -391,6 +391,9 @@ public static class Checker
         r.Links = links.Count;
         r.Overrides = overrides.Count;
         Stage($"Mutagen read: {perRecord.Count} records, {overrides.Count} overrides, {links.Count} links");
+        // 0.36.0: every field once, so a record Mutagen lists but can't read in full is named, not passed over
+        if (FullRead.Of(perRecord.Select(p => p.Rec), selfKey.FileName, ReadRepair.LeftOutOf(mod)) is { Count: > 0 } partly) add("WARNING", "read", FullRead.Text(partly));
+        Stage("full read");
 
         // 1b. content rules (0.2.0): conditions with an empty form parameter, scene alias numbers
         var ownQuests = new Dictionary<FormKey, IQuestGetter>();
@@ -818,7 +821,7 @@ public static class Checker
 
     internal static string Name(IMajorRecordGetter r) => $"{r.EditorID ?? "(no EditorID)"} [{SigOf(r) ?? r.GetType().Name}:{r.FormKey}]";
 
-    static string? SigOf(IMajorRecordGetter r) => SigsOf(r.GetType())?.FirstOrDefault();
+    internal static string? SigOf(IMajorRecordGetter r) => SigsOf(r.GetType())?.FirstOrDefault();
 
     static string TypeName(Type t) => t.Name.EndsWith("Getter") ? t.Name[..^6].TrimStart('I') : t.Name;
 

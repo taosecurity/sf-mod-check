@@ -548,6 +548,7 @@ public static class CleanCommand
             var restore = SfModCheck.Clean.RestoreDeleted(udr.Output, name, set, o.RestoreDeleted, o.RestoreNavmesh);
             var noise = SfModCheck.Clean.RemoveNoise(restore.Output, name, set, o.RemoveNoise);
             var itm = SfModCheck.Clean.RemoveItms(noise.Output, name, set, stringsFrom: readFrom);
+            itm.Partly = SfModCheck.Clean.PartlyReadIn(itm.Output, name, set, itm.Masked);
             SfModCheck.Clean.SettleUndeleted(udr, itm);
             var mast = SfModCheck.Clean.DropUnusedMasters(itm.Output, name, set, itm.Unreadable.Count);
             var head = SfModCheck.Clean.FixHeader(bytes, mast.Output, name, set);
@@ -564,6 +565,7 @@ public static class CleanCommand
                 run.Reason = itm.MoreRemain || itm.Unplaced.Count > 0 || udr.Skipped.Count > 0 || restore.Skipped.Count > 0 ? "nothing the fixes can change"
                     : optIn.Count > 0 ? $"{string.Join(" and ", optIn)} left for {(optIn.Count == 1 ? "an opt-in fix" : "opt-in fixes")}" : null;
                 if (itm.Unreadable.Count > 0) run.Reason = (run.Reason != null ? run.Reason + "; " : "") + UnreadableText(itm.Unreadable);
+                if (itm.Partly.Count > 0) run.Reason = (run.Reason != null ? run.Reason + "; " : "") + PartlyText(itm.Partly);
                 if (run.PreviousKind == "Already") run.Reason = run.Previous + (run.Reason != null ? "; " + run.Reason : "");
                 return run;
             }
@@ -834,6 +836,7 @@ public static class CleanCommand
                          $"{(i.Unplaced.Count > 0 ? $"; {i.Unplaced.Count} left in (stored twice, or not found in the file)" : "")}";
         }
         if (r.Itm is { Unreadable.Count: > 0 } ui) yield return $"  {UnreadableText(ui.Unreadable)}";
+        if (r.Itm is { Partly.Count: > 0 } pi) yield return $"  {PartlyText(pi.Partly)}";
         if (r.Masters is { } m)
             yield return $"  masters dropped: {(m.Dropped.Count == 0 ? "none" : string.Join(", ", m.Dropped.Select(SafeText.OneLine)))}";
         if (r.Header is { } h)
@@ -857,6 +860,12 @@ public static class CleanCommand
         $"Mutagen can't read, left exactly as {(u.Count == 1 ? "it is" : "they are")} (not checked for ITMs, and no master is dropped while {(u.Count == 1 ? "it is" : "they are")} there), e.g. {SafeText.OneLine(u[0].FormKey)}" +
         $"{(u[0].EditorId is { Length: > 0 } e ? $" ({SafeText.OneLine(e)})" : "")}: {SafeText.OneLine(u[0].Why)}" +
         $"{(u.Count > 1 ? " (--json lists each)" : "")}";
+
+    /// <summary>The line for the records Mutagen can't read in full (Clean.PartlyReadIn, 0.36.0).</summary>
+    static string PartlyText(List<PartlyRead> u) =>
+        $"read in part: {Plural(u.Count, "record", "records")} ({string.Join(", ", u.GroupBy(x => x.Sig).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {g.Key}"))}) " +
+        $"with a field Mutagen can't read, kept in the plugin, e.g. {SafeText.OneLine(u[0].FormKey.ToString())}" +
+        $"{(u[0].EditorId is { Length: > 0 } e ? $" ({SafeText.OneLine(e)})" : "")}: {u[0].Fields}: {u[0].Why}{(u.Count > 1 ? " (--json lists each)" : "")}";
 
     /// <summary>Reports 8 to 10 and the recommendations for one plugin (B5).</summary>
     static IEnumerable<string> ReportLines(PluginRun r)

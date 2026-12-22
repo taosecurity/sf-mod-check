@@ -473,7 +473,7 @@ public class Ba2FindTests(Ba2FindPlugins plugins) : IClassFixture<Ba2FindPlugins
         Assert.True(code == 0, o + e);
         using var doc = JsonDocument.Parse(o);
         var root = JsonShape.Exactly(doc.RootElement, "ba2 find", "tool:string", "version:string", "pattern:string", "loadOrder:string",
-            "files:array", "listed:number", "total:number", "archivesRead:number", "looseFilesReplaceArchives:bool", "skipped:array", "unreadable:array", "loadOrderProblems:array");
+            "files:array", "listed:number", "total:number", "archivesRead:number", "looseFilesReplaceArchives:bool", "skipped:array", "unreadable:array", "loadOrderProblems:array", "recordsNotRead:array");
         JsonShape.Exactly(root.GetProperty("skipped")[0], "skipped[0]", "archive:string", "why:string");
         JsonShape.Exactly(root.GetProperty("unreadable")[0], "unreadable[0]", "archive:string", "why:string");
         var file = JsonShape.Exactly(root.GetProperty("files")[0], "files[0]", "name:string", "holders:array");

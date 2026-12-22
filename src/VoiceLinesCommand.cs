@@ -180,7 +180,7 @@ public static class VoiceLinesCommand
         var oldLimit = Analyzer.MaxManagedBytes;
         try
         {
-            foreach (var p in lo.Problems) Log.Write($"load-order problem: {p}");
+            lo.LogProblems();
             if (FindCommand.Unloaded(lo, input.Plugin!) is { } unloadedWhy) { cantWhy = unloadedWhy; return 2; }
             var target = lo.Plugins.First(p => p.FileName.Equals(Path.GetFileName(input.Plugin!), StringComparison.OrdinalIgnoreCase));
             Analyzer.MaxManagedBytes = LinesCommand.MemoryLimit;

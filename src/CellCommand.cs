@@ -273,9 +273,9 @@ public static class CellCommand
         }
         try
         {
-            Log.Write($"loaded {lo.Plugins.Count} plugins, {lo.Problems.Count} load-order problems");
-            foreach (var p in lo.Problems) Log.Write($"load-order problem: {p}");
-            if (!quiet && !json) Console.Error.WriteLine($"Loaded {lo.Plugins.Count} plugins ({lo.Problems.Count} load-order problems) in {sw.Elapsed.TotalSeconds:F0} s");
+            Log.Write($"loaded {lo.Plugins.Count} plugins, {lo.ProblemCounts}");
+            lo.LogProblems();
+            if (!quiet && !json) Console.Error.WriteLine($"Loaded {lo.Plugins.Count} plugins ({lo.ProblemCounts}) in {sw.Elapsed.TotalSeconds:F0} s");
             if (input.Plugin != null && FindCommand.Unloaded(lo, input.Plugin) is { } unloadedWhy) { cantWhy = unloadedWhy; return 2; }
             var plugins = lo.Plugins.OrderBy(p => p.Index).ToList();
             var unread = new List<string>();
@@ -393,7 +393,7 @@ public static class CellCommand
             {
                 Console.WriteLine(Json(version, source, plugins.Count, info, mode == Mode.Near ? (worldText!, nx, ny, radius) : null,
                     rows, shown, movedOut.Select(m => (m.Key, CellText(m.To), m.By)).ToList(), deleted.Select(d => (d.Key, d.By)).ToList(),
-                    shownAnchors, navmeshes, byBase, parents, CellText, lo.Problems.Select(p => $"load-order problem: {p}").Concat(unread).ToList(), input.LeftOut));
+                    shownAnchors, navmeshes, byBase, parents, CellText, lo.ProblemLines.Concat(unread).ToList(), input.LeftOut));
             }
             else
             {
@@ -423,7 +423,7 @@ public static class CellCommand
                 foreach (var x in shownAnchors) Console.WriteLine("  " + AnchorText(x));
                 if (anchors.Count > shownAnchors.Count) Console.WriteLine($"  ... and {anchors.Count - shownAnchors.Count} more (--max 0 lists them all)");
                 foreach (var l in input.LeftOut) Console.WriteLine($"left out: {l.Input}: {l.Why}");
-                foreach (var u in lo.Problems) Console.WriteLine($"not read: load-order problem: {u}");
+                foreach (var u in lo.ProblemLines) Console.WriteLine($"not read: {u}");
                 foreach (var u in unread) Console.WriteLine($"not read: {u}");
                 Console.WriteLine(mode == Mode.Near
                     ? (rows.Count == 0 ? $"RESULT: no references within {F(radius)} of ({F(nx)}, {F(ny)}) in {worldText}"
@@ -830,7 +830,7 @@ public static class CellCommand
         } + $" in {plugins.Count} plugins" + (notFoundWhy != null ? $": {notFoundWhy}" : "");
         var hintText = (kind == Kind.EditorId ? "EditorIDs must match exactly (letter case doesn't matter). " : "") +
                        $"The load order searched was {lo.OrderSource}" +
-                       (lo.Problems.Count > 0 ? $", with {lo.Problems.Count} load-order problems (plugins that didn't load, and records Mutagen can't read, are not searched; --verbose lists them)" : "") + ". " +
+                       (lo.Problems.Count + lo.RecordsNotRead > 0 ? $", with {lo.ProblemCounts} (plugins that didn't load, and records Mutagen can't read, are not searched; --verbose lists them)" : "") + ". " +
                        (input.Plugin != null
                            ? "--plugin searches only that plugin and its masters; to search your whole load order, leave out --plugin (and give --plugins or --mo2)."
                            : "If the mod isn't in that load order, give its Plugins.txt with --plugins (with Mod Organizer 2: --mo2 <MO2 folder>), or name the folder that holds the plugin with --extra-data.") +

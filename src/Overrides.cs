@@ -164,7 +164,7 @@ public static class Overrides
         .ToArray();
 
     /// <summary>A child record, a list of them, or a group/block that holds them.</summary>
-    static bool HoldsRecords(Type t)
+    internal static bool HoldsRecords(Type t)
     {
         if (typeof(IMajorRecordGetter).IsAssignableFrom(t) || typeof(IMajorRecordGetterEnumerable).IsAssignableFrom(t)) return true;
         if (t == typeof(string) || !typeof(IEnumerable).IsAssignableFrom(t)) return false;

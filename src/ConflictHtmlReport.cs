@@ -113,6 +113,7 @@ public static class HtmlReport
         if (a.PrioritiesOn) Card(h, a.Benign.Sum(l => l.Fields.Count).ToString(), "benign differences shown apart (xEdit field priorities)");
         Card(h, a.Itms.Count.ToString(), "overrides that change nothing (ITM)");
         Card(h, lo.Problems.Count.ToString(), "load-order problems", lo.Problems.Count > 0);
+        if (lo.RecordsNotRead > 0) Card(h, lo.RecordsNotRead.ToString(), "records not read in full", true);
         Card(h, a.TypeChanges.Count.ToString(), "overrides that change a record's type", a.TypeChanges.Count > 0);
         Card(h, a.AssetsChecked ? a.MissingAssets.Count.ToString() : "off", a.AssetsChecked ? "missing assets" : $"missing assets: not checked ({(a.AssetsFailed != null ? "the step stopped" : "--no-assets")})",
              a.MissingAssets.Count > 0 || a.UnreadableArchives.Count > 0 || a.AssetsFailed != null);
@@ -159,6 +160,13 @@ public static class HtmlReport
         {
             h.Append("<h2 id=\"problems\">Load-order problems</h2><ul class=\"problems\">");
             foreach (var p in lo.Problems) h.Append($"<li>{HtmlEncode(p)}</li>");
+            h.Append("</ul>");
+        }
+
+        if (lo.RecordsNotRead > 0)
+        {
+            h.Append("<h2 id=\"not-read\">Records not read in full</h2><ul class=\"problems\">");
+            foreach (var p in lo.NotRead) h.Append($"<li>{HtmlEncode(p)}</li>");
             h.Append("</ul>");
         }
 
@@ -326,6 +334,7 @@ public static class HtmlReport
         Item("summary", "Summary"); n.Append("</li>");
         Item("actions", "Recommended actions", actions); n.Append("</li>");
         if (lo.Problems.Count > 0) { Item("problems", "Load-order problems", lo.Problems.Count); n.Append("</li>"); }
+        if (lo.RecordsNotRead > 0) { Item("not-read", "Records not read in full", lo.RecordsNotRead); n.Append("</li>"); }
         if (a.TypeChanges.Count > 0) { Item("type-changes", "Record type changes", a.TypeChanges.Count); n.Append("</li>"); }
         // the section also lists unreadable archives and the archive-limit warnings: count them too (code review 2026-11-18)
         var limits = Assets.ArchiveLimitWarnings(a).Count;

@@ -429,8 +429,8 @@ public static class PatchCommand
         }
         try
         {
-            if (!quiet) Console.Error.WriteLine($"Loaded {lo.Plugins.Count} plugins ({lo.Problems.Count} load-order problems) in {sw.Elapsed.TotalSeconds:F0} s");
-            foreach (var p in lo.Problems) Log.Write($"load-order problem: {p}");
+            if (!quiet) Console.Error.WriteLine($"Loaded {lo.Plugins.Count} plugins ({lo.ProblemCounts}) in {sw.Elapsed.TotalSeconds:F0} s");
+            lo.LogProblems();
             var byName = lo.Plugins.ToDictionary(p => p.FileName, StringComparer.OrdinalIgnoreCase);
             // --only names must be loaded plugins (spelled any way)
             var onlySet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

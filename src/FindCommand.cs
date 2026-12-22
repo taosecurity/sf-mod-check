@@ -492,9 +492,9 @@ public static class FindCommand
         }
         try
         {
-            Log.Write($"loaded {lo.Plugins.Count} plugins, {lo.Problems.Count} load-order problems");
-            foreach (var p in lo.Problems) Log.Write($"load-order problem: {p}");
-            if (!quiet && !json) Console.Error.WriteLine($"Loaded {lo.Plugins.Count} plugins ({lo.Problems.Count} load-order problems) in {sw.Elapsed.TotalSeconds:F0} s");
+            Log.Write($"loaded {lo.Plugins.Count} plugins, {lo.ProblemCounts}");
+            lo.LogProblems();
+            if (!quiet && !json) Console.Error.WriteLine($"Loaded {lo.Plugins.Count} plugins ({lo.ProblemCounts}) in {sw.Elapsed.TotalSeconds:F0} s");
             if (input.Plugin != null && Unloaded(lo, input.Plugin) is { } unloadedWhy) { cantWhy = unloadedWhy; return 2; }
             if (where != null)
             {
@@ -543,7 +543,7 @@ public static class FindCommand
                 } + (type != null ? $" of type {type}" : "") + $" in {lo.Plugins.Count} plugins" + (notFoundWhy != null ? $": {notFoundWhy}" : "");
                 var hint = (kind == Kind.EditorId ? "EditorIDs must match exactly (letter case doesn't matter). " : "") +
                            $"The load order searched was {source}" +
-                           (lo.Problems.Count > 0 ? $", with {lo.Problems.Count} load-order problems (plugins that didn't load, and records Mutagen can't read, are not searched; --verbose lists them)" : "") + ". " +
+                           (lo.Problems.Count + lo.RecordsNotRead > 0 ? $", with {lo.ProblemCounts} (plugins that didn't load, and records Mutagen can't read, are not searched; --verbose lists them)" : "") + ". " +
                            (input.Plugin != null
                                ? "--plugin searches only that plugin and its masters; to search your whole load order, leave out --plugin (and give --plugins or --mo2)."
                                : input.Mo2 != null
@@ -587,6 +587,9 @@ public static class FindCommand
             {
                 // --refs (0.20.0): one scan for every match; past the memory guard the run stops with exit 2
                 var refsUnread = new List<string>();
+                // 0.36.0: name the records Mutagen can't read in full, since a link in the unread part isn't found
+                lo.ReadInFull();
+                foreach (var l in lo.NotRead) Console.Error.WriteLine($"note: records not read in full: {l}");
                 try
                 {
                     var found = RecordRefs.Scan(matches.Select(m => m.Key).ToList(), lo.Plugins, refsUnread,

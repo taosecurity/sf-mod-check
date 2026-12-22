@@ -292,7 +292,9 @@ plugin's full path.
 
 For every command, `--help`, `-h` and `<command> --help` print the help on stdout and exit 0 with no RESULT line (since 0.13.0; earlier versions exited 2). A bad argument still exits 2 with its RESULT line, also when `--help` comes after it.
 
-A record or field Mutagen can't read is listed as a finding and the check carries on. Running out of memory is
+A record Mutagen can't read is listed as a finding and the check carries on. Since 0.36.0 `check` also reads every
+field of every record once and names each record with a field that stops Mutagen (a `[read]` WARNING). A field Mutagen
+drops without an error isn't found that way. Running out of memory is
 different: the check stops with `CANNOT CHECK` and exit code 2, so a result is never shown for a check that didn't
 finish.
 
@@ -309,6 +311,8 @@ Scripts should read the exit code and the lines that start with `ERROR `, `WARNI
   one as a master;
 - **ITMs** (overrides identical to the record they override) and **load-order problems** (missing masters, plugins
   listed before their masters, a mod with a `BlueprintShips-*.esm` master, files it can't read);
+- **records not read in full** (0.36.0; counted with the load-order problems before): each mod's records that Mutagen
+  can't read at all, or can't read every field of. The RESULT line counts them only when there are any;
 - **overrides that change a record's type** (since 0.5.2): a mod's record has the FormID of an earlier record of
   another type, for example an armor record on a Shattered Space cell's ID. The game keeps whichever record loads
   first and silently drops the other (armor and armor addon records may replace each other, so that swap isn't listed); for placed objects in
@@ -444,7 +448,7 @@ Then open `sf-mod-check-conflict\report.html` in a browser.
   then the same as 0.9.1's, with no benign section, no Critical marks and no new conflicts.json keys.
 - `--quiet`: leave out the byline, the progress lines and the summary line.
 - `--verbose` and `--log <file>`: the troubleshooting log, as for `check`. It records the Data folder and load order
-  used and why, the plugins loaded, each load-order problem, one line per record type (records, versions and memory),
+  used and why, the plugins loaded, each load-order problem, the records not read in full, one line per record type (records, versions and memory),
   whether field priorities were on, each entry shown apart as benign and each critical entry, and the result.
 
 **Mod Organizer 2 (0.16.0):** MO2 keeps each mod in its own folder and shows one merged Data folder to the game and
@@ -495,8 +499,9 @@ A record that Mutagen 0.54.4 can't read (a field written by a newer Creation Kit
 that plugin's group of records of that type, and the rest of the load order is still checked. The report's "Tool
 limits hit" section lists the plugin, the record type and, where Mutagen names it, the record, once each. The RESULT
 line then adds "read problems (records not compared ...)". Run `sf-mod-check check` on that plugin to see the record.
-Since 0.35.0 a record Mutagen can't read is left out and the rest of the plugin's records are still compared: each
-such record is named in the plugin's load-order problem, so plugins that stopped reading now show their full findings.
+Since 0.35.0 a record Mutagen can't read is left out and the rest of the plugin's records are still compared, so
+plugins that stopped reading now show their full findings. Each such record is named under "Records not read in full"
+(0.36.0; a load-order problem before), and so is a record Mutagen can read except for some of its fields.
 The record itself isn't compared, in any plugin (the plugins after it would be judged against an earlier version, so a
 patch that undoes its change would look like an ITM); the "Tool limits hit" section counts it on that plugin's
 "not compared" line.
@@ -1529,8 +1534,8 @@ hold is not a collision. It reads your load order (or the plugins and archives y
 - `--max <n>`: list at most this many records (default 200; 0 lists them all), then a line that counts the rest.
 - `--json`: one object; the keys are `tool`, `version`, `loadOrder` (`source`, `plugins`), `filter` (`types`, `min`,
   `records`), `total`, `shown`, `byType`, `records` (each: `formKey`, `editorId`, `type`, `origin`, `holders` with
-  `plugin`, `adds`, `official`, and `winner`), `notFound`, `leftOut` (`input`, `why`), `unread` (unreadable groups and
-  load-order problems) and `result` (`found`, `none` or `cannot run`, with `error`).
+  `plugin`, `adds`, `official`, and `winner`), `notFound`, `leftOut` (`input`, `why`), `unread` (unreadable groups,
+  load-order problems and records not read in full) and `result` (`found`, `none` or `cannot run`, with `error`).
 
 A made-up run on three downloaded zips, each overriding records of the base game:
 
@@ -1581,7 +1586,7 @@ archive) and its masters and changes nothing.
   the text); 0 lists them all. `--json` always lists every cell.
 - `--json`: one object with `tool`, `version`, `plugins` (each: `name`, `style`, `fromArchive`, `masters`, `records`, `types`,
   `itms`, `changedOverrides`, `fields`, `worldspaces`, `interiors`, `unread`, `pastMasterList`, `readWarnings`),
-  `loadOrderProblems`, `leftOut` (0.29.0; each: `input`, `why`; empty unless a plugin of an archive was left out) and
+  `loadOrderProblems`, `recordsNotRead` (0.36.0; texts), `leftOut` (0.29.0; each: `input`, `why`; empty unless a plugin of an archive was left out) and
   `result` (`done` or `cannot run`, with `error`). `pastMasterList` (0.29.0) has `count` and
   `examples` (`formId` as stored, `type`, `editorId`) for records whose master index is past the end of the master list.
   `readWarnings` (0.29.0) lists the WARNING texts for a layout Mutagen can't read that was read anyway (see **read**
@@ -1651,7 +1656,7 @@ changes nothing (0.28.0).
 - `--type <SIG>,<SIG>`: only these record types (an unknown signature is refused). `--json`: one object with `tool`,
   `version`, `result`, `plugins` (each: `name`, `localized`, `fromArchive`, `warning`, `masterWarning`, `records` with `type`, `formKey`,
   `editorId`, `kind` (`new`, `changed` or `no master`) and `strings` with `field`, `text` and, for a changed
-  record, `was`), `unread` and `loadOrderProblems`. `--out <file>` writes the text (or the JSON) to a file, replacing it,
+  record, `was`), `unread`, `loadOrderProblems` and `recordsNotRead` (0.36.0). `--out <file>` writes the text (or the JSON) to a file, replacing it,
   and prints only the counts; it refuses a plugin, BA2, archive, string-file, script or DLL extension (`.esm`, `.esp`,
   `.esl`, `.ba2`, `.zip`, `.7z`, `.rar`, `.strings`, `.dlstrings`, `.ilstrings`, `.pex`, `.psc`, `.dll`), also with the trailing dots or
   spaces Windows drops from a name (`MyMod.esm.`), a name with a colon (a file stream) and an existing folder, so a typo can't
@@ -1835,7 +1840,8 @@ the load order and the INI archive lists and changes nothing.
   loaded archive and the INIs read don't set both, a `note:` line says the game may use the archived copy instead.
   Point `--ini` at your mod manager's INI if it keeps its own.
 - A plugin that didn't load (missing, unreadable or missing a master) has its archives left out, so each load-order
-  problem gets a `load-order problem:` line and the RESULT line counts them and the plugins that didn't load. Linked
+  problem gets a `load-order problem:` line and the RESULT line counts them and the plugins that didn't load.
+  Records Mutagen can't read are listed and counted apart (0.36.0); they don't change this answer. Linked
   loose files and folders (symlinks, junctions) count; a link whose target is gone doesn't.
 - `--archives <folder>`: also search the `.ba2` files in a folder that the load order doesn't load (shown as not
   loaded; they never win), for example a downloaded mod's archives before you install it.
@@ -2525,7 +2531,9 @@ Each finding names its check in brackets.
   file itself is not changed. `summary` gives the same WARNING lines and `triage` a LOOK line. Since 0.35.0 any other
   record Mutagen can't read (a field out of place in an armor, an empty component name, a scene field) is left out of
   the read as well, and one `read` WARNING names up to 10 of them (the log lists all), so `check` finishes and checks
-  the rest of the plugin. A localized plugin read from a repaired copy keeps its text.
+  the rest of the plugin. A localized plugin read from a repaired copy keeps its text. Since 0.36.0 `check` also reads
+  every field once, and one more `read` WARNING names up to 10 records with a field that stops Mutagen. Those records
+  are checked like any other, apart from the named fields.
 - **links**: every link points to a record that exists in the plugin or its masters, of a type that field can hold.
   A link to a deleted record is a WARNING; an override of a record no master has is a WARNING ("injected"); an
   override that changes the record's type is an ERROR (the game keeps whichever record loads first and silently drops

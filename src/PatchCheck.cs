@@ -246,8 +246,8 @@ public static class PatchCheck
         }
         try
         {
-            if (!quiet) Console.Error.WriteLine($"Loaded {lo.Plugins.Count} plugins ({lo.Problems.Count} load-order problems) in {sw.Elapsed.TotalSeconds:F0} s");
-            foreach (var p in lo.Problems) Log.Write($"load-order problem: {p}");
+            if (!quiet) Console.Error.WriteLine($"Loaded {lo.Plugins.Count} plugins ({lo.ProblemCounts}) in {sw.Elapsed.TotalSeconds:F0} s");
+            lo.LogProblems();
             var report = Check(man, keys, Path.GetFileName(patch), lo, listed, pluginDir, extraDir);
             foreach (var f in report.Findings) Console.WriteLine($"{f.Level} [{f.Rule}] {SafeText.OneLine(f.Text)}");   // 0.29.0: plugin names and EditorIDs from the load order
             Console.WriteLine(report.Result);

@@ -115,6 +115,47 @@ public class LoadOrderSetup
 
     /// <summary>Adds a load-order problem on one line: it may quote plugin and master names from file headers (0.5.0).</summary>
     public void AddProblem(string text) => problems.Add(SafeText.OneLine(text));
+
+    // 0.36.0: records Mutagen can't read, or can't read in full, are no fault of the load order, so they are listed and
+    // counted apart from it. One text per plugin; RecordsNotRead counts the records.
+    readonly List<string> notRead = new();
+    public IReadOnlyList<string> NotRead => notRead;
+    public int RecordsNotRead { get; private set; }
+
+    public void AddNotRead(string text, int records)
+    {
+        notRead.Add(SafeText.OneLine(text));
+        RecordsNotRead += records;
+    }
+
+    /// <summary>"2 load-order problems", and ", 3 records not read in full" when there are any.</summary>
+    public string ProblemCounts => $"{Problems.Count} load-order problems{NotReadPart}";
+
+    /// <summary>", 3 records not read in full", or "" when every record was read.</summary>
+    public string NotReadPart => RecordsNotRead == 0 ? "" : $", {RecordsNotRead:N0} record{(RecordsNotRead == 1 ? "" : "s")} not read in full";
+
+    /// <summary>Every problem and unread record as one line, each with what it is.</summary>
+    public IEnumerable<string> ProblemLines =>
+        problems.Select(p => $"load-order problem: {p}").Concat(notRead.Select(p => $"records not read in full: {p}"));
+
+    public void LogProblems() { foreach (var l in ProblemLines) Log.Write(l); }
+
+    /// <summary>Reads every field of every record of the mods once (FullRead) and adds the records where that stops to
+    /// NotRead. Bethesda's own files are left out: they are far bigger, and ReadRepair reads them as they are too.</summary>
+    public void ReadInFull()
+    {
+        foreach (var p in Plugins.Where(p => !p.Official))
+        {
+            List<PartlyRead> found;
+            try { found = FullRead.Of(p.Mod.EnumerateMajorRecords(), p.FileName, SfModCheck.ReadRepair.LeftOutOf(p.Mod)); }
+            catch (Exception e) when (Fatal.Recoverable(e))   // the listing itself stops: the command's own read reports it
+            {
+                Log.Write($"full read: {p.FileName}: stopped ({e.GetType().Name}: {SafeText.OneLine(e.Message.Split('\n')[0])})");
+                continue;
+            }
+            if (found.Count > 0) AddNotRead($"{p.FileName}: {FullRead.Text(found)}", found.Count);
+        }
+    }
     public string OrderSource { get; private set; } = "";
 
     public static LoadOrderSetup Build(string dataDir, string? pluginsTxt, string? extraDir = null) =>
@@ -302,8 +343,8 @@ public class LoadOrderSetup
             setup.Plugins.Add(info);
             foreach (var pr in ifLoaded) setup.AddProblem(pr);
             // Fix 21 (0.35.0): records Mutagen can't read were left out of the read (ReadRepair); every load-order
-            // command lists that with its load-order problems
-            if (skippedRecords != null) setup.AddProblem($"{name}: {skippedRecords}");
+            // command lists them (0.36.0: apart from the load-order problems)
+            if (skippedRecords != null) setup.AddNotRead($"{name}: {skippedRecords}", SfModCheck.ReadRepair.LeftOutOf(mod).Count);
             return true;
         }
         foreach (var n in wanted) Open(n, new Stack<string>());

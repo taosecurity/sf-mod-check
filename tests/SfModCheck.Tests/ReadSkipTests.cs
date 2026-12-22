@@ -2,7 +2,7 @@
 // name, a PAQO in a scene) stopped check ("Mutagen stopped reading the plugin") and made conflict and the other read
 // commands skip the plugin's whole record group. As clean does since 0.34.0, ReadRepair.Open now finds each such record
 // (Clean.FindUnreadable), leaves it out of the copy Mutagen reads, and names it in a WARNING (check, summary, triage)
-// and a load-order problem (conflict, find, cell, lines, overrides). Every plugin is made up (CleanUnreadableTests'
+// and in the load order's NotRead list (conflict, find, cell, lines, overrides; a load-order problem until 0.36.0). Every plugin is made up (CleanUnreadableTests'
 // fixture: two armors with their FLLD fields moved to the end, as in the real plugins).
 // Tests 1 and 2 use only APIs that existed before the change; on the old code (src changes stashed, 2026-12-16) test 1
 // failed with check's ERROR "Mutagen stopped reading the plugin" and test 2 with no load-order problem for the plugin
@@ -40,9 +40,9 @@ public class ReadSkipTests
     }
 
     // 2. the load order (conflict and the other read commands): the plugin reads whole without the two armors, its
-    // keywords are there, and the load-order problems and the plugin's read warnings name the skipped records
+    // keywords are there, and NotRead and the plugin's read warnings name the skipped records
     [Fact]
-    public void LoadOrder_UnreadableArmors_LeftOutAndListedAsAProblem()
+    public void LoadOrder_UnreadableArmors_LeftOutAndListedAsNotRead()
     {
         using var w = new World();
         var (path, ids) = CleanUnreadableTests.Build(w, "stray", stray: true);
@@ -55,11 +55,14 @@ public class ReadSkipTests
             var recs = p.Mod.EnumerateMajorRecords().ToList();   // threw "Expected things to be read" before
             Assert.DoesNotContain(recs, x => x is IArmorGetter);
             Assert.Equal(2, recs.Count(x => x is IKeywordGetter));
-            var problem = Assert.Single(lo.Problems, x => x.StartsWith("stray.esm: Mutagen can't read 2 records of this plugin (2 ARMO)", StringComparison.Ordinal));
+            var problem = Assert.Single(lo.NotRead, x => x.StartsWith("stray.esm: Mutagen can't read 2 records of this plugin (2 ARMO)", StringComparison.Ordinal));
             Assert.Contains($"ARMO {ids["U_Armor"]:X8} U_Armor", problem);
             Assert.Contains(p.ReadWarnings, x => x.StartsWith("Mutagen can't read 2 records", StringComparison.Ordinal));
+            // 0.36.0: no fault of the load order, so listed and counted apart
+            Assert.Empty(lo.Problems);
+            Assert.Equal("0 load-order problems, 2 records not read in full", lo.ProblemCounts);
             // a plugin Mutagen reads whole gets neither
-            Assert.DoesNotContain(lo.Problems, x => x.StartsWith(Extra, StringComparison.OrdinalIgnoreCase));
+            Assert.DoesNotContain(lo.NotRead, x => x.StartsWith(Extra, StringComparison.OrdinalIgnoreCase));
         }
         finally { foreach (var p in lo.Plugins) p.Mod.Dispose(); }
     }

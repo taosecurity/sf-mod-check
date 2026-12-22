@@ -32,6 +32,7 @@ public static class Report
         if (a.PrioritiesOn) md.AppendLine($"| Benign differences shown apart (xEdit field priorities) | {BenignCount(a)} |");
         md.AppendLine($"| Overrides that change nothing (ITM) | {a.Itms.Count} |");
         md.AppendLine($"| Load-order problems | {lo.Problems.Count} |");
+        if (lo.RecordsNotRead > 0) md.AppendLine($"| Records not read in full | {lo.RecordsNotRead} |");
         md.AppendLine($"| Overrides that change a record's type | {a.TypeChanges.Count} |");
         md.AppendLine($"| Missing assets | {AssetsCount(a)} |");
         if (a.ArchivesCounted) md.AppendLine($"| Archives loaded (general / texture; {AssetIndex.ArchiveSlots} slots each) | {ArchiveCountText(a)} |");
@@ -72,6 +73,14 @@ public static class Report
             md.AppendLine("## Load-order problems");
             md.AppendLine();
             foreach (var p in lo.Problems) md.AppendLine($"- {Md(p)}");   // one line already (LoadOrderSetup.AddProblem)
+            md.AppendLine();
+        }
+
+        if (lo.RecordsNotRead > 0)
+        {
+            md.AppendLine("## Records not read in full");
+            md.AppendLine();
+            foreach (var p in lo.NotRead) md.AppendLine($"- {Md(p)}");
             md.AppendLine();
         }
 
@@ -196,6 +205,7 @@ public static class Report
             loadOrder = lo.Plugins.Select(p => new { p.Index, p.FileName, p.Official, p.Masters }),
             loadOrderSource = lo.OrderSource,
             loadOrderProblems = lo.Problems,
+            recordsNotRead = lo.NotRead,
             a.RecordsOverriddenByMods,
             lost = a.Lost.Select(l => new { formKey = l.FormKey.ToString(), l.RecordType, l.EditorID, l.Loser, l.LoserOfficial, l.Winner, l.Fields }),
             itms = a.Itms.Select(i => new { i.Plugin, formKey = i.FormKey.ToString(), i.RecordType, i.EditorID }),

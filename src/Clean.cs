@@ -97,6 +97,9 @@ public sealed class ItmPasses
     public List<string> Unplaced { get; } = [];
     /// <summary>Records Mutagen can't read (Clean.FindUnreadable): left exactly as they are, never an ITM.</summary>
     public List<UnreadableRecord> Unreadable { get; } = [];
+    /// <summary>Records of Output that Mutagen lists but can't read in full (0.36.0, Clean.PartlyReadIn). Each one
+    /// stays in the plugin: a comparison that meets the field stops, and such a record is never taken for an ITM.</summary>
+    public List<PartlyRead> Partly { get; set; } = [];
     /// <summary>The same records by type and stored FormID: what every Mutagen read of this plugin's bytes hides
     /// (Clean.MutagenView).</summary>
     public HashSet<(string Sig, uint FormId)> Masked { get; } = [];
@@ -300,6 +303,22 @@ public static class Clean
         var found = new ItmPasses { Output = bytes };
         FindUnreadable(bytes, selfName, masters.ReadParams(), fk => byKey.TryGetValue((fk.ModKey.FileName.String.ToLowerInvariant(), fk.ID), out var l) ? l : null, found);
         return found.Masked;
+    }
+
+    /// <summary>The records of bytes Mutagen lists but can't read in full (FullRead), read from memory with masked
+    /// hidden. Empty when the listing itself stops (the ITM passes and the proofs report that).</summary>
+    public static List<PartlyRead> PartlyReadIn(byte[] bytes, string selfName, MasterSet masters, IReadOnlySet<(string Sig, uint FormId)> masked)
+    {
+        try
+        {
+            using var view = new BytesView(MutagenView(bytes, masked), selfName, masters.ReadParams(), stringsFrom: null);
+            return FullRead.Of(view.Mod.EnumerateMajorRecords(), selfName);
+        }
+        catch (Exception e) when (Fatal.Recoverable(e))
+        {
+            Log.Write($"full read: {selfName}: stopped ({e.GetType().Name}: {SafeText.OneLine(e.Message)})");
+            return [];
+        }
     }
 
     /// <summary>The most records FindUnreadable hides in one plugin before it refuses it (each one costs a read of the

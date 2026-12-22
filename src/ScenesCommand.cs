@@ -192,9 +192,9 @@ public static class ScenesCommand
         var oldLimit = Analyzer.MaxManagedBytes;
         try
         {
-            Log.Write($"loaded {lo.Plugins.Count} plugins, {lo.Problems.Count} load-order problems ({sw.Elapsed.TotalSeconds:F1} s)");
-            foreach (var p in lo.Problems) Log.Write($"load-order problem: {p}");
-            if (!quiet && !json) Console.Error.WriteLine($"Loaded {lo.Plugins.Count} plugins ({lo.Problems.Count} load-order problems) in {sw.Elapsed.TotalSeconds:F0} s");
+            Log.Write($"loaded {lo.Plugins.Count} plugins, {lo.ProblemCounts} ({sw.Elapsed.TotalSeconds:F1} s)");
+            lo.LogProblems();
+            if (!quiet && !json) Console.Error.WriteLine($"Loaded {lo.Plugins.Count} plugins ({lo.ProblemCounts}) in {sw.Elapsed.TotalSeconds:F0} s");
             if (input.Plugin != null && FindCommand.Unloaded(lo, input.Plugin) is { } unloadedWhy) { cantWhy = unloadedWhy; return 2; }
 
             // the NPC or quest

@@ -254,9 +254,9 @@ public static class OverridesCommand
         }
         try
         {
-            Log.Write($"loaded {lo.Plugins.Count} plugins, {lo.Problems.Count} load-order problems");
-            foreach (var p in lo.Problems) Log.Write($"load-order problem: {p}");
-            if (!quiet && !json) Console.Error.WriteLine($"Loaded {lo.Plugins.Count} plugins ({lo.Problems.Count} load-order problems) in {sw.Elapsed.TotalSeconds:F0} s");
+            Log.Write($"loaded {lo.Plugins.Count} plugins, {lo.ProblemCounts}");
+            lo.LogProblems();
+            if (!quiet && !json) Console.Error.WriteLine($"Loaded {lo.Plugins.Count} plugins ({lo.ProblemCounts}) in {sw.Elapsed.TotalSeconds:F0} s");
             Tally tally;
             if (wanted != null)
             {
@@ -271,7 +271,7 @@ public static class OverridesCommand
                 tally = ByRecords(keys, lo.Plugins, types, minHolders, notFound);
             }
             else tally = Count(lo.Plugins, types, minHolders);
-            var unread = lo.Problems.Select(p => $"load-order problem: {p}").Concat(tally.Unread).ToList();
+            var unread = lo.ProblemLines.Concat(tally.Unread).ToList();
             foreach (var u in tally.Unread) Console.Error.WriteLine($"note: {u}");
 
             var shown = max == 0 ? tally.Records : tally.Records.Take(max).ToList();

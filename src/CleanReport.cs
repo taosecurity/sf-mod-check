@@ -129,7 +129,7 @@ public sealed class CleanReport
     static bool HasSection(CleanCommand.PluginRun r) =>
         r.Result is "cleaned" or "preview" or "not kept" or "refused"
         || (r.Result == "already clean" && (r.Recommended.Count > 0 || r.Noise is { Moved.Count: > 0 } || r.Light is { Verdict: not ("light" or "medium") }
-            || r.Itm is { Unreadable.Count: > 0 } || UdrLeft(r).Count > 0 || r.Restore is { Skipped.Count: > 0 }));
+            || r.Itm is { Unreadable.Count: > 0 } or { Partly.Count: > 0 } || UdrLeft(r).Count > 0 || r.Restore is { Skipped.Count: > 0 }));
 
     /// <summary>The refs and navmeshes fix 2 left deleted, less the navmeshes fix 6 then restored.</summary>
     internal static List<CleanSkip> UdrLeft(CleanCommand.PluginRun r)
@@ -355,6 +355,11 @@ public sealed class CleanReport
         {
             var x = ui.Unreadable[0];
             b.Add(new ReportPara($"{N(ui.Unreadable.Count, "record", "records")} ({Types(ui.Unreadable, y => y.Sig)}) couldn't be read by Mutagen, the library this tool uses, so they were left exactly as they are, and no master was dropped while they are there. Nothing needs doing; the author may want to save the plugin again in the Creation Kit. For example: {Rec(x.FormKey, x.EditorId)}, where Mutagen said: {SafeText.OneLine(x.Why)}."));
+        }
+        if (r.Itm is { Partly.Count: > 0 } pi)
+        {
+            var x = pi.Partly[0];
+            b.Add(new ReportPara($"{N(pi.Partly.Count, "record has", "records have")} a field Mutagen, the library this tool uses, couldn't read ({Types(pi.Partly, y => y.Sig)}). {(pi.Partly.Count == 1 ? "It stays" : "They stay")} in the plugin. Nothing needs doing. For example: {Rec(x.FormKey.ToString(), x.EditorId)}, field {SafeText.OneLine(x.Fields)}, where Mutagen said: {SafeText.OneLine(x.Why)}."));
         }
         if (r.Itm is { Unplaced.Count: > 0 } up)
             b.Add(new ReportPara($"{N(up.Unplaced.Count, "ITM was", "ITMs were")} left in, because the record is stored twice in the plugin or couldn't be found in the file, for example {C(up.Unplaced[0])}. Nothing needs doing."));
@@ -674,6 +679,7 @@ public sealed class CleanReport
                     byType = i.Removed.GroupBy(x => x.Sig).OrderBy(g => g.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count()),
                     examples = i.Removed.Take(Show).Select(x => new { sig = x.Sig, formKey = x.FormKey, editorId = x.EditorId }),
                     unreadable = i.Unreadable.Select(x => new { sig = x.Sig, formKey = x.FormKey, editorId = x.EditorId, why = x.Why }),
+                    partlyRead = i.Partly.Select(x => new { sig = x.Sig, formKey = x.FormKey.ToString(), editorId = x.EditorId, fields = x.Fields, why = x.Why }),
                 } : null,
                 mastersDropped = r.Masters?.Dropped,
                 header = r.Header is { } h ? new { hedrBefore = h.CountBefore, hedrAfter = h.CountAfter, nextIdBefore = h.NextBefore, nextIdAfter = h.NextAfter, onamRemoved = h.OnamRemoved.Count } : null,

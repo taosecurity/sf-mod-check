@@ -246,8 +246,8 @@ public static class SummaryCommand
         }
         try
         {
-            Log.Write($"loaded {lo.Plugins.Count} plugins, {lo.Problems.Count} load-order problems");
-            foreach (var p in lo.Problems) Log.Write($"load-order problem: {p}");
+            Log.Write($"loaded {lo.Plugins.Count} plugins, {lo.ProblemCounts}");
+            lo.LogProblems();
             // the plugins to summarize: an archive's plugins in load order, else the one plugin
             var wanted = input.ArchivePlugins.Count > 0
                 ? new HashSet<string>(input.ArchivePlugins, StringComparer.OrdinalIgnoreCase)
@@ -275,9 +275,9 @@ public static class SummaryCommand
                 summaries.Add(s!);
                 Log.Write($"summary: {t.FileName}: {s!.Records} records, {s.Itms.Count} ITM, {s.Fields.Count} changed fields, {sw.Elapsed.TotalSeconds:F1} s");
             }
-            foreach (var p in lo.Problems) if (!quiet && !json) Console.Error.WriteLine($"note: load-order problem: {SafeText.OneLine(p)}");
+            foreach (var l in lo.ProblemLines) if (!quiet && !json) Console.Error.WriteLine($"note: {l}");
             resultPrinted = true;
-            if (json) Console.WriteLine(Json(version, summaries, max, lo.Problems, input.LeftOut));
+            if (json) Console.WriteLine(Json(version, summaries, max, lo, input.LeftOut));
             else
             {
                 if (!quiet) Console.WriteLine($"sf-mod-check {version} summary of {SafeText.OneLine(lo.OrderSource)}");
@@ -644,7 +644,7 @@ public static class SummaryCommand
         foreach (var u in s.Unread) Console.WriteLine($"  not read: {SafeText.OneLine(u)}");
     }
 
-    static string Json(string version, List<PluginSummary> summaries, int max, IReadOnlyList<string> problems, List<LoadOrderInput.LeftOutInput> leftOut)
+    static string Json(string version, List<PluginSummary> summaries, int max, LoadOrderSetup lo, List<LoadOrderInput.LeftOutInput> leftOut)
     {
         JsonNode Plugin(PluginSummary s) => new JsonObject
         {
@@ -708,7 +708,8 @@ public static class SummaryCommand
             ["tool"] = "sf-mod-check summary",
             ["version"] = version,
             ["plugins"] = new JsonArray(summaries.Select(Plugin).ToArray()),
-            ["loadOrderProblems"] = new JsonArray(problems.Select(p => (JsonNode)p).ToArray()),
+            ["loadOrderProblems"] = new JsonArray(lo.Problems.Select(p => (JsonNode)p).ToArray()),
+            ["recordsNotRead"] = new JsonArray(lo.NotRead.Select(p => (JsonNode)p).ToArray()),
             ["leftOut"] = new JsonArray(leftOut.Select(l => (JsonNode)new JsonObject { ["input"] = l.Input, ["why"] = l.Why }).ToArray()),
             ["result"] = "done",
         };

@@ -220,8 +220,8 @@ public static class Ba2Find
         List<string> plugins;
         try { plugins = lo.Plugins.Select(p => p.FileName).ToList(); }
         finally { foreach (var p in lo.Plugins) p.Mod.Dispose(); }
-        Log.Write($"loaded {plugins.Count} plugins ({SafeText.OneLine(lo.OrderSource)}), {lo.Problems.Count} load-order problems");
-        foreach (var p in lo.Problems) Log.Write($"load-order problem: {p}");
+        Log.Write($"loaded {plugins.Count} plugins ({SafeText.OneLine(lo.OrderSource)}), {lo.ProblemCounts}");
+        lo.LogProblems();
 
         // the archives, as check and conflict find them (types only: the names are read once below)
         var iniFiles = AssetIndex.DefaultInis(input.DataDir, inis);
@@ -317,7 +317,7 @@ public static class Ba2Find
         resultPrinted = true;
         var summary = $"{total:N0} file{(total == 1 ? "" : "s")} matched in {archivesWithMatch.Count:N0} of {archivesRead:N0} archive{(archivesRead == 1 ? "" : "s")} and {loosewith.Count:N0} loose folder{(loosewith.Count == 1 ? "" : "s")}";
         if (json)
-            Console.WriteLine(Json(version, pattern, lo.OrderSource, shown, total, archivesRead, index.Skipped, unreadable, looseReplaces, lo.Problems));
+            Console.WriteLine(Json(version, pattern, lo.OrderSource, shown, total, archivesRead, index.Skipped, unreadable, looseReplaces, lo));
         else
         {
             if (!quiet)
@@ -330,9 +330,9 @@ public static class Ba2Find
             if (total > shown.Count) Console.WriteLine($"... and {total - shown.Count:N0} more (raise --max to see them; --max 0 lists them all)");
             foreach (var (u, w) in unreadable) Console.WriteLine($"unreadable: {SafeText.OneLine(u)}: {SafeText.OneLine(w)}");
             // a plugin that didn't load has its archives left out, so the problems are shown (code review 0.27.0 round 7)
-            foreach (var p in lo.Problems) Console.WriteLine($"load-order problem: {SafeText.OneLine(p)}");
+            foreach (var l in lo.ProblemLines) Console.WriteLine(l);
             if (looseNote != null) Console.WriteLine(looseNote);
-            var problems = ProblemSuffix(lo.Problems);
+            var problems = ProblemSuffix(lo.Problems) + lo.NotReadPart;
             Console.WriteLine(total == 0
                 ? $"RESULT: NOT FOUND (no file matches {SafeText.OneLine(pattern)} in {archivesRead:N0} archive{(archivesRead == 1 ? "" : "s")} and {index.LooseDirs.Count:N0} loose folder{(index.LooseDirs.Count == 1 ? "" : "s")}{problems})"
                 : $"RESULT: {summary}{problems}");
@@ -488,7 +488,7 @@ public static class Ba2Find
 
     static string Json(string version, string pattern, string source, List<KeyValuePair<string, List<Holder>>> shown, int total, int archivesRead,
                        List<(string Archive, string Why)> skipped, List<(string Archive, string Why)> unreadable, bool looseReplaces,
-                       IReadOnlyList<string> problems)
+                       LoadOrderSetup lo)
     {
         var files = new JsonArray();
         foreach (var (n, holders) in shown)
@@ -515,7 +515,8 @@ public static class Ba2Find
             ["looseFilesReplaceArchives"] = looseReplaces,
             ["skipped"] = new JsonArray(skipped.Select(s => (JsonNode)new JsonObject { ["archive"] = s.Archive, ["why"] = s.Why }).ToArray()),
             ["unreadable"] = new JsonArray(unreadable.Select(s => (JsonNode)new JsonObject { ["archive"] = s.Archive, ["why"] = s.Why }).ToArray()),
-            ["loadOrderProblems"] = new JsonArray(problems.Select(p => (JsonNode)JsonValue.Create(p)!).ToArray()),
+            ["loadOrderProblems"] = new JsonArray(lo.Problems.Select(p => (JsonNode)JsonValue.Create(p)!).ToArray()),
+            ["recordsNotRead"] = new JsonArray(lo.NotRead.Select(p => (JsonNode)JsonValue.Create(p)!).ToArray()),
         }.ToJsonString(Indented);
     }
 }
