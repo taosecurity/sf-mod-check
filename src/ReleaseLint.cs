@@ -68,7 +68,7 @@ public static class ReleaseLint
         if (o.Psc.Count > 0) Log.Write("papyrus lint: --psc given, so the zips' Scripts\\Source folders are not linted");
         else foreach (var p in c.Packages)
         {
-            var src = FindSourceDir(p.Root);
+            var src = FindSourceDir(p.GameRoot);
             if (src != null && Directory.EnumerateFiles(src, "*.psc", SearchOption.AllDirectories).Any())
             {
                 roots.Add(src);

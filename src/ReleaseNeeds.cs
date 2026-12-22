@@ -110,7 +110,7 @@ public static class ReleaseNeeds
                 foreach (var (ba2, entry) in external.Cdbs) index.AddCdb(ba2, entry);
                 // the loose sound banks of this plugin's own zip are its own, so each is reported under the plugin it
                 // ships with; the first plugin also takes those of zips with no plugin (0.14.0)
-                index.OwnLooseDirs = c.Packages.Where(p => p == pkg || p.Plugins.Count == 0 && path == plugins[0].Path).Select(p => p.Root).ToList();
+                index.OwnLooseDirs = c.Packages.Where(p => p == pkg || p.Plugins.Count == 0 && path == plugins[0].Path).Select(p => p.GameRoot).ToList();
                 // 0.23.0: the game's and the masters' archives hold the banks the mod's sound events usually name
                 index.SoundArchivesBefore = external.SoundArchives();
                 var uses = new AssetUses();
@@ -249,7 +249,7 @@ public static class ReleaseNeeds
         var mineArchives = index.OwnArchives(name).Select(Path.GetFullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var ba2 in index.GeneralArchivesInLoadOrder()) FromArchive(ba2, mineArchives.Contains(Path.GetFullPath(ba2)));
         var mineLoose = (index.OwnLooseDirs ?? []).Select(Path.GetFullPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var root in c.Packages.Select(p => p.Root))
+        foreach (var root in c.Packages.Select(p => p.GameRoot))
         {
             try
             {
@@ -316,7 +316,7 @@ public static class ReleaseNeeds
             try { names.AddRange(GameData.HeaderMasters(p)); }
             catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"needs: {Path.GetFileName(p)}: masters not read ({e.Message})"); }
         }
-        var roots = c.Packages.Select(p => p.Root).ToList();
+        var roots = c.Packages.Select(p => p.GameRoot).ToList();
         var index = AssetIndex.Build(names.Distinct(StringComparer.OrdinalIgnoreCase), roots, [], "en");
         foreach (var (a, why) in index.Unreadable)
             findings.Add(new(Level.Problem, "script-missing", $"{Assets.UnreadableText(a, why)}: rebuild the archive (Archive2 or the Creation Kit)"));
@@ -706,17 +706,18 @@ public static class ReleaseNeeds
     /// they need their contents), texture archives as empty files (only their names matter; DMMDeps doesn't read
     /// textures). A loose file wins over an archive's copy, as in game. Returns the staged set (the zip's plugins
     /// left out).</summary>
-    static HashSet<string> Stage(ReleasePackage pkg, string scratch, List<ReleaseFinding> findings)
+    internal static HashSet<string> Stage(ReleasePackage pkg, string scratch, List<ReleaseFinding> findings)
     {
         Directory.CreateDirectory(scratch);
         var root = Path.GetFullPath(scratch).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         var staged = new HashSet<string>(StringComparer.Ordinal);
-        var plugins = pkg.Plugins.Select(p => Ba2Names.Normalize(Path.GetRelativePath(pkg.Root, p))).ToHashSet(StringComparer.Ordinal);
-        // pkg.Files holds normalized names (lower case, backslashes); the files on disk keep the zip's own spelling and
+        var gameRoot = pkg.GameRoot;
+        var plugins = pkg.Plugins.Select(p => Ba2Names.Normalize(Path.GetRelativePath(gameRoot, p))).ToHashSet(StringComparer.Ordinal);
+        // pkg.GameFiles holds normalized names (lower case, backslashes); the files on disk keep the zip's own spelling and
         // the system's separator, which matters on Linux
-        var onDisk = Directory.EnumerateFiles(pkg.Root, "*", SearchOption.AllDirectories)
-            .GroupBy(f => Ba2Names.Normalize(Path.GetRelativePath(pkg.Root, f))).ToDictionary(g => g.Key, g => g.First());
-        foreach (var rel in pkg.Files)
+        var onDisk = Directory.EnumerateFiles(gameRoot, "*", SearchOption.AllDirectories)
+            .GroupBy(f => Ba2Names.Normalize(Path.GetRelativePath(gameRoot, f))).ToDictionary(g => g.Key, g => g.First());
+        foreach (var rel in pkg.GameFiles)
         {
             if (rel.EndsWith(".ba2", StringComparison.Ordinal) || Generated.IsMatch(Slash(rel)) || plugins.Contains(rel)) continue;
             var dest = Path.Combine(root, rel.Replace('\\', Path.DirectorySeparatorChar));

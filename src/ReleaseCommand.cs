@@ -86,6 +86,29 @@ public sealed class ReleasePackage
     /// <summary>Full paths of the archives (.ba2) in the zip, at any depth.</summary>
     public required List<string> Archives { get; init; }
     public string Name => Path.GetFileName(ZipPath.TrimEnd('\\', '/'));
+
+    /// <summary>"data\" when the zip holds its game files in a Data folder at the top, else "" (0.36.0, Round 6 B1).</summary>
+    public string DataPrefix => DataPrefixOf(Files);
+    /// <summary>The folder that maps to the game's Data folder: Root, or the Data folder at its top.</summary>
+    public string GameRoot => DataPrefix == "" ? Root
+        : Directory.EnumerateDirectories(Root, "data", new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive, AttributesToSkip = 0 }).FirstOrDefault() ?? Root;
+    /// <summary>The files the game sees, relative to GameRoot: with a Data folder at the top, what lies beside it is left out.</summary>
+    public IEnumerable<string> GameFiles
+    {
+        get
+        {
+            var prefix = DataPrefix;
+            return Files.Where(f => f.StartsWith(prefix, StringComparison.Ordinal)).Select(f => f[prefix.Length..]);
+        }
+    }
+
+    /// <summary>Where the game files of a list of Ba2Names.Normalize names start: "data\" when a Data folder at the top
+    /// holds a file and every plugin and archive is in it (a README beside it is fine), else "".</summary>
+    public static string DataPrefixOf(IReadOnlyCollection<string> files)
+    {
+        static bool Under(string f) => f.StartsWith("data\\", StringComparison.Ordinal);
+        return files.Any(Under) && files.All(f => Under(f) || Path.GetExtension(f) is not (".esm" or ".esp" or ".esl" or ".ba2")) ? "data\\" : "";
+    }
 }
 
 public sealed class ReleaseContext

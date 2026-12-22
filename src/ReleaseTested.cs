@@ -53,8 +53,9 @@ public static class ReleaseTested
                     Log.Write($"tested: scripts of {label} not listed: {e.Message}");
                 }
             }
-            foreach (var rel in pkg.Files.Where(f => f.EndsWith(".pex", StringComparison.Ordinal)))
-                fresh[rel] = new Script($"{pkg.Name}:{rel}", ReadLoose(Path.Combine(pkg.Root, rel.Replace('\\', Path.DirectorySeparatorChar)), out var why), why);
+            var gameRoot = pkg.GameRoot;
+            foreach (var rel in pkg.GameFiles.Where(f => f.EndsWith(".pex", StringComparison.Ordinal)))
+                fresh[rel] = new Script($"{pkg.Name}:{rel}", ReadLoose(Path.Combine(gameRoot, rel.Replace('\\', Path.DirectorySeparatorChar)), out var why), why);
         }
 
         // the tested build's scripts and plugins
@@ -157,12 +158,14 @@ public static class ReleaseTested
         if (z.Entries.Count > ReleaseCommand.MaxEntries) throw new InvalidDataException(ReleaseCommand.TooManyEntries(z.Entries.Count, "zip"));
         long total = 0;
         var loose = new Dictionary<string, Script>(StringComparer.Ordinal);
+        var names = new List<string>();
         int k = 0;
         foreach (var e in z.Entries)
         {
             var entryName = e.FullName.Replace('\\', '/');
             if (entryName.EndsWith('/')) continue;
             var norm = Ba2Names.Normalize(entryName);
+            names.Add(norm);
             bool pex = norm.EndsWith(".pex", StringComparison.Ordinal), ba2 = norm.EndsWith(".ba2", StringComparison.Ordinal), plugin = IsPlugin(norm);
             if (!pex && !ba2 && !plugin) continue;
             total += e.Length;
@@ -187,7 +190,10 @@ public static class ReleaseTested
                 AddArchive(scripts, copy, $"{name}:{norm}");
             }
         }
-        foreach (var (key, s) in loose) scripts[key] = s;   // loose files win over an archive's copy, as in game
+        // the tested zip may hold a Data folder at the top too (0.36.0); loose files win over an archive's copy, as in game
+        var prefix = ReleasePackage.DataPrefixOf(names);
+        foreach (var (key, s) in loose)
+            if (key.StartsWith(prefix, StringComparison.Ordinal)) scripts[key[prefix.Length..]] = s;
         Log.Write($"tested: read {zip}");
     }
 
@@ -264,7 +270,7 @@ public static class ReleaseTested
                 return;
             }
         }
-        var loose = new HashSet<string>(c.Packages.SelectMany(p => p.Files), StringComparer.Ordinal);
+        var loose = new HashSet<string>(c.Packages.SelectMany(p => p.GameFiles), StringComparer.Ordinal);
         SortedSet<string> staged;
         try { staged = StagedFiles(stage); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
