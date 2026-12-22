@@ -147,6 +147,50 @@ public class PartOfFieldTests
             part.GetProperty("leavesOut").GetString(), part.GetProperty("heldBy").GetString()));
     }
 
+    /// <summary>A second partial copy after RunPatch's, which the game uses last: find's text for the item then.</summary>
+    static string FindWithSecondPartial(Sandbox s, params string[] keep)
+    {
+        PartialDefaultFieldTests.RunPatch(s, m => m.MiscItems, Item, "EDID", "FLLD");
+        var data = Path.Combine(s.Dir, "Data");
+        var m = Plugin.New("PdLast.esm", PluginStyle.Full, "test", "made-up");
+        var r = Item(FormKey.Factory("000800:PdBase.esm"), "Last");
+        r.MajorRecordFlagsRaw = FieldCompare.PartialFormFlag;
+        r.Model!.File = "pf\\last.nif";
+        m.MiscItems.Set(r);
+        using (var g = new GameData(data))
+        {
+            g.Open("PdBase.esm");
+            PluginWriter.Write(m, data, g, new WriteOptions { GapCheck = false, FixEffects = false });
+        }
+        PartialDefaultFieldTests.KeepOnly(Path.Combine(data, "PdLast.esm"), keep);
+        var txt = Path.Combine(s.Dir, "Plugins.txt");
+        File.AppendAllLines(txt, ["*PdLast.esm"]);
+        var (code, o, e) = ExeTests.RunSplit(["find", "PF_Item", "--data", data, "--plugins", txt, "--quiet", "--full"]);
+        Assert.True(code == 0, o + e);
+        return o;
+    }
+
+    /// <summary>Code review round 7: an older partial copy's missing parts were shown over the whole field of the copy the
+    /// game uses.</summary>
+    [Fact]
+    public void Find_shows_the_field_of_a_last_partial_copy_that_holds_it_whole()
+    {
+        using var s = new Sandbox();
+        var o = FindWithSecondPartial(s, "EDID", "MODL", "FLLD");
+        Assert.Contains("last.nif", o);
+        Assert.DoesNotContain("held in part", o);
+        Assert.DoesNotContain("left out by the partial form", o);
+    }
+
+    /// <summary>The other side: two partial copies that both leave out the mesh, which only the full copy has.</summary>
+    [Fact]
+    public void Find_looks_past_an_older_partial_copy_that_leaves_out_the_same_part()
+    {
+        using var s = new Sandbox();
+        var o = FindWithSecondPartial(s, "EDID", "FLLD");
+        Assert.Contains("held in part: Model: the partial form in PdLast.esm leaves out Model.File, which PdC.esm's copy has", o);
+    }
+
     /// <summary>A value Mutagen gives as 0 is not shown as one the partial copy sets.</summary>
     [Fact]
     public void Find_does_not_show_a_left_out_zero_as_set()

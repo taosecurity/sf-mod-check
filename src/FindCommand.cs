@@ -689,7 +689,7 @@ public static class FindCommand
                 Log.Write($"stages: {m.Key}: {m.Stages.Stages.Count} stage(s), {m.Stages.Stages.Sum(s => s.LogEntries.Count)} log entries, " +
                           $"{m.Stages.Objectives.Count} objective(s), from {m.Stages.StagesFrom}");
             }
-            // 0.36.0: a field the partial winning copy (or a partial copy under it) holds only part of
+            // 0.36.0: a field that the copy it comes from, a partial one, holds only part of
             var recs = m.Copies.Select(c => c.Rec).ToList();
             var lastFull = recs.FindLastIndex(r => !FieldCompare.IsPartial(r));
             foreach (var p in FieldCompare.Fields(m.Winner.Rec.GetType()))

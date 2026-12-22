@@ -578,7 +578,8 @@ only part of a field)`. Copy the field by hand in xEdit.
 
 A changed object or dialogue line isn't built when Mutagen can't read the copy of its cell, worldspace, topic or quest
 that the game uses (0.36.0). The patch would need that parent record too, and would undo the plugin's copy of it. The
-report lists the object or line under "Not built" and names the plugin. Copy the change by hand in xEdit.
+report lists the object or line under "Not built" and names the plugin. Copy the change by hand in xEdit. A field
+`--pick` on any record with a copy Mutagen can't read isn't used either, and its WARNING names the plugin.
 
 A record whose change is lost to an official `BlueprintShips-*.esm` file isn't built (0.12.0): the game loads those
 files after every plugin, the patch too, so their version would still win. The report lists it under "Not built"
@@ -614,9 +615,9 @@ report's Notes say so: the game still loads that master after the patch, as it d
   once if you like). It is also faster: only the records those plugins change are compared.
 - `--pick`: see step 3. A pick that matches nothing gets a WARNING. For a field pick, the WARNING says why: the
   record type has no such field, the plugin named doesn't hold the record (or its partial copy doesn't set that
-  field), no mod overrides the record, the record isn't built (with the reason from the "Not built" list), or a
-  later `--pick` on the same field decides it. Field picks on one navmesh's mesh that name two plugins stop the run
-  (exit 2): see Navmeshes below.
+  field), no mod overrides the record, the record isn't built (with the reason, such as a copy of it that Mutagen
+  can't read), or a later `--pick` on the same field decides it. Field picks on one navmesh's mesh that name two
+  plugins stop the run (exit 2): see Navmeshes below.
 - `--include-official`: also bring back changes that one official plugin (the base game, a DLC or a Creation from
   Bethesda) loses to another, for example a reference one Trackers Alliance mission adds to a location and a later
   one drops. Off by default, because `conflict` doesn't list such losses either: the game ships that way, and they

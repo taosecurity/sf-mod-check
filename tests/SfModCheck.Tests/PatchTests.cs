@@ -227,6 +227,22 @@ public class PatchTests
         Assert.Equal(10, Assert.Single(patch.MiscItems).Value);
     }
 
+    // 0.36.0, code review round 7: ModC's copy, which the game uses, is one Mutagen can't read. The pick built the item
+    // from ModB's copy, so the patch undid everything ModC changed on it.
+    [Fact]
+    public void A_pick_on_a_record_with_a_copy_mutagen_cant_read_is_not_used()
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
+        game.Mod("ModB.esm", (m, b) => Misc(m, b).Value = 20);
+        game.Mod("ModC.esm", (m, b) => Misc(m, b).Weight = 7);
+        PatchCellsTests.MakeUnreadable(Path.Combine(game.Data, "ModC.esm"), "MISC");
+        var (code, stdout, stderr) = game.Patch(["Base.esm", "ModA.esm", "ModB.esm", "ModC.esm"], "--pick", "000800:Base.esm:Value=ModA.esm");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.False(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")), stdout + stderr);
+        Assert.Contains("Mutagen can't read ModC.esm's copy", stdout + stderr);
+    }
+
     [Fact]
     public void Two_losers_on_one_field_use_the_later_one_and_the_pick_line_works()
     {

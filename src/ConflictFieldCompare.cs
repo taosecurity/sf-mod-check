@@ -102,20 +102,23 @@ public static class FieldCompare
     /// <summary>The first field that a partial copy above index `after` holds only part of (0.36.0). Mutagen builds some
     /// fields from several subrecords (a model from its mesh, light layer and material swaps), and a partial copy may hold
     /// just one of them; the others then read as empty or 0, as if it set them so. The parts are compared with the copy the
-    /// field came from before it. A list counts as one value: a partial copy that holds a list holds it whole.</summary>
-    public static PartOnly? HeldInPart(IReadOnlyList<IMajorRecordGetter> copies, PropertyInfo p, int after = -1)
+    /// field came from before it. A list counts as one value: a partial copy that holds a list holds it whole. Only the
+    /// last copy that holds the field counts, as in the game; olderToo looks at the partial copies under it as well.</summary>
+    public static PartOnly? HeldInPart(IReadOnlyList<IMajorRecordGetter> copies, PropertyInfo p, int after = -1, bool olderToo = false)
     {
         for (int at = copies.Count - 1; at > 0 && at > after; at--)
         {
-            if (!IsPartial(copies[at]) || !Provides(copies[at], p, out var part)) continue;
+            if (!Provides(copies[at], p, out var part)) continue;
+            if (!IsPartial(copies[at])) { if (olderToo) continue; return null; }
             for (int from = at - 1; from >= 0 && copies[from].GetType() == copies[at].GetType(); from--)
             {
                 if (!Provides(copies[from], p, out var whole)) continue;
                 var left = new List<string[]>();
                 AddLeftOut(part, whole, [p.Name], left);
                 if (left.Count > 0) return new(p.Name, at, from, left);
-                break;
+                if (!IsPartial(copies[from])) break;   // a partial copy may lack the same part, so look under it
             }
+            if (!olderToo) return null;
         }
         return null;
     }

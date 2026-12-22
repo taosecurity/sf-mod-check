@@ -1040,6 +1040,40 @@ public class PatchCellsTests
         Assert.Single(cell.Temporary);
     }
 
+    // 0.36.0, code review round 7: a parent whose last partial copy holds a field whole was refused because an older
+    // partial copy holds only part of it (a worldspace's parent without its flags)
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_parent_is_built_when_its_last_partial_copy_holds_the_field_whole(bool whole)
+    {
+        using var game = new Game();
+        void World(string name, bool partial, uint parent) => game.Mod(name, (m, b, c) =>
+        {
+            var w = Game.WorldIn(m, b);
+            w.Parent = new() { Worldspace = new FormKey(b.ModKey, parent).ToLink<IWorldspaceGetter>(), Flags = (WorldspaceParent.Flag)3 };
+            if (partial) w.MajorRecordFlagsRaw = SfModCheck.Conflict.FieldCompare.PartialFormFlag;
+        });
+        game.Mod("ModA.esm", (m, b, c) => Move(Game.RefIn(m, c, game.RefExterior)));
+        game.Mod("ModB.esm", (m, b, c) => Game.RefIn(m, c, game.RefExterior).Scale = 2);
+        World("ModFull.esm", false, 0xA50);
+        World("ModThin.esm", true, 0xA51);
+        World("ModLast.esm", true, 0xA52);
+        PartialDefaultFieldTests.KeepOnly(Path.Combine(game.Data, "ModThin.esm"), "WNAM");
+        PartialDefaultFieldTests.KeepOnly(Path.Combine(game.Data, "ModLast.esm"), whole ? ["WNAM", "PNAM"] : ["WNAM"]);
+        var (code, stdout, stderr) = game.Patch("Base.esm", "ModA.esm", "ModB.esm", "ModFull.esm", "ModThin.esm", "ModLast.esm");
+        Assert.True(code == 0, stdout + stderr);
+        if (!whole)
+        {
+            Assert.Contains("the copy in ModLast.esm leaves out Parent.Flags, which ModFull.esm's copy has", File.ReadAllText(Path.Combine(game.Out, "patch-report.md")));
+            Assert.False(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")), stdout);
+            return;
+        }
+        Assert.True(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")), stdout + File.ReadAllText(Path.Combine(game.Out, "patch-report.md")));
+        var world = Assert.Single(game.OpenPatch().Worldspaces);
+        Assert.Equal((0xA52u, (WorldspaceParent.Flag)3), (world.Parent!.Worldspace.FormKey.ID, world.Parent.Flags));
+    }
+
     static void Move(PlacedObject r) => r.Position = new P3Float(10, 20, 30);
 
     static void CheckIsClean(Game game)

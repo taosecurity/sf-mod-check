@@ -804,7 +804,10 @@ public static class PatchCommand
         foreach (var fk in pickOnly)
         {
             string? whyNot = null;
-            if (!versions.TryGetValue(fk, out var vs) || vs.Count == 0) whyNot = "its versions could not be read again";
+            // code review round 7 of 0.36.0: most records Mutagen can't read aren't among the versions at all
+            if (lo.Plugins.LastOrDefault(p => SfModCheck.ReadRepair.LeftOutOf(p.Mod).Contains(fk)) is { } unread)
+                whyNot = $"Mutagen can't read {unread.FileName}'s copy of it, so a patch could undo that copy";
+            else if (!versions.TryGetValue(fk, out var vs) || vs.Count == 0) whyNot = "its versions could not be read again";
             else if (LoadOrderSetup.IsBlueprint(vs[^1].Plugin.FileName))
                 whyNot = $"{LoadOrderSetup.Display(vs[^1].Plugin.FileName)} has its last copy and loads after every plugin, this patch too";
             else if (cellTargets.Contains(fk) && !plan.Places.ContainsKey(fk)) whyNot = "the cell's place (an interior block or a worldspace) could not be found";
@@ -1273,11 +1276,11 @@ public static class PatchCommand
 
     static string WhyText(Exception e) => e is RefusedException ? SafeText.OneLine(e.Message) : $"{e.GetType().Name}: {SafeText.OneLine(e.Message)}";
 
-    static void RefuseHeldInPart(List<(PluginInfo Plugin, IMajorRecordGetter Rec)> vs, PropertyInfo[] fields, int after)
+    static void RefuseHeldInPart(List<(PluginInfo Plugin, IMajorRecordGetter Rec)> vs, PropertyInfo[] fields, int after, bool olderToo = false)
     {
         var copies = vs.Select(v => v.Rec).ToList();
         foreach (var p in fields)
-            if (FieldCompare.HeldInPart(copies, p, after) is { } h)
+            if (FieldCompare.HeldInPart(copies, p, after, olderToo) is { } h)
                 throw new RefusedException($"{InPartWords} {h.Field}: the copy in {vs[h.At].Plugin.FileName} leaves out {h.Text}, which {vs[h.From].Plugin.FileName}'s copy has");
     }
 
@@ -1325,7 +1328,7 @@ public static class PatchCommand
         var copies = new Copies(vs);
         var (rec, source, getterFields) = Compose(vs, copies);
         // an older partial copy too: its value of the field may be the one to forward
-        RefuseHeldInPart(vs, getterFields, -1);
+        RefuseHeldInPart(vs, getterFields, -1, olderToo: true);
         RefuseUnread(vs, 0);   // --pick may name an older copy
         var byName = getterFields.ToDictionary(p => p.Name);
         var today = new Dictionary<string, int>(source);
