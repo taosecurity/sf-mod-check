@@ -39,6 +39,32 @@ public static class SummaryCommand
         "               0 lists them all. --json always lists every cell.\n" +
         "Exit 0 = summary made, 2 = could not run.";
 
+    public static readonly CommandSpec Spec = new("summary", "Say what one plugin adds and changes.")
+    {
+        Help = "Lists its masters, its records by type, the overrides identical to their master version, the fields its overrides change, " +
+               "and the cells and placed references it touches. An archive with several plugins gets one summary for each. It changes nothing.",
+        Arguments = [new("plugin", "The plugin or mod archive to read. Its masters are found in its folder, then each --masters-dir, then the Data folder.", Accepts.Plugin, Accepts.Archive)
+            { Required = true, Extensions = [".esm", ".esp", ".esl", ".zip", ".7z", ".rar"] }],
+        Options =
+        [
+            CommonOptions.Data,
+            CommonOptions.MastersDirOfPlugin,
+            new("--max", $"Examples listed per type and per field. Cells listed per worldspace too, which is {DefaultCellMax} without it. 0 lists them all. " +
+                         "--json always lists every cell.", Accepts.Integer)
+                { What = "a number of examples (0 = all)", Example = "20", Minimum = 0, Default = $"{DefaultMax}" },
+            new("--json", "Print one JSON object.", Accepts.Switch),
+            CommonOptions.QuietHeading,
+            CommonOptions.Verbose,
+            CommonOptions.Log,
+        ],
+        Returns = [new(OutputKind.Text, "stdout"), new(OutputKind.Json, "stdout") { With = ["--json"] }],
+        ExitCodes =
+        [
+            new(0, ExitResult.Ok, "The summary was made."),
+            new(2, ExitResult.Failed, "It could not run."),
+        ],
+    };
+
     public const int DefaultMax = 5;
     /// <summary>How many characters of a field's value an example shows.</summary>
     public const int ValueWidth = 120;
@@ -160,52 +186,35 @@ public static class SummaryCommand
         int max = DefaultMax;
         bool maxGiven = false;
         using var input = new LoadOrderInput(allowPlugin: true, ArchiveInput.Use.PluginsOnly, "summary", positionalPlugin: true);
-        for (int i = 0; i < a.Length; i++)
+        var reader = new OptionReader(Spec);
+        input.Register(reader, "--data", "--masters-dir");
+        reader.Refuse(o => new($"summary doesn't take {o}: give the plugin or archive itself as the first argument " +
+                               "(sf-mod-check summary MyMod.esm), and say where its masters are with --masters-dir or --data.", $"summary doesn't take {o}"),
+            "--plugin", "--plugins", "--mo2", "--profile", "--extra-data");
+        reader.Value("--max", v =>
         {
-            switch (a[i])
-            {
-                case "--data": case "--masters-dir":
-                    if (input.TryOption(a, ref i, Usage) != true) return 2;
-                    continue;
-                case "--plugin": case "--plugins": case "--mo2": case "--profile": case "--extra-data":
-                    Console.Error.WriteLine($"summary doesn't take {a[i]}: give the plugin or archive itself as the first argument " +
-                                            "(sf-mod-check summary MyMod.esm), and say where its masters are with --masters-dir or --data.");
-                    cantWhy = $"summary doesn't take {a[i]}";
-                    return 2;
-                case "--max":
-                    if (Cli.Value(a, ref i, "a number of examples (0 = all)", Usage) is not { } mx) return 2;
-                    if (!int.TryParse(mx, NumberStyles.None, CultureInfo.InvariantCulture, out max))
-                    {
-                        Console.Error.WriteLine($"--max needs a whole number of examples, 0 or more (0 lists them all), not \"{SafeText.OneLine(mx)}\".");
-                        cantWhy = "--max needs a whole number";
-                        return 2;
-                    }
-                    maxGiven = true;
-                    break;
-                case "--log":
-                    if (Cli.Value(a, ref i, "a file name", Usage) is not { } lf) return 2;
-                    logFile = lf; break;
-                case "--json": json = true; break;
-                case "--verbose": verbose = true; break;
-                case "--quiet": quiet = true; break;
-                case "-h": case "--help": Console.WriteLine(Usage); return 0;
-                default:
-                    if (a[i].StartsWith("--"))
-                    {
-                        Console.Error.WriteLine($"unknown option {a[i]}");
-                        Console.Error.WriteLine(Usage);
-                        return 2;
-                    }
-                    if (target != null)
-                    {
-                        Console.Error.WriteLine($"summary takes one plugin or archive: got {SafeText.OneLine(target)} and {SafeText.OneLine(a[i])}. Run it once for each.");
-                        cantWhy = "more than one plugin or archive given";
-                        return 2;
-                    }
-                    target = a[i];
-                    break;
-            }
+            if (!int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out max))
+                return new($"--max needs a whole number of examples, 0 or more (0 lists them all), not \"{SafeText.OneLine(v)}\".", "--max needs a whole number");
+            maxGiven = true;
+            return null;
+        });
+        reader.Value("--log", v => { logFile = v; });
+        reader.Switch("--json", () => json = true);
+        reader.Switch("--verbose", () => verbose = true);
+        reader.Switch("--quiet", () => quiet = true);
+        reader.Argument(v =>
+        {
+            if (target != null) return new($"summary takes one plugin or archive: got {SafeText.OneLine(target)} and {SafeText.OneLine(v)}. Run it once for each.", "more than one plugin or archive given");
+            target = v;
+            return null;
+        });
+        if (reader.Read(a, out var help) is { } problem)
+        {
+            problem.Print(Usage);
+            cantWhy = problem.Why ?? cantWhy;
+            return 2;
         }
+        if (help) { Console.WriteLine(Usage); return 0; }
         if (target == null)
         {
             Console.Error.WriteLine("summary needs a plugin or a mod archive: sf-mod-check summary MyMod.esm");

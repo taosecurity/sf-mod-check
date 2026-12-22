@@ -23,6 +23,7 @@ public sealed class OptionReader(CommandSpec spec)
 
     readonly Dictionary<string, Taker> values = new(StringComparer.Ordinal);
     readonly Dictionary<string, Action> switches = new(StringComparer.Ordinal);
+    readonly Dictionary<string, Func<string, ArgProblem>> refusals = new(StringComparer.Ordinal);
     Func<string, ArgProblem?>? argument;
 
     /// <summary>What to do with an option's value: null when it is taken, or why it isn't. <paramref name="before"/> can
@@ -51,6 +52,17 @@ public sealed class OptionReader(CommandSpec spec)
         switches.Add(name, set);
     }
 
+    /// <summary>Options the command doesn't take but refuses in its own words (summary --plugins). They aren't in the
+    /// table.</summary>
+    public void Refuse(Func<string, ArgProblem> why, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            if (spec.Option(name) != null) throw new InvalidOperationException($"{spec.Name}: {name} is in the command table, so it can't be refused");
+            refusals.Add(name, why);
+        }
+    }
+
     /// <summary>What to do with each word that isn't an option. Every command needs it: one without arguments refuses the
     /// word in its own terms.</summary>
     public void Argument(Func<string, ArgProblem?> take) => argument = take;
@@ -73,6 +85,7 @@ public sealed class OptionReader(CommandSpec spec)
             ArgProblem? problem;
             if (values.TryGetValue(a[i], out var take))
                 problem = take.Before?.Invoke() ?? TakeAll(a, ref i, Declared(a[i]), take);
+            else if (refusals.TryGetValue(a[i], out var refuse)) problem = refuse(a[i]);
             else if (a[i].StartsWith("--")) problem = new($"unknown option {a[i]}", ShowUsage: true);
             else problem = argument(a[i]);
             if (problem != null) return problem;

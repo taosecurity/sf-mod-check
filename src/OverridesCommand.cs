@@ -40,6 +40,40 @@ public static class OverridesCommand
         "  --max      list at most this many records (default 200; 0 lists them all)\n" +
         "Exit 0 = records listed, 1 = none matched, 2 = could not run.";
 
+    public static readonly CommandSpec Spec = new("overrides", "List the records that two or more mods hold.")
+    {
+        Help = "A mod's override of a record counts, and so does a mod's own new record that another mod overrides. Each record names its " +
+               "plugins in load order, and the last one wins among the mods. Official plugins are never counted. It changes nothing.",
+        Options =
+        [
+            ..LoadOrderInput.Options(allowPlugin: true, ArchiveInput.Use.PluginsOnly, manyPlugins: true).Select(o => o.Name != "--plugin" ? o : o with
+            {
+                Help = "Read this plugin, or the plugins of this mod archive, with its masters and no Plugins.txt. Give it more than once to " +
+                       "compare mods that aren't installed. A later input wins a plugin name clash.",
+            }),
+            new("--type", "Only these record types, with commas between them (DIAL,INFO).", Accepts.RecordType)
+                { What = "record types, comma-separated (DIAL,INFO)", Example = "LCTN", Separator = ',', ValueName = "record types" },
+            new("--min", "List a record when at least this many non-official plugins hold it. Without it, 2, or 1 with --records.", Accepts.Integer)
+                { What = "a number of plugins (1 or more)", Minimum = 1 },
+            new("--records", "A text file of records to look up, one FormKey or console FormID on each line. Only the plugins that may hold " +
+                             "them are read, and the official copies are listed too. A console FormID doesn't go with --plugin.", Accepts.File)
+                { What = "a text file of FormKeys or FormIDs, one per line" },
+            new("--max", "List at most this many records. 0 lists them all.", Accepts.Integer)
+                { What = "a number of records (0 = all)", Example = "20", Minimum = 0, Default = $"{DefaultMax}" },
+            new("--json", "Print one JSON object.", Accepts.Switch),
+            CommonOptions.QuietHeading,
+            CommonOptions.Verbose,
+            CommonOptions.Log,
+        ],
+        Returns = [new(OutputKind.Text, "stdout"), new(OutputKind.Json, "stdout") { With = ["--json"], Records = "records" }],
+        ExitCodes =
+        [
+            new(0, ExitResult.Ok, "Records were listed."),
+            new(1, ExitResult.Attention, "No record matched."),
+            new(2, ExitResult.Failed, "It could not run."),
+        ],
+    };
+
     public const int DefaultMax = 200;
 
     /// <summary>One plugin's copy of a record.</summary>
@@ -111,48 +145,31 @@ public static class OverridesCommand
         int? min = null;
         int max = DefaultMax;
         using var input = new LoadOrderInput(allowPlugin: true, ArchiveInput.Use.PluginsOnly, "overrides", manyPlugins: true);
-        for (int i = 0; i < a.Length; i++)
+        var reader = new OptionReader(Spec);
+        input.Register(reader);
+        reader.Value("--max", v => int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out max) ? null
+            : new($"--max needs a whole number of records, 0 or more (0 lists them all), not \"{SafeText.OneLine(v)}\".", "--max needs a whole number"));
+        reader.Value("--min", v =>
         {
-            if (input.TryOption(a, ref i, Usage) is { } taken) { if (!taken) return 2; continue; }
-            switch (a[i])
-            {
-                case "--max":
-                    if (Cli.Value(a, ref i, "a number of records (0 = all)", Usage) is not { } mx) return 2;
-                    if (!int.TryParse(mx, NumberStyles.None, CultureInfo.InvariantCulture, out max))
-                    {
-                        Console.Error.WriteLine($"--max needs a whole number of records, 0 or more (0 lists them all), not \"{SafeText.OneLine(mx)}\".");
-                        cantWhy = "--max needs a whole number";
-                        return 2;
-                    }
-                    break;
-                case "--min":
-                    if (Cli.Value(a, ref i, "a number of plugins (1 or more)", Usage) is not { } mn) return 2;
-                    if (!int.TryParse(mn, NumberStyles.None, CultureInfo.InvariantCulture, out var mv) || mv < 1)
-                    {
-                        Console.Error.WriteLine($"--min needs a whole number of plugins, 1 or more, not \"{SafeText.OneLine(mn)}\".");
-                        cantWhy = "--min needs a whole number, 1 or more";
-                        return 2;
-                    }
-                    min = mv; break;
-                case "--type":
-                    if (Cli.Value(a, ref i, "record types, comma-separated (DIAL,INFO)", Usage) is not { } t) return 2;
-                    typeArg = t; break;
-                case "--records":
-                    if (Cli.Value(a, ref i, "a text file of FormKeys or FormIDs, one per line", Usage) is not { } rf) return 2;
-                    recordsFile = rf; break;
-                case "--log":
-                    if (Cli.Value(a, ref i, "a file name", Usage) is not { } lf) return 2;
-                    logFile = lf; break;
-                case "--json": json = true; break;
-                case "--verbose": verbose = true; break;
-                case "--quiet": quiet = true; break;
-                case "-h": case "--help": Console.WriteLine(Usage); return 0;
-                default:
-                    Console.Error.WriteLine(a[i].StartsWith("--") ? $"unknown option {a[i]}" : $"overrides takes no record or plugin name on its own: got {SafeText.OneLine(a[i])} (give a plugin with --plugin, records with --records)");
-                    Console.Error.WriteLine(Usage);
-                    return 2;
-            }
+            if (!int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out var mv) || mv < 1)
+                return new($"--min needs a whole number of plugins, 1 or more, not \"{SafeText.OneLine(v)}\".", "--min needs a whole number, 1 or more");
+            min = mv;
+            return null;
+        });
+        reader.Value("--type", v => { typeArg = v; });
+        reader.Value("--records", v => { recordsFile = v; });
+        reader.Value("--log", v => { logFile = v; });
+        reader.Switch("--json", () => json = true);
+        reader.Switch("--verbose", () => verbose = true);
+        reader.Switch("--quiet", () => quiet = true);
+        reader.Argument(v => new($"overrides takes no record or plugin name on its own: got {SafeText.OneLine(v)} (give a plugin with --plugin, records with --records)", ShowUsage: true));
+        if (reader.Read(a, out var help) is { } problem)
+        {
+            problem.Print(Usage);
+            cantWhy = problem.Why ?? cantWhy;
+            return 2;
         }
+        if (help) { Console.WriteLine(Usage); return 0; }
         HashSet<string>? types = null;
         if (typeArg != null)
         {

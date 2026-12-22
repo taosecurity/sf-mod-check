@@ -29,6 +29,24 @@ public static class VoiceFormatCommand
         "  <folder>   reads the loose .wem files under the folder (its sound\\voice\\ folder when it has one)\n" +
         "Exit 0 = report written, 2 = could not run (no input, or no input could be read).";
 
+    public static readonly CommandSpec Spec = new("voice-format", "Report the format of a mod's voice files.")
+    {
+        Help = "Counts the .wem files of each codec, channel count and sample rate, and says how many have a lip file. It is a report, not " +
+               "a check, and it changes nothing.",
+        Arguments =
+        [
+            new("input", "A plugin (its archives and loose voice files are read), a .ba2 archive, or a folder of loose .wem files.", Accepts.Plugin, Accepts.Archive, Accepts.Folder)
+                { Required = true, Repeatable = true, Extensions = [".esm", ".esp", ".esl", ".ba2"] },
+        ],
+        Options = [CommonOptions.Quiet, CommonOptions.Verbose, CommonOptions.Log],
+        Returns = [new(OutputKind.Text, "stdout")],
+        ExitCodes =
+        [
+            new(0, ExitResult.Ok, "The report was written. Some inputs can be unreadable, and each is named."),
+            new(2, ExitResult.Failed, "It could not run: no input, or none could be read."),
+        ],
+    };
+
     /// <summary>The most of one .wem read for its header.</summary>
     public const int HeadBytes = 4096;
 
@@ -121,21 +139,18 @@ public static class VoiceFormatCommand
         var inputs = new List<string>();
         string? logFile = null;
         bool quiet = false, verbose = false;
-        for (int i = 0; i < a.Length; i++)
+        var reader = new OptionReader(Spec);
+        reader.Value("--log", v => { logFile = v; });
+        reader.Switch("--verbose", () => verbose = true);
+        reader.Switch("--quiet", () => quiet = true);
+        reader.Argument(v => { inputs.Add(v); return null; });
+        if (reader.Read(a, out var help) is { } problem)
         {
-            switch (a[i])
-            {
-                case "--log":
-                    if (Cli.Value(a, ref i, "a file name", Usage) is not { } lf) return 2;
-                    logFile = lf; break;
-                case "--verbose": verbose = true; break;
-                case "--quiet": quiet = true; break;
-                case "-h": case "--help": Console.WriteLine(Usage); return 0;
-                default:
-                    if (a[i].StartsWith("--")) { Console.Error.WriteLine($"unknown option {a[i]}"); Console.Error.WriteLine(Usage); return 2; }
-                    inputs.Add(a[i]); break;
-            }
+            problem.Print(Usage);
+            cantWhy = problem.Why ?? cantWhy;
+            return 2;
         }
+        if (help) { Console.WriteLine(Usage); return 0; }
         if (inputs.Count == 0)
         {
             Console.Error.WriteLine("voice-format needs a plugin, an archive or a folder, for example: sf-mod-check voice-format \"MyMod.esm\"");

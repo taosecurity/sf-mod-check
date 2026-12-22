@@ -43,6 +43,40 @@ public static class TextCommand
         "               (a mod file, a program, an .ini, a loose asset, a link to one, the --log file or a folder is refused)\n" +
         "Exit 0 = listed (also when nothing is found), 2 = could not run.";
 
+    public static readonly CommandSpec Spec = new("text", "List every string a player can see that a plugin adds or changes.")
+    {
+        Help = "A new record lists all its strings. An override lists only the strings it changes, each with the master's text. " +
+               "An archive with several plugins gets one section for each. It changes nothing.",
+        Arguments = [new("plugin", "The plugin or mod archive to read. Its masters are found in its folder, then each --masters-dir, then the Data folder.", Accepts.Plugin, Accepts.Archive)
+            { Required = true, Extensions = [".esm", ".esp", ".esl", ".zip", ".7z", ".rar"] }],
+        Options =
+        [
+            CommonOptions.Data,
+            CommonOptions.MastersDirOfPlugin,
+            new("--type", "Only these record types, with commas between them (BOOK,MESG).", Accepts.RecordType)
+                { What = "record types, comma-separated (BOOK,MESG)", Example = "LCTN", Separator = ',', ValueName = "record types" },
+            new("--json", "Print one JSON object instead of the text.", Accepts.Switch),
+            new("--out", "Write the text (or the JSON) to this file, replacing it, and print only the counts. A mod file, a program, an .ini, " +
+                         "a loose asset, a link to one, the --log file or a folder is refused.", Accepts.File)
+                { What = "a file name", Example = "conflict-report", Output = true },
+            CommonOptions.QuietHeading,
+            CommonOptions.Verbose,
+            CommonOptions.Log,
+        ],
+        Returns =
+        [
+            new(OutputKind.Text, "stdout"),
+            new(OutputKind.Json, "stdout") { With = ["--json"] },
+            new(OutputKind.Text, "--out") { With = ["--out"] },
+            new(OutputKind.Json, "--out") { With = ["--out", "--json"] },
+        ],
+        ExitCodes =
+        [
+            new(0, ExitResult.Ok, "The strings were listed. There can be none."),
+            new(2, ExitResult.Failed, "It could not run."),
+        ],
+    };
+
     /// <summary>One string of a record: its path (Name, MenuButtons[2].Text), its text, and for a changed override the
     /// master's text (null when the master has no string there).</summary>
     internal sealed record Str(string Field, string Text, string? Was);
@@ -111,48 +145,30 @@ public static class TextCommand
         string? target = null, logFile = null, typeArg = null, outFile = null;
         bool quiet = false, verbose = false, json = false;
         using var input = new LoadOrderInput(allowPlugin: true, ArchiveInput.Use.PluginsOnly, "text", positionalPlugin: true);
-        for (int i = 0; i < a.Length; i++)
+        var reader = new OptionReader(Spec);
+        input.Register(reader, "--data", "--masters-dir");
+        reader.Refuse(o => new($"text doesn't take {o}: give the plugin or archive itself as the first argument " +
+                               "(sf-mod-check text MyMod.esm), and say where its masters are with --masters-dir or --data.", $"text doesn't take {o}"),
+            "--plugin", "--plugins", "--mo2", "--profile", "--extra-data");
+        reader.Value("--type", v => { typeArg = v; });
+        reader.Value("--out", v => { outFile = v; });
+        reader.Value("--log", v => { logFile = v; });
+        reader.Switch("--json", () => json = true);
+        reader.Switch("--verbose", () => verbose = true);
+        reader.Switch("--quiet", () => quiet = true);
+        reader.Argument(v =>
         {
-            switch (a[i])
-            {
-                case "--data": case "--masters-dir":
-                    if (input.TryOption(a, ref i, Usage) != true) return 2;
-                    continue;
-                case "--plugin": case "--plugins": case "--mo2": case "--profile": case "--extra-data":
-                    Console.Error.WriteLine($"text doesn't take {a[i]}: give the plugin or archive itself as the first argument " +
-                                            "(sf-mod-check text MyMod.esm), and say where its masters are with --masters-dir or --data.");
-                    cantWhy = $"text doesn't take {a[i]}";
-                    return 2;
-                case "--type":
-                    if (Cli.Value(a, ref i, "record types, comma-separated (BOOK,MESG)", Usage) is not { } t) return 2;
-                    typeArg = t; break;
-                case "--out":
-                    if (Cli.Value(a, ref i, "a file name", Usage) is not { } of) return 2;
-                    outFile = of; break;
-                case "--log":
-                    if (Cli.Value(a, ref i, "a file name", Usage) is not { } lf) return 2;
-                    logFile = lf; break;
-                case "--json": json = true; break;
-                case "--verbose": verbose = true; break;
-                case "--quiet": quiet = true; break;
-                case "-h": case "--help": Console.WriteLine(Usage); return 0;
-                default:
-                    if (a[i].StartsWith("--"))
-                    {
-                        Console.Error.WriteLine($"unknown option {a[i]}");
-                        Console.Error.WriteLine(Usage);
-                        return 2;
-                    }
-                    if (target != null)
-                    {
-                        Console.Error.WriteLine($"text takes one plugin or archive: got {SafeText.OneLine(target)} and {SafeText.OneLine(a[i])}. Run it once for each.");
-                        cantWhy = "more than one plugin or archive given";
-                        return 2;
-                    }
-                    target = a[i];
-                    break;
-            }
+            if (target != null) return new($"text takes one plugin or archive: got {SafeText.OneLine(target)} and {SafeText.OneLine(v)}. Run it once for each.", "more than one plugin or archive given");
+            target = v;
+            return null;
+        });
+        if (reader.Read(a, out var help) is { } problem)
+        {
+            problem.Print(Usage);
+            cantWhy = problem.Why ?? cantWhy;
+            return 2;
         }
+        if (help) { Console.WriteLine(Usage); return 0; }
         if (target == null)
         {
             Console.Error.WriteLine("text needs a plugin or a mod archive: sf-mod-check text MyMod.esm");

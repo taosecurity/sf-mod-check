@@ -43,6 +43,33 @@ public static class VoiceLinesCommand
         "                  a UTF-8 file needs SVC_EXPORT_ENCODING=utf-8 set on the Voice Cloner side)\n" +
         "Exit 0 = written (even with no rows), 2 = could not run. Messages and the RESULT line go to stderr.";
 
+    public static readonly CommandSpec Spec = new("voice-lines", "Write a plugin's voiced dialogue lines as a list for voice tools.")
+    {
+        Help = "The list is tab-separated, in the Creation Kit dialogue export's columns, one row for each voice type and file number. " +
+               "Player lines and lines that link a SharedDialog line are left out. Messages and the RESULT line go to standard error.",
+        Arguments = [new("plugin", "The plugin to read. Its masters are found in its folder, then each --masters-dir, then the Data folder.", Accepts.Plugin) { Required = true }],
+        Options =
+        [
+            new("--out", "Write the list to this file instead of standard output. A mod file, a link to one, the --log file, a file stream " +
+                         "or a folder is refused.", Accepts.File)
+                { What = "a file to write the list to", Example = "voice-lines.tsv", Output = true },
+            new("--voice", "A voice type (EditorID) for the lines that name none.", Accepts.Text)
+                { What = "a voice type's EditorID", Repeatable = true, ValueName = "voice type" },
+            new("--utf8", "Write UTF-8. Without it the list is Windows-1252, as the Creation Kit writes it.", Accepts.Switch),
+            CommonOptions.Data,
+            CommonOptions.MastersDirOfPlugin,
+            CommonOptions.Quiet with { Help = "Leave out the tool's name and version line and the progress lines." },
+            CommonOptions.Verbose,
+            CommonOptions.Log,
+        ],
+        Returns = [new(OutputKind.Tsv, "stdout"), new(OutputKind.Tsv, "--out") { With = ["--out"] }],
+        ExitCodes =
+        [
+            new(0, ExitResult.Ok, "The list was written. It can have no rows."),
+            new(2, ExitResult.Failed, "It could not run."),
+        ],
+    };
+
     public const string Header = "VOICE TYPE\tFILENAME\tRESPONSE TEXT\tFACE\tSCRIPT NOTES\tSEX\tFULL PATH\tINFO\tRESPONSE";
 
     /// <summary>One row of the list.</summary>
@@ -80,46 +107,36 @@ public static class VoiceLinesCommand
         bool quiet = false, verbose = false, utf8 = false;
         var voices = new List<string>();
         using var input = new LoadOrderInput(allowPlugin: true, command: "voice-lines", positionalPlugin: true);
-        for (int i = 0; i < a.Length; i++)
+        var reader = new OptionReader(Spec);
+        input.Register(reader, "--data", "--masters-dir");
+        reader.Refuse(o => new($"voice-lines reads one plugin and its masters, so it doesn't take {o}: give the plugin file as the first argument, and its masters' folder with --masters-dir or --data.", ShowUsage: true),
+            "--plugin", "--plugins", "--mo2", "--profile", "--extra-data");
+        reader.Value("--out", v => { outFile = v; });
+        reader.Value("--voice", v =>
         {
-            switch (a[i])
-            {
-                case "--data": case "--masters-dir":
-                    if (input.TryOption(a, ref i, Usage) == false) return 2;
-                    continue;
-                case "--out":
-                    if (Cli.Value(a, ref i, "a file to write the list to", Usage, "voice-lines.tsv") is not { } o) return 2;
-                    outFile = o; break;
-                case "--voice":
-                    if (Cli.Value(a, ref i, "a voice type's EditorID", Usage) is not { } v) return 2;
-                    if (v.Trim().Length == 0) { Console.Error.WriteLine("--voice needs a voice type's EditorID, not an empty name."); return 2; }
-                    if (!Mo2Profile.IsFolderName(v.Trim())) { Console.Error.WriteLine($"--voice {SafeText.OneLine(v.Trim())}: a voice type's EditorID is one folder name, with no \\ / : * ? \" < > | characters and not . or .."); return 2; }
-                    voices.Add(v.Trim()); break;
-                case "--log":
-                    if (Cli.Value(a, ref i, "a file name", Usage) is not { } lf) return 2;
-                    logFile = lf; break;
-                case "--utf8": utf8 = true; break;
-                case "--verbose": verbose = true; break;
-                case "--quiet": quiet = true; break;
-                case "-h": case "--help": Console.WriteLine(Usage); return 0;
-                default:
-                    if (a[i].StartsWith("--"))
-                    {
-                        Console.Error.WriteLine(a[i] is "--plugin" or "--plugins" or "--mo2" or "--profile" or "--extra-data"
-                            ? $"voice-lines reads one plugin and its masters, so it doesn't take {a[i]}: give the plugin file as the first argument, and its masters' folder with --masters-dir or --data."
-                            : $"unknown option {a[i]}");
-                        Console.Error.WriteLine(Usage);
-                        return 2;
-                    }
-                    if (plugin != null)
-                    {
-                        Console.Error.WriteLine($"voice-lines reads one plugin per run: got {plugin} and {a[i]}. Run it once for each plugin.");
-                        return 2;
-                    }
-                    plugin = a[i];
-                    break;
-            }
+            var name = v.Trim();
+            if (!Mo2Profile.IsFolderName(name))
+                return new($"--voice {SafeText.OneLine(name)}: a voice type's EditorID is one folder name, with no \\ / : * ? \" < > | characters and not . or ..");
+            voices.Add(name);
+            return null;
+        });
+        reader.Value("--log", v => { logFile = v; });
+        reader.Switch("--utf8", () => utf8 = true);
+        reader.Switch("--verbose", () => verbose = true);
+        reader.Switch("--quiet", () => quiet = true);
+        reader.Argument(v =>
+        {
+            if (plugin != null) return new($"voice-lines reads one plugin per run: got {plugin} and {v}. Run it once for each plugin.");
+            plugin = v;
+            return null;
+        });
+        if (reader.Read(a, out var help) is { } problem)
+        {
+            problem.Print(Usage);
+            cantWhy = problem.Why ?? cantWhy;
+            return 2;
         }
+        if (help) { Console.WriteLine(Usage); return 0; }
         if (string.IsNullOrWhiteSpace(plugin))
         {
             Console.Error.WriteLine("voice-lines needs the plugin file to read, for example: sf-mod-check voice-lines MyMod.esm --out voice-lines.tsv");

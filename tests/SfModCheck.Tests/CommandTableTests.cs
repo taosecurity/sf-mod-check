@@ -142,6 +142,19 @@ public class CommandTableTests
         Assert.Contains("--one isn't a group", Assert.Throws<InvalidOperationException>(() => r.Group("--one", _ => null, new ArgProblem(""))).Message);
     }
 
+    [Fact]
+    public void An_option_the_command_refuses_gets_its_own_words()
+    {
+        var r = new OptionReader(Sample);
+        r.Value("--name", _ => { });
+        r.Switch("--loud", () => { });
+        r.Argument(_ => null);
+        r.Refuse(o => new ArgProblem($"sample doesn't take {o}"), "--plugin", "--mo2");
+        Assert.Equal("sample doesn't take --mo2", r.Read(["--loud", "--mo2", "x"], out _)?.Message);
+        Assert.Equal("unknown option --data", r.Read(["--data"], out _)?.Message);
+        Assert.Contains("--loud is in the command table", Assert.Throws<InvalidOperationException>(() => r.Refuse(_ => new ArgProblem(""), "--loud")).Message);
+    }
+
     // The rules a list must follow beyond its schema (the command list page, "What a tool must test").
     [Fact]
     public void Every_command_in_the_table_is_well_formed()
@@ -185,6 +198,11 @@ public class CommandTableTests
     [InlineData("CellCommand.cs")]
     [InlineData("LinesCommand.cs")]
     [InlineData("ScenesCommand.cs")]
+    [InlineData("SummaryCommand.cs")]
+    [InlineData("TextCommand.cs")]
+    [InlineData("OverridesCommand.cs")]
+    [InlineData("VoiceLinesCommand.cs")]
+    [InlineData("VoiceFormatCommand.cs")]
     public void A_file_on_the_table_reads_no_option_by_hand(string file) => Assert.DoesNotMatch(new Regex(@"case\s+""--"), Src(file));
 
     [Fact]
@@ -216,6 +234,8 @@ public class CommandTableTests
         Assert.Equal($"{CellCommand.DefaultMax}", CellCommand.Spec.Option("--max")!.Default);
         Assert.Equal($"{LinesCommand.DefaultMax}", LinesCommand.Spec.Option("--max")!.Default);
         Assert.Equal($"{ScenesCommand.DefaultMax}", ScenesCommand.Spec.Option("--max")!.Default);
+        Assert.Equal($"{SummaryCommand.DefaultMax}", SummaryCommand.Spec.Option("--max")!.Default);
+        Assert.Equal($"{OverridesCommand.DefaultMax}", OverridesCommand.Spec.Option("--max")!.Default);
         Assert.Contains($"the limit is {FindCommand.DefaultMax}", FindCommand.Spec.Option("--max")!.Help);
     }
 

@@ -191,10 +191,11 @@ public sealed class LoadOrderInput : IDisposable
     }
 
     /// <summary>Lets the reader of a command on the option table take these options (the command's Spec has the same
-    /// Options).</summary>
-    public void Register(OptionReader reader)
+    /// Options). A command that takes only some of them names those in <paramref name="only"/>.</summary>
+    public void Register(OptionReader reader, params string[] only)
     {
-        foreach (var o in options) reader.Value(o.Name, v => Take(o.Name, v));
+        foreach (var o in options)
+            if (only.Length == 0 || only.Contains(o.Name)) reader.Value(o.Name, v => Take(o.Name, v));
     }
 
     /// <summary>For the commands that aren't on the option table yet. Takes a[i] if it is a load-order option: true when

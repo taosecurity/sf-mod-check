@@ -78,7 +78,8 @@ public sealed record CommandSpec(string Name, string Summary)
 public static class CommandTable
 {
     /// <summary>Every command on the table, in the order a menu shows them.</summary>
-    public static readonly CommandSpec[] All = [CheckCli.Spec, FindCommand.Spec, CellCommand.Spec, LinesCommand.Spec, ScenesCommand.Spec];
+    public static readonly CommandSpec[] All = [CheckCli.Spec, FindCommand.Spec, CellCommand.Spec, LinesCommand.Spec, ScenesCommand.Spec,
+        SummaryCommand.Spec, TextCommand.Spec, OverridesCommand.Spec, VoiceLinesCommand.Spec, VoiceFormatCommand.Spec];
 }
 
 /// <summary>Options that several commands share, declared once. A command that needs another wording or type copies one
@@ -99,6 +100,8 @@ public static class CommonOptions
         { What = "a plugin file (.esm, .esp or .esl)", Excludes = ["--plugins", "--mo2", "--profile", "--extra-data"] };
     public static readonly Param MastersDir = new("--masters-dir", "A folder to look for masters in before the Data folder.", Accepts.Folder)
         { What = "a folder", Example = "\"C:\\MyBuild\\out\"", Repeatable = true };
+    /// <summary>--masters-dir of the commands whose plugin is their first argument.</summary>
+    public static readonly Param MastersDirOfPlugin = MastersDir with { What = "a folder that holds the plugin's masters" };
     public static readonly Param Log = new("--log", "Write a log to this file, for a bug report.", Accepts.File)
         { What = "a file name", Example = "sf-mod-check-log.txt", Output = true };
     public static readonly Param Verbose = new("--verbose", "Also print the log on standard error.", Accepts.Switch);
