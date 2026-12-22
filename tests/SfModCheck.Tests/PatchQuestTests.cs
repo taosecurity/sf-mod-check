@@ -642,6 +642,24 @@ public class PatchQuestTests
         Assert.Contains("is in the patch as the parent of 1 patched topic", game.Report);
     }
 
+    // 0.36.0, code review round 6: a quest that Mutagen can't read in the last mod went in as the parent of a patched line
+    // from the copies before it, so the patch undid that mod's quest
+    [Theory]
+    [InlineData("QUST")]
+    [InlineData("DIAL")]
+    public void A_line_whose_parent_mutagen_cant_read_is_not_built(string sig)
+    {
+        using var game = new Game(BaseDialog);
+        game.Mod("ModA.esm", q => Info(q, "B_Info1").Prompt = "A prompt");
+        game.Mod("ModB.esm", q => Info(q, "B_Info1").StartScenePhase = "B phase");
+        game.Mod("ModC.esm", q => { q.Name = "C quest"; Topic(q).Priority = 70; Topic(q).Responses.Clear(); });
+        PatchCellsTests.MakeUnreadable(Path.Combine(game.Data, "ModC.esm"), sig);
+        var (code, stdout, stderr) = game.Patch();
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("Mutagen can't read ModC.esm's copy", game.Report);
+        Assert.False(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")), stdout);
+    }
+
     [Fact]
     public void Info_responses_are_one_value()
     {

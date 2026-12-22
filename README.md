@@ -576,6 +576,10 @@ flags. Taking the field from the partial form would lose the other parts. The re
 and names the plugin and the missing parts, and the RESULT line says `1 records not built (1 because a partial form holds
 only part of a field)`. Copy the field by hand in xEdit.
 
+A changed object or dialogue line isn't built when Mutagen can't read the copy of its cell, worldspace, topic or quest
+that the game uses (0.36.0). The patch would need that parent record too, and would undo the plugin's copy of it. The
+report lists the object or line under "Not built" and names the plugin. Copy the change by hand in xEdit.
+
 A record whose change is lost to an official `BlueprintShips-*.esm` file isn't built (0.12.0): the game loads those
 files after every plugin, the patch too, so their version would still win. The report lists it under "Not built"
 with that reason, and the RESULT line counts it among the records not built. There is nothing to do by hand for it

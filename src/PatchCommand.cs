@@ -1267,17 +1267,27 @@ public static class PatchCommand
     const string InPartWords = "a partial form holds only part of";
 
     /// <summary>0.36.0: a partial form holds only part of a field that several subrecords make up (a model's light layer
-    /// without its mesh). Taking the field from it would lose the earlier copy's parts, so the record is not built.</summary>
-    sealed class HeldInPartException(string message) : Exception(message);
+    /// without its mesh). Taking the field from it would lose the earlier copy's parts, so the record is not built.
+    /// The same goes for a copy Mutagen can't read (RefuseUnread). The message is the whole reason.</summary>
+    sealed class RefusedException(string message) : Exception(message);
 
-    static string WhyText(Exception e) => e is HeldInPartException ? SafeText.OneLine(e.Message) : $"{e.GetType().Name}: {SafeText.OneLine(e.Message)}";
+    static string WhyText(Exception e) => e is RefusedException ? SafeText.OneLine(e.Message) : $"{e.GetType().Name}: {SafeText.OneLine(e.Message)}";
 
     static void RefuseHeldInPart(List<(PluginInfo Plugin, IMajorRecordGetter Rec)> vs, PropertyInfo[] fields, int after)
     {
         var copies = vs.Select(v => v.Rec).ToList();
         foreach (var p in fields)
             if (FieldCompare.HeldInPart(copies, p, after) is { } h)
-                throw new HeldInPartException($"{InPartWords} {h.Field}: the copy in {vs[h.At].Plugin.FileName} leaves out {h.Text}, which {vs[h.From].Plugin.FileName}'s copy has");
+                throw new RefusedException($"{InPartWords} {h.Field}: the copy in {vs[h.At].Plugin.FileName} leaves out {h.Text}, which {vs[h.From].Plugin.FileName}'s copy has");
+    }
+
+    /// <summary>Code review round 6 of 0.36.0: a cell, worldspace, topic or quest that Mutagen can't read stays in the read
+    /// with only its EditorID (ReadRepair.LeftOut), so a patch made from that copy would undo what the plugin does.</summary>
+    static void RefuseUnread(List<(PluginInfo Plugin, IMajorRecordGetter Rec)> vs, int from)
+    {
+        foreach (var v in vs.Skip(from))
+            if (SfModCheck.ReadRepair.LeftOutOf(v.Plugin.Mod).Contains(v.Rec.FormKey))
+                throw new RefusedException($"Mutagen can't read {v.Plugin.FileName}'s copy of it, so a patch would undo that copy");
     }
 
     /// <summary>The record as the game uses it today: the last full version, with each later (partial) version's own
@@ -1288,6 +1298,7 @@ public static class PatchCommand
             throw new InvalidOperationException("made to fail by a test");
         int baseIdx = vs.FindLastIndex(v => !FieldCompare.IsPartial(v.Rec));
         if (baseIdx < 0) baseIdx = 0;
+        RefuseUnread(vs, baseIdx);
         var rec = CopyOf(vs[baseIdx].Rec);
         // Only fields the record really stores: a reader's own bookkeeping (QuestBinaryOverlay.QuestSubGroupTriggerSpecs,
         // where in the file a group starts) has no counterpart in the record and is never copied.
@@ -1315,6 +1326,7 @@ public static class PatchCommand
         var (rec, source, getterFields) = Compose(vs, copies);
         // an older partial copy too: its value of the field may be the one to forward
         RefuseHeldInPart(vs, getterFields, -1);
+        RefuseUnread(vs, 0);   // --pick may name an older copy
         var byName = getterFields.ToDictionary(p => p.Name);
         var today = new Dictionary<string, int>(source);
         object? Held(string field, int i) => FieldCompare.Get(byName[field], vs[i].Rec);

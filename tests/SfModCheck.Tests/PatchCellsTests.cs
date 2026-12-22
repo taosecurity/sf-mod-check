@@ -991,6 +991,55 @@ public class PatchCellsTests
         Assert.Contains("A field `--pick` (`<FormKey>:<Field>=<plugin>`) now works on any field", Text("CHANGELOG.md"));
     }
 
+    /// <summary>Adds an empty component name (BFCB) to the plugin's one record of this type, a real fault that Mutagen can't
+    /// read, so every command reads the plugin without that record's fields.</summary>
+    internal static void MakeUnreadable(string path, string sig)
+    {
+        var bytes = File.ReadAllBytes(path);
+        int hit = 0;
+        bytes = PluginEdit.Rewrite(bytes, bytes[..(24 + (int)Bytes.U32(bytes, 4))], (rec, stored) => rec.Sig != sig || hit++ > 0 ? null
+            : new PluginEdit.RecordChange(rec.FormId, body => PluginEdit.PackFields(Subrecords.Parse(body, out _).SelectMany(f =>
+                f.Type == "EDID" ? new[] { f, ("BFCB", new byte[] { 0 }), ("BFCE", Array.Empty<byte>()) } : [f]))));
+        Assert.True(hit > 0, $"{path} has no {sig}");
+        File.WriteAllBytes(path, bytes);
+    }
+
+    // 0.36.0, code review round 6: a parent cell or worldspace whose last copy Mutagen can't read went into the patch from
+    // that copy's EditorID alone, "as the game uses it today", and the patch then undid the mod's cell. The objects in it
+    // are now "Not built" with the reason.
+    [Theory]
+    [InlineData("CELL")]
+    [InlineData("WRLD")]
+    public void A_parent_that_mutagen_cant_read_is_not_built(string sig)
+    {
+        using var game = new Game();
+        var (cell, placed) = sig == "CELL" ? (game.Interior, game.RefInterior) : (game.Exterior, game.RefExterior);
+        game.Mod("ModA.esm", (m, b, c) => Move(Game.RefIn(m, c, placed)));
+        game.Mod("ModB.esm", (m, b, c) => Game.RefIn(m, c, placed).Scale = 2);
+        game.Mod("ModC.esm", (m, b, c) => { if (sig == "CELL") Game.CellIn(m, c, cell).WaterHeight = 7; else Game.WorldIn(m, b).WaterEnvironmentMap = "modc.dds"; });
+        MakeUnreadable(Path.Combine(game.Data, "ModC.esm"), sig);
+        var (code, stdout, stderr) = game.Patch("Base.esm", "ModA.esm", "ModB.esm", "ModC.esm");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("Mutagen can't read ModC.esm's copy", File.ReadAllText(Path.Combine(game.Out, "patch-report.md")));
+        Assert.False(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")), stdout);
+    }
+
+    // a copy Mutagen can't read that a later whole copy replaces changes nothing: the parent goes in from the later one
+    [Fact]
+    public void A_parent_whose_unreadable_copy_is_replaced_later_is_built()
+    {
+        using var game = new Game();
+        game.Mod("ModC.esm", (m, b, c) => Game.CellIn(m, c, game.Interior).WaterHeight = 7);
+        MakeUnreadable(Path.Combine(game.Data, "ModC.esm"), "CELL");
+        game.Mod("ModA.esm", (m, b, c) => Move(Game.RefIn(m, c, game.RefInterior)));
+        game.Mod("ModB.esm", (m, b, c) => Game.RefIn(m, c, game.RefInterior).Scale = 2);
+        var (code, stdout, stderr) = game.Patch("Base.esm", "ModC.esm", "ModA.esm", "ModB.esm");
+        Assert.True(code == 0, stdout + stderr);
+        var cell = Assert.Single(game.OpenPatch().EnumerateMajorRecords<ICellGetter>());
+        Assert.Single(cell.Components);
+        Assert.Single(cell.Temporary);
+    }
+
     static void Move(PlacedObject r) => r.Position = new P3Float(10, 20, 30);
 
     static void CheckIsClean(Game game)
