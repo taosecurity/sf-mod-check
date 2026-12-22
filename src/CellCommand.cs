@@ -47,6 +47,42 @@ public static class CellCommand
         "            the counts always cover every reference\n" +
         "Exit 0 = the cell (or point) was found and listed, 2 = could not run (bad arguments, not found, wrong type).";
 
+    public static readonly CommandSpec Spec = new("cell", "List what a cell holds, or what is near a point.")
+    {
+        Help = "Lists every placed reference with its base, its position, the plugin that added it and the plugins that changed it, and the " +
+               "persistent references that a quest alias or a MoveTo can use. It changes nothing.",
+        Arguments = [new("cell", "The cell to list. A console FormID needs the whole load order, so it doesn't go with --plugin.", Accepts.Record) { RecordTypes = ["CELL"] }],
+        Options =
+        [
+            new("--ref", "List the cell that holds this placed reference, with the reference marked.", Accepts.Record)
+                { What = "a placed reference (EditorID, FormKey or console FormID)", Example = "0001A2B3",
+                  RecordTypes = ["REFR", "ACHR", "PGRE", "PMIS", "PARW", "PBAR", "PBEA", "PCON", "PFLA", "PHZD"] },
+            new("--near", "List the references near a point in a worldspace, nearest first. Height is ignored.", Accepts.Group)
+                { What = "a worldspace, then x, y and a radius", Example = "SFBGS001DazraWorld -107.7 -184.2 500",
+                  Parts =
+                  [
+                      new("worldspace", "The worldspace.", Accepts.Record) { RecordTypes = ["WRLD"] },
+                      new("x", "The point's X position, in the game's units.", Accepts.Number),
+                      new("y", "The point's Y position, in the game's units.", Accepts.Number),
+                      new("radius", "How far to look, in the game's units. It must be above 0.", Accepts.Number),
+                  ] },
+            new("--max", "List at most this many references, and at most this many of the persistent ones. 0 lists them all. The counts are always complete.", Accepts.Integer)
+                { What = "a number of references (0 = all)", Example = "20", Minimum = 0, Default = $"{DefaultMax}" },
+            ..LoadOrderInput.Options(allowPlugin: true, ArchiveInput.Use.PluginsOnly),
+            new("--json", "Print one JSON object.", Accepts.Switch),
+            CommonOptions.QuietHeading,
+            CommonOptions.Verbose,
+            CommonOptions.Log,
+        ],
+        OneOf = [["cell", "--ref", "--near"]],
+        Returns = [new(OutputKind.Text, "stdout"), new(OutputKind.Json, "stdout") { With = ["--json"], Records = "references" }],
+        ExitCodes =
+        [
+            new(0, ExitResult.Ok, "The cell or the point was found and listed."),
+            new(2, ExitResult.Failed, "It could not run, or the cell, reference or worldspace was not found."),
+        ],
+    };
+
     public const int DefaultMax = 100;
     /// <summary>The enable parents the text lists at most (largest first); --json lists them all.</summary>
     public const int MaxParentsText = 20;
@@ -145,72 +181,42 @@ public static class CellCommand
         bool quiet = false, verbose = false, json = false;
         int max = DefaultMax;
         using var input = new LoadOrderInput(allowPlugin: true, ArchiveInput.Use.PluginsOnly, "cell");
-        for (int i = 0; i < a.Length; i++)
+        var reader = new OptionReader(Spec);
+        input.Register(reader);
+        reader.Value("--max", v => int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out max) ? null
+            : new($"--max needs a whole number of references, 0 or more (0 lists them all), not \"{SafeText.OneLine(v)}\".", "--max needs a whole number"));
+        reader.Value("--ref", v => { refArg = v.Trim(); return null; },
+            before: () => refArg != null ? new("--ref is given twice: cell lists one cell per run.") : null);
+        reader.Group("--near", v =>
         {
-            if (input.TryOption(a, ref i, Usage) is { } taken) { if (!taken) return 2; continue; }
-            switch (a[i])
-            {
-                case "--max":
-                    if (Cli.Value(a, ref i, "a number of references (0 = all)", Usage) is not { } mx) return 2;
-                    if (!int.TryParse(mx, NumberStyles.None, CultureInfo.InvariantCulture, out max))
-                    {
-                        Console.Error.WriteLine($"--max needs a whole number of references, 0 or more (0 lists them all), not \"{SafeText.OneLine(mx)}\".");
-                        cantWhy = "--max needs a whole number";
-                        return 2;
-                    }
-                    break;
-                case "--ref":
-                    if (refArg != null) { Console.Error.WriteLine("--ref is given twice: cell lists one cell per run."); return 2; }
-                    if (Cli.Value(a, ref i, "a placed reference (EditorID, FormKey or console FormID)", Usage, "0001A2B3") is not { } rv) return 2;
-                    refArg = rv.Trim(); break;
-                case "--near":
-                    if (nearArg != null) { Console.Error.WriteLine("--near is given twice: cell lists one point per run."); return 2; }
-                    if (Cli.Value(a, ref i, "a worldspace, then x, y and a radius", Usage, "SFBGS001DazraWorld -107.7 -184.2 500") is not { } ws) return 2;
-                    nearArg = ws.Trim();
-                    if (i + 3 >= a.Length || a.Skip(i + 1).Take(3).Any(v => v.StartsWith("--")))
-                    {
-                        Console.Error.WriteLine("--near needs four values: the worldspace, x, y and the radius, for example --near SFBGS001DazraWorld -107.7 -184.2 500.");
-                        Console.Error.WriteLine(Usage);
-                        cantWhy = "--near needs a worldspace, x, y and a radius";
-                        return 2;
-                    }
-                    string xs = a[++i], ys = a[++i], rs = a[++i];
-                    if (!Number(xs, out nx) || !Number(ys, out ny))
-                    {
-                        Console.Error.WriteLine($"--near: x and y must be numbers in the game's units (a dot for decimals, such as -107.7), not \"{SafeText.OneLine(xs)}\" and \"{SafeText.OneLine(ys)}\".");
-                        cantWhy = "--near x and y must be numbers";
-                        return 2;
-                    }
-                    if (!Number(rs, out radius) || radius <= 0)
-                    {
-                        Console.Error.WriteLine($"--near: the radius must be a number above 0 in the game's units (such as 500), not \"{SafeText.OneLine(rs)}\".");
-                        cantWhy = "--near needs a radius above 0";
-                        return 2;
-                    }
-                    break;
-                case "--log":
-                    if (Cli.Value(a, ref i, "a file name", Usage) is not { } lf) return 2;
-                    logFile = lf; break;
-                case "--json": json = true; break;
-                case "--verbose": verbose = true; break;
-                case "--quiet": quiet = true; break;
-                case "-h": case "--help": Console.WriteLine(Usage); return 0;
-                default:
-                    if (a[i].StartsWith("--"))
-                    {
-                        Console.Error.WriteLine($"unknown option {a[i]}");
-                        Console.Error.WriteLine(Usage);
-                        return 2;
-                    }
-                    if (cellArg != null)
-                    {
-                        Console.Error.WriteLine($"cell lists one cell per run: got {SafeText.OneLine(cellArg)} and {SafeText.OneLine(a[i])}. Run it once for each cell.");
-                        return 2;
-                    }
-                    cellArg = a[i].Trim();
-                    break;
-            }
+            nearArg = v[0].Trim();
+            if (!Number(v[1], out nx) || !Number(v[2], out ny))
+                return new($"--near: x and y must be numbers in the game's units (a dot for decimals, such as -107.7), not \"{SafeText.OneLine(v[1])}\" and \"{SafeText.OneLine(v[2])}\".",
+                    "--near x and y must be numbers");
+            if (!Number(v[3], out radius) || radius <= 0)
+                return new($"--near: the radius must be a number above 0 in the game's units (such as 500), not \"{SafeText.OneLine(v[3])}\".", "--near needs a radius above 0");
+            return null;
+        },
+            tooFew: new("--near needs four values: the worldspace, x, y and the radius, for example --near SFBGS001DazraWorld -107.7 -184.2 500.",
+                "--near needs a worldspace, x, y and a radius", ShowUsage: true),
+            before: () => nearArg != null ? new("--near is given twice: cell lists one point per run.") : null);
+        reader.Value("--log", v => { logFile = v; });
+        reader.Switch("--json", () => json = true);
+        reader.Switch("--verbose", () => verbose = true);
+        reader.Switch("--quiet", () => quiet = true);
+        reader.Argument(v =>
+        {
+            if (cellArg != null) return new($"cell lists one cell per run: got {SafeText.OneLine(cellArg)} and {SafeText.OneLine(v)}. Run it once for each cell.");
+            cellArg = v.Trim();
+            return null;
+        });
+        if (reader.Read(a, out var help) is { } problem)
+        {
+            problem.Print(Usage);
+            cantWhy = problem.Why ?? cantWhy;
+            return 2;
         }
+        if (help) { Console.WriteLine(Usage); return 0; }
         int given = (cellArg != null ? 1 : 0) + (refArg != null ? 1 : 0) + (nearArg != null ? 1 : 0);
         if (given != 1)
         {

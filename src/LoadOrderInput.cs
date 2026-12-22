@@ -190,8 +190,16 @@ public sealed class LoadOrderInput : IDisposable
         return options.ToArray();
     }
 
-    /// <summary>Takes a[i] if it is a load-order option: true when taken (i is moved past its value), false when its
-    /// value is missing or refused (the error is printed), null when a[i] isn't a load-order option.</summary>
+    /// <summary>Lets the reader of a command on the option table take these options (the command's Spec has the same
+    /// Options).</summary>
+    public void Register(OptionReader reader)
+    {
+        foreach (var o in options) reader.Value(o.Name, v => Take(o.Name, v));
+    }
+
+    /// <summary>For the commands that aren't on the option table yet. Takes a[i] if it is a load-order option: true when
+    /// taken (i is moved past its value), false when its value is missing or refused (the error is printed), null when
+    /// a[i] isn't a load-order option.</summary>
     public bool? TryOption(string[] a, ref int i, string usage)
     {
         var name = a[i];

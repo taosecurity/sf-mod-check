@@ -39,6 +39,39 @@ public static class ScenesCommand
         "  --json       print one JSON object instead\n" +
         "Exit 0 = found (even with problems), 1 = not found, 2 = could not run.";
 
+    public static readonly CommandSpec Spec = new("scenes", "Show an NPC's or a quest's conversations as a tree, and check them.")
+    {
+        Help = "Prints each scene's parts, the player's choices, the answers and where the talk goes next. Then it lists the problems it " +
+               "found and each quest's stages. It changes nothing.",
+        Arguments = [new("record", "The NPC or quest to look at. A console FormID needs the whole load order, so it doesn't go with --plugin.", Accepts.Record) { Required = true, RecordTypes = ["NPC_", "QUST"] }],
+        Options =
+        [
+            new("--hub", "The talk menu scene (EditorID or FormKey), when the one found by counting jumps is wrong.", Accepts.Record)
+                { What = "the talk menu scene: an EditorID or a FormKey", RecordTypes = ["SCEN"] },
+            new("--max", "Show at most this many scenes. 0 shows them all. The problems and stages are always complete.", Accepts.Integer)
+                { What = "a number of scenes (0 = all)", Example = "20", Minimum = 0, Default = $"{DefaultMax}" },
+            new("--out", "Write the tree to this Markdown file and print only the counts.", Accepts.File)
+                { What = "a Markdown file name", Example = "scenes.md", Output = true, ValueName = "Markdown file", Excludes = ["--json"] },
+            ..LoadOrderInput.Options(allowPlugin: true, ArchiveInput.Use.Everything),
+            new("--json", "Print one JSON object.", Accepts.Switch),
+            CommonOptions.QuietHeading,
+            CommonOptions.Verbose,
+            CommonOptions.Log,
+        ],
+        Returns =
+        [
+            new(OutputKind.Markdown, "stdout"),
+            new(OutputKind.Markdown, "--out") { With = ["--out"] },
+            new(OutputKind.Json, "stdout") { With = ["--json"], Records = "scenes" },
+        ],
+        ExitCodes =
+        [
+            new(0, ExitResult.Ok, "The NPC or quest was found. It can have problems, which are listed."),
+            new(1, ExitResult.Attention, "The NPC or quest was not found."),
+            new(2, ExitResult.Failed, "It could not run."),
+        ],
+    };
+
     public const int DefaultMax = 50;
     const string Tool = "sf-mod-check scenes";
 
@@ -87,57 +120,34 @@ public static class ScenesCommand
         // every file: the quest scripts (loose or in the archive's .ba2 files) and .strings are read from the archive too
         using var input = new LoadOrderInput(allowPlugin: true, ArchiveInput.Use.Everything, "scenes");
         input.WholeArchive = true;   // 0.29.0 (PMTW6 row 5): every plugin of an archive, not only the last
-        for (int i = 0; i < a.Length; i++)
+        var reader = new OptionReader(Spec);
+        input.Register(reader);
+        reader.Value("--max", v => int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out max) ? null
+            : new($"--max needs a whole number of scenes, 0 or more (0 shows them all), not \"{SafeText.OneLine(v)}\".", "--max needs a whole number"));
+        reader.Value("--out", v => { outFile = v; });
+        reader.Value("--hub", v =>
         {
-            if (input.TryOption(a, ref i, Usage) is { } taken) { if (!taken) return 2; continue; }
-            switch (a[i])
-            {
-                case "--max":
-                    if (Cli.Value(a, ref i, "a number of scenes (0 = all)", Usage) is not { } mx) return 2;
-                    if (!int.TryParse(mx, NumberStyles.None, CultureInfo.InvariantCulture, out max))
-                    {
-                        Console.Error.WriteLine($"--max needs a whole number of scenes, 0 or more (0 shows them all), not \"{SafeText.OneLine(mx)}\".");
-                        cantWhy = "--max needs a whole number";
-                        return 2;
-                    }
-                    break;
-                case "--log":
-                    if (Cli.Value(a, ref i, "a file name", Usage) is not { } lf) return 2;
-                    logFile = lf; break;
-                case "--out":
-                    if (Cli.Value(a, ref i, "a Markdown file name", Usage, "scenes.md") is not { } of) return 2;
-                    outFile = of; break;
-                case "--hub":
-                    if (Cli.Value(a, ref i, "the talk menu scene: an EditorID or a FormKey", Usage) is not { } hq) return 2;
-                    hubQ = hq.Trim();
-                    // 0.28.0: "Name", eid:Name and editorid:Name are an EditorID, as in find and lines
-                    if (FindCommand.EmptyForcedEditorId(hubQ))
-                    {
-                        Console.Error.WriteLine($"--hub {SafeText.OneLine(hubQ)} {FindCommand.EmptyEditorIdText}");
-                        cantWhy = "--hub: an empty EditorID";
-                        return 2;
-                    }
-                    break;
-                case "--json": json = true; break;
-                case "--verbose": verbose = true; break;
-                case "--quiet": quiet = true; break;
-                case "-h": case "--help": Console.WriteLine(Usage); return 0;
-                default:
-                    if (a[i].StartsWith("--"))
-                    {
-                        Console.Error.WriteLine($"unknown option {a[i]}");
-                        Console.Error.WriteLine(Usage);
-                        return 2;
-                    }
-                    if (q != null)
-                    {
-                        Console.Error.WriteLine($"scenes looks at one NPC or quest per run: got {q} and {a[i]}. Run it once for each.");
-                        return 2;
-                    }
-                    q = a[i].Trim();
-                    break;
-            }
+            hubQ = v.Trim();
+            // 0.28.0: "Name", eid:Name and editorid:Name are an EditorID, as in find and lines
+            return FindCommand.EmptyForcedEditorId(hubQ) ? new($"--hub {SafeText.OneLine(hubQ)} {FindCommand.EmptyEditorIdText}", "--hub: an empty EditorID") : null;
+        });
+        reader.Value("--log", v => { logFile = v; });
+        reader.Switch("--json", () => json = true);
+        reader.Switch("--verbose", () => verbose = true);
+        reader.Switch("--quiet", () => quiet = true);
+        reader.Argument(v =>
+        {
+            if (q != null) return new($"scenes looks at one NPC or quest per run: got {q} and {v}. Run it once for each.");
+            q = v.Trim();
+            return null;
+        });
+        if (reader.Read(a, out var help) is { } problem)
+        {
+            problem.Print(Usage);
+            cantWhy = problem.Why ?? cantWhy;
+            return 2;
         }
+        if (help) { Console.WriteLine(Usage); return 0; }
         if (string.IsNullOrEmpty(q))
         {
             Console.Error.WriteLine("scenes needs the NPC or quest to look at: an EditorID, a FormKey (000803:MyMod.esm) or a console FormID (00005788).");

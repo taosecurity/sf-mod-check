@@ -17,19 +17,33 @@ public sealed record ArgProblem(string Message, string? Why = null, bool ShowUsa
 
 public sealed class OptionReader(CommandSpec spec)
 {
-    readonly Dictionary<string, Func<string, ArgProblem?>> values = new(StringComparer.Ordinal);
+    /// <summary>What to do with an option's values. Before runs first and can refuse the option before its value is read;
+    /// TooFew is the problem when a group has fewer values than its parts.</summary>
+    sealed record Taker(Func<string[], ArgProblem?> Take, Func<ArgProblem?>? Before = null, ArgProblem? TooFew = null);
+
+    readonly Dictionary<string, Taker> values = new(StringComparer.Ordinal);
     readonly Dictionary<string, Action> switches = new(StringComparer.Ordinal);
     Func<string, ArgProblem?>? argument;
 
-    /// <summary>What to do with an option's value: null when it is taken, or why it isn't.</summary>
-    public void Value(string name, Func<string, ArgProblem?> take)
+    /// <summary>What to do with an option's value: null when it is taken, or why it isn't. <paramref name="before"/> can
+    /// refuse the option before its value is read (an option given twice).</summary>
+    public void Value(string name, Func<string, ArgProblem?> take, Func<ArgProblem?>? before = null)
     {
         if (Declared(name).IsSwitch) throw new InvalidOperationException($"{spec.Name}: {name} is a switch in the command table");
-        values.Add(name, take);
+        if (Declared(name).Parts.Length > 0) throw new InvalidOperationException($"{spec.Name}: {name} is a group in the command table");
+        values.Add(name, new(v => take(v[0]), before));
     }
 
     /// <summary>An option whose every value is taken.</summary>
     public void Value(string name, Action<string> take) => Value(name, v => { take(v); return null; });
+
+    /// <summary>What to do with the values of a group, one for each of its parts. <paramref name="tooFew"/> is the problem
+    /// when the command line ends, or another option follows, before the last part.</summary>
+    public void Group(string name, Func<string[], ArgProblem?> take, ArgProblem tooFew, Func<ArgProblem?>? before = null)
+    {
+        if (Declared(name).Parts.Length == 0) throw new InvalidOperationException($"{spec.Name}: {name} isn't a group in the command table");
+        values.Add(name, new(take, before, tooFew));
+    }
 
     public void Switch(string name, Action set)
     {
@@ -58,12 +72,20 @@ public sealed class OptionReader(CommandSpec spec)
             if (switches.TryGetValue(a[i], out var set)) { set(); continue; }
             ArgProblem? problem;
             if (values.TryGetValue(a[i], out var take))
-                problem = TakeValue(a, ref i) is { } v ? take(v) : Missing(a, i, Declared(a[i]));
+                problem = take.Before?.Invoke() ?? TakeAll(a, ref i, Declared(a[i]), take);
             else if (a[i].StartsWith("--")) problem = new($"unknown option {a[i]}", ShowUsage: true);
             else problem = argument(a[i]);
             if (problem != null) return problem;
         }
         return null;
+    }
+
+    static ArgProblem? TakeAll(string[] a, ref int i, Param o, Taker t)
+    {
+        if (TakeValue(a, ref i) is not { } first) return Missing(a, i, o);
+        var all = new List<string> { first };
+        while (all.Count < o.Parts.Length && i + 1 < a.Length && !a[i + 1].StartsWith("--")) all.Add(a[++i]);
+        return all.Count < o.Parts.Length ? t.TooFew : t.Take([.. all]);
     }
 
     /// <summary>The value after option a[i] (and moves i past it), or null when it is missing: at the end, before another

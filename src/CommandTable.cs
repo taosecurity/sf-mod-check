@@ -78,7 +78,7 @@ public sealed record CommandSpec(string Name, string Summary)
 public static class CommandTable
 {
     /// <summary>Every command on the table, in the order a menu shows them.</summary>
-    public static readonly CommandSpec[] All = [CheckCli.Spec];
+    public static readonly CommandSpec[] All = [CheckCli.Spec, FindCommand.Spec, CellCommand.Spec, LinesCommand.Spec, ScenesCommand.Spec];
 }
 
 /// <summary>Options that several commands share, declared once. A command that needs another wording or type copies one
@@ -103,4 +103,6 @@ public static class CommonOptions
         { What = "a file name", Example = "sf-mod-check-log.txt", Output = true };
     public static readonly Param Verbose = new("--verbose", "Also print the log on standard error.", Accepts.Switch);
     public static readonly Param Quiet = new("--quiet", "Leave out the tool's name and version line.", Accepts.Switch);
+    /// <summary>--quiet of the commands that read a load order and print a heading.</summary>
+    public static readonly Param QuietHeading = Quiet with { Help = "Leave out the tool's name and version line, the heading and the progress lines." };
 }

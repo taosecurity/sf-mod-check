@@ -45,6 +45,35 @@ public static class LinesCommand
         "  --json       print one JSON object with every line\n" +
         "Exit 0 = the NPC was found (even with no lines), 1 = not found, 2 = could not run.";
 
+    public static readonly CommandSpec Spec = new("lines", "List the dialogue lines an NPC can speak.")
+    {
+        Help = "Groups the lines by type, counts them, and says whether each line's voice and lip files are there. Lines for the NPC's voice " +
+               "type are listed apart as shared lines. It changes nothing.",
+        Arguments = [new("npc", "The NPC to look at. A console FormID needs the whole load order, so it doesn't go with --plugin.", Accepts.Record) { Required = true, RecordTypes = ["NPC_"] }],
+        Options =
+        [
+            new("--compare", "Count this NPC's lines too, and mark the types the first NPC has none of as missing.", Accepts.Record)
+                { What = "the NPC to compare with: an EditorID, a FormKey or a console FormID", RecordTypes = ["NPC_"] },
+            new("--type", "Keep only lines of this Category (Combat) or Category / Subtype (Combat / Hit). Letter case is ignored.", Accepts.Text)
+                { What = "a line type, such as Combat or \"Combat / Hit\"", Example = "LCTN", ValueName = "line type" },
+            new("--max", "List at most this many lines. 0 lists them all. The counts are always complete.", Accepts.Integer)
+                { What = "a number of lines (0 = all)", Example = "20", Minimum = 0, Default = $"{DefaultMax}" },
+            new("--no-files", "Don't look for the voice and lip files. This is faster.", Accepts.Switch),
+            ..LoadOrderInput.Options(allowPlugin: true, ArchiveInput.Use.Everything),
+            new("--json", "Print one JSON object with every line.", Accepts.Switch),
+            CommonOptions.QuietHeading,
+            CommonOptions.Verbose,
+            CommonOptions.Log,
+        ],
+        Returns = [new(OutputKind.Text, "stdout"), new(OutputKind.Json, "stdout") { With = ["--json"] }],
+        ExitCodes =
+        [
+            new(0, ExitResult.Ok, "The NPC was found. It can have no lines."),
+            new(1, ExitResult.Attention, "The NPC was not found."),
+            new(2, ExitResult.Failed, "It could not run, or the NPC to compare with was not found."),
+        ],
+    };
+
     /// <summary>The lines listed in text by default (--max changes it).</summary>
     public const int DefaultMax = 200;
     /// <summary>The memory guard while reading the dialogue (the same as find --refs).</summary>
@@ -117,50 +146,30 @@ public static class LinesCommand
         int max = DefaultMax;
         // every file: the voice and lip files (loose or in the archive's .ba2 files) and .strings are read from the archive too
         using var input = new LoadOrderInput(allowPlugin: true, ArchiveInput.Use.Everything, "lines");
-        for (int i = 0; i < a.Length; i++)
+        var reader = new OptionReader(Spec);
+        input.Register(reader);
+        reader.Value("--max", v => int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out max) ? null
+            : new($"--max needs a whole number of lines, 0 or more (0 lists them all), not \"{SafeText.OneLine(v)}\".", "--max needs a whole number"));
+        reader.Value("--type", v => { type = v.Trim(); });
+        reader.Value("--compare", v => { refQ = v.Trim(); });
+        reader.Switch("--no-files", () => noFiles = true);
+        reader.Value("--log", v => { logFile = v; });
+        reader.Switch("--json", () => json = true);
+        reader.Switch("--verbose", () => verbose = true);
+        reader.Switch("--quiet", () => quiet = true);
+        reader.Argument(v =>
         {
-            if (input.TryOption(a, ref i, Usage) is { } taken) { if (!taken) return 2; continue; }
-            switch (a[i])
-            {
-                case "--max":
-                    if (Cli.Value(a, ref i, "a number of lines (0 = all)", Usage) is not { } mx) return 2;
-                    if (!int.TryParse(mx, NumberStyles.None, CultureInfo.InvariantCulture, out max))
-                    {
-                        Console.Error.WriteLine($"--max needs a whole number of lines, 0 or more (0 lists them all), not \"{SafeText.OneLine(mx)}\".");
-                        cantWhy = "--max needs a whole number";
-                        return 2;
-                    }
-                    break;
-                case "--type":
-                    if (Cli.Value(a, ref i, "a line type, such as Combat or \"Combat / Hit\"", Usage) is not { } t) return 2;
-                    type = t.Trim(); break;
-                case "--log":
-                    if (Cli.Value(a, ref i, "a file name", Usage) is not { } lf) return 2;
-                    logFile = lf; break;
-                case "--compare":
-                    if (Cli.Value(a, ref i, "the NPC to compare with: an EditorID, a FormKey or a console FormID", Usage) is not { } rq) return 2;
-                    refQ = rq.Trim(); break;
-                case "--no-files": noFiles = true; break;
-                case "--json": json = true; break;
-                case "--verbose": verbose = true; break;
-                case "--quiet": quiet = true; break;
-                case "-h": case "--help": Console.WriteLine(Usage); return 0;
-                default:
-                    if (a[i].StartsWith("--"))
-                    {
-                        Console.Error.WriteLine($"unknown option {a[i]}");
-                        Console.Error.WriteLine(Usage);
-                        return 2;
-                    }
-                    if (q != null)
-                    {
-                        Console.Error.WriteLine($"lines looks at one NPC per run: got {q} and {a[i]}. Run it once for each NPC.");
-                        return 2;
-                    }
-                    q = a[i].Trim();
-                    break;
-            }
+            if (q != null) return new($"lines looks at one NPC per run: got {q} and {v}. Run it once for each NPC.");
+            q = v.Trim();
+            return null;
+        });
+        if (reader.Read(a, out var help) is { } problem)
+        {
+            problem.Print(Usage);
+            cantWhy = problem.Why ?? cantWhy;
+            return 2;
         }
+        if (help) { Console.WriteLine(Usage); return 0; }
         if (string.IsNullOrEmpty(q))
         {
             Console.Error.WriteLine("lines needs the NPC to look at: an EditorID, a FormKey (005788:Starfield.esm) or a console FormID (00005788).");

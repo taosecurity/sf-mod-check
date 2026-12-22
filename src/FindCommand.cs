@@ -113,6 +113,55 @@ public static class FindCommand
         "            gets a leading ' so a spreadsheet doesn't run it. Goes with --where, --editorid-match or --fields.\n" +
         "Exit 0 = found, 1 = not found, 2 = could not run.";
 
+    /// <summary>What a list of records (--where, --editorid-match, --fields) doesn't go with: the options that look at one
+    /// record or at one plugin's whole listing.</summary>
+    static string[] NotWithAList => ["record", "--full", "--versions", "--refs", "--layout", "--raw-diff", "--navmesh", "--stages"];
+
+    public static readonly CommandSpec Spec = new("find", "Look up a record, or list the records that match.")
+    {
+        Help = "Shows which plugin adds a record, which plugins change it, and the winning copy's fields. Give a record to look up, or " +
+               "a plugin alone to list every record it holds, or --where, --editorid-match or --fields to list the records that match. It changes nothing.",
+        Arguments = [new("record", "The record to look up. A console FormID needs the whole load order, so it doesn't go with --plugin.", Accepts.Record)],
+        Options =
+        [
+            new("--type", "Keep only records of this type.", Accepts.RecordType) { What = "a four-letter record type", Example = "LCTN" },
+            new("--where", "List every record whose winning copy matches this filter, such as \"Flags has Unique\" or \"Value = 100\". Every filter given must match.", Accepts.Text)
+                { What = "a filter such as \"Flags has Unique\"", Repeatable = true, ValueName = "filter", Needs = ["--type"], Excludes = NotWithAList },
+            new("--editorid-match", "List every record whose EditorID matches this .NET regular expression. Letter case is ignored.", Accepts.Text)
+                { What = "a regular expression", ValueName = "regular expression", Excludes = NotWithAList },
+            new("--fields", "Print these fields of every listed record. Without a filter it lists every record of the type.", Accepts.Text)
+                { What = "field names separated by commas, such as \"Name,Keywords\"", Repeatable = true, Separator = ',', ValueName = "field names", Needs = ["--type"], Excludes = NotWithAList },
+            new("--full", "Print every value of the winning copy as a tree. For a dialogue topic it also lists the lines.", Accepts.Switch) { Needs = ["record", "--plugin"] },
+            new("--versions", "List every copy of the record and what each one changes.", Accepts.Switch) { Needs = ["record"] },
+            new("--refs", "List the records that point at this record. Over a whole load order this takes a while.", Accepts.Switch) { Needs = ["record"] },
+            new("--layout", "List the winning copy's subrecords as the file stores them.", Accepts.Switch) { Needs = ["record", "--plugin"] },
+            new("--raw-diff", "Compare the copy byte for byte with the copy it overrides.", Accepts.Switch) { Needs = ["record", "--plugin"] },
+            new("--navmesh", "Read a navmesh or a navmesh info map raw.", Accepts.Switch) { Needs = ["record", "--plugin"] },
+            new("--stages", "List a quest's stages, log entries and objectives. Any other record type is refused.", Accepts.Switch) { Needs = ["record"] },
+            new("--max", "List at most this many records. 0 lists them all. Without it the limit is 100, and there is none with --fields or --tsv.", Accepts.Integer)
+                { What = "a number of records (0 = all)", Example = "20", Minimum = 0, Needs = ["--plugin", "--refs", "--where", "--editorid-match", "--fields"] },
+            ..LoadOrderInput.Options(allowPlugin: true, ArchiveInput.Use.PluginsOnly),
+            new("--tsv", "Print the list as a tab-separated table, and everything else on standard error.", Accepts.Switch)
+                { Needs = ["--where", "--editorid-match", "--fields"], Excludes = ["--json"] },
+            new("--json", "Print one JSON object.", Accepts.Switch),
+            CommonOptions.QuietHeading,
+            CommonOptions.Verbose,
+            CommonOptions.Log,
+        ],
+        Returns =
+        [
+            new(OutputKind.Text, "stdout"),
+            new(OutputKind.Json, "stdout") { With = ["--json"], Records = "matches" },
+            new(OutputKind.Tsv, "stdout") { With = ["--tsv"] },
+        ],
+        ExitCodes =
+        [
+            new(0, ExitResult.Ok, "At least one record was found."),
+            new(1, ExitResult.Attention, "No record was found."),
+            new(2, ExitResult.Failed, "It could not run."),
+        ],
+    };
+
     /// <summary>The field lines printed per record at most (the rest are counted on one line).</summary>
     public const int MaxFieldLines = 40;
     /// <summary>The entries printed per list field at most (0.16.1).</summary>
@@ -202,63 +251,44 @@ public static class FindCommand
         var fieldArgs = new List<string>();   // 0.31.0: --fields, --tsv (FindWhere.cs)
         bool tsv = false;
         using var input = new LoadOrderInput(allowPlugin: true, ArchiveInput.Use.PluginsOnly, "find");
-        for (int i = 0; i < a.Length; i++)
+        var reader = new OptionReader(Spec);
+        input.Register(reader);
+        reader.Value("--max", v =>
         {
-            if (input.TryOption(a, ref i, Usage) is { } taken) { if (!taken) return 2; continue; }
-            switch (a[i])
-            {
-                case "--max":
-                    if (Cli.Value(a, ref i, "a number of records (0 = all)", Usage) is not { } mx) return 2;
-                    if (!int.TryParse(mx, NumberStyles.None, CultureInfo.InvariantCulture, out var mn))
-                    {
-                        Console.Error.WriteLine($"--max needs a whole number of records, 0 or more (0 lists them all), not \"{SafeText.OneLine(mx)}\".");
-                        cantWhy = "--max needs a whole number";
-                        return 2;
-                    }
-                    max = mn; break;
-                case "--type":
-                    if (Cli.Value(a, ref i, "a four-letter record type", Usage) is not { } t) return 2;
-                    type = t.ToUpperInvariant(); break;
-                case "--log":
-                    if (Cli.Value(a, ref i, "a file name", Usage) is not { } lf) return 2;
-                    logFile = lf; break;
-                case "--where":
-                    if (Cli.Value(a, ref i, "a filter such as \"Flags has Unique\"", Usage) is not { } wh) return 2;
-                    wheres.Add(wh); break;
-                case "--editorid-match":
-                    if (Cli.Value(a, ref i, "a regular expression", Usage) is not { } em) return 2;
-                    eidMatch = em; break;
-                case "--fields":
-                    if (Cli.Value(a, ref i, "field names separated by commas, such as \"Name,Keywords\"", Usage) is not { } fl) return 2;
-                    fieldArgs.Add(fl); break;
-                case "--tsv": tsv = true; break;
-                case "--json": json = true; break;
-                case "--full": full = true; break;
-                case "--versions": versions = true; break;
-                case "--refs": refs = true; break;
-                case "--layout": layout = true; break;
-                case "--raw-diff": rawDiff = true; break;
-                case "--navmesh": navmesh = true; break;
-                case "--stages": stages = true; break;
-                case "--verbose": verbose = true; break;
-                case "--quiet": quiet = true; break;
-                case "-h": case "--help": Console.WriteLine(Usage); return 0;
-                default:
-                    if (a[i].StartsWith("--"))
-                    {
-                        Console.Error.WriteLine($"unknown option {a[i]}");
-                        Console.Error.WriteLine(Usage);
-                        return 2;
-                    }
-                    if (q != null)
-                    {
-                        Console.Error.WriteLine($"find looks up one record per run: got {q} and {a[i]}. Run it once for each record.");
-                        return 2;
-                    }
-                    q = a[i].Trim();
-                    break;
-            }
+            if (!int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out var n))
+                return new($"--max needs a whole number of records, 0 or more (0 lists them all), not \"{SafeText.OneLine(v)}\".", "--max needs a whole number");
+            max = n;
+            return null;
+        });
+        reader.Value("--type", v => { type = v.ToUpperInvariant(); });
+        reader.Value("--where", wheres.Add);
+        reader.Value("--editorid-match", v => { eidMatch = v; });
+        reader.Value("--fields", fieldArgs.Add);
+        reader.Switch("--tsv", () => tsv = true);
+        reader.Switch("--full", () => full = true);
+        reader.Switch("--versions", () => versions = true);
+        reader.Switch("--refs", () => refs = true);
+        reader.Switch("--layout", () => layout = true);
+        reader.Switch("--raw-diff", () => rawDiff = true);
+        reader.Switch("--navmesh", () => navmesh = true);
+        reader.Switch("--stages", () => stages = true);
+        reader.Value("--log", v => { logFile = v; });
+        reader.Switch("--json", () => json = true);
+        reader.Switch("--verbose", () => verbose = true);
+        reader.Switch("--quiet", () => quiet = true);
+        reader.Argument(v =>
+        {
+            if (q != null) return new($"find looks up one record per run: got {q} and {v}. Run it once for each record.");
+            q = v.Trim();
+            return null;
+        });
+        if (reader.Read(a, out var help) is { } problem)
+        {
+            problem.Print(Usage);
+            cantWhy = problem.Why ?? cantWhy;
+            return 2;
         }
+        if (help) { Console.WriteLine(Usage); return 0; }
         // 0.27.0: --where and --editorid-match list every matching record (FindWhere.cs); all refusals come before any plugin is read
         bool search = wheres.Count > 0 || eidMatch != null || fieldArgs.Count > 0;
         FindWhere.Query? where = null;

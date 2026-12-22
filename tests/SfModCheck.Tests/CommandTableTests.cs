@@ -82,6 +82,66 @@ public class CommandTableTests
         Assert.Contains("--name is in the command table, but the command doesn't read it", Assert.Throws<InvalidOperationException>(() => r.Read([], out _)).Message);
     }
 
+    static readonly CommandSpec Grouped = new("grouped", "A made-up command with a group.")
+    {
+        Options =
+        [
+            new("--at", "A place.", Accepts.Group) { What = "a map, then x", Example = "Mars 5", Parts = [new("map", "The map.", Accepts.Text), new("x", "The X position.", Accepts.Number)] },
+            new("--one", "One value.", Accepts.Text) { What = "a value", Example = "a" },
+            new("--loud", "Say it loudly.", Accepts.Switch),
+        ],
+    };
+
+    /// <summary>Reads args as the grouped command, whose --at and --one are refused the second time.</summary>
+    static (string Taken, ArgProblem? Problem) ReadGrouped(params string[] args)
+    {
+        var taken = new List<string>();
+        bool at = false, one = false;
+        var r = new OptionReader(Grouped);
+        r.Group("--at", v => { at = true; taken.Add("at=" + string.Join("|", v)); return null; }, new ArgProblem("--at needs two values", "too few"),
+            before: () => at ? new ArgProblem("--at twice") : null);
+        r.Value("--one", v => { one = true; taken.Add("one=" + v); return null; }, before: () => one ? new ArgProblem("--one twice") : null);
+        r.Switch("--loud", () => taken.Add("loud"));
+        r.Argument(v => { taken.Add("arg=" + v); return null; });
+        var problem = r.Read(args, out _);
+        return (string.Join(" ", taken), problem);
+    }
+
+    [Fact]
+    public void A_group_takes_one_value_for_each_part()
+    {
+        var (taken, problem) = ReadGrouped("--at", "Mars", "-5", "word", "--loud");
+        Assert.Equal("at=Mars|-5 arg=word loud", taken);
+        Assert.Null(problem);
+    }
+
+    [Theory]
+    [InlineData("--at needs a map, then x after it, for example: --at Mars 5", "--at")]
+    [InlineData("--at needs a map, then x after it, for example: --at Mars 5", "--at", "--loud")]
+    [InlineData("--at needs two values", "--at", "Mars")]
+    [InlineData("--at needs two values", "--at", "Mars", "--loud")]
+    public void A_group_with_too_few_values_is_refused(string message, params string[] args)
+    {
+        var (taken, problem) = ReadGrouped(args);
+        Assert.Equal(message, problem?.Message);
+        Assert.Equal("", taken);
+    }
+
+    [Fact]
+    public void An_option_can_be_refused_before_its_value_is_read()
+    {
+        Assert.Equal(("one=a", "--one twice"), (ReadGrouped("--one", "a", "--one").Taken, ReadGrouped("--one", "a", "--one").Problem?.Message));
+        Assert.Equal("--at twice", ReadGrouped("--at", "Mars", "5", "--at").Problem?.Message);
+    }
+
+    [Fact]
+    public void A_group_and_a_single_value_are_not_mixed_up()
+    {
+        var r = new OptionReader(Grouped);
+        Assert.Contains("--at is a group", Assert.Throws<InvalidOperationException>(() => r.Value("--at", _ => { })).Message);
+        Assert.Contains("--one isn't a group", Assert.Throws<InvalidOperationException>(() => r.Group("--one", _ => null, new ArgProblem(""))).Message);
+    }
+
     // The rules a list must follow beyond its schema (the command list page, "What a tool must test").
     [Fact]
     public void Every_command_in_the_table_is_well_formed()
@@ -121,6 +181,10 @@ public class CommandTableTests
     [InlineData("Program.cs")]
     [InlineData("CheckCli.cs")]
     [InlineData("LoadOrderInput.cs")]
+    [InlineData("FindCommand.cs")]
+    [InlineData("CellCommand.cs")]
+    [InlineData("LinesCommand.cs")]
+    [InlineData("ScenesCommand.cs")]
     public void A_file_on_the_table_reads_no_option_by_hand(string file) => Assert.DoesNotMatch(new Regex(@"case\s+""--"), Src(file));
 
     [Fact]
@@ -144,6 +208,36 @@ public class CommandTableTests
         Assert.Equal(CheckCli.Spec.Option("--max")!.Default, c.Options.MaxPerCheck.ToString());
         Assert.Equal(CheckCli.Spec.Option("--language")!.Default, c.Options.Language);
         Assert.True(c is { DataGiven: false, Quiet: false, Verbose: false, Hints: true, LogFile: null });
+    }
+
+    [Fact]
+    public void The_moved_commands_say_their_real_defaults()
+    {
+        Assert.Equal($"{CellCommand.DefaultMax}", CellCommand.Spec.Option("--max")!.Default);
+        Assert.Equal($"{LinesCommand.DefaultMax}", LinesCommand.Spec.Option("--max")!.Default);
+        Assert.Equal($"{ScenesCommand.DefaultMax}", ScenesCommand.Spec.Option("--max")!.Default);
+        Assert.Contains($"the limit is {FindCommand.DefaultMax}", FindCommand.Spec.Option("--max")!.Help);
+    }
+
+    [Fact]
+    public void The_where_examples_in_the_table_are_filters_find_can_read()
+    {
+        var examples = Regex.Matches(FindCommand.Spec.Option("--where")!.Help, "\"([^\"]+)\"").Select(m => m.Groups[1].Value).ToList();
+        Assert.Equal(2, examples.Count);
+        Assert.All(examples, e => Assert.True(FindWhere.Parse(e, out var why) != null, $"{e}: {why}"));
+    }
+
+    [Fact]
+    public void A_command_on_the_table_takes_the_load_order_options()
+    {
+        using var input = new LoadOrderInput(allowPlugin: true, ArchiveInput.Use.PluginsOnly, "sample");
+        var r = new OptionReader(new CommandSpec("sample", "A made-up command.") { Options = LoadOrderInput.Options(allowPlugin: true, ArchiveInput.Use.PluginsOnly) });
+        input.Register(r);
+        r.Argument(_ => null);
+        Assert.Null(r.Read(["--plugin", "My.esm", "--masters-dir", "A", "--masters-dir", "B"], out _));
+        Assert.Equal("My.esm", input.Plugin);
+        Assert.Equal(["A", "B"], input.MastersDirs);
+        Assert.Contains("--plugin was given twice", r.Read(["--plugin", "Two.esm"], out _)?.Message);
     }
 
     [Fact]
