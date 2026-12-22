@@ -56,15 +56,16 @@ public sealed record CleanRecommend(string Option, int Count, bool Recommended, 
 public static class CleanReports
 {
     /// <summary>Report 10, on the cleaned bytes (cleaning never adds or removes the plugin's own records). Own records
-    /// are found as `edit --set-light` finds them: the stored ID decodes to the plugin itself, which needs the masters'
-    /// styles (styleOf; Starfield numbers full, medium and light masters apart).</summary>
+    /// are found as `edit --set-light` finds them: the stored ID decodes to the plugin itself, one past the end of the
+    /// master list included (DecodeAsRead, 0.36.0), which needs the masters' styles (styleOf; Starfield numbers full,
+    /// medium and light masters apart).</summary>
     public static LightSlot JudgeLight(byte[] bytes, string selfName, Func<string, Style> styleOf)
     {
         var (style, masters, _, records) = PluginEdit.Layout(bytes);
         if (style == Style.Light) return new("light", 0, 0, null);
         if (style == Style.Medium) return new("medium", 0, 0, null);
         var ids = new IdMap(selfName, style, masters.Select(m => (m, styleOf(m))));
-        var own = records.Select(r => (r.Sig, D: ids.Decode(r.FormId))).Where(x => x.D.File == selfName).ToList();
+        var own = records.Select(r => (r.Sig, D: ids.DecodeAsRead(r.FormId))).Where(x => x.D.File == selfName).ToList();
         var outside = own.Where(x => x.D.Local is < 0x800 or > 0xFFF).ToList();
         string? first = outside.Count > 0 ? $"{outside[0].Sig} {outside[0].D.Local:X6}" : null;
         var verdict = outside.Count == 0 ? "set-light" : own.Count <= LightSlot.Capacity ? "compact" : "too many";

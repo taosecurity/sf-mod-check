@@ -106,17 +106,18 @@ public static class PluginEdit
             if (h.Style != Style.Full)
                 throw new EditRefusedException($"{selfName} is already a {h.Style.ToString().ToLowerInvariant()} plugin.",
                     "--set-light only turns a full plugin into a light one; leave it out.");
-            var outside = records.Where(r => ids.Decode(r.FormId) is var d && d.File == selfName && d.Local is < 0x800 or > 0xFFF).ToList();
+            // 0.36.0 (Round 6 A1): a record stored past the end of the master list is the plugin's own too (DecodeAsRead)
+            var outside = records.Where(r => ids.DecodeAsRead(r.FormId) is var d && d.File == selfName && d.Local is < 0x800 or > 0xFFF).ToList();
             if (outside.Count > 0)
             {
                 var first = outside[0];
                 throw new EditRefusedException(
-                    $"{selfName} has {outside.Count} own record{(outside.Count == 1 ? "" : "s")} with an ID outside 000800 to 000FFF (the first is {first.Sig} {ids.Decode(first.FormId).Local:X6}), and a light plugin can only hold those.",
+                    $"{selfName} has {outside.Count} own record{(outside.Count == 1 ? "" : "s")} with an ID outside 000800 to 000FFF (the first is {first.Sig} {ids.DecodeAsRead(first.FormId).Local:X6}), and a light plugin can only hold those.",
                     "Keep it a full plugin, or renumber its records into 000800 to 000FFF in the Creation Kit or xEdit (Compact FormIDs for ESL) first.");
             }
             flags |= Flags.Light;
             changes.Add(new("set-light", null, "type: full -> light"));
-            Log.Write($"edit: set-light, {records.Count(r => ids.Decode(r.FormId).File == selfName)} own records all inside 000800 to 000FFF");
+            Log.Write($"edit: set-light, {records.Count(r => ids.DecodeAsRead(r.FormId).File == selfName)} own records all inside 000800 to 000FFF");
         }
 
         if (plan.Texts.Count > 0)
