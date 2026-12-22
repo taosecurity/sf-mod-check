@@ -29,7 +29,8 @@ public static class Ba2Find
         "  sResourceDataDirsFinal= line. Without both, a note says the game may use the archived copy.\n" +
         "  <pattern>     a file name as the game sees it (\"sound\\voice\\mymod.esm\\npcmguard\\0001a2b3_1.wem\"), or a glob:\n" +
         "                * matches any characters (folders included) and ? one character. Case doesn't matter, and / is\n" +
-        "                the same as \\. Quote it so the shell doesn't expand it.\n" +
+        "                the same as \\. A name with no folder that doesn't start with * (\"quest.pex\") is the whole file name\n" +
+        "                in any folder. Quote it so the shell doesn't expand it.\n" +
         "  --plugins     the load order (default: the game's own Plugins.txt); --mo2 reads an MO2 profile instead\n" +
         "  --extra-data  a folder searched before Data for archives and loose files\n" +
         "  --ini         another INI whose [Archive] lists and loose-file keys count (after Starfield.ini and StarfieldCustom.ini)\n" +
@@ -48,7 +49,8 @@ public static class Ba2Find
         Arguments =
         [
             new("pattern", "A file name under Data as the game sees it, such as sound\\voice\\mymod.esm\\npcmguard\\0001a2b3_1.wem, or a pattern in which * stands for any " +
-                           "characters (folders included) and ? for one. Letter case is ignored, and / is the same as \\.", Accepts.Text) { Required = true },
+                           "characters (folders included) and ? for one. A name with no folder that doesn't start with * is matched against the whole file name in every folder. " +
+                           "Letter case is ignored, and / is the same as \\.", Accepts.Text) { Required = true },
         ],
         Options =
         [
@@ -189,6 +191,13 @@ public static class Ba2Find
         }
         bool glob = wanted.IndexOfAny(['*', '?']) >= 0;
         var match = Ba2Command.Glob(wanted);
+        // 0.36.0: a name with no folder is the file's name in any folder (a leading * already reaches every folder)
+        bool anyFolder = !wanted.Contains('\\') && !wanted.StartsWith('*');
+        bool Named(string name)
+        {
+            var part = anyFolder ? name[(name.LastIndexOf('\\') + 1)..] : name;
+            return glob ? match.IsMatch(part) : part == wanted;
+        }
 
         if (!quiet && !json) Console.Error.WriteLine(byline);
         if (verbose) Log.ToStderr();
@@ -258,7 +267,7 @@ public static class Ba2Find
             int hits = 0;
             foreach (var n in names.Distinct(StringComparer.Ordinal))
             {
-                if (glob ? !match.IsMatch(n) : n != wanted) continue;
+                if (!Named(n)) continue;
                 hits++;
                 bool served = s.Type != "DX10" || n.EndsWith(".dds", StringComparison.Ordinal);
                 if (!found.TryGetValue(n, out var list)) found[n] = list = new();
@@ -275,7 +284,7 @@ public static class Ba2Find
         {
             var t = Stopwatch.StartNew();
             int hits = 0;
-            foreach (var (rel, full) in Loose(index, dir, wanted, glob, match))
+            foreach (var (rel, full) in Loose(index, dir, wanted, glob || anyFolder, Named))
             {
                 if (!looseHits.TryGetValue(rel, out var l)) looseHits[rel] = l = new();
                 if (l.Any(x => cmp.Equals(x.Dir, dir))) continue;   // two spellings of one name (Linux): the first one
@@ -353,12 +362,12 @@ public static class Ba2Find
     }
 
     /// <summary>The loose files under dir that the pattern names, as (normalized name, full path). An exact name is
-    /// looked up as the assets check looks it up; a glob walks only below its fixed folder prefix (all of dir when it
-    /// starts with a wildcard), recursively, linked files and folders included.</summary>
-    static IEnumerable<(string Rel, string Full)> Loose(AssetIndex index, string dir, string wanted, bool glob, System.Text.RegularExpressions.Regex match)
+    /// looked up as the assets check looks it up; a walk (a glob, or a name with no folder) goes only below the
+    /// pattern's fixed folder prefix (all of dir when it has none), recursively, linked files and folders included.</summary>
+    static IEnumerable<(string Rel, string Full)> Loose(AssetIndex index, string dir, string wanted, bool walked, Func<string, bool> named)
     {
         if (!Directory.Exists(dir)) yield break;
-        if (!glob)
+        if (!walked)
         {
             // a part ending in a dot or a space never counts loose, as in the assets check (Windows trims it)
             if (AssetIndex.OddPart(wanted)) yield break;
@@ -370,9 +379,9 @@ public static class Ba2Find
         }
         var parts = wanted.Split('\\');
         var fixedParts = parts.TakeWhile(p => p.IndexOfAny(['*', '?']) < 0).ToList();
-        if (fixedParts.Count == parts.Length) fixedParts.RemoveAt(fixedParts.Count - 1);   // not reached: a glob has a wildcard
+        if (fixedParts.Count == parts.Length) fixedParts.RemoveAt(fixedParts.Count - 1);   // a name with no folder: its one part
         var starts = Folders(dir, fixedParts);
-        if (fixedParts.Count == 0) Log.Write($"ba2 find: the pattern starts with a wildcard, so all of {dir} is walked");
+        if (fixedParts.Count == 0) Log.Write($"ba2 find: the pattern names no folder, so all of {dir} is walked");
         // Linked files and folders (symlinks, junctions, a mod manager's symlink deployment) count, as they do for an
         // exact name (code review 0.27.0 round 7); a link back to a folder it is inside isn't followed, and the depth
         // cap stops any other loop of links.
@@ -399,7 +408,7 @@ public static class Ba2Find
                 foreach (var f in walk)
                 {
                     var rel = Ba2Names.Normalize(Path.GetRelativePath(dir, f));
-                    if (!AssetIndex.OddPart(rel) && match.IsMatch(rel)) results.Add((rel, f));   // as the exact-name path
+                    if (!AssetIndex.OddPart(rel) && named(rel)) results.Add((rel, f));   // as the exact-name path
                 }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"ba2 find: {start} could not be listed ({e.Message})"); }

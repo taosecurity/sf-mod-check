@@ -173,6 +173,52 @@ public class Ba2FindTests(Ba2FindPlugins plugins) : IClassFixture<Ba2FindPlugins
     }
 
     [Fact]
+    public void A_bare_file_name_is_found_in_every_folder_of_archives_and_loose_files()
+    {
+        // 0.36.0: a name without a folder was looked up only at the top of Data, so a file in a folder was NOT FOUND
+        using var g = new Game(plugins);
+        g.Archive("ModA - Main.ba2", "GNRL", @"scripts\made\quest.pex", @"scripts\made\myquest.pex", @"scripts\quest.pex.bak\other.txt");
+        var deep = g.Loose(g.Data, @"Scripts\Other\Quest.pex");
+        g.Loose(g.Data, @"Scripts\Other\MyQuest.pex");
+        var top = g.Loose(g.Data, "quest.pex");
+        var (code, o, e) = g.Run("Quest.pex");
+        Assert.True(code == 0, o + e);
+        Same(["ModA - Main.ba2 (named after ModA.esm)   <- wins"], Holders(o, @"scripts\made\quest.pex"));
+        Same([$"loose: {deep}   <- wins"], Holders(o, @"scripts\other\quest.pex"));
+        Same([$"loose: {top}   <- wins"], Holders(o, "quest.pex"));
+        Assert.DoesNotContain("myquest.pex", o);
+        Assert.DoesNotContain("other.txt", o);
+        Assert.Contains("RESULT: 3 files matched in 1 of 1 archive and 1 loose folder", o);
+    }
+
+    [Fact]
+    public void A_bare_file_name_with_a_wildcard_matches_the_file_name_only()
+    {
+        using var g = new Game(plugins);
+        g.Archive("ModA - Main.ba2", "GNRL", @"scripts\made\quest01.pex", @"scripts\made\myquest01.pex", @"scripts\quest\other.pex");
+        g.Loose(g.Data, @"Scripts\Other\Quest02.pex");
+        g.Loose(g.Data, @"Scripts\Other\MyQuest02.pex");
+        var (code, o, e) = g.Run("quest*.pex");
+        Assert.True(code == 0, o + e);
+        Assert.Contains(@"scripts\made\quest01.pex", o);
+        Assert.Contains(@"scripts\other\quest02.pex", o);
+        Assert.DoesNotContain("myquest", o);
+        Assert.DoesNotContain(@"scripts\quest\other.pex", o);
+        Assert.Contains("RESULT: 2 files matched", o);
+    }
+
+    [Fact]
+    public void A_bare_file_name_that_is_nowhere_is_exit_1()
+    {
+        using var g = new Game(plugins);
+        g.Archive("ModA - Main.ba2", "GNRL", @"scripts\made\myquest.pex");
+        g.Loose(g.Data, @"Scripts\Other\MyQuest.pex");
+        var (code, o, e) = g.Run("quest.pex");
+        Assert.True(code == 1, o + e);
+        Assert.Contains("RESULT: NOT FOUND (no file matches quest.pex in 1 archive and 1 loose folder)", o);
+    }
+
+    [Fact]
     public void An_extra_data_loose_file_wins_over_the_same_file_in_data()
     {
         using var g = new Game(plugins);

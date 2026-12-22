@@ -1824,6 +1824,9 @@ the load order and the INI archive lists and changes nothing.
 - `<pattern>`: a file name as the game sees it, or a glob: `*` matches any characters (folders included) and `?` one
   character. Letter case doesn't matter and `/` is the same as `\`. Quote it so the shell doesn't expand it. A pattern
   that would leave the Data folder is refused.
+- A name with no folder that doesn't start with `*`, such as `quest.pex` or `quest*.pex`, is matched against the whole
+  file name in every folder, in archives and loose folders (since 0.36.0): `quest.pex` finds `scripts\mymod\quest.pex`
+  but not `scripts\mymod\myquest.pex`.
 - It lists, per file name, every archive that holds it (every active plugin's `<plugin> - *.ba2` and the archives the
   INIs list) and every loose folder, in game order, and marks the copy the game uses with `<- wins`: **a loose file
   beats every archive, and a later archive beats an earlier one.** A texture (DX10) archive serves only `.dds` files.

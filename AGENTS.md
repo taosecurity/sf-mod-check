@@ -822,7 +822,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
         sf-mod-check ba2 find "textures\mymod\*" --archives "C:\Downloads\MyMod\Data"
 
     The pattern is a file name as the game sees it, or a glob (`*` any characters, folders included; `?` one character;
-    case and `/` against `\` don't matter; quote it). It lists the archives the load order loads (every active plugin's
+    case and `/` against `\` don't matter; quote it). Since 0.36.0 a name with no folder that doesn't start with `*`
+    (`quest.pex`, `quest*.pex`) is matched against the whole file name in every folder, archived or loose. It lists the archives the load order loads (every active plugin's
     `<plugin> - *.ba2`, the INIs' lists) and the loose folders, in game order, and marks the copy the game uses with `<-
     wins`: a loose file beats every archive and a later archive beats an earlier one. `--archives <folder>` also
     searches `.ba2` files the load order doesn't load (shown as not loaded; they never win), for a mod you haven't
