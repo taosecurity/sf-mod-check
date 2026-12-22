@@ -1,445 +1,1099 @@
-# For each Mutagen link type (getter interface name): a record type its links point to in the official masters, and how often.
-# Made by StarfieldPluginCheck --learn-link-types (Mutagen 0.54.4) from Starfield.esm, sfbgs00d.esm, SFBGS050.esm, BlueprintShips-SFBGS050.esm, BlueprintShips-Starfield.esm, SFBGS003.esm, SFBGS004.esm, SFBGS006.esm, SFBGS007.esm, SFBGS008.esm, SFBGS047.esm, sfta01.esm, sfta02.esm, sfta03.esm, sfta04.esm, sfta05.esm, sfta06.esm, ShatteredSpace.esm.
-# 266486701 links, 1693 pointing nowhere, 7 records Mutagen couldn't read.
-IAcousticSpaceGetter ASPC 353
-IActionRecordGetter AACT 5
-IActivatorGetter ACTI 1101
-IActivatorGetter REFR 2
-IActorValueInformationGetter AVIF 134202
-IActorValueInformationGetter NPC_ 448
-IActorValueModulationGetter AVMD 3
-IAffinityEventGetter AFFE 11185
-IAimAssistModelGetter AAMD 124
-IAimAssistPoseGetter AAPD 40
-IAimModelGetter AMDL 338
-IAimOpticalSightMarkerGetter AOPS 21
-IAliasVoiceTypeGetter FACT 88
-IAliasVoiceTypeGetter FLST 643
-IAliasVoiceTypeGetter NPC_ 84
-IAliasVoiceTypeGetter VTYP 678
-IAmbienceSetGetter AMBS 1088
-IAmmunitionGetter AMMO 350
-IAnimationSoundTagSetGetter STAG 974
-IAObjectModificationGetter OMOD 33857
-IArmorAddonGetter ARMA 2780
-IArmorGetter ARMO 2138
-IArtObjectGetter ARTO 252
-IAStoryManagerNodeGetter SMBN 746
-IAStoryManagerNodeGetter SMEN 86
-IAStoryManagerNodeGetter SMQN 324
-IAtmosphereGetter ATMO 2078
-IAtmosphereGetter REFR 1
-IAttractionRuleGetter AORU 14
-IBaseObjectGetter ACTI 1
-IBaseObjectGetter FLST 35
-IBaseObjectGetter PKIN 300
-IBaseObjectGetter REFR 1
-IBaseObjectGetter STAT 82
-IBiomeGetter BIOM 3351
-IBiomeObjectPackInTargetGetter LVLP 3293
-IBiomeObjectPackInTargetGetter PKIN 46870
-IBiomeObjectPackInTargetGetter REFR 9
-IBodyPartDataGetter BPTD 62
-IBoneModifierGetter BMOD 480
-IBookGetter BOOK 1
-ICameraPathGetter CPTH 262
-ICameraShotGetter CAMS 377
-ICellGetter CELL 41267
-ICellGetter REFR 1
-IClassGetter CLAS 7922
-IClimateGetter CLMT 465
-ICollisionLayerGetter COLL 1273
-ICombatStyleGetter CSTY 6710
-IComplexLocationGetter CELL 100804
-IComplexLocationGetter WRLD 51292
-IConditionRecordGetter CNDF 13833
-IConstructibleObjectGetter COBJ 14097
-IConstructibleObjectTargetGetter AACT 1
-IConstructibleObjectTargetGetter ACTI 5
-IConstructibleObjectTargetGetter ALCH 91
-IConstructibleObjectTargetGetter AMMO 23
-IConstructibleObjectTargetGetter ARMO 21
-IConstructibleObjectTargetGetter BOOK 5
-IConstructibleObjectTargetGetter CONT 179
-IConstructibleObjectTargetGetter FLST 501
-IConstructibleObjectTargetGetter FURN 93
-IConstructibleObjectTargetGetter GBFM 578
-IConstructibleObjectTargetGetter KEYM 2
-IConstructibleObjectTargetGetter LVLI 433
-IConstructibleObjectTargetGetter MISC 205
-IConstructibleObjectTargetGetter MSTT 3
-IConstructibleObjectTargetGetter NPC_ 39
-IConstructibleObjectTargetGetter OMOD 1559
-IConstructibleObjectTargetGetter PKIN 67
-IConstructibleObjectTargetGetter REFR 2
-IConstructibleObjectTargetGetter STAT 70
-IConstructibleObjectTargetGetter TERM 2
-IConstructibleObjectTargetGetter WEAP 9
-ICurve3DGetter CUR3 126
-ICurveTableGetter CURV 22
-IDamageTypeGetter DMGT 1965
-IDebrisGetter DEBR 2
-IDialogBranchGetter DLBR 4859
-IDialogResponsesGetter DIAL 128
-IDialogResponsesGetter GLOB 32
-IDialogResponsesGetter INFO 544734
-IDialogResponsesGetter QUST 18
-IDialogResponsesGetter SCEN 16
-IDialogTopicGetter DIAL 176172
-IEffectRecordGetter ENCH 3
-IEffectRecordGetter SPEL 60
-IEffectSequenceGetter EFSQ 84
-IEffectShaderGetter EFSH 118
-IEmittanceGetter LIGH 126
-IEquipTypeGetter EQUP 1784
-IExplodeSpawnGetter ACTI 3
-IExplodeSpawnGetter EXPL 2
-IExplodeSpawnGetter HAZD 21
-IExplodeSpawnGetter MISC 1
-IExplodeSpawnGetter MSTT 6
-IExplodeSpawnGetter PKIN 1
-IExplosionGetter EXPL 1027
-IExternalBaseTemplateGetter GBFM 12034
-IExternalBaseTemplateGetter LVLB 6449
-IFactionGetter FACT 17295
-IFloraGetter FLOR 45246
-IFogVolumeGetter FOGV 14933
-IFootstepGetter FSTP 275
-IFootstepSetGetter FSTS 233
-IFormListGetter FLST 15108
-IFurnitureGetter FURN 802
-IGameplayOptionGetter GPOF 31
-IGameplayOptionsGroupGetter GPOG 1
-IGenericBaseFormGetter GBFM 64537
-IGenericBaseFormTemplateGetter GBFT 3912
-IGlobalGetter GLOB 58833
-IGrassGetter GRAS 377
-IGroundCoverGetter GCVR 1256
-IHarvestTargetGetter LVLI 125
-IHarvestTargetGetter MISC 174
-IHazardGetter HAZD 1073
-IHeadPartGetter HDPT 42162
-IIdleAnimationGetter IDLE 30960
-IIdleRelationGetter AACT 437
-IIdleRelationGetter IDLE 740
-IImageSpaceAdapterGetter IMAD 534
-IImageSpaceGetter IMAD 38
-IImageSpaceGetter IMGS 36364
-IImpactDataSetGetter IPDS 1264
-IImpactGetter IPCT 31016
-IInstanceNamingRulesGetter INNR 391
-IItemGetter ACTI 92
-IItemGetter ALCH 1729
-IItemGetter AMMO 226
-IItemGetter ARMO 2551
-IItemGetter BOOK 621
-IItemGetter CONT 14
-IItemGetter FLOR 158
-IItemGetter IRES 6577
-IItemGetter KEYM 93
-IItemGetter LGDI 569
-IItemGetter LVLI 16195
-IItemGetter MISC 4550
-IItemGetter MSTT 134
-IItemGetter PDCL 6
-IItemGetter STAT 18
-IItemGetter WEAP 707
-IKeyGetter KEYM 2749
-IKeywordGetter KYWD 642400
-IKeywordLinkedReferenceGetter KYWD 998910
-ILandscapeTextureGetter LTEX 5050
-ILayeredMaterialSwapGetter LMSW 4505875
-ILayerGetter LAYR 8249221
-ILegendaryItemGetter LGDI 124
-ILensFlareGetter LENS 36
-ILeveledBaseFormTargetGetter GBFM 1311
-ILeveledBaseFormTargetGetter LVLB 18
-ILeveledItemGetter LVLI 5475
-ILeveledPackInTargetGetter LVLP 12
-ILeveledPackInTargetGetter PKIN 344
-ILightGetter LIGH 483
-ILightingTemplateGetter LGTM 971
-ILocationGetter LCTN 44386
-ILocationGetter REFR 1
-ILocationOwnerGetter FACT 30
-ILocationReferenceTypeGetter LCRT 232465
-IMagicEffectGetter MGEF 3803
-IMaterialPathGetter MTPT 744
-IMaterialTypeGetter MATT 34563
-IMeleeAimAssistModelGetter MAAM 19
-IMessageGetter MESG 556
-IMiscItemGetter MISC 1690
-IMorphableObjectGetter MRPH 1377
-IMovementTypeGetter MOVT 36
-IMusicTrackGetter MUST 395
-IMusicTypeGetter MUSC 848
-INavigationMeshGetter ARMA 14
-INavigationMeshGetter ARMO 14
-INavigationMeshGetter CELL 98
-INavigationMeshGetter DIAL 56
-INavigationMeshGetter INFO 42
-INavigationMeshGetter NAVM 1040001
-INavigationMeshGetter NPC_ 28
-INavigationMeshGetter REFR 2123
-INavigationMeshGetter RFGP 112
-INpcGetter NPC_ 66860
-INpcSpawnGetter CELL 105
-INpcSpawnGetter LVLN 127
-INpcSpawnGetter LVSC 29
-INpcSpawnGetter NPC_ 2592
-INpcTemplateTargetGetter BMMO 927
-INpcTemplateTargetGetter LVLN 6017
-INpcTemplateTargetGetter NPC_ 51355
-IObjectEffectGetter ENCH 61
-IObjectIdGetter ACTI 32
-IObjectIdGetter ALCH 1
-IObjectIdGetter FACT 12
-IObjectIdGetter FLST 6
-IObjectIdGetter FURN 21
-IObjectIdGetter PKIN 86
-IObjectIdGetter SPEL 3
-IObjectIdGetter STAT 8
-IObjectIdGetter WEAP 3
-IObjectModificationGetter DOOR 242
-IObjectModificationGetter MISC 139
-IObjectModificationGetter NPC_ 96
-IObjectModificationGetter OMOD 1172
-IObjectModificationGetter STAT 435
-IObjectSwapGetter OSWP 13
-IOutfitGetter OTFT 5994
-IOutfitTargetGetter ARMO 736
-IOutfitTargetGetter LVLI 409
-IOwnerGetter FACT 85675
-IOwnerGetter NPC_ 14077
-IPackageGetter PACK 21470
-IPackInGetter PKIN 7815088
-IPerkGetter IRES 3
-IPerkGetter PERK 9053
-IPlaceableObjectGetter ACTI 107046
-IPlaceableObjectGetter ALCH 54136
-IPlaceableObjectGetter AMMO 245
-IPlaceableObjectGetter AOPF 2462
-IPlaceableObjectGetter ARMO 2333
-IPlaceableObjectGetter ASPC 54308
-IPlaceableObjectGetter BMMO 124421
-IPlaceableObjectGetter BNDS 38543
-IPlaceableObjectGetter BOOK 4538
-IPlaceableObjectGetter CONT 39768
-IPlaceableObjectGetter DOOR 39940
-IPlaceableObjectGetter FLOR 11052
-IPlaceableObjectGetter FLST 6
-IPlaceableObjectGetter FURN 181238
-IPlaceableObjectGetter GBFM 1918
-IPlaceableObjectGetter GRAS 16
-IPlaceableObjectGetter IDLM 24346
-IPlaceableObjectGetter IRES 24
-IPlaceableObjectGetter KEYM 408
-IPlaceableObjectGetter LIGH 667404
-IPlaceableObjectGetter LVLI 48266
-IPlaceableObjectGetter LVLP 4277
-IPlaceableObjectGetter MISC 433173
-IPlaceableObjectGetter MSTT 818115
-IPlaceableObjectGetter NPC_ 19171
-IPlaceableObjectGetter PDCL 1849447
-IPlaceableObjectGetter PKIN 444390
-IPlaceableObjectGetter SCOL 69
-IPlaceableObjectGetter SECH 7940
-IPlaceableObjectGetter SOUN 113040
-IPlaceableObjectGetter SPEL 7
-IPlaceableObjectGetter STAT 10794067
-IPlaceableObjectGetter TERM 6350
-IPlaceableObjectGetter TXST 160
-IPlaceableObjectGetter WEAP 1736
-IPlacedGetter ACHR 44234
-IPlacedGetter PGRE 1005
-IPlacedGetter PHZD 910
-IPlacedGetter REFR 16332642
-IPlacedNpcGetter ACHR 2858
-IPlacedNpcGetter REFR 139
-IPlacedObjectGetter DOOR 3950
-IPlacedObjectGetter INFO 4
-IPlacedObjectGetter MISC 2
-IPlacedObjectGetter NAVM 8
-IPlacedObjectGetter NPC_ 182
-IPlacedObjectGetter PKIN 2
-IPlacedObjectGetter REFR 3514656
-IPlacedObjectGetter RFGP 5
-IPlacedObjectGetter STAT 93708
-IPlacedObjectGetter TRNS 1
-IPlacedSimpleGetter ACHR 27
-IPlacedSimpleGetter REFR 14286
-IPlanetContentManagerBranchNodeGetter PCBN 2433
-IPlanetContentManagerContentNodeGetter PCCN 1878
-IPlanetContentTargetGetter LVLP 12
-IPlanetContentTargetGetter PKIN 631
-IPlanetContentTargetGetter REFR 5
-IPlanetContentTargetGetter WRLD 1499
-IPlanetGetter PNDT 43
-IPlanetParentNodeGetter PCBN 366
-IPlanetParentNodeGetter PCMT 17
-IProjectedDecalGetter PDCL 343
-IProjectileGetter PROJ 5804
-IQuestGetter QUST 300441
-IRaceGetter RACE 12875
-IReferenceGroupGetter RFGP 3538285
-IRegionGetter REGN 47
-IRelatableGetter FACT 1505
-IResearchProjectGetter RSPJ 1293
-IResearchResourceTargetGetter ALCH 29
-IResearchResourceTargetGetter IRES 363
-IResourceGenerationDataGetter RSGD 432
-IResourceGetter IRES 707
-IResourceTargetGetter COBJ 300
-IReverbParametersGetter REVB 813
-ISceneGetter SCEN 34529
-IShaderParticleGeometryGetter SPGD 1
-ISnapTemplateBehaviorGetter STBH 2
-ISnapTemplateGetter STBH 578
-ISnapTemplateGetter STMP 2017
-ISnapTemplateNodeGetter STND 3856
-ISpeechChallengeGetter SPCH 1257
-ISpellGetter ENCH 2
-ISpellGetter SPEL 1218
-ISpellRecordGetter SPEL 375
-IStarfieldMajorRecordGetter AACT 214
-IStarfieldMajorRecordGetter ACHR 194
-IStarfieldMajorRecordGetter ACTI 445
-IStarfieldMajorRecordGetter AFFE 1587
-IStarfieldMajorRecordGetter ALCH 203
-IStarfieldMajorRecordGetter AMDL 42
-IStarfieldMajorRecordGetter AMMO 38
-IStarfieldMajorRecordGetter AOPS 83
-IStarfieldMajorRecordGetter ARMA 1
-IStarfieldMajorRecordGetter ARMO 543
-IStarfieldMajorRecordGetter ARTO 73
-IStarfieldMajorRecordGetter ATMO 1
-IStarfieldMajorRecordGetter AVIF 5994
-IStarfieldMajorRecordGetter BIOM 1
-IStarfieldMajorRecordGetter BNDS 5
-IStarfieldMajorRecordGetter BOOK 454
-IStarfieldMajorRecordGetter CELL 2135
-IStarfieldMajorRecordGetter CLFM 20
-IStarfieldMajorRecordGetter CNDF 375
-IStarfieldMajorRecordGetter COBJ 377
-IStarfieldMajorRecordGetter COLL 2
-IStarfieldMajorRecordGetter CONT 166
-IStarfieldMajorRecordGetter CPTH 7
-IStarfieldMajorRecordGetter CSTY 26
-IStarfieldMajorRecordGetter CURV 90
-IStarfieldMajorRecordGetter DIAL 27
-IStarfieldMajorRecordGetter DMGT 318
-IStarfieldMajorRecordGetter DOOR 1
-IStarfieldMajorRecordGetter EFSH 78
-IStarfieldMajorRecordGetter ENCH 136
-IStarfieldMajorRecordGetter EQUP 10
-IStarfieldMajorRecordGetter EXPL 357
-IStarfieldMajorRecordGetter FACT 1949
-IStarfieldMajorRecordGetter FLOR 7
-IStarfieldMajorRecordGetter FLST 5409
-IStarfieldMajorRecordGetter FSTS 1
-IStarfieldMajorRecordGetter FURN 256
-IStarfieldMajorRecordGetter FXPD 31
-IStarfieldMajorRecordGetter GBFM 1975
-IStarfieldMajorRecordGetter GBFT 2
-IStarfieldMajorRecordGetter GLOB 16117
-IStarfieldMajorRecordGetter GPOF 6
-IStarfieldMajorRecordGetter GWED 1
-IStarfieldMajorRecordGetter HAZD 158
-IStarfieldMajorRecordGetter HDPT 174
-IStarfieldMajorRecordGetter IDLE 97
-IStarfieldMajorRecordGetter IDLM 1
-IStarfieldMajorRecordGetter IMAD 73
-IStarfieldMajorRecordGetter IMGS 6
-IStarfieldMajorRecordGetter INFO 1
-IStarfieldMajorRecordGetter INNR 4
-IStarfieldMajorRecordGetter IPCT 4
-IStarfieldMajorRecordGetter IPDS 2
-IStarfieldMajorRecordGetter IRES 144
-IStarfieldMajorRecordGetter KEYM 360
-IStarfieldMajorRecordGetter KYWD 15577
-IStarfieldMajorRecordGetter LCRT 832
-IStarfieldMajorRecordGetter LCTN 1372
-IStarfieldMajorRecordGetter LENS 1
-IStarfieldMajorRecordGetter LGDI 7
-IStarfieldMajorRecordGetter LIGH 7
-IStarfieldMajorRecordGetter LMSW 520
-IStarfieldMajorRecordGetter LVLB 12
-IStarfieldMajorRecordGetter LVLI 1124
-IStarfieldMajorRecordGetter LVLN 24
-IStarfieldMajorRecordGetter LVSC 221
-IStarfieldMajorRecordGetter MATT 15
-IStarfieldMajorRecordGetter MESG 3708
-IStarfieldMajorRecordGetter MGEF 14
-IStarfieldMajorRecordGetter MISC 2443
-IStarfieldMajorRecordGetter MOVT 4
-IStarfieldMajorRecordGetter MSTT 138
-IStarfieldMajorRecordGetter MTPT 1
-IStarfieldMajorRecordGetter MUSC 134
-IStarfieldMajorRecordGetter NAVM 472
-IStarfieldMajorRecordGetter NPC_ 1254
-IStarfieldMajorRecordGetter OMOD 31
-IStarfieldMajorRecordGetter OTFT 69
-IStarfieldMajorRecordGetter PACK 177
-IStarfieldMajorRecordGetter PCMT 5
-IStarfieldMajorRecordGetter PERK 853
-IStarfieldMajorRecordGetter PHZD 2
-IStarfieldMajorRecordGetter PKIN 2916
-IStarfieldMajorRecordGetter PMFT 65
-IStarfieldMajorRecordGetter PNDT 1
-IStarfieldMajorRecordGetter PROJ 56
-IStarfieldMajorRecordGetter QUST 34771
-IStarfieldMajorRecordGetter RACE 257
-IStarfieldMajorRecordGetter REFR 1569484
-IStarfieldMajorRecordGetter REVB 1
-IStarfieldMajorRecordGetter RFGP 3
-IStarfieldMajorRecordGetter RSGD 11
-IStarfieldMajorRecordGetter RSPJ 2
-IStarfieldMajorRecordGetter SCEN 2608
-IStarfieldMajorRecordGetter SFBK 1
-IStarfieldMajorRecordGetter SOUN 10
-IStarfieldMajorRecordGetter SPEL 402
-IStarfieldMajorRecordGetter STAT 601
-IStarfieldMajorRecordGetter STND 79
-IStarfieldMajorRecordGetter TMLM 22
-IStarfieldMajorRecordGetter TRAV 68
-IStarfieldMajorRecordGetter TRNS 1
-IStarfieldMajorRecordGetter VTYP 2090
-IStarfieldMajorRecordGetter WEAP 953
-IStarfieldMajorRecordGetter WRLD 5
-IStarfieldMajorRecordGetter WTHR 1
-IStarfieldMajorRecordGetter WTHS 14
-IStarfieldMajorRecordGetter WWED 1496
-IStarfieldMajorRecordGetter ZOOM 145
-IStaticGetter STAT 2612
-IStaticTargetGetter STAT 83
-ISunPresetGetter SUNP 169
-ISurfaceBlockGetter SFBK 70012
-ISurfacePatternGetter REFR 2
-ISurfacePatternGetter SFPT 198574112
-ISurfacePatternStyleGetter PTST 720
-ISurfaceTreeGetter SFTR 1520
-ITerminalGetter TMLM 808
-ITerminalMenuGetter TMLM 2049
-ITextureSetGetter TXST 1
-ITimeOfDayRecordGetter TODD 1461
-ITransformGetter TRNS 9803
-ITraversalGetter TRAV 35709
-IVoiceTypeGetter VTYP 503843
-IVoiceTypeOrListGetter FLST 2407
-IVoiceTypeOrListGetter VTYP 19849
-IWaterGetter WATR 1212
-IWeaponBarrelModelGetter WBAR 126
-IWeaponGetter WEAP 54
-IWeatherGetter WTHR 22
-IWeatherSettingGetter IMGS 86
-IWeatherSettingGetter WTHS 375
-IWorldspaceGetter WRLD 252110
-IWWiseEventDataGetter WWED 678
-IZoomGetter ZOOM 333
+# For each Mutagen link type (getter interface name) and field: a record type the field's links point to in the official masters, and how often.
+# A field is <record type>.<field>, or <part>.<field> for a part that several record types share. Links that may go to any record aren't listed.
+# Made by sf-mod-check --learn-link-types (Mutagen 0.55.0) from Starfield.esm, sfbgs00d.esm, SFBGS050.esm, BlueprintShips-SFBGS050.esm, BlueprintShips-Starfield.esm, SFBGS003.esm, SFBGS004.esm, SFBGS006.esm, SFBGS007.esm, SFBGS008.esm, SFBGS047.esm, sfta01.esm, sfta02.esm, sfta03.esm, sfta04.esm, sfta05.esm, sfta06.esm, ShatteredSpace.esm.
+# 231506498 links, 1076 pointing nowhere, 0 records Mutagen couldn't read, 0 records with a link in no known field.
+IAObjectModificationGetter LegendaryMod.ObjectMod OMOD 3794
+IAObjectModificationGetter ObjectModInclude.Mod OMOD 2466
+IAObjectModificationGetter ObjectTemplateInclude.Mod OMOD 27581
+IAObjectModificationGetter WEAP.EmbeddedWeaponMod OMOD 16
+IAStoryManagerNodeGetter SMBN.Parent SMBN 130
+IAStoryManagerNodeGetter SMBN.Parent SMEN 43
+IAStoryManagerNodeGetter SMBN.PreviousSibling SMBN 120
+IAStoryManagerNodeGetter SMBN.PreviousSibling SMQN 22
+IAStoryManagerNodeGetter SMEN.Parent SMBN 22
+IAStoryManagerNodeGetter SMEN.PreviousSibling SMEN 20
+IAStoryManagerNodeGetter SMQN.Parent SMBN 449
+IAStoryManagerNodeGetter SMQN.Parent SMEN 23
+IAStoryManagerNodeGetter SMQN.PreviousSibling SMBN 25
+IAStoryManagerNodeGetter SMQN.PreviousSibling SMQN 302
+IAcousticSpaceGetter CELL.AcousticSpace ASPC 351
+IActionRecordGetter Animation.Action AACT 2
+IActivatorGetter StoredTraversalsComponentItem.Activator ACTI 1101
+IActivatorGetter StoredTraversalsComponentItem.Activator REFR 2
+IActorValueInformationGetter AFFE.ActorValue AVIF 1552
+IActorValueInformationGetter BodyPart.ActorValue AVIF 142
+IActorValueInformationGetter DamageTypeItem.ResistanceActorValue AVIF 10
+IActorValueInformationGetter EQUP.ConditionActorValue AVIF 12
+IActorValueInformationGetter GetBaseValueConditionData.FirstParameter AVIF 16
+IActorValueInformationGetter GetValueConditionData.FirstParameter AVIF 3937
+IActorValueInformationGetter GetValueCurrentLocationConditionData.FirstParameter AVIF 117
+IActorValueInformationGetter GetValuePercentConditionData.FirstParameter AVIF 52
+IActorValueInformationGetter IRES.ActorValue AVIF 298
+IActorValueInformationGetter LastCrippledConditionConditionData.FirstParameter AVIF 116
+IActorValueInformationGetter MGEF.ResistValue AVIF 72
+IActorValueInformationGetter MGEF.SecondActorValue AVIF 441
+IActorValueInformationGetter ObjectProperty.ActorValue AVIF 123878
+IActorValueInformationGetter ObjectProperty.ActorValue NPC_ 448
+IActorValueInformationGetter PerkEntryPointModifyActorValue.ActorValue AVIF 160
+IActorValueInformationGetter SecondaryDamageItem.ActorValue AVIF 9
+IActorValueModulationGetter AVMD.Parent AVMD 3
+IAffinityEventGetter AFFE.AddToEvent AFFE 41
+IAffinityEventGetter DIAL.AffinityEvent AFFE 2012
+IAffinityEventGetter INFO.AffinityEvent AFFE 2353
+IAffinityEventGetter QuestStageCompleteData.AffinityChange AFFE 61
+IAimAssistModelGetter WEAP.AimAssistTemplate AAMD 124
+IAimAssistPoseGetter RACE.AimAssistPose AAPD 40
+IAimModelGetter WEAP.AimModel AMDL 338
+IAimOpticalSightMarkerGetter WEAP.AimOpticalSightModel AOPS 21
+IAliasVoiceTypeGetter QuestReferenceAlias.VoiceTypes FACT 88
+IAliasVoiceTypeGetter QuestReferenceAlias.VoiceTypes FLST 643
+IAliasVoiceTypeGetter QuestReferenceAlias.VoiceTypes NPC_ 84
+IAliasVoiceTypeGetter QuestReferenceAlias.VoiceTypes VTYP 678
+IAmbienceSetGetter ASPC.AmbientSet AMBS 633
+IAmbienceSetGetter BIOM.AmbienceSet AMBS 433
+IAmbienceSetGetter WRLD.AmbienceSet AMBS 22
+IAmmunitionGetter WEAP.AmmoType AMMO 350
+IAnimationSoundTagSetGetter SoundTagComponent.AnimationSound STAG 974
+IArmorAddonGetter ArmorAddonModel.ArmorAddon ARMA 2780
+IArmorGetter NPC_.Skin ARMO 2091
+IArmorGetter RACE.Skin ARMO 47
+IArtObjectGetter AOPS.LaserArtObject ARTO 18
+IArtObjectGetter AOPS.LaserDotArtObject ARTO 8
+IArtObjectGetter ARMA.ArtObject ARTO 77
+IArtObjectGetter COBJ.MenuArtObject ARTO 7
+IArtObjectGetter MGEF.CastingArt ARTO 46
+IArtObjectGetter MGEF.HitEffectArt ARTO 26
+IArtObjectGetter STND.ArtObject ARTO 60
+IArtObjectGetter WEAP.OverrideShellCasing ARTO 9
+IArtObjectGetter WTHR.CameraEffect ARTO 1
+IAtmosphereGetter ATMO.ReflectionParent ATMO 597
+IAtmosphereGetter AtmosphereData.Atmosphere ATMO 1481
+IAtmosphereGetter AtmosphereData.Atmosphere REFR 1
+IAttractionRuleGetter KYWD.AttractionRule AORU 14
+IBaseObjectGetter SnapTemplateBehaviorItem.BaseObject ACTI 1
+IBaseObjectGetter SnapTemplateBehaviorItem.BaseObject FLST 35
+IBaseObjectGetter SnapTemplateBehaviorItem.BaseObject PKIN 300
+IBaseObjectGetter SnapTemplateBehaviorItem.BaseObject REFR 1
+IBaseObjectGetter SnapTemplateBehaviorItem.BaseObject STAT 82
+IBiomeGetter PlanetBiome.Biome BIOM 3252
+IBiomeGetter WRLD.Biome BIOM 99
+IBiomeObjectPackInTargetGetter BiomeObject.PackIn LVLP 3293
+IBiomeObjectPackInTargetGetter BiomeObject.PackIn PKIN 46870
+IBiomeObjectPackInTargetGetter BiomeObject.PackIn REFR 9
+IBodyPartDataGetter ARMA.BodyPartData BPTD 12
+IBodyPartDataGetter RACE.BodyPartData BPTD 50
+IBoneModifierGetter ARMA.BoneDataModifiers BMOD 975
+IBoneModifierGetter HeadPartsAndBoneModifiers.BoneModifiers BMOD 456
+IBoneModifierGetter VehicleConfigComponent.SuspensionBoneModifiers BMOD 24
+IBookGetter TerminalMenuItemDataslate.Dataslate BOOK 1
+ICameraPathGetter CPTH.Parent CPTH 150
+ICameraPathGetter CPTH.Previous CPTH 112
+ICameraShotGetter CPTH.Shots CAMS 269
+ICameraShotGetter CameraSceneShot.CameraShot CAMS 54
+ICellGetter CellNavmeshParent.Parent CELL 13444
+ICellGetter GetInCellConditionData.FirstParameter CELL 502
+ICellGetter GetInCellConditionData.FirstParameter REFR 1
+ICellGetter LocationCell.Link CELL 44
+ICellGetter PKIN.Cell CELL 15193
+ICellGetter PlacedObjectCurrentZoneCell.CurrentZoneCell CELL 3
+IClassGetter NPC_.Class CLAS 7922
+IClimateGetter BIOM.Climate CLMT 433
+IClimateGetter WRLD.Climate CLMT 32
+ICollisionLayerGetter COLL.CollidesWith COLL 1190
+ICollisionLayerGetter PROJ.CollisionLayer COLL 83
+ICombatStyleGetter CSTY.TemplateDefaultCombatStyle CSTY 118
+ICombatStyleGetter CombatStyleTemplates.AvoidThreats CSTY 109
+ICombatStyleGetter CombatStyleTemplates.CloseRange CSTY 117
+ICombatStyleGetter CombatStyleTemplates.Cover CSTY 111
+ICombatStyleGetter CombatStyleTemplates.EquipmentScoreMults CSTY 107
+ICombatStyleGetter CombatStyleTemplates.Flight CSTY 87
+ICombatStyleGetter CombatStyleTemplates.LongRange CSTY 108
+ICombatStyleGetter CombatStyleTemplates.Melee CSTY 116
+ICombatStyleGetter CombatStyleTemplates.Misc CSTY 50
+ICombatStyleGetter CombatStyleTemplates.OffsensiveDefensiveMults CSTY 97
+ICombatStyleGetter CombatStyleTemplates.Ranged CSTY 112
+ICombatStyleGetter CombatStyleTemplates.SpaceApproaching CSTY 117
+ICombatStyleGetter CombatStyleTemplates.SpaceDetection CSTY 48
+ICombatStyleGetter CombatStyleTemplates.SpaceGeneral CSTY 43
+ICombatStyleGetter CombatStyleTemplates.SpaceManeuverTypes CSTY 49
+ICombatStyleGetter CombatStyleTemplates.SpacePower CSTY 49
+ICombatStyleGetter CombatStyleTemplates.SpaceRepair CSTY 50
+ICombatStyleGetter CombatStyleTemplates.Tunnel CSTY 73
+ICombatStyleGetter NPC_.CombatStyle CSTY 5146
+ICombatStyleGetter PACK.CombatStyle CSTY 3
+IComplexLocationGetter LocationCellStaticReference.Location CELL 94699
+IComplexLocationGetter LocationCellStaticReference.Location WRLD 45773
+IComplexLocationGetter LocationCoordinate.Location WRLD 82
+IComplexLocationGetter LocationReference.Location CELL 6105
+IComplexLocationGetter LocationReference.Location WRLD 5437
+IConditionRecordGetter EXPL.Condition CNDF 6
+IConditionRecordGetter IsTrueForConditionFormConditionData.FirstParameter CNDF 6315
+IConditionRecordGetter SoundReference.Condition CNDF 1158
+IConditionRecordGetter WWED.Condition CNDF 4
+IConstructibleObjectGetter BlueprintComponentItem.ConstructionObject COBJ 14097
+IConstructibleObjectTargetGetter COBJ.CreatedObject AACT 1
+IConstructibleObjectTargetGetter COBJ.CreatedObject ACTI 5
+IConstructibleObjectTargetGetter COBJ.CreatedObject ALCH 88
+IConstructibleObjectTargetGetter COBJ.CreatedObject AMMO 22
+IConstructibleObjectTargetGetter COBJ.CreatedObject CONT 179
+IConstructibleObjectTargetGetter COBJ.CreatedObject FLST 501
+IConstructibleObjectTargetGetter COBJ.CreatedObject FURN 93
+IConstructibleObjectTargetGetter COBJ.CreatedObject GBFM 578
+IConstructibleObjectTargetGetter COBJ.CreatedObject MISC 193
+IConstructibleObjectTargetGetter COBJ.CreatedObject MSTT 3
+IConstructibleObjectTargetGetter COBJ.CreatedObject NPC_ 39
+IConstructibleObjectTargetGetter COBJ.CreatedObject OMOD 1559
+IConstructibleObjectTargetGetter COBJ.CreatedObject PKIN 67
+IConstructibleObjectTargetGetter COBJ.CreatedObject REFR 2
+IConstructibleObjectTargetGetter COBJ.CreatedObject STAT 70
+IConstructibleObjectTargetGetter COBJ.CreatedObject TERM 2
+IConstructibleObjectTargetGetter COBJ.CreatedObject WEAP 5
+IConstructibleObjectTargetGetter QuestStageReward.Item ALCH 3
+IConstructibleObjectTargetGetter QuestStageReward.Item AMMO 1
+IConstructibleObjectTargetGetter QuestStageReward.Item ARMO 21
+IConstructibleObjectTargetGetter QuestStageReward.Item BOOK 5
+IConstructibleObjectTargetGetter QuestStageReward.Item KEYM 2
+IConstructibleObjectTargetGetter QuestStageReward.Item LVLI 433
+IConstructibleObjectTargetGetter QuestStageReward.Item MISC 12
+IConstructibleObjectTargetGetter QuestStageReward.Item WEAP 4
+ICurve3DGetter WATR.OceanAbsorptionCurve CUR3 18
+ICurve3DGetter WATR.OceanScatteringCurve CUR3 18
+ICurve3DGetter WATR.PhytoplanktonCurve CUR3 18
+ICurve3DGetter WATR.RiverAbsorptionCurve CUR3 18
+ICurve3DGetter WATR.RiverScatteringCurve CUR3 18
+ICurve3DGetter WATR.SedimentCurve CUR3 18
+ICurve3DGetter WATR.YelowMatterCurve CUR3 18
+ICurveTableGetter PCBN.CountCurve CURV 7
+ICurveTableGetter PCBN.DistributionCurve CURV 7
+ICurveTableGetter PROJ.CurveTable CURV 4
+ICurveTableGetter WEAP.PowerConsumption CURV 2
+ICurveTableGetter WEAP.QNAMUnknown4 CURV 2
+IDamageTypeGetter DamageTypeValue.DamageType DMGT 1460
+IDamageTypeGetter EPIsDamageTypeConditionData.FirstParameter DMGT 160
+IDamageTypeGetter ResistanceDestructible.DamageType DMGT 5
+IDamageTypeGetter SecondaryDamageItem.DamageType DMGT 9
+IDamageTypeGetter WeaponDamageType.DamageType DMGT 331
+IDebrisGetter DestructionStage.Debris DEBR 2
+IDialogBranchGetter DIAL.Branch DLBR 2427
+IDialogBranchGetter NPC_.CompanionInfoDialogue DLBR 5
+IDialogResponsesGetter DIAL.TopicInfoList INFO 166160
+IDialogResponsesGetter INFO.DialogGroup INFO 62433
+IDialogResponsesGetter INFO.SharedDialog INFO 7625
+IDialogResponsesGetter QUST.QDUPs DIAL 128
+IDialogResponsesGetter QUST.QDUPs GLOB 32
+IDialogResponsesGetter QUST.QDUPs INFO 2240
+IDialogResponsesGetter QUST.QDUPs QUST 18
+IDialogResponsesGetter QUST.QDUPs SCEN 16
+IDialogTopicGetter DLBR.StartingTopic DIAL 137
+IDialogTopicGetter DialogueSceneAction.Topic DIAL 33107
+IDialogTopicGetter PlayerDialogueSceneActionItem.NpcResponse DIAL 26781
+IDialogTopicGetter PlayerDialogueSceneActionItem.PlayerChoice DIAL 26781
+IDialogTopicGetter RadioSceneAction.Topic DIAL 1280
+IEffectRecordGetter HAZD.Effect ENCH 3
+IEffectRecordGetter HAZD.Effect SPEL 60
+IEffectSequenceGetter EFSH.EffectSequence EFSQ 84
+IEffectShaderGetter ARTO.EffectShader EFSH 5
+IEffectShaderGetter MGEF.EnchantShader EFSH 1
+IEffectShaderGetter MGEF.HitShader EFSH 112
+IEmittanceGetter REFR.Emittance LIGH 46
+IEquipTypeGetter Attack.RequiredSlot EQUP 15
+IEquipTypeGetter Attack.WeaponSlot EQUP 333
+IEquipTypeGetter EQUP.SlotParents EQUP 11
+IEquipTypeGetter EquipmentSlot.Slot EQUP 287
+IEquipTypeGetter SPEL.EquipmentType EQUP 682
+IEquipTypeGetter WEAP.EquipmentType EQUP 456
+IExplodeSpawnGetter EXPL.PlacedObject ACTI 3
+IExplodeSpawnGetter EXPL.PlacedObject EXPL 2
+IExplodeSpawnGetter EXPL.PlacedObject HAZD 21
+IExplodeSpawnGetter EXPL.PlacedObject MISC 1
+IExplodeSpawnGetter EXPL.PlacedObject MSTT 6
+IExplodeSpawnGetter EXPL.PlacedObject PKIN 1
+IExplosionGetter DestructionStage.Explosion EXPL 673
+IExplosionGetter FLOR.Explosion EXPL 92
+IExplosionGetter MGEF.Explosion EXPL 35
+IExplosionGetter PROJ.Explosion EXPL 227
+IExternalBaseTemplateGetter ExternalDataSource.Source GBFM 10465
+IExternalBaseTemplateGetter ExternalDataSource.Source LVLB 6164
+IExternalBaseTemplateGetter ExternalDataSourceComponent.ExternalBaseTemplate GBFM 1569
+IExternalBaseTemplateGetter ExternalDataSourceComponent.ExternalBaseTemplate LVLB 285
+IFactionGetter AFFE.RequiredFaction FACT 1506
+IFactionGetter CanPayCrimeGoldConditionData.FirstParameter FACT 6
+IFactionGetter GetCrimeGoldConditionData.FirstParameter FACT 30
+IFactionGetter GetFactionRankConditionData.FirstParameter FACT 1
+IFactionGetter GetInFactionConditionData.FirstParameter FACT 2739
+IFactionGetter GetIsCrimeFactionConditionData.FirstParameter FACT 8
+IFactionGetter GetPlayerBountyCrimeFactionConditionData.FirstParameter FACT 3
+IFactionGetter LCTN.UnreportedCrimeFaction FACT 1
+IFactionGetter NPC_.CrimeFaction FACT 1961
+IFactionGetter NPC_.FormationFaction FACT 62
+IFactionGetter QuestReferenceAlias.Factions FACT 1189
+IFactionGetter RankPlacement.Faction FACT 7126
+IFloraGetter BIOM.Flora FLOR 43570
+IFloraGetter PlanetFlora.Flora FLOR 1676
+IFogVolumeGetter PlacedObjectVolumeData.FogVolume FOGV 6918
+IFootstepGetter FSTS.RunFootsteps FSTP 64
+IFootstepGetter FSTS.SneakFootsteps FSTP 62
+IFootstepGetter FSTS.SprintFootsteps FSTP 62
+IFootstepGetter FSTS.SwimFootsteps FSTP 6
+IFootstepGetter FSTS.WalkFootsteps FSTP 81
+IFootstepSetGetter ARMA.FootstepSound FSTS 233
+IFormListGetter CONT.ContainsOnlyFilter FLST 232
+IFormListGetter DisplayCaseComponentItem.DisplayFilter FLST 633
+IFormListGetter FACT.SharedCrimeFactionList FLST 53
+IFormListGetter FACT.VendorBuySellList FLST 153
+IFormListGetter FLST.AddToList FLST 86
+IFormListGetter GetInCurrentLocationFormListConditionData.FirstParameter FLST 22
+IFormListGetter HDPT.ValidRaces FLST 236
+IFormListGetter IsInListConditionData.FirstParameter FLST 97
+IFormListGetter IsWeaponInListConditionData.FirstParameter FLST 5
+IFormListGetter NPC_.CombatOverridePackageList FLST 6348
+IFormListGetter NPC_.DefaultPackageList FLST 7062
+IFormListGetter NPC_.SpectatorOverridePackageList FLST 1
+IFormListGetter QuestReferenceAlias.CombatOverridePackageList FLST 99
+IFormListGetter QuestReferenceAlias.GuardWarnOverridePackageList FLST 14
+IFormListGetter QuestReferenceAlias.ObserveDeadBodyOverridePackageList FLST 13
+IFormListGetter QuestReferenceAlias.SpectatorOverridePackageList FLST 29
+IFurnitureGetter FURN.FurnitureTemplate FURN 275
+IFurnitureGetter TERM.FurnitureTemplate FURN 527
+IGameplayOptionGetter GameplayOptionsGroupLeaf.GameplayOptions GPOF 31
+IGameplayOptionsGroupGetter GameplayOptionsGroupRoot.GameplayOptionGroups GPOG 1
+IGenericBaseFormGetter BlueprintComponentItem.BaseItem GBFM 64402
+IGenericBaseFormGetter LocationCellUniqueReference.GenericBaseForm GBFM 62
+IGenericBaseFormGetter QuestReferenceAlias.UniqueBaseForm GBFM 73
+IGenericBaseFormTemplateGetter GBFM.Template GBFT 3912
+IGlobalGetter AFFE.CooldownInMinutes GLOB 1348
+IGlobalGetter AFFE.DistanceToPlayer GLOB 1530
+IGlobalGetter AFFE.EventSize GLOB 1552
+IGlobalGetter ActorReaction.ReactionValue GLOB 5983
+IGlobalGetter BIOM.BlockDensityMultGlobal GLOB 423
+IGlobalGetter BIOM.CellDensityMultGlobal GLOB 434
+IGlobalGetter BIOM.ScanWorldspaceMultGlobal GLOB 434
+IGlobalGetter COBJ.MaxBuildCountGlobal GLOB 54
+IGlobalGetter ConditionGlobal.ComparisonValue GLOB 7006
+IGlobalGetter Effect.Area GLOB 2
+IGlobalGetter Effect.Duration GLOB 1177
+IGlobalGetter Effect.Magnitude GLOB 1265
+IGlobalGetter FLOR.MaxGlobal GLOB 220
+IGlobalGetter FLOR.MinGlobal GLOB 299
+IGlobalGetter GetGlobalValueConditionData.FirstParameter GLOB 9443
+IGlobalGetter GetGroupMembersInRadiusCountConditionData.FirstParameter GLOB 611
+IGlobalGetter INFO.ResetGlobal GLOB 332
+IGlobalGetter IRES.Interval GLOB 297
+IGlobalGetter LVLI.UseChanceNoneGlobal GLOB 717
+IGlobalGetter LVLP.UseGlobal GLOB 1
+IGlobalGetter NPC_.LegendaryChance GLOB 1407
+IGlobalGetter PlanetContentManagerContentPropertiesComponent.Global GLOB 124
+IGlobalGetter QUST.QuestTimeLimit GLOB 21
+IGlobalGetter QUST.TextDisplayGlobals GLOB 718
+IGlobalGetter QuestStageRewardData.BonusCredits GLOB 305
+IGlobalGetter QuestStageRewardData.XpAwarded GLOB 595
+IGrassGetter GroundCoverGrass.Grass GRAS 377
+IGroundCoverGetter BiomeTerrainData.GroundCover GCVR 1256
+IHarvestTargetGetter FLOR.Ingredient LVLI 125
+IHarvestTargetGetter FLOR.Ingredient MISC 174
+IHazardGetter MagicEffectGuideArchetype.Association HAZD 2
+IHazardGetter MagicEffectSpawnHazardArchetype.Association HAZD 3
+IHazardGetter PHZD.Hazard HAZD 463
+IHeadPartGetter HDPT.ExtraParts HDPT 30
+IHeadPartGetter NPC_.HeadParts HDPT 41934
+IHeadPartGetter RaceHeadPart.Part HDPT 198
+IIdleAnimationGetter Animation.NpcAnimation IDLE 10548
+IIdleAnimationGetter IDLM.Animations IDLE 6
+IIdleAnimationGetter PackageEvent.Idle IDLE 10
+IIdleAnimationGetter PackageIdles.Animations IDLE 31
+IIdleRelationGetter IDLE.ParentAnimation AACT 437
+IIdleRelationGetter IDLE.ParentAnimation IDLE 461
+IIdleRelationGetter IDLE.PreviousAnimation IDLE 279
+IImageSpaceAdapterGetter CAMS.ImageSpaceModifier IMAD 114
+IImageSpaceAdapterGetter EXPL.ImageSpaceModifier IMAD 192
+IImageSpaceAdapterGetter FxSceneAction.REPL IMAD 16
+IImageSpaceAdapterGetter HAZD.ImageSpaceModifier IMAD 4
+IImageSpaceAdapterGetter ImageSpaceModifiableFormComponent.ImageSpaceAdapter IMAD 50
+IImageSpaceAdapterGetter MGEF.ImageSpaceModifier IMAD 139
+IImageSpaceAdapterGetter ZOOM.ImagespaceModifier IMAD 3
+IImageSpaceGetter CELL.ImageSpace IMGS 15256
+IImageSpaceGetter PMFT.ImageSpace IMAD 38
+IImageSpaceGetter PlacedObjectVolumeData.ImageSpace IMGS 8983
+IImageSpaceGetter WTHR.ImageSpaceDay IMGS 3
+IImageSpaceGetter WTHR.ImageSpaceEarlySunrise IMGS 3
+IImageSpaceGetter WTHR.ImageSpaceEarlySunset IMGS 3
+IImageSpaceGetter WTHR.ImageSpaceLateSunrise IMGS 3
+IImageSpaceGetter WTHR.ImageSpaceLateSunset IMGS 3
+IImageSpaceGetter WTHR.ImageSpaceNight IMGS 3
+IImageSpaceGetter WTHR.ImageSpaceSunrise IMGS 3
+IImageSpaceGetter WTHR.ImageSpaceSunset IMGS 3
+IImpactDataSetGetter BodyPart.OnCrippleImpactData IPDS 1
+IImpactDataSetGetter EXPL.ImpactDataSet IPDS 131
+IImpactDataSetGetter FSTP.ImpactDataSet IPDS 134
+IImpactDataSetGetter IPDS.Parent IPDS 12
+IImpactDataSetGetter MATT.HavokImpactDataSet IPDS 210
+IImpactDataSetGetter MGEF.ImpactData IPDS 15
+IImpactDataSetGetter WEAP.BlockBashImpactDataSet IPDS 350
+IImpactDataSetGetter WEAP.ImpactDataSet IPDS 411
+IImpactGetter ImpactData.Impact IPCT 31016
+IInstanceNamingRulesGetter ARMO.InstanceNaming INNR 269
+IInstanceNamingRulesGetter WEAP.InstanceNaming INNR 122
+IItemGetter ConstructibleObjectComponent.Component ALCH 86
+IItemGetter ConstructibleObjectComponent.Component IRES 6577
+IItemGetter ConstructibleObjectComponent.Component MISC 112
+IItemGetter ContainerItem.Item ALCH 28
+IItemGetter ContainerItem.Item AMMO 57
+IItemGetter ContainerItem.Item ARMO 11
+IItemGetter ContainerItem.Item BOOK 84
+IItemGetter ContainerItem.Item KEYM 87
+IItemGetter ContainerItem.Item LVLI 3892
+IItemGetter ContainerItem.Item MISC 84
+IItemGetter ContainerItem.Item WEAP 227
+IItemGetter LeveledItemEntry.Reference ACTI 92
+IItemGetter LeveledItemEntry.Reference ALCH 1615
+IItemGetter LeveledItemEntry.Reference AMMO 169
+IItemGetter LeveledItemEntry.Reference ARMO 2540
+IItemGetter LeveledItemEntry.Reference BOOK 537
+IItemGetter LeveledItemEntry.Reference CONT 14
+IItemGetter LeveledItemEntry.Reference FLOR 158
+IItemGetter LeveledItemEntry.Reference KEYM 6
+IItemGetter LeveledItemEntry.Reference LGDI 569
+IItemGetter LeveledItemEntry.Reference LVLI 12303
+IItemGetter LeveledItemEntry.Reference MISC 4354
+IItemGetter LeveledItemEntry.Reference MSTT 134
+IItemGetter LeveledItemEntry.Reference PDCL 6
+IItemGetter LeveledItemEntry.Reference STAT 18
+IItemGetter LeveledItemEntry.Reference WEAP 480
+IKeyGetter LockData.Key KEYM 1075
+IKeywordGetter ACTI.Keywords KYWD 879
+IKeywordGetter ALCH.Keywords KYWD 1422
+IKeywordGetter AMMO.Keywords KYWD 228
+IKeywordGetter ARMO.AttachParentSlots KYWD 3551
+IKeywordGetter ARMO.Keywords KYWD 2748
+IKeywordGetter ARTO.Keywords KYWD 2
+IKeywordGetter Animation.BodyArchetype KYWD 32
+IKeywordGetter Animation.FaceArchetype KYWD 12
+IKeywordGetter Animation.Flavor KYWD 34
+IKeywordGetter AttachParentArrayComponent.Slots KYWD 14821
+IKeywordGetter BIOM.Keywords KYWD 2296
+IKeywordGetter BMMO.Keywords KYWD 15
+IKeywordGetter BMMO.MarkerType KYWD 21
+IKeywordGetter BOOK.Keywords KYWD 2829
+IKeywordGetter BiomeHasKeywordConditionData.FirstParameter KYWD 213
+IKeywordGetter BiomeMarkerType.Keywords KYWD 2346
+IKeywordGetter BiomeMarkerType.MarkerType KYWD 2344
+IKeywordGetter BodyHasKeywordConditionData.FirstParameter KYWD 644
+IKeywordGetter BodyIsAtmosphereTypeConditionData.FirstParameter KYWD 3
+IKeywordGetter BodyIsPlanetTraitKnownConditionData.FirstParameter KYWD 55
+IKeywordGetter CAMS.Keywords KYWD 229
+IKeywordGetter COBJ.RecipeFilters KYWD 2790
+IKeywordGetter COBJ.WorkbenchKeyword KYWD 3114
+IKeywordGetter CONT.AttachParentSlots KYWD 205
+IKeywordGetter CONT.Keywords KYWD 2073
+IKeywordGetter CurrentFurnitureHasKeywordConditionData.FirstParameter KYWD 48
+IKeywordGetter DIAL.Keyword KYWD 348
+IKeywordGetter DOOR.Keywords KYWD 313
+IKeywordGetter DialogResponse.Emotion KYWD 95272
+IKeywordGetter DialogueSceneAction.DialogueSubtype KYWD 238
+IKeywordGetter EPMagic_EffectHasKeywordConditionData.FirstParameter KYWD 37
+IKeywordGetter EPMagic_SpellHasKeywordConditionData.FirstParameter KYWD 28
+IKeywordGetter FACT.Keyword KYWD 9
+IKeywordGetter FLOR.ActionKeyword KYWD 40
+IKeywordGetter FLOR.AttachParentSlots KYWD 261
+IKeywordGetter FLOR.Keywords KYWD 1016
+IKeywordGetter FURN.Keywords KYWD 5627
+IKeywordGetter FilterKeywordChance.Keyword KYWD 945
+IKeywordGetter FormLinkComponentLink.Keyword KYWD 3994
+IKeywordGetter FurnitureMarkerParameters.Keyword KYWD 48
+IKeywordGetter GetCombatTargetHasKeywordConditionData.FirstParameter KYWD 10
+IKeywordGetter GetCurrentWeatherHasKeywordConditionData.FirstParameter KYWD 12
+IKeywordGetter GetDistanceFromLocationWithKeywordConditionData.FirstParameter KYWD 101
+IKeywordGetter GetKeywordItemCountConditionData.FirstParameter KYWD 17
+IKeywordGetter GetLastDialogueCameraHasKeywordConditionData.FirstParameter KYWD 14
+IKeywordGetter GetStrongestEnemyHasKeywordConditionData.FirstParameter KYWD 24
+IKeywordGetter HasKeywordConditionData.FirstParameter KYWD 5106
+IKeywordGetter HasLinkedRefConditionData.FirstParameter KYWD 424
+IKeywordGetter HasMagicEffectOrSpellKeywordConditionData.FirstParameter KYWD 50
+IKeywordGetter IDLM.AnimationArchetype KYWD 1
+IKeywordGetter IDLM.AnimationFlavor KYWD 2
+IKeywordGetter IDLM.Keywords KYWD 2
+IKeywordGetter IRES.Keywords KYWD 330
+IKeywordGetter InstanceNamingRule.Keywords KYWD 846
+IKeywordGetter IsEditorLocationInsidePrimitiveConditionData.FirstParameter KYWD 7
+IKeywordGetter IsInSameCurrentLocationAsAliasConditionData.SecondParameter KYWD 166
+IKeywordGetter IsInSameCurrentLocationAsRefConditionData.SecondParameter KYWD 204
+IKeywordGetter IsInsidePrimitiveConditionData.FirstParameter KYWD 154
+IKeywordGetter IsInsidePrimitiveTopAndBottomConditionData.FirstParameter KYWD 3
+IKeywordGetter IsScannableKeywordRevealedConditionData.FirstParameter KYWD 1
+IKeywordGetter KEYM.Keywords KYWD 1039
+IKeywordGetter KSSM.Keywords KYWD 1384
+IKeywordGetter KeywordFormComponent.Keywords KYWD 122235
+IKeywordGetter LCTN.Keywords KYWD 11708
+IKeywordGetter LIGH.Keywords KYWD 44
+IKeywordGetter LegendaryFilter.Keyword KYWD 1518
+IKeywordGetter LegendaryItemHNAMEntry.Keyword KYWD 1565
+IKeywordGetter LinkedAlias.Keyword KYWD 2161
+IKeywordGetter LocationAliasHasKeywordConditionData.SecondParameter KYWD 29
+IKeywordGetter LocationHasKeywordConditionData.FirstParameter KYWD 845
+IKeywordGetter LocationKeyword.Link KYWD 576
+IKeywordGetter LocationOrParentHasKeywordConditionData.FirstParameter KYWD 46
+IKeywordGetter MGEF.Keywords KYWD 436
+IKeywordGetter MISC.Keywords KYWD 3775
+IKeywordGetter MSTT.Keywords KYWD 1932
+IKeywordGetter MagicEffectPeakValueModArchetype.Association KYWD 54
+IKeywordGetter ModdedItemHasKeywordConditionData.FirstParameter KYWD 2
+IKeywordGetter NPC_.AttachParentSlots KYWD 24596
+IKeywordGetter NPC_.Keywords KYWD 5981
+IKeywordGetter OMOD.AttachParentSlots KYWD 1719
+IKeywordGetter OMOD.AttachPoint KYWD 2548
+IKeywordGetter OMOD.FilterKeywords KYWD 353
+IKeywordGetter OMOD.TargetOmodKeywords KYWD 2155
+IKeywordGetter ObjectTemplate.Keywords KYWD 1226
+IKeywordGetter PACK.AnimationFlavor KYWD 395
+IKeywordGetter PCBN.Keywords KYWD 32
+IKeywordGetter PCCN.Keywords KYWD 9
+IKeywordGetter PERK.Restriction KYWD 10
+IKeywordGetter PKIN.Keywords KYWD 3496
+IKeywordGetter PackageTargetKeyword.Keyword KYWD 113
+IKeywordGetter PackageTargetLinkedReference.Keyword KYWD 621
+IKeywordGetter PlanetBiome.Keywords KYWD 1
+IKeywordGetter PlayerDialogueSceneActionItem.PNST KYWD 69
+IKeywordGetter PlayerDialogueSceneActionItem.PPST KYWD 42
+IKeywordGetter QUST.Keywords KYWD 272
+IKeywordGetter QUST.MissionTypeKeyword KYWD 107
+IKeywordGetter QUST.QuestFaction KYWD 217
+IKeywordGetter QUST.QuestGroup KYWD 148
+IKeywordGetter QUST.QuestType KYWD 628
+IKeywordGetter QuestLocationAlias.LocationTypeKeyword KYWD 1211
+IKeywordGetter QuestLocationAliasALPS.PcmTypeKeyword KYWD 69
+IKeywordGetter QuestReferenceAlias.Keywords KYWD 1416
+IKeywordGetter RACE.Keywords KYWD 148
+IKeywordGetter RSPJ.CategoryKeyword KYWD 82
+IKeywordGetter RSPJ.WorkbenchKeyword KYWD 82
+IKeywordGetter ReferenceAliasLocation.Keyword KYWD 482
+IKeywordGetter SCEN.SPKW KYWD 1350
+IKeywordGetter SCEN.SPKY KYWD 21
+IKeywordGetter SOUN.Keywords KYWD 1
+IKeywordGetter SPCH.Keywords KYWD 381
+IKeywordGetter SPEL.Keywords KYWD 581
+IKeywordGetter STDT.Keywords KYWD 123
+IKeywordGetter STND.Keywords KYWD 65
+IKeywordGetter SnapTemplateBehaviorItem.Keyword KYWD 64
+IKeywordGetter SpeechChallengePreviousSceneHasKeywordConditionData.FirstParameter KYWD 4
+IKeywordGetter SpeechScenarioHasKeywordConditionData.FirstParameter KYWD 27
+IKeywordGetter SpellHasKeywordConditionData.SecondParameter KYWD 2
+IKeywordGetter Subgraph.ActorKeywords KYWD 327
+IKeywordGetter Subgraph.TargetKeywords KYWD 266
+IKeywordGetter SystemHasKeywordConditionData.FirstParameter KYWD 162
+IKeywordGetter TERM.Keywords KYWD 2572
+IKeywordGetter VTYP.AnimationFaceArchetype KYWD 273
+IKeywordGetter WEAP.AttachParentSlots KYWD 1970
+IKeywordGetter WEAP.Keywords KYWD 3142
+IKeywordGetter WKMF.Keywords KYWD 123
+IKeywordGetter WTHR.Keywords KYWD 3
+IKeywordGetter WornApparelHasKeywordCountConditionData.FirstParameter KYWD 45
+IKeywordGetter WornHasKeywordConditionData.FirstParameter KYWD 344
+IKeywordLinkedReferenceGetter LinkedReferences.KeywordOrReference KYWD 492141
+ILandscapeTextureGetter BiomeTerrainData.LandTexture LTEX 5037
+ILandscapeTextureGetter GCVR.LandscapeTextures LTEX 2
+ILandscapeTextureGetter WRLD.LandscapeTextures LTEX 11
+ILayerGetter ACHR.Layer LAYR 7289
+ILayerGetter EXPL.DefaultLayer LAYR 1
+ILayerGetter LAYR.Parent LAYR 8263
+ILayerGetter MSTT.DefaultLayer LAYR 1
+ILayerGetter PGRE.Layer LAYR 972
+ILayerGetter PHZD.Layer LAYR 127
+ILayerGetter REFR.Layer LAYR 3481060
+ILayerGetter STAT.DefaultLayer LAYR 243
+ILayeredMaterialSwapGetter BIOM.MaterialSwaps LMSW 2303
+ILayeredMaterialSwapGetter MannequinSkinSwapItem.MaterialSwap LMSW 4
+ILayeredMaterialSwapGetter Model.MaterialSwaps LMSW 5419
+ILayeredMaterialSwapGetter PKIN.MaterialSwaps LMSW 4
+ILayeredMaterialSwapGetter REFR.LayeredMaterialSwaps LMSW 1997367
+ILegendaryItemGetter LGDI.MNAM LGDI 7
+ILegendaryItemGetter LGDI.RankTemplate LGDI 117
+ILensFlareGetter LIGH.Lens LENS 33
+ILensFlareGetter WTHR.SunGlareLensFlare LENS 3
+ILeveledBaseFormTargetGetter LeveledBaseFormEntry.Reference GBFM 1311
+ILeveledBaseFormTargetGetter LeveledBaseFormEntry.Reference LVLB 18
+ILeveledItemGetter AddToInventoryOnDestroyComponent.Item LVLI 1709
+ILeveledItemGetter BMMO.FloraList LVLI 7
+ILeveledItemGetter IRES.List LVLI 47
+ILeveledItemGetter LGDI.BaseObjectList LVLI 199
+ILeveledItemGetter NPC_.DeathItem LVLI 3329
+ILeveledItemGetter PerkEntryPointAddLeveledItem.Item LVLI 9
+ILeveledItemGetter QuestReferenceAlias.DeathItem LVLI 24
+ILeveledItemGetter REFR.XLIB LVLI 3
+ILeveledItemGetter WEAP.AmmoList LVLI 142
+ILeveledPackInTargetGetter LeveledPackInEntry.Reference LVLP 12
+ILeveledPackInTargetGetter LeveledPackInEntry.Reference PKIN 344
+ILightGetter ADDN.Light LIGH 18
+ILightGetter AOPS.OpticalSightLight LIGH 2
+ILightGetter EXPL.Light LIGH 123
+ILightGetter HAZD.Light LIGH 1
+ILightGetter PROJ.Light LIGH 133
+ILightGetter PROJ.MuzzleFlash LIGH 206
+ILightingTemplateGetter CELL.LightingTemplate LGTM 971
+ILocationGetter ACHR.EncounterLocation LCTN 19
+ILocationGetter ACHR.PersistentLocation LCTN 11404
+ILocationGetter CELL.Location LCTN 2036
+ILocationGetter GetInZoneConditionData.FirstParameter LCTN 17
+ILocationGetter GetIsCurrentLocationConditionData.FirstParameter LCTN 1365
+ILocationGetter GetIsCurrentLocationConditionData.FirstParameter REFR 1
+ILocationGetter GetIsCurrentLocationExactConditionData.FirstParameter LCTN 3
+ILocationGetter GetLocationExploredConditionData.FirstParameter LCTN 21
+ILocationGetter GetRefTypeAliveCountConditionData.FirstParameter LCTN 6
+ILocationGetter IsLocationLoadedConditionData.FirstParameter LCTN 20
+ILocationGetter LCTN.ParentLocation LCTN 5650
+ILocationGetter LocationAliasIsLocationConditionData.SecondParameter LCTN 9
+ILocationGetter LocationCellUnique.Location LCTN 2856
+ILocationGetter LocationCellUniqueReference.Location LCTN 62
+ILocationGetter QUST.Location LCTN 246
+ILocationGetter QuestLocationAlias.SpecificLocation LCTN 1035
+ILocationGetter REFR.EncounterZone LCTN 6
+ILocationGetter REFR.PersistentLocation LCTN 148
+ILocationGetter WRLD.Location LCTN 548
+ILocationOwnerGetter LocationOwnerData.Owner FACT 30
+ILocationReferenceTypeGetter ACHR.LocationRefTypes LCRT 4819
+ILocationReferenceTypeGetter ACTI.ForcedLocations LCRT 916
+ILocationReferenceTypeGetter CONT.ForcedLocations LCRT 43
+ILocationReferenceTypeGetter DOOR.ForcedLocations LCRT 44
+ILocationReferenceTypeGetter FURN.ForcedLocations LCRT 44
+ILocationReferenceTypeGetter FindMatchingRefNearAlias.RefType LCRT 93
+ILocationReferenceTypeGetter ForcedLocRefTypeComponent.ForcedLocations LCRT 14
+ILocationReferenceTypeGetter GetLocationAliasRefTypeAliveCountConditionData.SecondParameter LCRT 6
+ILocationReferenceTypeGetter GetRefTypeAliveCountConditionData.SecondParameter LCRT 6
+ILocationReferenceTypeGetter HasRefTypeConditionData.FirstParameter LCRT 2887
+ILocationReferenceTypeGetter LVLI.ForcedLocations LCRT 1
+ILocationReferenceTypeGetter LVLP.ForcedLocations LCRT 4
+ILocationReferenceTypeGetter LocationAliasReference.RefType LCRT 9761
+ILocationReferenceTypeGetter LocationCellStaticReference.LocationRefType LCRT 140472
+ILocationReferenceTypeGetter LocationHasRefTypeConditionData.FirstParameter LCRT 337
+ILocationReferenceTypeGetter NPC_.ForcedLocations LCRT 248
+ILocationReferenceTypeGetter PGRE.LocationRefTypes LCRT 665
+ILocationReferenceTypeGetter PKIN.ForcedLocations LCRT 12
+ILocationReferenceTypeGetter REFR.LocationRefTypes LCRT 30936
+ILocationReferenceTypeGetter STAT.ForcedLocations LCRT 169
+ILocationReferenceTypeGetter TERM.ForcedLocations LCRT 24
+IMagicEffectGetter EPMagic_SpellHasMagicEffectConditionData.FirstParameter MGEF 335
+IMagicEffectGetter Effect.BaseEffect MGEF 3363
+IMagicEffectGetter HasMagicEffectConditionData.FirstParameter MGEF 98
+IMaterialPathGetter BNDS.MaterialPath MTPT 12
+IMaterialPathGetter PDCL.Material MTPT 732
+IMaterialTypeGetter ARMO.AlternateBlockMaterial MATT 1
+IMaterialTypeGetter BodyPart.GoreEffectsBloodImpactMaterialType MATT 7
+IMaterialTypeGetter ImpactData.Material MATT 31016
+IMaterialTypeGetter LTEX.MaterialType MATT 429
+IMaterialTypeGetter MATT.Parent MATT 248
+IMaterialTypeGetter PlacedObjectCollision.MaterialType MATT 1099
+IMaterialTypeGetter RACE.ImpactMaterialType MATT 49
+IMaterialTypeGetter WEAP.AlternateBlockMaterial MATT 191
+IMeleeAimAssistModelGetter WEAP.MeleeAimAssistModel MAAM 19
+IMessageGetter MISC.FeaturedItemMessage MESG 30
+IMessageGetter QuestLocationAlias.DisplayName MESG 54
+IMessageGetter QuestReferenceAlias.DisplayName MESG 348
+IMessageGetter REFR.TeleportName MESG 58
+IMiscItemGetter OMOD.LooseMod MISC 14
+IMiscItemGetter PlanetFlora.Resource MISC 1676
+IMorphableObjectGetter ArmorAddonMorph.FirstPersonMorph MRPH 16
+IMorphableObjectGetter ArmorAddonMorph.WorldMorph MRPH 1159
+IMorphableObjectGetter HDPT.Morph MRPH 202
+IMovementTypeGetter MovementDataOverride.MovementType MOVT 1
+IMovementTypeGetter RACE.BaseMovementDefault MOVT 33
+IMovementTypeGetter RACE.BaseMovementFlyDefault MOVT 1
+IMovementTypeGetter RACE.BaseMovementSwimDefault MOVT 1
+IMusicTrackGetter MUSC.Tracks MUST 334
+IMusicTrackGetter MUST.Tracks MUST 61
+IMusicTypeGetter ASPC.MusicType MUSC 44
+IMusicTypeGetter BIOM.MusicType MUSC 433
+IMusicTypeGetter CELL.Music MUSC 338
+IMusicTypeGetter LCTN.MusicType MUSC 2
+IMusicTypeGetter WRLD.Music MUSC 31
+INavigationMeshGetter EdgeLink.Mesh NAVM 309972
+INavigationMeshGetter EdgeLink.Mesh REFR 807
+INavigationMeshGetter NavigationDoorLink.NavMesh NAVM 1732
+INavigationMeshGetter NavigationMapInfo.MergedTo ARMA 14
+INavigationMeshGetter NavigationMapInfo.MergedTo ARMO 14
+INavigationMeshGetter NavigationMapInfo.MergedTo CELL 14
+INavigationMeshGetter NavigationMapInfo.MergedTo NAVM 27370
+INavigationMeshGetter NavigationMapInfo.MergedTo REFR 462
+INavigationMeshGetter NavigationMapInfo.MergedTo RFGP 56
+INavigationMeshGetter NavigationMapInfo.NavigationMesh CELL 84
+INavigationMeshGetter NavigationMapInfo.NavigationMesh DIAL 56
+INavigationMeshGetter NavigationMapInfo.NavigationMesh INFO 28
+INavigationMeshGetter NavigationMapInfo.NavigationMesh NAVM 95647
+INavigationMeshGetter NavigationMapInfo.NavigationMesh NPC_ 14
+INavigationMeshGetter NavigationMapInfo.NavigationMesh REFR 714
+INavigationMeshGetter NavigationMapInfo.NavigationMesh RFGP 56
+INavigationMeshGetter NavigationMapInfo.PreferredMerges INFO 14
+INavigationMeshGetter NavigationMapInfo.PreferredMerges NAVM 970
+INavigationMeshGetter NavigationMapInfo.PreferredMerges NPC_ 14
+INavigationMeshGetter NavigationMapInfo.PreferredMerges REFR 140
+INpcGetter ACHR.Base NPC_ 15210
+INpcGetter ActorReaction.Actor NPC_ 5984
+INpcGetter BiomeSupportsCreatureConditionData.FirstParameter NPC_ 83
+INpcGetter Chargen.RacePresets NPC_ 100
+INpcGetter GetDeadCountConditionData.FirstParameter NPC_ 34
+INpcGetter INFO.Speaker NPC_ 3763
+INpcGetter LocationCellUnique.Actor NPC_ 2856
+INpcGetter MagicEffectSummonCreatureArchetype.Association NPC_ 8
+INpcGetter NPC_.InheritsSoundsFrom NPC_ 1049
+INpcGetter PlanetBiome.Fauna NPC_ 2382
+INpcGetter QuestReferenceAlias.UniqueActor NPC_ 3129
+INpcGetter SpaceshipAIActorComponent.SpaceshipAIActor NPC_ 2037
+INpcSpawnGetter LeveledNpcEntry.Reference CELL 105
+INpcSpawnGetter LeveledNpcEntry.Reference LVLN 127
+INpcSpawnGetter LeveledNpcEntry.Reference LVSC 29
+INpcSpawnGetter LeveledNpcEntry.Reference NPC_ 2592
+INpcTemplateTargetGetter NPC_.DefaultTemplate BMMO 62
+INpcTemplateTargetGetter NPC_.DefaultTemplate LVLN 525
+INpcTemplateTargetGetter NPC_.DefaultTemplate NPC_ 4320
+INpcTemplateTargetGetter NPC_.LegendaryTemplate LVLN 15
+INpcTemplateTargetGetter NPC_.LegendaryTemplate NPC_ 39
+INpcTemplateTargetGetter TemplateActors.AiDataTemplate BMMO 60
+INpcTemplateTargetGetter TemplateActors.AiDataTemplate LVLN 381
+INpcTemplateTargetGetter TemplateActors.AiDataTemplate NPC_ 3674
+INpcTemplateTargetGetter TemplateActors.AiPackagesTemplate BMMO 62
+INpcTemplateTargetGetter TemplateActors.AiPackagesTemplate LVLN 270
+INpcTemplateTargetGetter TemplateActors.AiPackagesTemplate NPC_ 3640
+INpcTemplateTargetGetter TemplateActors.AttackDataTemplate BMMO 62
+INpcTemplateTargetGetter TemplateActors.AttackDataTemplate LVLN 502
+INpcTemplateTargetGetter TemplateActors.AttackDataTemplate NPC_ 3196
+INpcTemplateTargetGetter TemplateActors.BaseDataTemplate BMMO 62
+INpcTemplateTargetGetter TemplateActors.BaseDataTemplate LVLN 237
+INpcTemplateTargetGetter TemplateActors.BaseDataTemplate NPC_ 2121
+INpcTemplateTargetGetter TemplateActors.DefPackListTemplate BMMO 62
+INpcTemplateTargetGetter TemplateActors.DefPackListTemplate LVLN 482
+INpcTemplateTargetGetter TemplateActors.DefPackListTemplate NPC_ 4276
+INpcTemplateTargetGetter TemplateActors.FactionsTemplate BMMO 62
+INpcTemplateTargetGetter TemplateActors.FactionsTemplate LVLN 232
+INpcTemplateTargetGetter TemplateActors.FactionsTemplate NPC_ 3142
+INpcTemplateTargetGetter TemplateActors.InventoryTemplate BMMO 62
+INpcTemplateTargetGetter TemplateActors.InventoryTemplate LVLN 240
+INpcTemplateTargetGetter TemplateActors.InventoryTemplate NPC_ 2324
+INpcTemplateTargetGetter TemplateActors.KeywordsTemplate BMMO 62
+INpcTemplateTargetGetter TemplateActors.KeywordsTemplate LVLN 440
+INpcTemplateTargetGetter TemplateActors.KeywordsTemplate NPC_ 2821
+INpcTemplateTargetGetter TemplateActors.ModelOrAnimationTemplate BMMO 2
+INpcTemplateTargetGetter TemplateActors.ModelOrAnimationTemplate LVLN 96
+INpcTemplateTargetGetter TemplateActors.ModelOrAnimationTemplate NPC_ 1627
+INpcTemplateTargetGetter TemplateActors.ScriptTemplate BMMO 61
+INpcTemplateTargetGetter TemplateActors.ScriptTemplate LVLN 279
+INpcTemplateTargetGetter TemplateActors.ScriptTemplate NPC_ 2837
+INpcTemplateTargetGetter TemplateActors.SpellListTemplate BMMO 62
+INpcTemplateTargetGetter TemplateActors.SpellListTemplate LVLN 466
+INpcTemplateTargetGetter TemplateActors.SpellListTemplate NPC_ 4120
+INpcTemplateTargetGetter TemplateActors.StatsTemplate BMMO 62
+INpcTemplateTargetGetter TemplateActors.StatsTemplate LVLN 583
+INpcTemplateTargetGetter TemplateActors.StatsTemplate NPC_ 4215
+INpcTemplateTargetGetter TemplateActors.TraitTemplate BMMO 62
+INpcTemplateTargetGetter TemplateActors.TraitTemplate LVLN 606
+INpcTemplateTargetGetter TemplateActors.TraitTemplate NPC_ 2517
+INpcTemplateTargetGetter TemplateActors.Unknown1 BMMO 60
+INpcTemplateTargetGetter TemplateActors.Unknown1 LVLN 227
+INpcTemplateTargetGetter TemplateActors.Unknown1 NPC_ 2673
+INpcTemplateTargetGetter TemplateActors.Unknown2 BMMO 62
+INpcTemplateTargetGetter TemplateActors.Unknown2 LVLN 436
+INpcTemplateTargetGetter TemplateActors.Unknown2 NPC_ 3813
+IObjectEffectGetter ARMO.ObjectEffect ENCH 21
+IObjectEffectGetter EXPL.ObjectEffect ENCH 37
+IObjectEffectGetter WEAP.ObjectEffect ENCH 3
+IObjectIdGetter PackageTargetObjectID.Reference ACTI 32
+IObjectIdGetter PackageTargetObjectID.Reference ALCH 1
+IObjectIdGetter PackageTargetObjectID.Reference FACT 12
+IObjectIdGetter PackageTargetObjectID.Reference FLST 6
+IObjectIdGetter PackageTargetObjectID.Reference FURN 21
+IObjectIdGetter PackageTargetObjectID.Reference PKIN 86
+IObjectIdGetter PackageTargetObjectID.Reference SPEL 3
+IObjectIdGetter PackageTargetObjectID.Reference STAT 8
+IObjectIdGetter PackageTargetObjectID.Reference WEAP 3
+IObjectModificationGetter LegendaryFilter.ReferencedMod DOOR 242
+IObjectModificationGetter LegendaryFilter.ReferencedMod MISC 139
+IObjectModificationGetter LegendaryFilter.ReferencedMod NPC_ 96
+IObjectModificationGetter LegendaryFilter.ReferencedMod STAT 435
+IObjectModificationGetter QualityUpgradeComponent.QualityMods OMOD 1172
+IObjectSwapGetter BIOM.ObjectSwaps OSWP 13
+IOutfitGetter NPC_.DefaultOutfit OTFT 3052
+IOutfitGetter NPC_.SpaceOutfit OTFT 2942
+IOutfitTargetGetter OTFT.Items ARMO 736
+IOutfitTargetGetter OTFT.Items LVLI 409
+IOwnerGetter IsOwnerConditionData.FirstParameter NPC_ 1
+IOwnerGetter Ownership.Owner FACT 36843
+IOwnerGetter Ownership.Owner NPC_ 6399
+IPackInGetter ACHR.SourcePackIn PKIN 718
+IPackInGetter GroupedPackIn.GNAM PKIN 1757479
+IPackInGetter GroupedPackIn.JNAM PKIN 1763487
+IPackInGetter PHZD.SourcePackIn PKIN 2
+IPackInGetter REFR.SourcePackIn PKIN 279155
+IPackInGetter RFGP.PackIn PKIN 20097
+IPackageGetter CNDF.OwnerPackage PACK 2
+IPackageGetter GetIsCurrentPackageConditionData.FirstParameter PACK 120
+IPackageGetter NPC_.Packages PACK 3279
+IPackageGetter PACK.PackageTemplate PACK 4652
+IPackageGetter PackageSceneAction.Packages PACK 3666
+IPackageGetter QuestReferenceAlias.PackageData PACK 5879
+IPerkGetter BookPerk.Perk PERK 115
+IPerkGetter ConstructibleRequiredPerk.Perk IRES 3
+IPerkGetter ConstructibleRequiredPerk.Perk PERK 447
+IPerkGetter GetPerkRankConditionData.FirstParameter PERK 427
+IPerkGetter HasPerkConditionData.FirstParameter PERK 1023
+IPerkGetter INFO.Perk PERK 1480
+IPerkGetter MGEF.PerkToApply PERK 173
+IPerkGetter PERK.BackgroundSkills PERK 63
+IPerkGetter PERK.Training PERK 16
+IPerkGetter PerkPlacement.Perk PERK 526
+IPerkGetter ResearchProjectRequiredPerk.Perk PERK 78
+IPerkGetter SCEN.SPPK PERK 210
+IPerkGetter SPEL.CastingPerk PERK 1
+IPlaceableObjectGetter GetComponentCountConditionData.FirstParameter FLST 1
+IPlaceableObjectGetter GetComponentCountConditionData.FirstParameter IRES 8
+IPlaceableObjectGetter GetEquippedConditionData.FirstParameter ARMO 182
+IPlaceableObjectGetter GetEquippedConditionData.FirstParameter FLST 1
+IPlaceableObjectGetter GetEquippedConditionData.FirstParameter LVLI 1
+IPlaceableObjectGetter GetEquippedConditionData.FirstParameter MISC 5
+IPlaceableObjectGetter GetEquippedConditionData.FirstParameter WEAP 3
+IPlaceableObjectGetter GetIsIDConditionData.FirstParameter ACTI 16
+IPlaceableObjectGetter GetIsIDConditionData.FirstParameter ALCH 4
+IPlaceableObjectGetter GetIsIDConditionData.FirstParameter ARMO 1
+IPlaceableObjectGetter GetIsIDConditionData.FirstParameter CONT 11
+IPlaceableObjectGetter GetIsIDConditionData.FirstParameter FLOR 1
+IPlaceableObjectGetter GetIsIDConditionData.FirstParameter FURN 6
+IPlaceableObjectGetter GetIsIDConditionData.FirstParameter GBFM 50
+IPlaceableObjectGetter GetIsIDConditionData.FirstParameter IDLM 1
+IPlaceableObjectGetter GetIsIDConditionData.FirstParameter NPC_ 8058
+IPlaceableObjectGetter GetIsIDConditionData.FirstParameter SPEL 7
+IPlaceableObjectGetter GetIsIDConditionData.FirstParameter STAT 78
+IPlaceableObjectGetter GetIsIDConditionData.FirstParameter TERM 7
+IPlaceableObjectGetter GetIsIDConditionData.FirstParameter WEAP 46
+IPlaceableObjectGetter GetItemCountConditionData.FirstParameter ALCH 119
+IPlaceableObjectGetter GetItemCountConditionData.FirstParameter ARMO 3
+IPlaceableObjectGetter GetItemCountConditionData.FirstParameter BOOK 96
+IPlaceableObjectGetter GetItemCountConditionData.FirstParameter FLST 1
+IPlaceableObjectGetter GetItemCountConditionData.FirstParameter KEYM 54
+IPlaceableObjectGetter GetItemCountConditionData.FirstParameter LVLI 2
+IPlaceableObjectGetter GetItemCountConditionData.FirstParameter MISC 517
+IPlaceableObjectGetter GetItemCountConditionData.FirstParameter WEAP 12
+IPlaceableObjectGetter REFR.Base ACTI 46730
+IPlaceableObjectGetter REFR.Base ALCH 24697
+IPlaceableObjectGetter REFR.Base AMMO 101
+IPlaceableObjectGetter REFR.Base AOPF 1137
+IPlaceableObjectGetter REFR.Base ARMO 808
+IPlaceableObjectGetter REFR.Base ASPC 21550
+IPlaceableObjectGetter REFR.Base BMMO 43992
+IPlaceableObjectGetter REFR.Base BNDS 13433
+IPlaceableObjectGetter REFR.Base BOOK 1907
+IPlaceableObjectGetter REFR.Base CONT 16670
+IPlaceableObjectGetter REFR.Base DOOR 17964
+IPlaceableObjectGetter REFR.Base FLOR 4608
+IPlaceableObjectGetter REFR.Base FURN 78948
+IPlaceableObjectGetter REFR.Base GBFM 834
+IPlaceableObjectGetter REFR.Base GRAS 8
+IPlaceableObjectGetter REFR.Base IDLM 9854
+IPlaceableObjectGetter REFR.Base KEYM 145
+IPlaceableObjectGetter REFR.Base LIGH 303917
+IPlaceableObjectGetter REFR.Base LVLI 20372
+IPlaceableObjectGetter REFR.Base LVLP 1956
+IPlaceableObjectGetter REFR.Base MISC 194639
+IPlaceableObjectGetter REFR.Base MSTT 386464
+IPlaceableObjectGetter REFR.Base PDCL 828975
+IPlaceableObjectGetter REFR.Base PKIN 192620
+IPlaceableObjectGetter REFR.Base SCOL 24
+IPlaceableObjectGetter REFR.Base SECH 2897
+IPlaceableObjectGetter REFR.Base SOUN 48681
+IPlaceableObjectGetter REFR.Base STAT 4612575
+IPlaceableObjectGetter REFR.Base TERM 2963
+IPlaceableObjectGetter REFR.Base TXST 70
+IPlaceableObjectGetter REFR.Base WEAP 685
+IPlaceableObjectGetter SpawnOnDestroyComponent.SpawnOnDestroy CONT 50
+IPlacedGetter CameraSceneShot.REPL REFR 20
+IPlacedGetter EnableParent.Reference ACHR 102
+IPlacedGetter EnableParent.Reference PHZD 33
+IPlacedGetter EnableParent.Reference REFR 128189
+IPlacedGetter LCTN.AddedInitiallyDisabledReferences ACHR 1316
+IPlacedGetter LCTN.AddedInitiallyDisabledReferences REFR 387
+IPlacedGetter LCTN.MasterInitiallyDisabledReferences ACHR 7130
+IPlacedGetter LCTN.MasterInitiallyDisabledReferences REFR 7056
+IPlacedGetter LinkedReferences.Reference ACHR 1011
+IPlacedGetter LinkedReferences.Reference PHZD 390
+IPlacedGetter LinkedReferences.Reference REFR 699489
+IPlacedGetter LocationCellEnablePoint.Actor ACHR 4848
+IPlacedGetter LocationCellEnablePoint.Actor PGRE 328
+IPlacedGetter LocationCellEnablePoint.Actor REFR 2420
+IPlacedGetter LocationCellEnablePoint.Ref ACHR 33
+IPlacedGetter LocationCellEnablePoint.Ref REFR 7563
+IPlacedGetter LocationCellStaticReference.Marker ACHR 16802
+IPlacedGetter LocationCellStaticReference.Marker PGRE 665
+IPlacedGetter LocationCellStaticReference.Marker REFR 123005
+IPlacedGetter LocationReference.Actor ACHR 11397
+IPlacedGetter LocationReference.Actor REFR 145
+IPlacedGetter LocationTarget.Link ACHR 3
+IPlacedGetter LocationTarget.Link REFR 1647
+IPlacedGetter MoveSceneAction.REPL ACHR 1
+IPlacedGetter MoveSceneAction.REPL REFR 186
+IPlacedGetter PackageTargetSpecificReference.Reference ACHR 4
+IPlacedGetter PackageTargetSpecificReference.Reference REFR 1100
+IPlacedGetter QuestReferenceAlias.ForcedReference ACHR 91
+IPlacedGetter QuestReferenceAlias.ForcedReference REFR 1749
+IPlacedGetter REFR.AttachRef ACHR 1
+IPlacedGetter REFR.AttachRef REFR 8156
+IPlacedGetter REFR.ProjectedDecalReferences ACHR 7
+IPlacedGetter REFR.ProjectedDecalReferences REFR 6896752
+IPlacedGetter RFGP.LNAM PHZD 3
+IPlacedGetter RFGP.LNAM REFR 55110
+IPlacedGetter RFGP.Reference ACHR 15
+IPlacedGetter RFGP.Reference PGRE 12
+IPlacedGetter RFGP.Reference PHZD 29
+IPlacedGetter RFGP.Reference REFR 140070
+IPlacedNpcGetter GetCrimeConditionData.FirstParameter REFR 1
+IPlacedNpcGetter GetDetectedConditionData.FirstParameter REFR 18
+IPlacedNpcGetter GetFactionRelationConditionData.FirstParameter REFR 71
+IPlacedNpcGetter HasVisualDetectionConditionData.FirstParameter REFR 14
+IPlacedNpcGetter IsCombatTargetConditionData.FirstParameter REFR 4
+IPlacedNpcGetter IsHostileToActorConditionData.FirstParameter REFR 19
+IPlacedNpcGetter IsKillerConditionData.FirstParameter ACHR 2
+IPlacedNpcGetter IsKillerConditionData.FirstParameter REFR 2
+IPlacedNpcGetter LocationCellUnique.Ref ACHR 2856
+IPlacedObjectGetter CellShipBlueprintSnapLink.LinkedReference INFO 1
+IPlacedObjectGetter CellShipBlueprintSnapLink.LinkedReference NAVM 4
+IPlacedObjectGetter CellShipBlueprintSnapLink.LinkedReference REFR 43658
+IPlacedObjectGetter CellShipBlueprintSnapLink.LinkedReference RFGP 1
+IPlacedObjectGetter CellShipBlueprintSnapLink.ParentReference INFO 3
+IPlacedObjectGetter CellShipBlueprintSnapLink.ParentReference NAVM 4
+IPlacedObjectGetter CellShipBlueprintSnapLink.ParentReference PKIN 2
+IPlacedObjectGetter CellShipBlueprintSnapLink.ParentReference REFR 43638
+IPlacedObjectGetter CellShipBlueprintSnapLink.ParentReference RFGP 4
+IPlacedObjectGetter CellShipBlueprintSnapLink.ParentReference TRNS 1
+IPlacedObjectGetter DoorTriangle.Door REFR 1816
+IPlacedObjectGetter FACT.MerchantContainer REFR 152
+IPlacedObjectGetter FactionPrisons.CargoContraband REFR 13
+IPlacedObjectGetter FactionPrisons.CompanionWaitMarker REFR 11
+IPlacedObjectGetter FactionPrisons.InventoryContraband REFR 13
+IPlacedObjectGetter FactionPrisons.PrisonDoorMarker REFR 12
+IPlacedObjectGetter FactionPrisons.PrisonShipLandingMarker REFR 10
+IPlacedObjectGetter FxSceneAction.BIPL REFR 17
+IPlacedObjectGetter GroupedPackIn.HNAM REFR 1682158
+IPlacedObjectGetter LinkedDoor.Door REFR 1807
+IPlacedObjectGetter LocationCellUniqueReference.Ref REFR 62
+IPlacedObjectGetter MessageButton.Reference REFR 16
+IPlacedObjectGetter PlacedObjectXCZRXCZA.XCZR REFR 2
+IPlacedObjectGetter SnapLink.LinkedReference DOOR 1970
+IPlacedObjectGetter SnapLink.LinkedReference MISC 1
+IPlacedObjectGetter SnapLink.LinkedReference NPC_ 91
+IPlacedObjectGetter SnapLink.LinkedReference STAT 46666
+IPlacedObjectGetter TeleportDestination.Door REFR 2219
+IPlacedObjectGetter WorldspaceReference.Reference REFR 49983
+IPlacedSimpleGetter GetActorInShipPilotSeatConditionData.FirstParameter REFR 7
+IPlacedSimpleGetter GetDistanceConditionData.FirstParameter ACHR 6
+IPlacedSimpleGetter GetDistanceConditionData.FirstParameter REFR 4745
+IPlacedSimpleGetter GetDistanceGalacticLightYearsConditionData.FirstParameter REFR 1
+IPlacedSimpleGetter GetDistanceGalacticParsecConditionData.FirstParameter REFR 81
+IPlacedSimpleGetter GetInIronSightsConditionData.FirstParameter REFR 2
+IPlacedSimpleGetter GetInSameCellConditionData.FirstParameter ACHR 2
+IPlacedSimpleGetter GetInSameCellConditionData.FirstParameter REFR 76
+IPlacedSimpleGetter GetIsReferenceConditionData.FirstParameter REFR 34
+IPlacedSimpleGetter GetLineOfSightConditionData.FirstParameter ACHR 7
+IPlacedSimpleGetter GetLineOfSightConditionData.FirstParameter REFR 11
+IPlacedSimpleGetter GetWithinDistanceConditionData.FirstParameter ACHR 1
+IPlacedSimpleGetter GetWithinDistanceConditionData.FirstParameter REFR 20
+IPlacedSimpleGetter IsCurrentFurnitureRefConditionData.FirstParameter REFR 2
+IPlacedSimpleGetter IsInSameCurrentLocationAsRefConditionData.FirstParameter REFR 206
+IPlacedSimpleGetter LCTN.WorldLocationMarkerRef REFR 1
+IPlacedSimpleGetter PowerLink.Ref ACHR 1
+IPlacedSimpleGetter PowerLink.Ref REFR 618
+IPlacedSimpleGetter ShipContainsRefConditionData.FirstParameter REFR 228
+IPlanetContentManagerBranchNodeGetter PCBN.PreviousNode PCBN 282
+IPlanetContentManagerBranchNodeGetter PCCN.ParentNode PCBN 2151
+IPlanetContentManagerContentNodeGetter PCCN.PreviousNode PCCN 1878
+IPlanetContentTargetGetter PCCN.Content LVLP 12
+IPlanetContentTargetGetter PCCN.Content PKIN 631
+IPlanetContentTargetGetter PCCN.Content REFR 5
+IPlanetContentTargetGetter PCCN.Content WRLD 1499
+IPlanetGetter UniquePatternPlacementInfoComponent.Planet PNDT 43
+IPlanetParentNodeGetter PCBN.ParentNode PCBN 366
+IPlanetParentNodeGetter PCBN.ParentNode PCMT 17
+IProjectedDecalGetter IPCT.ProjectedDecals PDCL 259
+IProjectedDecalGetter IPCT.ScatterProjectedDecals PDCL 84
+IProjectileGetter AMMO.Projectile PROJ 154
+IProjectileGetter EXPL.SpawnProjectile PROJ 3
+IProjectileGetter MGEF.Projectile PROJ 30
+IProjectileGetter PGRE.Projectile PROJ 2611
+IProjectileGetter PerkEntryPointLegendaryMagicEffectEvent.Projectile PROJ 13
+IProjectileGetter WEAP.OverrideProjectile PROJ 154
+IQuestGetter CNDF.OwnerQuest QUST 299
+IQuestGetter DIAL.Quest QUST 89538
+IQuestGetter DLBR.Quest QUST 137
+IQuestGetter ExternalAliasLocation.Quest QUST 93
+IQuestGetter ExternalAliasReference.Quest QUST 1501
+IQuestGetter GetQuestCompletedConditionData.FirstParameter QUST 2217
+IQuestGetter GetQuestRunningConditionData.FirstParameter QUST 858
+IQuestGetter GetQuestStartingConditionData.FirstParameter QUST 1
+IQuestGetter GetStageConditionData.FirstParameter QUST 958
+IQuestGetter GetStageDoneConditionData.FirstParameter QUST 37636
+IQuestGetter GetVMQuestVariableConditionData.FirstParameter QUST 245
+IQuestGetter MESG.OwnerQuest QUST 236
+IQuestGetter NPC_.CompanionInfoQuest QUST 5
+IQuestGetter PACK.OwnerQuest QUST 2699
+IQuestGetter PerkQuestEffect.Quest QUST 45
+IQuestGetter QUST.SourceQuest QUST 239
+IQuestGetter RACE.DialogueQuest QUST 6
+IQuestGetter SCCO.Quest QUST 1
+IQuestGetter SCEN.Quest QUST 9997
+IQuestGetter SPCH.Quest QUST 212
+IQuestGetter StoryManagerQuest.Quest QUST 2372
+IRaceGetter ARMA.AdditionalRaces RACE 1079
+IRaceGetter ARMA.Race RACE 1259
+IRaceGetter ARMO.Race RACE 1198
+IRaceGetter GetIsRaceConditionData.FirstParameter RACE 125
+IRaceGetter NPC_.AttackRace RACE 452
+IRaceGetter NPC_.Race RACE 8683
+IRaceGetter RACE.ArmorRace RACE 2
+IRaceGetter RACE.SubgraphTemplateRace RACE 5
+IRaceGetter Subgraph.Race RACE 16
+IReferenceGroupGetter ACHR.ReferenceGroup RFGP 142
+IReferenceGroupGetter PGRE.ReferenceGroup RFGP 453
+IReferenceGroupGetter PHZD.ReferenceGroup RFGP 126
+IReferenceGroupGetter REFR.ReferenceGroup RFGP 1369862
+IReferenceGroupGetter REFR.XPCK RFGP 189970
+IRegionGetter CELL.CellSkyRegion REGN 47
+IRelatableGetter Relation.Target FACT 1505
+IResearchProjectGetter IsResearchCompleteConditionData.FirstParameter RSPJ 1227
+IResearchProjectGetter RSPJ.RequiredProjects RSPJ 58
+IResearchResourceTargetGetter ResearchProjectRequiredItem.Resource ALCH 29
+IResearchResourceTargetGetter ResearchProjectRequiredItem.Resource IRES 363
+IResourceGenerationDataGetter BIOM.ResourceGeneration RSGD 432
+IResourceGetter BodyHasResourceConditionData.FirstParameter IRES 69
+IResourceGetter IRES.NextRarities IRES 35
+IResourceGetter ItemResource.Resource IRES 535
+IResourceGetter ResourceGenerationDataItem.Resource IRES 68
+IResourceTargetGetter IRES.Produce COBJ 300
+IReverbParametersGetter ASPC.EnvironmentType REVB 813
+ISceneGetter BOOK.Scene SCEN 210
+ISceneGetter GetSceneActionPercentConditionData.FirstParameter SCEN 25
+ISceneGetter INFO.StartScene SCEN 9509
+ISceneGetter IsSceneActionCompleteConditionData.FirstParameter SCEN 343
+ISceneGetter IsScenePlayingConditionData.FirstParameter SCEN 234
+ISceneGetter PackageDataScene.Scene SCEN 188
+ISceneGetter PlayerDialogueSceneActionItem.StartScene SCEN 57
+ISceneGetter SCEN.SCPP SCEN 75
+ISceneGetter SCEN.SPEX SCEN 531
+ISceneGetter SCEN.SPMA SCEN 321
+ISceneGetter SCEN.Template SCEN 61
+ISceneGetter SPCH.Scenes SCEN 143
+ISceneGetter SceneCollectionItem.Scene SCEN 10
+ISceneGetter StartScene.LCEPScene SCEN 1061
+IShaderParticleGeometryGetter WTHR.Precipitation SPGD 1
+ISnapTemplateBehaviorGetter PDCL.SnapBehavior STBH 2
+ISnapTemplateGetter ACTI.SnapBehavior STBH 36
+ISnapTemplateGetter ACTI.SnapTemplate STMP 129
+ISnapTemplateGetter CONT.SnapBehavior STBH 224
+ISnapTemplateGetter CONT.SnapTemplate STMP 395
+ISnapTemplateGetter FURN.SnapBehavior STBH 5
+ISnapTemplateGetter FURN.SnapTemplate STMP 4
+ISnapTemplateGetter MSTT.SnapBehavior STBH 70
+ISnapTemplateGetter MSTT.SnapTemplate STMP 847
+ISnapTemplateGetter NPC_.SnapTemplate STMP 4
+ISnapTemplateGetter PKIN.SnapBehavior STBH 104
+ISnapTemplateGetter PKIN.SnapTemplate STMP 269
+ISnapTemplateGetter SCOL.SnapTemplate STMP 1
+ISnapTemplateGetter STAT.SnapBehavior STBH 139
+ISnapTemplateGetter STAT.SnapTemplate STMP 363
+ISnapTemplateGetter STMP.Parent STMP 4
+ISnapTemplateGetter TERM.SnapTemplate STMP 1
+ISnapTemplateNodeGetter STND.AdjacentSnapNodes STND 343
+ISnapTemplateNodeGetter SnapNodeEntry.Node STND 3446
+ISnapTemplateNodeGetter SnapTemplateBehaviorItem.SnapTemplateNode STND 67
+ISpeechChallengeGetter INFO.SpeechChallenge SPCH 419
+ISpellGetter ALCH.Addiction SPEL 8
+ISpellGetter AttackData.Spell SPEL 4
+ISpellGetter DamageTypeItem.Spell SPEL 1
+ISpellGetter EPMagic_SpellIsConditionData.FirstParameter SPEL 204
+ISpellGetter HasSpellConditionData.FirstParameter SPEL 9
+ISpellGetter IsCurrentSpellConditionData.FirstParameter SPEL 45
+ISpellGetter IsSpellTargetConditionData.FirstParameter ENCH 2
+ISpellGetter IsSpellTargetConditionData.FirstParameter SPEL 245
+ISpellGetter MGEF.EquipAbility SPEL 2
+ISpellGetter MagicEffectCloakArchetype.Association SPEL 4
+ISpellGetter PerkAbilityEffect.Ability SPEL 120
+ISpellGetter PerkEntryPointLegendaryGravitational.Spell SPEL 1
+ISpellGetter PerkEntryPointSelectSpell.Spell SPEL 162
+ISpellGetter QuestReferenceAlias.Spells SPEL 133
+ISpellGetter WATR.ConsumeSpell SPEL 3
+ISpellGetter WATR.ContactSpell SPEL 19
+ISpellGetter WEAP.CriticalHitSpell SPEL 168
+ISpellRecordGetter NPC_.ActorEffect SPEL 302
+ISpellRecordGetter RACE.ActorEffect SPEL 73
+IStaticGetter BOOK.InventoryArt STAT 1070
+IStaticGetter ObjectVisibilityManagerItem.Object STAT 114
+IStaticGetter PerkRank.UnknownStatic STAT 1350
+IStaticGetter REFR.XWCN STAT 2
+IStaticGetter WTHR.SkyStatics STAT 72
+IStaticTargetGetter StaticPart.Static STAT 83
+ISunPresetGetter STDT.SunPreset SUNP 123
+ISunPresetGetter SUNP.ReflectionParent SUNP 46
+ISurfaceBlockGetter SFBK.NAM5 SFBK 565
+ISurfaceBlockGetter SFPT.MasterBlocks SFBK 68852
+ISurfaceBlockGetter WorldSpaceOverlayComponent.SurfaceBlock SFBK 595
+ISurfacePatternGetter SFTR.SurfacePatterns SFPT 99287040
+ISurfacePatternGetter SFTR.SurfacePatterns2 SFPT 99287040
+ISurfacePatternGetter SurfaceTreePatternSwapInfoItem.SurfacePattern REFR 2
+ISurfacePatternGetter SurfaceTreePatternSwapInfoItem.SurfacePattern SFPT 32
+ISurfacePatternStyleGetter BIOM.PatternStyle PTST 434
+ISurfacePatternStyleGetter SFPC.SurfacePatternStyle PTST 54
+ISurfacePatternStyleGetter SFPT.SurfacePatternStyle PTST 232
+ISurfaceTreeGetter PNDT.SurfaceTree SFTR 1520
+ITerminalGetter QuestReferenceAlias.TerminalMenus TMLM 60
+ITerminalGetter TerminalMenuItemSubmenu.Submenu TMLM 748
+ITerminalMenuGetter ACTI.NativeTerminal TMLM 7
+ITerminalMenuGetter CONT.NativeTerminal TMLM 796
+ITerminalMenuGetter DOOR.NativeTerminal TMLM 272
+ITerminalMenuGetter NPC_.NativeTerminal TMLM 407
+ITerminalMenuGetter PKIN.NativeTerminal TMLM 36
+ITerminalMenuGetter TERM.Menu TMLM 531
+ITextureSetGetter HDPT.TextureSet TXST 1
+ITimeOfDayRecordGetter BIOM.TimeOfDay TODD 2
+ITimeOfDayRecordGetter CELL.TimeOfDay TODD 14
+ITimeOfDayRecordGetter REFR.TimeOfDay TODD 644
+ITransformGetter Transforms.Inventory TRNS 3696
+ITransformGetter Transforms.InventoryIcon TRNS 1152
+ITransformGetter Transforms.MainGameUI TRNS 122
+ITransformGetter Transforms.Outpost TRNS 1549
+ITransformGetter Transforms.Preview TRNS 1081
+ITransformGetter Transforms.Ship TRNS 1396
+ITransformGetter Transforms.Unknown TRNS 3
+ITransformGetter Transforms.Workbench TRNS 804
+ITraversalGetter SnapTemplateRnamTraversal.Traversal TRAV 239
+ITraversalGetter TraversalReference.Traversal TRAV 24107
+IVoiceTypeGetter DialogResponseTROT.VoiceType VTYP 164942
+IVoiceTypeGetter LinkedVoiceTypeComponent.VoiceType VTYP 1774
+IVoiceTypeGetter NPC_.Voice VTYP 6639
+IVoiceTypeGetter QuestReferenceAlias.ForcedVoice VTYP 504
+IVoiceTypeGetter RACE.Voices VTYP 100
+IVoiceTypeOrListGetter FACT.VoiceType FLST 3
+IVoiceTypeOrListGetter FACT.VoiceType VTYP 5
+IVoiceTypeOrListGetter GetIsVoiceTypeConditionData.VoiceTypeOrList FLST 914
+IVoiceTypeOrListGetter GetIsVoiceTypeConditionData.VoiceTypeOrList VTYP 6930
+IWWiseEventDataGetter SoundReference.EventMapping WWED 257
+IWaterGetter ACTI.Water WATR 48
+IWaterGetter BiomeWaterData.Water WATR 329
+IWaterGetter CELL.Water WATR 23
+IWaterGetter WRLD.LodWater WATR 581
+IWaterGetter WRLD.Water WATR 210
+IWeaponBarrelModelGetter WEAP.WeaponBarrel WBAR 126
+IWeaponGetter PROJ.DefaultWeaponSource WEAP 6
+IWeaponGetter RACE.UnarmedWeapon WEAP 46
+IWeaponGetter VehicleConfigComponent.MountedWeapon WEAP 2
+IWeatherGetter WeatherType.Weather WTHR 22
+IWeatherSettingGetter ClimateWeatherSettings.Settings WTHS 206
+IWeatherSettingGetter IMGS.ReflectionParent IMGS 86
+IWeatherSettingGetter WTHS.ReflectionParent WTHS 169
+IWorldspaceGetter AddedWorldspace.Worldspace WRLD 7
+IWorldspaceGetter GetInWorldspaceConditionData.FirstParameter WRLD 38
+IWorldspaceGetter MasterWorldspace.Worldspace WRLD 85
+IWorldspaceGetter OverlayDesignatedPlacementInfoItem.OverlayWorldspace WRLD 249
+IWorldspaceGetter SFPT.Worldspaces WRLD 56
+IWorldspaceGetter UniqueOverlayListComponentItem.Worldspace WRLD 58
+IWorldspaceGetter WorldspaceNavmeshParent.Parent WRLD 83861
+IWorldspaceGetter WorldspaceParent.Worldspace WRLD 8
+IZoomGetter WEAP.AimDownSightTemplate ZOOM 333
 IActorValueInformationGetter ~0003B6 1
 IObjectModificationGetter ~000008 303
 IObjectModificationGetter ~000009 132
-IPlacedObjectGetter ~000008 136
-IPlacedObjectGetter ~000009 78
-IPlacedObjectGetter ~00000B 4
+IPlacedObjectGetter ~000008 68
+IPlacedObjectGetter ~000009 39
+IPlacedObjectGetter ~00000B 2
 IStarfieldMajorRecordGetter ~0003B7 1

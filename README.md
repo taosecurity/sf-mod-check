@@ -2557,8 +2557,12 @@ Each finding names its check in brackets.
   every field once, and one more `read` WARNING names up to 10 records with a field that stops Mutagen. Those records
   are checked like any other, apart from the named fields.
 - **links**: every link points to a record that exists in the plugin or its masters, of a type that field can hold.
-  A wrong type is an ERROR, or a WARNING where Mutagen's list of types for that kind of link is known to be incomplete
-  (a recipe's created object and a placed object's base, for example). Some fields may hold any record (as far as Mutagen says), such as a form
+  The types a field can hold are the ones Mutagen lists for that kind of link, and the ones the official masters use in
+  that same field (`data\link-types-seen.txt`). Any other type is an ERROR that names the field, a recipe that makes a
+  quest included. It is a WARNING ("This may be right") only where Mutagen's list for the field is known to be incomplete
+  and the type is a likely one: the official masters never count ammo with the condition `GetItemCount`, but a mod may.
+  0.35.1 accepted a type that the official masters use in one field in every field of the same kind of link.
+  Some fields may hold any record (as far as Mutagen says), such as a form
   list's entries, a script property or a condition's reference. Their links have no type to test, so the summary and
   RESULT lines count them (`12 links, 3 with no type to test`) and the log says how many.
   Up to 0.35.1 a link that may go to an object mod or to a placed trap wasn't tested either, and nothing said so.
@@ -2800,8 +2804,10 @@ What the run prints on stderr (unless `--quiet`), and writes to the log:
 - **Partial forms** (record flag 0x4000) hold only some fields on purpose; the scenes check uses the last full version
   of a quest for that reason.
 - **Mutagen's link-type lists are incomplete** for Starfield (0.54.4 and 0.55.0), so "wrong
-  type" also accepts any type the official masters themselves link to (`data\link-types-seen.txt`). After a game update that list can be out of date
-  until a new sf-mod-check release relearns it.
+  type" also accepts any type the official masters themselves use in the same field (`data\link-types-seen.txt`), their
+  own odd values included: two official recipes make a placed reference, so a mod's recipe may too. A part that several
+  record types share, such as a condition function's parameter, counts as one field wherever it sits. After a game
+  update that list can be out of date until a new sf-mod-check release relearns it.
 - **BlueprintShips files load last** (0.12.0): the game loads the official `BlueprintShips-*.esm` files after every
   plugin, whatever Plugins.txt says, oldest file first. A mod's edit of a ship that such a file also holds never
   reaches the game, and no patch can fix that. sf-mod-check 0.11.0 and earlier put those files before every mod and
@@ -2915,7 +2921,8 @@ the real Starfield.esm (engine-made records and the official scene list) and are
 
 - `data\engine-forms.txt`: records the game's engine creates, which plugins may link to without any master having
   them. From xEdit's hardcoded list; see [NOTICE](NOTICE).
-- `data\link-types-seen.txt`: for each Mutagen link type, the record types the official masters link to, and how often.
+- `data\link-types-seen.txt`: for each Mutagen link type and field, the record types the official masters link to, and
+  how often.
 - `data\condition-params-seen.txt`: for each condition function and parameter, how often the official masters use it
   and how often they leave it empty.
 - `data\condition-functions-seen.txt` (0.10.0): the condition function numbers the official masters use that

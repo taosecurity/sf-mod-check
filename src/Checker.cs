@@ -547,24 +547,44 @@ public static class Checker
 
         // 3. links
         var notTyped = new Dictionary<string, int>();
+        IMajorRecordGetter? at = null;
+        var tested = new HashSet<(Type, FormKey)>();   // of the record at hand
         foreach (var (from, l) in links)
         {
             var key = K(l.FormKey);
             if (!found.TryGetValue(key, out var t))
             {
                 // FFFFFFFF in the file means "none"; low IDs vanilla also "links" to are values, not links.
-                if (l.FormKey.ID == 0xFFFFFF || (l.FormKey.ID < 0x800 && SeenInMasters(l.Type, "~" + l.FormKey.ID.ToString("X6")))) continue;
+                if (l.FormKey.ID == 0xFFFFFF || (l.FormKey.ID < 0x800 && SeenInKind(l.Type, "~" + l.FormKey.ID.ToString("X6")))) continue;
                 add("ERROR", "links", $"{Name(from)} links to {l.FormKey}, which doesn't exist (expects {TypeName(l.Type)})");
                 continue;
             }
             var allowed = AllowedSigs(l.Type);
-            if (allowed == null) { r.LinksOfAnyType++; notTyped[TypeName(l.Type)] = notTyped.GetValueOrDefault(TypeName(l.Type)) + 1; }
-            else if (!allowed.Contains(t.Sig) && !SeenInMasters(l.Type, t.Sig))
-                // Where the official masters already use types outside Mutagen's list, Mutagen's list is known to be
-                // incomplete for this link type, so an unusual type is only a WARNING there.
-                add(MutagenListIncomplete(l.Type, allowed) ? "WARNING" : "ERROR", "links",
-                    $"{Name(from)} links to {l.FormKey}, {Conflict.Impact.WithArticle(t.Sig)}, where it expects {TypeName(l.Type)} ({Short(allowed)}"
-                    + (MutagenListIncomplete(l.Type, allowed) ? $" or what the official masters use there: {Short(Seen.Value[l.Type.Name].Where(s => !s.StartsWith('~')).ToHashSet())})" : ")"));
+            if (allowed == null)
+            {
+                var kind = l.Type == typeof(IStarfieldMajorRecordGetter) ? "any record" : TypeName(l.Type);
+                r.LinksOfAnyType++; notTyped[kind] = notTyped.GetValueOrDefault(kind) + 1;
+            }
+            else if (!allowed.Contains(t.Sig))
+            {
+                // Outside Mutagen's list, only what the official masters use in the same field is fine (until 0.35.1: in
+                // any field of this kind). The fields of all the record's links to this target are looked at together.
+                if (!ReferenceEquals(at, from)) { at = from; tested.Clear(); }
+                if (tested.Add((l.Type, l.FormKey)))
+                {
+                    var fields = LinkFields.Of(from, l.Type, l.FormKey);
+                    foreach (var field in fields.Count > 0 ? fields : ["a field that can't be named"])
+                    {
+                        var used = SeenByField.Value.GetValueOrDefault((l.Type.Name, field));
+                        if (used?.Contains(t.Sig) == true) continue;
+                        var doubt = MayFit(l.Type, allowed, used, t.Sig);
+                        add(doubt ? "WARNING" : "ERROR", "links",
+                            $"{Name(from)} links to {l.FormKey}, {Conflict.Impact.WithArticle(t.Sig)}, where it expects {TypeName(l.Type)} ({Short(allowed)}"
+                            + (used?.IsSubsetOf(allowed) == false ? $" or what the official masters use there: {Short(used)}" : "") + $"; field {field})"
+                            + (doubt ? $". This may be right: Mutagen's list for this field is incomplete, and the official masters {(used == null ? "never fill it" : $"just never use {Conflict.Impact.WithArticle(t.Sig)} there")}" : ""));
+                    }
+                }
+            }
             if (t.Deleted) add("WARNING", "links", $"{Name(from)} links to {l.FormKey} ({t.Sig}), which is deleted");
         }
 
@@ -582,7 +602,7 @@ public static class Checker
             if (!found.TryGetValue(k, out var t)) add("ERROR", "navi", $"{rec}: {what} {k.Item2:X6}:{k.Item1} doesn't exist (stored {fid:X8})");
             // like the link check: any type the official masters use for navmesh links is fine (NAVM, REFR of pack-ins and
             // ships, and a few odd vanilla values: ARMA, CELL, DIAL, INFO, NPC_, RFGP; data\link-types-seen.txt)
-            else if (t.Sig != "NAVM" && !SeenInMasters(typeof(INavigationMeshGetter), t.Sig)) add("ERROR", "navi", $"{rec}: {what} {k.Item2:X6}:{k.Item1} is {Conflict.Impact.WithArticle(t.Sig)} in {t.DefinedIn}, not a navmesh");
+            else if (t.Sig != "NAVM" && !SeenInKind(typeof(INavigationMeshGetter), t.Sig)) add("ERROR", "navi", $"{rec}: {what} {k.Item2:X6}:{k.Item1} is {Conflict.Impact.WithArticle(t.Sig)} in {t.DefinedIn}, not a navmesh");
             else if (t.Deleted) add("WARNING", "navi", $"{rec}: {what} {k.Item2:X6}:{k.Item1} is a deleted navmesh");
         }
 
@@ -724,28 +744,47 @@ public static class Checker
     static string Short(HashSet<string> s) => s.Count <= 8 ? string.Join("/", s.Order()) : string.Join("/", s.Order().Take(8)) + $"/... {s.Count} types";
 
     // Mutagen 0.54.4's Starfield link types are incomplete in places (for example IPlaceableObject lists only TXST,
-    // IAliasVoiceType only FACT), so a target type the official masters themselves use for the same Mutagen link type
-    // is accepted too. data\link-types-seen.txt is made by --learn-link-types (type names and counts only).
-    static readonly Lazy<Dictionary<string, HashSet<string>>> Seen = new(() =>
+    // IAliasVoiceType only FACT), so a target type the official masters themselves use in the same field is accepted
+    // too. data\link-types-seen.txt is made by --learn-link-types (type names, field names and counts only).
+    static readonly Lazy<Dictionary<(string Kind, string Field), HashSet<string>>> SeenByField = new(() =>
     {
-        var d = new Dictionary<string, HashSet<string>>();
+        var d = new Dictionary<(string, string), HashSet<string>>();
         using var s = typeof(Checker).Assembly.GetManifestResourceStream("link-types-seen.txt");
         if (s == null) return d;
         using var rd = new StreamReader(s);
         while (rd.ReadLine() is { } line)
         {
             if (line.StartsWith('#') || line.Length == 0) continue;
+            // "<kind> <field> <record type> <count>", or "<kind> ~<low ID> <count>" for the kind (field "")
             var p = line.Split(' ');
-            if (!d.TryGetValue(p[0], out var set)) d[p[0]] = set = new();
-            set.Add(p[1]);
+            var key = p[1].StartsWith('~') ? (p[0], "") : (p[0], p[1]);
+            if (!d.TryGetValue(key, out var set)) d[key] = set = new();
+            set.Add(p[1].StartsWith('~') ? p[1] : p[2]);
         }
         return d;
     });
 
-    static bool MutagenListIncomplete(Type linkType, HashSet<string> allowed) =>
-        Seen.Value.TryGetValue(linkType.Name, out var s) && s.Any(x => !x.StartsWith('~') && !allowed.Contains(x));
+    /// <summary>The same for a kind of link, in all of its fields.</summary>
+    static readonly Lazy<Dictionary<string, HashSet<string>>> Seen = new(() =>
+        SeenByField.Value.GroupBy(x => x.Key.Kind).ToDictionary(g => g.Key, g => g.SelectMany(x => x.Value).ToHashSet()));
 
-    static bool SeenInMasters(Type linkType, string sig) => Seen.Value.TryGetValue(linkType.Name, out var s) && s.Contains(sig);
+    /// <summary>The one doubt left about a type that is outside Mutagen's list for the link and that the official masters
+    /// don't use in the field (used; null = they never fill it). Mutagen's list is known to be incomplete there (the masters
+    /// go past it in the field, or in others of this kind when they never fill it), and the type is one they use for this
+    /// kind of link, or one base object where they use others. They never count ammo with GetItemCount, but a mod may.</summary>
+    internal static bool MayFit(Type linkType, HashSet<string> allowed, HashSet<string>? used, string sig)
+    {
+        var kind = Seen.Value.GetValueOrDefault(linkType.Name) ?? [];
+        var past = (used ?? kind).Where(x => !x.StartsWith('~') && !allowed.Contains(x)).ToHashSet();
+        return past.Count > 0 && (kind.Contains(sig) || BaseObjects.Value.Contains(sig) && past.Overlaps(BaseObjects.Value));
+    }
+
+    // Mutagen's base objects, and the ones only xEdit's Starfield definitions list (sigBaseObjects). A released Creation
+    // places a talking activator (TACT).
+    static readonly Lazy<HashSet<string>> BaseObjects = new(() =>
+        [.. AllowedSigs(typeof(IBaseObjectGetter))!, "BMMP", "CMPO", "INGR", "LVLB", "LVSP", "NOTE", "SCRL", "TACT", "TREE"]);
+
+    static bool SeenInKind(Type linkType, string sig) => Seen.Value.TryGetValue(linkType.Name, out var s) && s.Contains(sig);
 
     // Bethesda's names exactly, as LoadOrderSetup since 0.5.0 (0.8.0 code review): the old prefix test (SFBGS\w+,
     // BlueprintShips-\w+) also matched mods such as SFBGS003Fixes.esm, whose ITMs were then counted only. \z, not $,
@@ -764,7 +803,7 @@ public static class Checker
             .OrderBy(n => n.Equals("Starfield.esm", StringComparison.OrdinalIgnoreCase) ? 0 : 1).ToList();
     }
 
-    /// <summary>Lists, for each Mutagen link type, the record types its links point to in the official masters.</summary>
+    /// <summary>Lists, for each Mutagen link type and field, the record types its links point to in the official masters.</summary>
     public static void LearnLinkTypes(string dataDir, string outPath)
     {
         var sw = Stopwatch.StartNew();
@@ -796,28 +835,37 @@ public static class Checker
         foreach (var (k, sig) in EngineForms.Value) index.TryAdd(((ulong)fileIdx["Starfield.esm"] << 32) | k.Item2, sig);
         Console.WriteLine($"indexed {index.Count} records in {files.Count} masters ({sw.Elapsed.TotalSeconds:F0} s)");
 
-        var counts = new Dictionary<(string, string), long>();
+        // Each record's own fields (LinkFields.cs): a container's child records have their own turn. Where the count
+        // differs from Mutagen's own list of the record's links, a link sits in a field this can't name.
+        var counts = new Dictionary<(string Kind, string Field, string Sig), long>();
         var nowhere = new Dictionary<(string, string), long>();
-        long links = 0, unresolved = 0, failed = 0;
+        long links = 0, unresolved = 0, failed = 0, unplaced = 0;
         foreach (var mod in game.LoadOrder)
         {
             foreach (var rec in mod.EnumerateMajorRecords())
             {
                 try
                 {
-                    foreach (var l in rec.EnumerateFormLinks())
+                    int n = 0;
+                    LinkFields.Each(rec, null, (field, l) =>
                     {
-                        if (l.IsNull) continue;
-                        links++;
+                        n++;
                         if (!fileIdx.TryGetValue(l.FormKey.ModKey.FileName, out var fi) || !index.TryGetValue(((ulong)fi << 32) | l.FormKey.ID, out var sig))
                         {
                             unresolved++;
                             var nk = (l.Type.Name, (l.FormKey.ModKey == mod.ModKey ? "self" : l.FormKey.ModKey.FileName.String) + ":" + l.FormKey.ID.ToString("X6") + " from " + SigOf(rec));
                             nowhere[nk] = nowhere.GetValueOrDefault(nk) + 1;
-                            continue;
                         }
-                        var key = (l.Type.Name, sig);
-                        counts[key] = counts.GetValueOrDefault(key) + 1;
+                        else if (AllowedSigs(l.Type) != null)
+                        {
+                            var key = (l.Type.Name, field, sig);
+                            counts[key] = counts.GetValueOrDefault(key) + 1;
+                        }
+                    });
+                    links += n;
+                    if (rec is not IMajorRecordGetterEnumerable && rec.EnumerateFormLinks().Count(l => !l.IsNull) is var all && all != n)
+                    {
+                        if (unplaced++ < 20) Console.WriteLine($"  {Name(rec)}: Mutagen lists {all} links, its fields hold {n}");
                     }
                 }
                 catch (Exception e) when (Fatal.Recoverable(e)) { failed++; }
@@ -825,27 +873,28 @@ public static class Checker
             Console.WriteLine($"  {mod.ModKey}: {links} links so far ({sw.Elapsed.TotalSeconds:F0} s)");
         }
         using var w = new StreamWriter(outPath, false, new System.Text.UTF8Encoding(false)) { NewLine = "\n" };
-        w.WriteLine("# For each Mutagen link type (getter interface name): a record type its links point to in the official masters, and how often.");
+        w.WriteLine("# For each Mutagen link type (getter interface name) and field: a record type the field's links point to in the official masters, and how often.");
+        w.WriteLine("# A field is <record type>.<field>, or <part>.<field> for a part that several record types share. Links that may go to any record aren't listed.");
         w.WriteLine($"# Made by sf-mod-check --learn-link-types (Mutagen {ProgramVersion.Mutagen}) from {string.Join(", ", files)}.");
-        w.WriteLine($"# {links} links, {unresolved} pointing nowhere, {failed} records Mutagen couldn't read.");
-        foreach (var ((type, sig), n) in counts.OrderBy(k => k.Key.Item1).ThenBy(k => k.Key.Item2))
-            w.WriteLine($"{type} {sig} {n}");
+        w.WriteLine($"# {links} links, {unresolved} pointing nowhere, {failed} records Mutagen couldn't read, {unplaced} records with a link in no known field.");
+        foreach (var ((type, field, sig), n) in counts.OrderBy(k => k.Key.Kind, StringComparer.Ordinal).ThenBy(k => k.Key.Field, StringComparer.Ordinal).ThenBy(k => k.Key.Sig, StringComparer.Ordinal))
+            w.WriteLine($"{type} {field} {sig} {n}");
         // Low IDs (below 800) that official links point to though no record has them: values Mutagen reads as links
-        // in fields that aren't (e.g. LGDI and REFR values 8 and 9). Written as "<type> ~<ID>".
+        // in fields that aren't (e.g. LGDI and REFR values 8 and 9). Written as "<type> ~<ID>", for the kind of link.
         foreach (var g in nowhere.Select(k => (k.Key.Item1, Id: Convert.ToUInt32(k.Key.Item2.Split(':')[1][..6], 16), k.Value))
-                     .Where(x => x.Id < 0x800).GroupBy(x => (x.Item1, x.Id)).OrderBy(g => g.Key.Item1).ThenBy(g => g.Key.Id))
+                     .Where(x => x.Id < 0x800).GroupBy(x => (x.Item1, x.Id)).OrderBy(g => g.Key.Item1, StringComparer.Ordinal).ThenBy(g => g.Key.Id))
             w.WriteLine($"{g.Key.Item1} ~{g.Key.Id:X6} {g.Sum(x => x.Value)}");
         using (var nw = new StreamWriter(Path.ChangeExtension(outPath, ".nowhere.txt"), false, new System.Text.UTF8Encoding(false)) { NewLine = "\n" })
             foreach (var ((type, what), n) in nowhere.OrderByDescending(k => k.Value))
                 nw.WriteLine($"{n,9} {type} {what}");
-        Console.WriteLine($"{counts.Count} type pairs -> {outPath} ({sw.Elapsed.TotalSeconds:F0} s)");
+        Console.WriteLine($"{counts.Count} lines -> {outPath} ({sw.Elapsed.TotalSeconds:F0} s)");
     }
 
     internal static string Name(IMajorRecordGetter r) => $"{r.EditorID ?? "(no EditorID)"} [{SigOf(r) ?? r.GetType().Name}:{r.FormKey}]";
 
     internal static string? SigOf(IMajorRecordGetter r) => SigsOf(r.GetType())?.FirstOrDefault();
 
-    static string TypeName(Type t) => t.Name.EndsWith("Getter") ? t.Name[..^6].TrimStart('I') : t.Name;
+    static string TypeName(Type t) => t.Name.EndsWith("Getter") ? t.Name[1..^6] : t.Name;
 
     static readonly Dictionary<Type, HashSet<string>?> allowedCache = new();
 

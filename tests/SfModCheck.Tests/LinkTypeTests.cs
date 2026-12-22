@@ -1,6 +1,7 @@
 // The links rule's test of a link's record type (0.36.0, CRIT of 2026-12-22). Up to 0.35.1 a link whose Mutagen group
 // holds a type without a record type of its own (every object mod, every placed trap) wasn't tested, and `check` didn't
-// say so: a recipe that makes a quest passed. Made-up plugins only; no game data.
+// say so: a recipe that makes a quest passed. And a type the official masters use in one field was accepted in every
+// field of the same kind of link: a weapon's quality mod could be an NPC. Made-up plugins only; no game data.
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Records;
@@ -34,9 +35,24 @@ public class LinkTypeTests
             case "story manager parent":
                 m.StoryManagerQuestNodes.AddNew("SFM_From").Parent.SetTo(target);
                 break;
+            case "vendor container":
+                m.Factions.AddNew("SFM_From").MerchantContainer.SetTo(target);
+                break;
+            case "quality mod":
+                var quality = new QualityUpgradeComponent { QualityMods = new() };
+                quality.QualityMods.Add(target.ToLink<IObjectModificationGetter>());
+                m.Weapons.AddNew("SFM_From").Components.Add(quality);
+                break;
+            case "shared line":
+            case "dialogue group":
+                var line = new DialogResponses(m) { EditorID = "SFM_From" };
+                (kind == "shared line" ? line.SharedDialog : line.DialogGroup).SetTo(target);
+                m.Quests.First(q => q.EditorID == "SFM_Quest").DialogTopics[0].Responses.Add(line);
+                break;
             default:
                 var r = new PlacedObject(m) { EditorID = "SFM_From" };
                 if (kind == "placed base") r.Base = target.ToLink<IPlaceableObjectGetter>();
+                else if (kind == "teleport door") r.TeleportDestination = new TeleportDestination { Door = target.ToLink<IPlacedObjectGetter>() };
                 else r.LinkedReferences.Add(kind == "linked reference"
                     ? new LinkedReferences { Reference = target.ToLink<IPlacedGetter>() }
                     : new LinkedReferences { KeywordOrReference = target.ToLink<IKeywordLinkedReferenceGetter>() });
@@ -51,16 +67,16 @@ public class LinkTypeTests
         }
     }
 
-    // A WARNING where the official masters use types that Mutagen's list for the link lacks, as for every other such
-    // link. A placed object's base was tested before 0.36.0 too.
+    // A recipe and a placed object's base were a WARNING at first, because Mutagen's list for them is incomplete. The
+    // official masters fill both fields and never with a quest, so there is no doubt left.
     [Theory]
-    [InlineData("recipe", "WARNING", "ConstructibleObjectTarget")]
+    [InlineData("recipe", "ERROR", "ConstructibleObjectTarget")]
     [InlineData("embedded mod", "ERROR", "AObjectModification")]
     [InlineData("included mod", "ERROR", "AObjectModification")]
     [InlineData("story manager parent", "ERROR", "AStoryManagerNode")]
     [InlineData("linked reference", "ERROR", "Placed")]
     [InlineData("linked reference keyword", "ERROR", "KeywordLinkedReference")]
-    [InlineData("placed base", "WARNING", "PlaceableObject")]
+    [InlineData("placed base", "ERROR", "PlaceableObject")]
     public void A_link_to_a_quest_where_none_fits_is_reported(string kind, string severity, string expects)
     {
         using var w = new World();
@@ -70,6 +86,90 @@ public class LinkTypeTests
         Assert.Equal(severity, f.Severity);
         Assert.Contains("SFM_From", f.Text);
         Assert.Contains($", a QUST, where it expects {expects} (", f.Text);
+    }
+
+    // Each of these types is right in another field of the same kind of link, where the official masters use it. Until this
+    // fix that made it right here too (0 findings, exit code 0). The masters fill these fields only with the type expected.
+    [Theory]
+    [InlineData("quality mod", "NPC_", "OMOD", "QualityUpgradeComponent.QualityMods")]
+    [InlineData("teleport door", "DOOR", "REFR", "TeleportDestination.Door")]
+    [InlineData("vendor container", "STAT", "REFR", "FACT.MerchantContainer")]
+    [InlineData("shared line", "QUST", "INFO", "INFO.SharedDialog")]
+    [InlineData("dialogue group", "QUST", "INFO", "INFO.DialogGroup")]
+    public void A_type_that_only_another_field_takes_is_an_error(string kind, string type, string expects, string field)
+    {
+        using var w = new World();
+        var r = w.Check(w.Build("otherfield", m => Add(m, kind, type switch
+        {
+            "NPC_" => m.Npcs.AddNew("SFM_WrongTarget").FormKey,
+            "DOOR" => m.Doors.AddNew("SFM_WrongTarget").FormKey,
+            "STAT" => m.Statics.AddNew("SFM_WrongTarget").FormKey,
+            _ => m.Quests.AddNew("SFM_WrongTarget").FormKey,
+        })));
+        var f = Assert.Single(Links(r));
+        Assert.Equal("ERROR", f.Severity);
+        Assert.Contains("SFM_From", f.Text);
+        Assert.Contains($" {type}, where it expects ", f.Text);
+        Assert.EndsWith($" ({expects}; field {field})", f.Text);
+    }
+
+    // The official masters use KEYM, MISC and others with GetItemCount, all past Mutagen's own list (TXST), but never
+    // ammo. So ammo gets a WARNING that says why, a type they do use there passes, and a quest is an ERROR.
+    [Theory]
+    [InlineData("ammo", "WARNING")]
+    [InlineData("misc", null)]
+    [InlineData("quest", "ERROR")]
+    public void A_type_that_may_fit_is_a_warning_that_says_why(string type, string? severity)
+    {
+        using var w = new World();
+        var links = Links(w.Check(w.Build("mayfit", m =>
+        {
+            var count = new GetItemCountConditionData();
+            count.FirstParameter.Link.SetTo(type switch
+            {
+                "ammo" => m.Ammunitions.AddNew("SFM_Target").FormKey,
+                "misc" => m.MiscItems.AddNew("SFM_Target").FormKey,
+                _ => m.Quests.AddNew("SFM_Target").FormKey,
+            });
+            m.ConstructibleObjects.AddNew("SFM_From").Conditions.Add(new ConditionFloat { Data = count, ComparisonValue = 1 });
+        })));
+        Assert.Equal(severity, links.SingleOrDefault()?.Severity);
+        if (severity != null) Assert.Contains("; field GetItemCountConditionData.FirstParameter)", links[0].Text);
+        Assert.Equal(severity == "WARNING", links.Any(f => f.Text.EndsWith(". This may be right: Mutagen's list for this field is incomplete, and the official masters just never use an AMMO there")));
+    }
+
+    // Mutagen has no talking activator (TACT) at all, but xEdit lists it as a base object, and a released Creation places
+    // one. Here an activator, its record and group renamed in the file.
+    [Fact]
+    public void A_placed_talking_activator_is_only_a_warning()
+    {
+        using var w = new World();
+        var path = w.Build("tact", m => Add(m, "placed base", m.Activators.AddNew("SFM_Target").FormKey));
+        var bytes = File.ReadAllBytes(path);
+        int renamed = 0;
+        for (int i = 0; i + 4 <= bytes.Length; i++)
+            if (bytes.AsSpan(i, 4).SequenceEqual("ACTI"u8)) { "TACT"u8.CopyTo(bytes.AsSpan(i)); renamed++; }
+        Assert.Equal(2, renamed);
+        File.WriteAllBytes(path, bytes);
+        var f = Assert.Single(Links(w.Check(path)));
+        Assert.Equal("WARNING", f.Severity);
+        Assert.EndsWith("the official masters just never use a TACT there", f.Text);
+    }
+
+    [Fact]
+    public void One_wrong_target_in_two_fields_is_reported_for_each_field_it_does_not_fit()
+    {
+        using var w = new World();
+        var links = Links(w.Check(w.Build("twofields", m =>
+        {
+            // right as a workbench's item, wrong as its two keywords
+            var misc = m.MiscItems.AddNew("SFM_Target").FormKey;
+            var recipe = m.ConstructibleObjects.AddNew("SFM_From");
+            recipe.CreatedObject.SetTo(misc);
+            recipe.WorkbenchKeyword.SetTo(misc);
+            recipe.MenuArtObject.SetTo(misc);
+        })));
+        Assert.Equal(["COBJ.MenuArtObject", "COBJ.WorkbenchKeyword"], links.Select(f => f.Text.Split("; field ")[1].TrimEnd(')')).Order());
     }
 
     [Theory]
