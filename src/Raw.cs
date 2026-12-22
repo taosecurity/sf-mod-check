@@ -269,6 +269,10 @@ public sealed class RawWalker
     /// (0.32.0, MovedRefs: a CELL directly in a type 1 world-children group is that world's persistent cell).</summary>
     public int? CurrentGroupType { get; private set; }
 
+    /// <summary>While OnRecord runs: the stored FormID of the topic the record sits under (its type 7 topic-children
+    /// group's label), or null for a record that isn't a topic's line (0.36.0, CopiedTopics).</summary>
+    public uint? CurrentTopic { get; private set; }
+
     static uint? WorldOf(Ctx? c)
     {
         for (; c != null; c = c.Parent)
@@ -329,6 +333,7 @@ public sealed class RawWalker
                 CurrentCell = CellOf(ctx);
                 CurrentWorld = WorldOf(ctx);
                 CurrentGroupType = ctx?.Type;
+                CurrentTopic = ctx is { Type: 7 } ? ctx.Label : null;
                 OnRecord(rec);
             }
             if (deep) Fields(rec);

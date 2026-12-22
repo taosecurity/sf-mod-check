@@ -494,6 +494,11 @@ public static class Checker
         }
 
         foreach (var n in navKeys) if (n.Key is { } nk) targets.Add(nk);
+        // 0.36.0: the topics each line a topic lists sits under, and each shared line a line links (CopiedTopics.cs)
+        var records = perRecord.Select(p => p.Rec).ToList();
+        var linesWanted = CopiedTopics.Listed(records, K);
+        foreach (var i in records.OfType<IDialogResponsesGetter>()) if (!i.SharedDialog.IsNull) linesWanted.Add(K(i.SharedDialog.FormKey));
+        var topicsOfLine = new Dictionary<(string, uint), HashSet<FormKey>>();
 
         // 2. which of those records exist, raw headers only: masters in load order, then the plugin
         var found = new Dictionary<(string, uint), Target>();
@@ -507,13 +512,20 @@ public static class Checker
             styleOf[name] = hh.Style;
             var map = new IdMap(name, hh.Style, hh.Masters.Select(m => (m, styleOf.GetValueOrDefault(m, Style.Full))));
             using var f = new RawFile(path);
-            var w = new RawWalker(f, deep: false, (_, _, _) => { })
+            RawWalker w = null!;
+            w = new RawWalker(f, deep: false, (_, _, _) => { })
             {
                 OnRecord = rec =>
                 {
                     // 0.29.0: an index past the master list is the file itself, as Mutagen reads the links to it
                     var (file, local, _, _) = map.DecodeAsRead(rec.FormId);
                     var key = (file.ToLowerInvariant(), IdMap.Mask(local, styleOf.GetValueOrDefault(file, Style.Full)));
+                    if (w.CurrentTopic is { } stored && linesWanted.Contains(key))
+                    {
+                        var (topicFile, topicLocal, _, _) = map.DecodeAsRead(stored);
+                        if (!topicsOfLine.TryGetValue(key, out var at)) topicsOfLine[key] = at = [];
+                        at.Add(new FormKey(ModKey.FromFileName(topicFile), IdMap.Mask(topicLocal, styleOf.GetValueOrDefault(topicFile, Style.Full))));
+                    }
                     if (!targets.Contains(key)) return;
                     if (!found.TryGetValue(key, out var t)) found[key] = t = new Target { Sig = rec.Sig, DefinedIn = name };
                     t.Deleted = (rec.Flags & Flags.Deleted) != 0;
@@ -545,6 +557,9 @@ public static class Checker
                     + (MutagenListIncomplete(l.Type, allowed) ? $" or what the official masters use there: {Short(Seen.Value[l.Type.Name].Where(s => !s.StartsWith('~')).ToHashSet())})" : ")"));
             if (t.Deleted) add("WARNING", "links", $"{Name(from)} links to {l.FormKey} ({t.Sig}), which is deleted");
         }
+
+        // 3a. copied topics (0.36.0)
+        CopiedTopics.Check(selfKey, records, fk => topicsOfLine.TryGetValue(K(fk), out var at) ? at : [], Name, add);
 
         // 3b. NAVI NVMI traversal From/To navmeshes (raw: Mutagen 0.54.4 keeps traversals in NavigationMapInfo.Unknown;
         // the edge links and preferred edge links it does read, as MergedTo / PreferredMerges, so step 3 checks those)
