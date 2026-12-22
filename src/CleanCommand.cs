@@ -94,66 +94,90 @@ public static class CleanCommand
 
     public const string Example = "sf-mod-check clean MyMod.esm";
 
+    public static readonly CommandSpec Spec = new("clean", "Clean a plugin the way xEdit's Quick Auto Clean does, into a new folder.")
+    {
+        Help = "Removes overrides identical to their master, undeletes and disables deleted references, drops unused masters and sets the " +
+               "header's counts right. Each cleaned plugin is kept only when its proofs pass. The input is never changed, and nothing is written in the game's Data folder.",
+        Arguments =
+        [
+            new("input", "The plugin to clean, a mod archive, or a folder whose plugins are cleaned (not its subfolders). A plugin's bare file name is looked for in the Data folder.",
+                Accepts.Plugin, Accepts.Archive, Accepts.Folder) { Extensions = TriageCommand.InputExtensions },
+        ],
+        Options =
+        [
+            new("--out", "The output folder. It must be new or empty, and not inside the game's Data folder. Without it, a new folder beside the input, " +
+                         "or in Documents\\sf-mod-check cleaned for an input in the Data folder and for --all.", Accepts.Folder)
+                { What = "the output folder", Example = "D:\\Modding\\Cleaned", Output = true },
+            new("--preview", "Run everything, proofs included, but write only the two reports.", Accepts.Switch),
+            new("--restore-deleted", "Also bring back the master's version of deleted records that aren't placed references, such as dialogue, quests and recipes. " +
+                                     "Some mods delete records on purpose, and this undoes that.", Accepts.Switch),
+            new("--restore-navmesh", "Also bring back the master's version of deleted navmeshes.", Accepts.Switch),
+            new("--remove-noise", "Also remove placed references whose only change is a nudge in position or rotation under 0.001.", Accepts.Switch),
+            CommonOptions.Plugins with { Help = "Your load order. With an input, the report says what cleaning gives back to other mods. With --all, its plugins are cleaned.", What = "the Plugins.txt file" },
+            CommonOptions.Mo2 with { Help = "A Mod Organizer 2 profile's load order, used as --plugins is. Give the folder that holds ModOrganizer.ini.",
+                What = "the Mod Organizer 2 folder", Example = "D:\\Modding\\MO2" },
+            CommonOptions.Profile with { What = "the MO2 profile's name", Example = "Default" },
+            new("--all", "Clean every active plugin of the load order that isn't official and has something to fix.", Accepts.Switch) { Needs = ["--plugins", "--mo2"] },
+            CommonOptions.Data with { Help = "The game's Data folder, for the masters. Without it, Steam's usual folder is used, or the plugin's own folder when Steam's has no Starfield.esm." },
+            CommonOptions.MastersDir with { Help = "A folder to look for masters in before the Data folder. Without it, the plugin's own folder is searched first." },
+            new("--json", "Print one JSON object.", Accepts.Switch),
+            CommonOptions.Quiet,
+            CommonOptions.Verbose,
+            CommonOptions.Log with { Example = "clean-log.txt" },
+        ],
+        OneOf = [["input", "--all"]],
+        Writes = WriteKind.Folder,
+        WritesTo = "--out",
+        Preview = new("--preview", WriteKind.Folder),
+        Returns =
+        [
+            new(OutputKind.Text, "stdout"),
+            new(OutputKind.Json, "stdout") { With = ["--json"] },
+            new(OutputKind.Html, "--out") { File = CleanReport.HtmlName },
+            new(OutputKind.Markdown, "--out") { File = CleanReport.MdName },
+            new(OutputKind.Plugin, "--out") { File = "*.es*" },
+            new(OutputKind.Json, "--out") { File = "*" + CleanReceipt.Suffix },
+        ],
+        ExitCodes =
+        [
+            new(0, ExitResult.Ok, "Every plugin was cleaned and kept, or had nothing to clean."),
+            new(1, ExitResult.Failed, "A proof failed for at least one plugin, so that plugin wasn't written."),
+            new(2, ExitResult.Failed, "It refused at least one plugin, or could not run."),
+        ],
+    };
+
     /// <summary>The arguments, or null with an error text (exit 2), or null with help set.</summary>
     public static CleanArgs? Parse(string[] a, out string? error, out bool help)
     {
-        error = null; help = false;
         var o = new CleanArgs();
-        for (int i = 0; i < a.Length; i++)
+        static ArgProblem? Once(string? have, string name) => have != null ? new($"give {name} once.") : null;
+        static Func<string, ArgProblem?> Keep(Action<string> keep) => v => { keep(v); return null; };
+        var reader = new OptionReader(Spec);
+        reader.Value("--out", Keep(v => o.Out = v), before: () => Once(o.Out, "--out"));
+        reader.Switch("--preview", () => o.Preview = true);
+        reader.Switch("--restore-deleted", () => o.RestoreDeleted = true);
+        reader.Switch("--restore-navmesh", () => o.RestoreNavmesh = true);
+        reader.Switch("--remove-noise", () => o.RemoveNoise = true);
+        reader.Value("--data", v => { o.DataDir = v; o.DataGiven = true; });
+        reader.Value("--masters-dir", o.MastersDirs.Add);
+        reader.Value("--plugins", Keep(v => o.PluginsTxt = v), before: () => Once(o.PluginsTxt, "--plugins"));
+        reader.Value("--mo2", Keep(v => o.Mo2 = v), before: () => Once(o.Mo2, "--mo2"));
+        reader.Value("--profile", Keep(v => o.Profile = v), before: () => Once(o.Profile, "--profile"));
+        reader.Switch("--all", () => o.All = true);
+        reader.Value("--log", v => { o.Log = v; });
+        reader.Switch("--json", () => o.Json = true);
+        reader.Switch("--quiet", () => o.Quiet = true);
+        reader.Switch("--verbose", () => o.Verbose = true);
+        reader.Argument(v =>
         {
-            string? Value() =>
-                i + 1 < a.Length && !a[i + 1].StartsWith("--") && a[i + 1].Trim().Length > 0 ? a[++i] : null;
-            string Needs(string what, string example) =>
-                $"{a[i]} needs {what} after it{(i + 1 < a.Length && a[i + 1].Trim().Length == 0 ? " (it was given an empty value)" : "")}, for example: {a[i]} {example}";
-            string? Once(string? have, string name) => have != null ? $"give {name} once." : null;
-            switch (a[i])
-            {
-                case "--out":
-                    if (Once(o.Out, "--out") is { } e1) { error = e1; return null; }
-                    if (Value() is not { } of) { error = Needs("the output folder", "D:\\Modding\\Cleaned"); return null; }
-                    o.Out = of; break;
-                case "--preview": o.Preview = true; break;
-                case "--restore-deleted": o.RestoreDeleted = true; break;
-                case "--restore-navmesh": o.RestoreNavmesh = true; break;
-                case "--remove-noise": o.RemoveNoise = true; break;
-                case "--data":
-                    if (Value() is not { } d) { error = Needs("the game's Data folder", Cli.Example("--data")); return null; }
-                    o.DataDir = d; o.DataGiven = true; break;
-                case "--masters-dir":
-                    if (Value() is not { } md) { error = Needs("a folder", Cli.Example("--masters-dir")); return null; }
-                    o.MastersDirs.Add(md); break;
-                case "--plugins":
-                    if (Once(o.PluginsTxt, "--plugins") is { } e2) { error = e2; return null; }
-                    if (Value() is not { } pt) { error = Needs("the Plugins.txt file", Cli.Example("--plugins")); return null; }
-                    o.PluginsTxt = pt; break;
-                case "--mo2":
-                    if (Once(o.Mo2, "--mo2") is { } e3) { error = e3; return null; }
-                    if (Value() is not { } mo) { error = Needs("the Mod Organizer 2 folder", "D:\\Modding\\MO2"); return null; }
-                    o.Mo2 = mo; break;
-                case "--profile":
-                    if (Once(o.Profile, "--profile") is { } e4) { error = e4; return null; }
-                    if (Value() is not { } pr) { error = Needs("the MO2 profile's name", "Default"); return null; }
-                    o.Profile = pr; break;
-                case "--all": o.All = true; break;
-                case "--log":
-                    if (Value() is not { } lf) { error = Needs("a file name", "clean-log.txt"); return null; }
-                    o.Log = lf; break;
-                case "--json": o.Json = true; break;
-                case "--quiet": o.Quiet = true; break;
-                case "--verbose": o.Verbose = true; break;
-                case "-h": case "--help": help = true; return null;
-                default:
-                    if (a[i].StartsWith("--")) { error = $"unknown option {SafeText.OneLine(a[i])}"; return null; }
-                    if (a[i].Trim().Length == 0) { error = $"the input is empty: give a plugin, a mod archive or a folder, for example: {Example}"; return null; }
-                    if (o.Input != null)
-                    {
-                        error = $"clean takes one plugin, archive or folder per run: got {SafeText.OneLine(o.Input)} and {SafeText.OneLine(a[i])}. A path with spaces needs quotes around it; for several plugins give their folder.";
-                        return null;
-                    }
-                    o.Input = a[i];
-                    break;
-            }
-        }
+            if (v.Trim().Length == 0) return new($"the input is empty: give a plugin, a mod archive or a folder, for example: {Example}");
+            if (o.Input != null)
+                return new($"clean takes one plugin, archive or folder per run: got {SafeText.OneLine(o.Input)} and {SafeText.OneLine(v)}. A path with spaces needs quotes around it; for several plugins give their folder.");
+            o.Input = v;
+            return null;
+        });
+        error = reader.Read(a, out help)?.Message;
+        if (help || error != null) return null;
         if (o.PluginsTxt != null && o.Mo2 != null) { error = "give --plugins or --mo2, not both."; return null; }
         if (o.Profile != null && o.Mo2 == null) { error = "--profile belongs to --mo2: give the MO2 folder with --mo2."; return null; }
         // --plugins or --mo2 with a plugin, archive or folder: the load order for "what cleaning gives back" (B5);

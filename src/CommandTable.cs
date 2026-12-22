@@ -1,7 +1,7 @@
 // The one table of commands and options (0.36.0). Each command declares itself once, as a CommandSpec beside its code;
 // OptionReader.cs reads the command line from it, and "commands --json" will print it. The fields are those of the PMT
 // command list v1 (https://taosecurity.github.io/starfield-pmt-guide/appendix/command-list.html), which says what each
-// one means. Commands join All as they move onto the table.
+// one means.
 namespace SfModCheck;
 
 /// <summary>The types of value an argument or option takes ("accepts" in the list).</summary>
@@ -81,7 +81,8 @@ public static class CommandTable
     public static readonly CommandSpec[] All = [CheckCli.Spec, FindCommand.Spec, CellCommand.Spec, LinesCommand.Spec, ScenesCommand.Spec,
         SummaryCommand.Spec, TextCommand.Spec, OverridesCommand.Spec, VoiceLinesCommand.Spec, VoiceFormatCommand.Spec,
         ConflictCommand.Spec, PatchCommand.Spec, PatchCheck.Spec, GapCheck.Spec,
-        ReleaseCommand.Spec, TriageCommand.Spec, DiffCommand.Spec];
+        ReleaseCommand.Spec, TriageCommand.Spec, DiffCommand.Spec, CleanCommand.Spec, EditCommand.Spec,
+        Ba2Command.ListSpec, Ba2Command.ExtractSpec, Ba2Find.Spec];
 }
 
 /// <summary>Options that several commands share, declared once. A command that needs another wording or type copies one

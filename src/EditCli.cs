@@ -59,103 +59,119 @@ public static class EditCommand
     const string Tool = "sf-mod-check edit";
     const string TextExample = "--set-text MyMod_GreetingInfo --text \"The new line.\"";
     static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
-    /// <summary>edit's own option names: a --text followed by one of these is a missing text, not the text.</summary>
-    static readonly HashSet<string> OptionNames = new(StringComparer.OrdinalIgnoreCase)
+
+    public static readonly CommandSpec Spec = new("edit", "Make a few safe changes to a finished plugin, in a new file.")
     {
-        "--out", "--drop-master", "--set-light", "--set-text", "--response", "--text", "--data", "--masters-dir",
-        "--log", "--json", "--quiet", "--verbose", "-h", "--help",
+        Help = "Removes an unused master, sets the light flag or replaces the text of dialogue lines and messages. Give at least one of " +
+               "--drop-master, --set-light and --set-text. The new file is kept only when three proofs pass on it, and the plugin itself is never changed.",
+        Arguments = [new("plugin", "The plugin to read. It is never changed.", Accepts.Plugin) { Required = true }],
+        Options =
+        [
+            new("--out", "The new plugin file. It must not exist yet, its folder must exist, and it can't have the name of one of the plugin's masters.", Accepts.Plugin)
+                { What = "the new plugin's file name", Example = "MyMod-fixed.esm", ValueName = "new plugin", Required = true, Output = true },
+            new("--drop-master", "Remove this master, given by its file name. It is refused when the plugin still uses anything from it.", Accepts.Text)
+                { What = "the master's file name", Example = "UnusedMaster.esm", ValueName = "master's file name" },
+            new("--set-light", "Set the light flag. It is refused unless the plugin is a full one and its own records are 000800 to 000FFF.", Accepts.Switch),
+            new("--set-text", "Replace the text of this dialogue line (INFO) or message (MESG). A localized plugin is refused.", Accepts.Record)
+            {
+                What = "the INFO or MESG to change (EditorID, FormKey or console FormID)", Example = "MyMod_GreetingInfo --text \"The new line.\"",
+                RecordTypes = ["INFO", "MESG"], Repeatable = true,
+            },
+            new("--text", "The new text. It is taken as it is, so it can start with dashes, and an empty text empties the line.", Accepts.Text)
+                { What = "the new text in quotes", Example = "\"The new line.\"", BelongsTo = "--set-text", Required = true },
+            new("--response", "Which response of an INFO to change, counted from 1. A message has only one text.", Accepts.Integer)
+                { What = "a response number (from 1)", Example = "2", BelongsTo = "--set-text", Minimum = 1, Default = "1" },
+            CommonOptions.Data with { Help = "The game's Data folder, for the masters. Without it, Steam's usual folder is used, or the plugin's own folder when Steam's has no Starfield.esm." },
+            CommonOptions.MastersDir with { Help = "A folder to look for masters in before the Data folder. Without it, the plugin's own folder is searched first." },
+            new("--json", "Print one JSON object: the edits, each proof's result, the warnings and whether the new file was kept.", Accepts.Switch),
+            CommonOptions.Quiet,
+            CommonOptions.Verbose,
+            CommonOptions.Log with { Example = "edit-log.txt" },
+        ],
+        Writes = WriteKind.File,
+        WritesTo = "--out",
+        Returns =
+        [
+            new(OutputKind.Text, "stdout"),
+            new(OutputKind.Json, "stdout") { With = ["--json"] },
+            new(OutputKind.Plugin, "--out"),
+        ],
+        ExitCodes =
+        [
+            new(0, ExitResult.Ok, "The new file was kept."),
+            new(1, ExitResult.Failed, "A proof failed, so nothing was kept."),
+            new(2, ExitResult.Failed, "It refused or could not run."),
+        ],
     };
+
+    /// <summary>edit's own option names: a --text followed by one of these is a missing text, not the text.</summary>
+    static readonly HashSet<string> OptionNames = new(Spec.Options.Select(o => o.Name).Concat(["-h", "--help"]), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The arguments, or null with an error text (exit 2), or null with help set.</summary>
     public static EditArgs? Parse(string[] a, out string? error, out bool help)
     {
-        error = null; help = false;
         var o = new EditArgs();
         string? input = null;
         TextEdit? open = null;      // the last --set-text, until its --text comes
         bool lastHasResponse = false;
-        for (int i = 0; i < a.Length; i++)
+        var reader = new OptionReader(Spec);
+        reader.Value("--out", v =>
         {
-            string? Value() =>
-                i + 1 < a.Length && !a[i + 1].StartsWith("--") && a[i + 1].Trim().Length > 0 ? a[++i] : null;
-            string Needs(string what, string example) =>
-                $"{a[i]} needs {what} after it{(i + 1 < a.Length && a[i + 1].Trim().Length == 0 ? " (it was given an empty value)" : "")}, for example: {a[i]} {example}";
-            switch (a[i])
-            {
-                case "--out":
-                    if (Value() is not { } of) { error = Needs("the new plugin's file name", "MyMod-fixed.esm"); return null; }
-                    if (o.Out != null) { error = "give --out once: edit writes one new file."; return null; }
-                    o.Out = of; break;
-                case "--drop-master":
-                    if (Value() is not { } dm) { error = Needs("the master's file name", "UnusedMaster.esm"); return null; }
-                    if (o.Plan.DropMaster != null)
-                    {
-                        error = $"give --drop-master once per run (got {SafeText.OneLine(o.Plan.DropMaster)} and {SafeText.OneLine(dm)}). Run edit again on the new file for the next one.";
-                        return null;
-                    }
-                    o.Plan.DropMaster = dm.Trim(); break;
-                case "--set-light": o.Plan.SetLight = true; break;
-                case "--set-text":
-                    if (open != null) { error = NoText(open); return null; }
-                    if (Value() is not { } rec) { error = Needs("the INFO or MESG to change (EditorID, FormKey or console FormID)", "MyMod_GreetingInfo --text \"The new line.\""); return null; }
-                    open = new TextEdit(rec.Trim(), 1, "");
-                    lastHasResponse = false;
-                    break;
-                case "--response":
-                    if (lastHasResponse) { error = "give --response once for each --set-text."; return null; }
-                    if (open == null && o.Plan.Texts.Count == 0)
-                    {
-                        error = $"--response belongs to a --set-text: give it after --set-text <record>, for example: --set-text MyMod_GreetingInfo --response 2 --text \"The new line.\"";
-                        return null;
-                    }
-                    if (Value() is not { } rs) { error = Needs("a response number (from 1)", "2"); return null; }
-                    if (!int.TryParse(rs, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n))
-                    {
-                        error = $"--response needs a whole number (responses are numbered from 1, as `find --full` shows them), not \"{SafeText.OneLine(rs)}\".";
-                        return null;
-                    }
-                    if (open != null) open = open with { Response = n };
-                    else o.Plan.Texts[^1] = o.Plan.Texts[^1] with { Response = n };
-                    lastHasResponse = true;
-                    break;
-                case "--text":
-                    if (open == null) { error = $"--text belongs to a --set-text: give the record first, for example: {TextExample}"; return null; }
-                    // the next argument is the text as it is: it may start with dashes, and "" empties the line
-                    if (i + 1 >= a.Length) { error = Needs("the new text in quotes", "\"The new line.\""); return null; }
-                    if (OptionNames.Contains(a[i + 1].Trim()))
-                    {
-                        error = $"--text needs the new text after it, but the next argument is the option {SafeText.OneLine(a[i + 1].Trim())}. Give the text in quotes, for example: {TextExample} (a line that is exactly an option name can't be given).";
-                        return null;
-                    }
-                    var tx = a[++i];
-                    o.Plan.Texts.Add(open with { Text = tx });
-                    open = null;
-                    break;
-                case "--data":
-                    if (Value() is not { } d) { error = Needs("the game's Data folder", Cli.Example("--data")); return null; }
-                    o.DataDir = d; o.DataGiven = true; break;
-                case "--masters-dir":
-                    if (Value() is not { } md) { error = Needs("a folder", Cli.Example("--masters-dir")); return null; }
-                    o.MastersDirs.Add(md); break;
-                case "--log":
-                    if (Value() is not { } lf) { error = Needs("a file name", "edit-log.txt"); return null; }
-                    o.Log = lf; break;
-                case "--json": o.Json = true; break;
-                case "--quiet": o.Quiet = true; break;
-                case "--verbose": o.Verbose = true; break;
-                case "-h": case "--help": help = true; return null;
-                default:
-                    if (a[i].StartsWith("--")) { error = $"unknown option {SafeText.OneLine(a[i])}"; return null; }
-                    if (a[i].Trim().Length == 0) { error = $"the plugin name is empty: give the plugin to edit, for example: {Example}"; return null; }
-                    if (input != null)
-                    {
-                        error = $"edit takes one plugin per run: got {SafeText.OneLine(input)} and {SafeText.OneLine(a[i])}. A path with spaces needs quotes around it, and new text goes after --text.";
-                        return null;
-                    }
-                    input = a[i];
-                    break;
-            }
-        }
+            if (o.Out != null) return new("give --out once: edit writes one new file.");
+            o.Out = v;
+            return null;
+        });
+        reader.Value("--drop-master", v =>
+        {
+            if (o.Plan.DropMaster != null)
+                return new($"give --drop-master once per run (got {SafeText.OneLine(o.Plan.DropMaster)} and {SafeText.OneLine(v)}). Run edit again on the new file for the next one.");
+            o.Plan.DropMaster = v.Trim();
+            return null;
+        });
+        reader.Switch("--set-light", () => o.Plan.SetLight = true);
+        reader.Value("--set-text", v =>
+        {
+            open = new TextEdit(v.Trim(), 1, "");
+            lastHasResponse = false;
+            return null;
+        }, before: () => open != null ? new(NoText(open)) : null);
+        reader.Value("--response", v =>
+        {
+            if (!int.TryParse(v, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n))
+                return new($"--response needs a whole number (responses are numbered from 1, as `find --full` shows them), not \"{SafeText.OneLine(v)}\".");
+            if (open != null) open = open with { Response = n };
+            else o.Plan.Texts[^1] = o.Plan.Texts[^1] with { Response = n };
+            lastHasResponse = true;
+            return null;
+        }, before: () =>
+            lastHasResponse ? new("give --response once for each --set-text.")
+            : open == null && o.Plan.Texts.Count == 0
+                ? new("--response belongs to a --set-text: give it after --set-text <record>, for example: --set-text MyMod_GreetingInfo --response 2 --text \"The new line.\"")
+            : null);
+        reader.AsIs("--text", v =>
+        {
+            if (OptionNames.Contains(v.Trim()))
+                return new($"--text needs the new text after it, but the next argument is the option {SafeText.OneLine(v.Trim())}. Give the text in quotes, for example: {TextExample} (a line that is exactly an option name can't be given).");
+            o.Plan.Texts.Add(open! with { Text = v });
+            open = null;
+            return null;
+        }, before: () => open == null ? new($"--text belongs to a --set-text: give the record first, for example: {TextExample}") : null);
+        reader.Value("--data", v => { o.DataDir = v; o.DataGiven = true; });
+        reader.Value("--masters-dir", o.MastersDirs.Add);
+        reader.Value("--log", v => { o.Log = v; });
+        reader.Switch("--json", () => o.Json = true);
+        reader.Switch("--quiet", () => o.Quiet = true);
+        reader.Switch("--verbose", () => o.Verbose = true);
+        reader.Argument(v =>
+        {
+            if (v.Trim().Length == 0) return new($"the plugin name is empty: give the plugin to edit, for example: {Example}");
+            if (input != null)
+                return new($"edit takes one plugin per run: got {SafeText.OneLine(input)} and {SafeText.OneLine(v)}. A path with spaces needs quotes around it, and new text goes after --text.");
+            input = v;
+            return null;
+        });
+        error = reader.Read(a, out help)?.Message;
+        if (help || error != null) return null;
         if (open != null) { error = NoText(open); return null; }
         if (input == null) { error = $"give the plugin to edit, for example: {Example}"; return null; }
         o.Input = input;

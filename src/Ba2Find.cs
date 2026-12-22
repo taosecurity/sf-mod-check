@@ -42,6 +42,37 @@ public static class Ba2Find
 
     public const int DefaultMax = 100;
 
+    public static readonly CommandSpec Spec = new("ba2 find", "Say which archives and loose folders hold a file, and which copy the game uses.")
+    {
+        Help = "Searches the archives the load order loads and the loose files, lists every copy in load order and marks the one that wins. It changes nothing.",
+        Arguments =
+        [
+            new("pattern", "A file name under Data as the game sees it, such as sound\\voice\\mymod.esm\\npcmguard\\0001a2b3_1.wem, or a pattern in which * stands for any " +
+                           "characters (folders included) and ? for one. Letter case is ignored, and / is the same as \\.", Accepts.Text) { Required = true },
+        ],
+        Options =
+        [
+            ..LoadOrderInput.Options(),
+            CommonOptions.Ini with { Help = "Also read this INI's [Archive] section, for the archives the game loads and for whether loose files replace archived ones." },
+            CommonOptions.Language,
+            new("--archives", "Also search every .ba2 in this folder that the load order doesn't load. Those copies are shown as not loaded and never win.", Accepts.Folder)
+                { What = "a folder of .ba2 files" },
+            new("--max", "List at most this many file names. 0 lists them all. The counts stay complete.", Accepts.Integer)
+                { What = "a number of file names (0 = all)", Example = "20", Minimum = 0, Default = $"{DefaultMax}" },
+            new("--json", "Print one JSON object.", Accepts.Switch),
+            CommonOptions.Quiet with { Help = "Leave out the tool's name and version line and the heading." },
+            CommonOptions.Verbose,
+            CommonOptions.Log,
+        ],
+        Returns = [new(OutputKind.Text, "stdout"), new(OutputKind.Json, "stdout") { With = ["--json"] }],
+        ExitCodes =
+        [
+            new(0, ExitResult.Ok, "At least one file matched."),
+            new(1, ExitResult.Attention, "No file matched."),
+            new(2, ExitResult.Failed, "It could not run."),
+        ],
+    };
+
     /// <summary>One copy of a matched name: in an archive (Archive set) or loose (Path set).</summary>
     internal sealed record Holder(string Kind, string? Archive, string? Path, string Why, string? Type, bool Loaded, bool Served)
     {
@@ -106,53 +137,36 @@ public static class Ba2Find
         bool quiet = false, verbose = false, json = false;
         int max = DefaultMax;
         using var input = new LoadOrderInput(command: "ba2 find");
-        for (int i = 0; i < a.Length; i++)
+        var reader = new OptionReader(Spec);
+        input.Register(reader);
+        reader.Value("--ini", inis.Add);
+        reader.Value("--language", v =>
         {
-            if (input.TryOption(a, ref i, Usage) is { } taken) { if (!taken) return 2; continue; }
-            switch (a[i])
-            {
-                case "--ini":
-                    if (Cli.Value(a, ref i, "an INI file", Usage) is not { } ini) return 2;
-                    inis.Add(ini); break;
-                case "--language":
-                    if (Cli.Value(a, ref i, "a language code such as en or de", Usage) is not { } lang) return 2;
-                    if (lang.Length is < 2 or > 6 || !lang.All(char.IsAsciiLetter))
-                    {
-                        Console.Error.WriteLine($"--language needs a voice language code as in the archive names (en, de, fr, es, it, ja, pl, ptbr, zhhans), not \"{SafeText.OneLine(lang)}\"");
-                        cantWhy = "--language needs a language code";
-                        return 2;
-                    }
-                    language = lang; break;
-                case "--archives":
-                    if (Cli.Value(a, ref i, "a folder of .ba2 files", Usage) is not { } ad) return 2;
-                    archivesDir = ad; break;
-                case "--max":
-                    if (Cli.Value(a, ref i, "a number of file names (0 = all)", Usage) is not { } mx) return 2;
-                    if (!int.TryParse(mx, NumberStyles.None, CultureInfo.InvariantCulture, out max))
-                    {
-                        Console.Error.WriteLine($"--max needs a whole number of file names, 0 or more (0 lists them all), not \"{SafeText.OneLine(mx)}\".");
-                        cantWhy = "--max needs a whole number";
-                        return 2;
-                    }
-                    break;
-                case "--log":
-                    if (Cli.Value(a, ref i, "a file name", Usage) is not { } lf) return 2;
-                    logFile = lf; break;
-                case "--json": json = true; break;
-                case "--verbose": verbose = true; break;
-                case "--quiet": quiet = true; break;
-                case "-h": case "--help": Console.WriteLine(Usage); return 0;
-                default:
-                    if (a[i].StartsWith("--") || pattern != null)
-                    {
-                        Console.Error.WriteLine(a[i].StartsWith("--") ? $"unknown option {a[i]}" : $"ba2 find takes one pattern; got another: {SafeText.OneLine(a[i])}");
-                        Console.Error.WriteLine(Usage);
-                        return 2;
-                    }
-                    pattern = a[i];
-                    break;
-            }
+            if (v.Length is < 2 or > 6 || !v.All(char.IsAsciiLetter))
+                return new($"--language needs a voice language code as in the archive names (en, de, fr, es, it, ja, pl, ptbr, zhhans), not \"{SafeText.OneLine(v)}\"", "--language needs a language code");
+            language = v;
+            return null;
+        });
+        reader.Value("--archives", v => { archivesDir = v; });
+        reader.Value("--max", v => int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out max) ? null
+            : new ArgProblem($"--max needs a whole number of file names, 0 or more (0 lists them all), not \"{SafeText.OneLine(v)}\".", "--max needs a whole number"));
+        reader.Value("--log", v => { logFile = v; });
+        reader.Switch("--json", () => json = true);
+        reader.Switch("--verbose", () => verbose = true);
+        reader.Switch("--quiet", () => quiet = true);
+        reader.Argument(v =>
+        {
+            if (pattern != null) return new($"ba2 find takes one pattern; got another: {SafeText.OneLine(v)}", ShowUsage: true);
+            pattern = v;
+            return null;
+        });
+        if (reader.Read(a, out var help) is { } problem)
+        {
+            problem.Print(Usage);
+            cantWhy = problem.Why ?? cantWhy;
+            return 2;
         }
+        if (help) { Console.WriteLine(Usage); return 0; }
         if (string.IsNullOrWhiteSpace(pattern))
         {
             Console.Error.WriteLine("ba2 find needs a file name or a glob, for example: sf-mod-check ba2 find \"sound\\voice\\mymod.esm\\*\"");

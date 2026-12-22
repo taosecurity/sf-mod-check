@@ -18,8 +18,8 @@ public sealed record ArgProblem(string Message, string? Why = null, bool ShowUsa
 public sealed class OptionReader(CommandSpec spec)
 {
     /// <summary>What to do with an option's values. Before runs first and can refuse the option before its value is read;
-    /// TooFew is the problem when a group has fewer values than its parts.</summary>
-    sealed record Taker(Func<string[], ArgProblem?> Take, Func<ArgProblem?>? Before = null, ArgProblem? TooFew = null);
+    /// TooFew is the problem when a group has fewer values than its parts; AsIs takes any next argument.</summary>
+    sealed record Taker(Func<string[], ArgProblem?> Take, Func<ArgProblem?>? Before = null, ArgProblem? TooFew = null, bool AsIs = false);
 
     readonly Dictionary<string, Taker> values = new(StringComparer.Ordinal);
     readonly Dictionary<string, Action> switches = new(StringComparer.Ordinal);
@@ -28,11 +28,17 @@ public sealed class OptionReader(CommandSpec spec)
 
     /// <summary>What to do with an option's value: null when it is taken, or why it isn't. <paramref name="before"/> can
     /// refuse the option before its value is read (an option given twice).</summary>
-    public void Value(string name, Func<string, ArgProblem?> take, Func<ArgProblem?>? before = null)
+    public void Value(string name, Func<string, ArgProblem?> take, Func<ArgProblem?>? before = null) => AddValue(name, take, before, asIs: false);
+
+    /// <summary>An option that takes the next argument as it is, even when it starts with dashes or is empty (edit --text).
+    /// Its value is missing only at the end of the command line.</summary>
+    public void AsIs(string name, Func<string, ArgProblem?> take, Func<ArgProblem?>? before = null) => AddValue(name, take, before, asIs: true);
+
+    void AddValue(string name, Func<string, ArgProblem?> take, Func<ArgProblem?>? before, bool asIs)
     {
         if (Declared(name).IsSwitch) throw new InvalidOperationException($"{spec.Name}: {name} is a switch in the command table");
         if (Declared(name).Parts.Length > 0) throw new InvalidOperationException($"{spec.Name}: {name} is a group in the command table");
-        values.Add(name, new(v => take(v[0]), before));
+        values.Add(name, new(v => take(v[0]), before, AsIs: asIs));
     }
 
     /// <summary>An option whose every value is taken.</summary>
@@ -86,7 +92,7 @@ public sealed class OptionReader(CommandSpec spec)
             if (values.TryGetValue(a[i], out var take))
                 problem = take.Before?.Invoke() ?? TakeAll(a, ref i, Declared(a[i]), take);
             else if (refusals.TryGetValue(a[i], out var refuse)) problem = refuse(a[i]);
-            else if (a[i].StartsWith("--")) problem = new($"unknown option {a[i]}", ShowUsage: true);
+            else if (a[i].StartsWith("--")) problem = new($"unknown option {SafeText.OneLine(a[i])}", ShowUsage: true);
             else problem = argument(a[i]);
             if (problem != null) return problem;
         }
@@ -95,6 +101,7 @@ public sealed class OptionReader(CommandSpec spec)
 
     static ArgProblem? TakeAll(string[] a, ref int i, Param o, Taker t)
     {
+        if (t.AsIs) return i + 1 < a.Length ? t.Take([a[++i]]) : Missing(a, i, o);
         if (TakeValue(a, ref i) is not { } first) return Missing(a, i, o);
         var all = new List<string> { first };
         while (all.Count < o.Parts.Length && i + 1 < a.Length && !a[i + 1].StartsWith("--")) all.Add(a[++i]);

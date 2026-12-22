@@ -198,8 +198,8 @@ public sealed class LoadOrderInput : IDisposable
             if (only.Length == 0 || only.Contains(o.Name)) reader.Value(o.Name, v => Take(o.Name, v));
     }
 
-    /// <summary>For the commands that aren't on the option table yet. Takes a[i] if it is a load-order option: true when
-    /// taken (i is moved past its value), false when its value is missing or refused (the error is printed), null when
+    /// <summary>For a command that hands over load-order options it has already read (summary, clean). Takes a[i] if it
+    /// is one: true when taken (i is moved past its value), false when its value is missing or refused (the error is printed), null when
     /// a[i] isn't a load-order option.</summary>
     public bool? TryOption(string[] a, ref int i, string usage)
     {

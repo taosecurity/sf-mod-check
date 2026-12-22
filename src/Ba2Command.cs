@@ -44,6 +44,50 @@ public static class Ba2Command
     /// <summary>The default --max-size: 2 GB.</summary>
     public const long DefaultMaxBytes = 2_000_000_000L;
 
+    static readonly Param Archive = new("archive", "The .ba2 file to read. It is never changed.", Accepts.Archive) { Required = true, Extensions = [".ba2"] };
+    const string PatternHelp = "a file name inside the archive, or a pattern in which * stands for any characters (folders included) and ? for one. Letter case is ignored, and / is the same as \\.";
+
+    public static readonly CommandSpec ListSpec = new("ba2 list", "List the files in a BA2 archive.")
+    {
+        Help = "Prints each file's size, how it is stored (stored, zlib, lz4 or texture) and its name. It changes nothing.",
+        Arguments = [Archive, new("pattern", $"List only the files this matches: {PatternHelp}", Accepts.Text)],
+        Options = [CommonOptions.Quiet, CommonOptions.Verbose, CommonOptions.Log],
+        Returns = [new(OutputKind.Text, "stdout")],
+        ExitCodes =
+        [
+            new(0, ExitResult.Ok, "The files were listed."),
+            new(1, ExitResult.Attention, "No file matched the pattern."),
+            new(2, ExitResult.Failed, "It could not run."),
+        ],
+    };
+
+    public static readonly CommandSpec ExtractSpec = new("ba2 extract", "Extract files from a BA2 archive into a folder.")
+    {
+        Help = "Writes each file the pattern matches and keeps the archive's folders. It reads general archives only: a texture archive can be " +
+               "listed but not extracted. A file name that would leave the output folder is refused.",
+        Arguments = [Archive, new("pattern", $"The files to extract: {PatternHelp}", Accepts.Text) { Required = true }],
+        Options =
+        [
+            new("--out", "The folder to write to. It is made if it doesn't exist.", Accepts.Folder)
+                { What = "a folder to write the files to", Example = "extracted", Required = true, Output = true },
+            new("--force", "Write over files that already exist. Without it, an existing file is left alone and reported.", Accepts.Switch),
+            new("--max-size", "The most the files may add up to, in GB. It is checked before anything is written.", Accepts.Number)
+                { What = "a size in GB", ValueName = "GB", Minimum = 0.000000001, Maximum = 1_000_000, Default = "2" },
+            CommonOptions.Quiet,
+            CommonOptions.Verbose,
+            CommonOptions.Log,
+        ],
+        Writes = WriteKind.Folder,
+        WritesTo = "--out",
+        Returns = [new(OutputKind.Text, "stdout"), new(OutputKind.Files, "--out")],
+        ExitCodes =
+        [
+            new(0, ExitResult.Ok, "Every matching file was written."),
+            new(1, ExitResult.Attention, "Some matching files were not written. The ERROR lines say why."),
+            new(2, ExitResult.Failed, "It could not run, or no file matched."),
+        ],
+    };
+
     /// <summary>A compressed entry is unpacked in memory (an LZ4 block needs the whole of it); larger ones are refused.</summary>
     public const long MaxPackedInMemory = 1L << 30;
 
@@ -95,43 +139,32 @@ public static class Ba2Command
         string? archive = null, pattern = null, outDir = null, logFile = null;
         bool force = false, quiet = false, verbose = false;
         long maxBytes = DefaultMaxBytes;
-        for (int i = 1; i < a.Length; i++)
+        var reader = new OptionReader(mode == "list" ? ListSpec : ExtractSpec);
+        if (mode == "extract")
         {
-            switch (a[i])
+            reader.Value("--out", v => { outDir = v; });
+            reader.Switch("--force", () => force = true);
+            reader.Value("--max-size", v =>
             {
-                case "--out" when mode == "extract":
-                    if (Cli.Value(a, ref i, "a folder to write the files to", Usage, "extracted") is not { } o) return 2;
-                    outDir = o; break;
-                case "--force" when mode == "extract": force = true; break;
-                case "--max-size" when mode == "extract":
-                    if (Cli.Value(a, ref i, "a size in GB", Usage) is not { } m) return 2;
-                    if (!double.TryParse(m, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var gb) || !(gb > 0) || gb > 1_000_000)
-                    {
-                        Console.Error.WriteLine($"--max-size needs a size in GB above 0, not \"{SafeText.OneLine(m)}\", for example: --max-size 8");
-                        return 2;
-                    }
-                    maxBytes = (long)(gb * 1_000_000_000d); break;
-                case "--log":
-                    if (Cli.Value(a, ref i, "a file name", Usage) is not { } lf) return 2;
-                    logFile = lf; break;
-                case "--verbose": verbose = true; break;
-                case "--quiet": quiet = true; break;
-                case "-h": case "--help": Console.WriteLine(Usage); return 0;
-                default:
-                    if (a[i].StartsWith("--"))
-                    {
-                        Console.Error.WriteLine(a[i] is "--out" or "--force" or "--max-size"
-                            ? $"{a[i]} is for ba2 extract; ba2 list only reads the archive."
-                            : $"unknown option {a[i]}");
-                        Console.Error.WriteLine(Usage);
-                        return 2;
-                    }
-                    if (archive == null) archive = a[i];
-                    else if (pattern == null) pattern = a[i];
-                    else { Console.Error.WriteLine($"ba2 {mode} takes one archive and one pattern; got another: {SafeText.OneLine(a[i])}"); Console.Error.WriteLine(Usage); return 2; }
-                    break;
-            }
+                if (!double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var gb) || !(gb > 0) || gb > 1_000_000)
+                    return new($"--max-size needs a size in GB above 0, not \"{SafeText.OneLine(v)}\", for example: --max-size 8");
+                maxBytes = (long)(gb * 1_000_000_000d);
+                return null;
+            });
         }
+        else reader.Refuse(o => new($"{o} is for ba2 extract; ba2 list only reads the archive.", ShowUsage: true), "--out", "--force", "--max-size");
+        reader.Value("--log", v => { logFile = v; });
+        reader.Switch("--verbose", () => verbose = true);
+        reader.Switch("--quiet", () => quiet = true);
+        reader.Argument(v =>
+        {
+            if (archive == null) archive = v;
+            else if (pattern == null) pattern = v;
+            else return new($"ba2 {mode} takes one archive and one pattern; got another: {SafeText.OneLine(v)}", ShowUsage: true);
+            return null;
+        });
+        if (reader.Read(a[1..], out var help) is { } problem) { problem.Print(Usage); return 2; }
+        if (help) { Console.WriteLine(Usage); return 0; }
         if (string.IsNullOrWhiteSpace(archive))
         {
             Console.Error.WriteLine($"ba2 {mode} needs the archive file, for example: sf-mod-check ba2 {mode} \"MyMod - Main.ba2\"{(mode == "extract" ? " \"scripts\\*.pex\" --out extracted" : "")}");

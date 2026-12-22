@@ -16,12 +16,12 @@ public class CommandTableTests
         ],
     };
 
-    static string Src(string file)
+    static string[] SrcFiles()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null && !File.Exists(Path.Combine(dir.FullName, "src", "Program.cs"))) dir = dir.Parent;
         Assert.True(dir != null, "src\\Program.cs not found above " + AppContext.BaseDirectory);
-        return File.ReadAllText(Path.Combine(dir.FullName, "src", file));
+        return Directory.GetFiles(Path.Combine(dir.FullName, "src"), "*.cs", SearchOption.TopDirectoryOnly);
     }
 
     /// <summary>Reads args as the sample command: what was taken, in order, and the problem.</summary>
@@ -155,6 +155,57 @@ public class CommandTableTests
         Assert.Contains("--loud is in the command table", Assert.Throws<InvalidOperationException>(() => r.Refuse(_ => new ArgProblem(""), "--loud")).Message);
     }
 
+    [Fact]
+    public void An_option_can_take_the_next_argument_as_it_is()
+    {
+        (List<string> Taken, ArgProblem? Problem, bool Help) ReadAsIs(params string[] args)
+        {
+            var taken = new List<string>();
+            var r = new OptionReader(Sample);
+            r.AsIs("--name", v => { taken.Add(v); return v == "bad" ? new ArgProblem("that one is bad") : null; }, before: () => taken.Count == 3 ? new ArgProblem("three is enough") : null);
+            r.Switch("--loud", () => { });
+            r.Argument(_ => null);
+            var problem = r.Read(args, out var help);
+            return (taken, problem, help);
+        }
+        var (taken, problem, help) = ReadAsIs("--name", "--loud", "--name", "", "--loud", "--name", "--help");
+        Assert.Equal(["--loud", "", "--help"], taken);
+        Assert.Null(problem);
+        Assert.False(help);
+        Assert.Equal("--name needs a name after it, for example: --name Rose", ReadAsIs("--loud", "--name").Problem?.Message);
+        Assert.Equal("that one is bad", ReadAsIs("--name", "bad").Problem?.Message);
+        Assert.Equal("three is enough", ReadAsIs("--name", "a", "--name", "b", "--name", "c", "--name", "d").Problem?.Message);
+        Assert.Contains("--loud is a switch", Assert.Throws<InvalidOperationException>(() => new OptionReader(Sample).AsIs("--loud", _ => null)).Message);
+    }
+
+    [Fact]
+    public void An_unknown_option_is_printed_on_one_line() => Assert.Equal("unknown option --a\\nb", Read("--a\nb").Problem?.Message);
+
+    [Fact]
+    public void Edit_takes_no_option_name_as_the_new_text()
+    {
+        Assert.All(EditCommand.Spec.Options.Select(o => o.Name).Append("--help"), name =>
+        {
+            Assert.Null(EditCommand.Parse(["My.esm", "--set-text", "MyMod_Line", "--text", name], out var error, out var help));
+            Assert.Contains($"the next argument is the option {name}", error);
+            Assert.False(help);
+        });
+    }
+
+    [Theory]
+    [InlineData("--out")]
+    [InlineData("--force")]
+    [InlineData("--max-size")]
+    public void Ba2_list_says_which_options_are_extracts(string option)
+    {
+        var (code, stdout, stderr) = ExeTests.RunSplit("ba2", "list", "My.ba2", option, "3");
+        Assert.Equal(2, code);
+        Assert.Contains($"{option} is for ba2 extract; ba2 list only reads the archive.", stderr);
+        Assert.Contains("RESULT: CANNOT CHECK", stdout);
+        Assert.NotNull(Ba2Command.ExtractSpec.Option(option));
+        Assert.Null(Ba2Command.ListSpec.Option(option));
+    }
+
     // The rules a list must follow beyond its schema (the command list page, "What a tool must test").
     [Fact]
     public void Every_command_in_the_table_is_well_formed()
@@ -189,28 +240,13 @@ public class CommandTableTests
         }
     }
 
-    // Each file joins this list when its command moves onto the table.
-    [Theory]
-    [InlineData("Program.cs")]
-    [InlineData("CheckCli.cs")]
-    [InlineData("LoadOrderInput.cs")]
-    [InlineData("FindCommand.cs")]
-    [InlineData("CellCommand.cs")]
-    [InlineData("LinesCommand.cs")]
-    [InlineData("ScenesCommand.cs")]
-    [InlineData("SummaryCommand.cs")]
-    [InlineData("TextCommand.cs")]
-    [InlineData("OverridesCommand.cs")]
-    [InlineData("VoiceLinesCommand.cs")]
-    [InlineData("VoiceFormatCommand.cs")]
-    [InlineData("ConflictCommand.cs")]
-    [InlineData("PatchCommand.cs")]
-    [InlineData("PatchCheck.cs")]
-    [InlineData("GapCheck.cs")]
-    [InlineData("ReleaseCommand.cs")]
-    [InlineData("TriageCommand.cs")]
-    [InlineData("DiffCommand.cs")]
-    public void A_file_on_the_table_reads_no_option_by_hand(string file) => Assert.DoesNotMatch(new Regex(@"case\s+""--"), Src(file));
+    [Fact]
+    public void No_source_file_reads_an_option_by_hand()
+    {
+        var files = SrcFiles();
+        Assert.Contains(files, f => Path.GetFileName(f) == "Program.cs");
+        Assert.All(files, f => Assert.DoesNotMatch(new Regex(@"case\s+""--"), File.ReadAllText(f)));
+    }
 
     [Fact]
     public void Checks_arguments_reach_its_options()
@@ -246,6 +282,9 @@ public class CommandTableTests
         Assert.Contains($"the limit is {FindCommand.DefaultMax}", FindCommand.Spec.Option("--max")!.Help);
         Assert.Equal(PatchCommand.DefaultName, PatchCommand.Spec.Option("--name")!.Default);
         Assert.Equal(new ReleaseOptions().Profile, ReleaseCommand.Spec.Option("--profile")!.Default);
+        Assert.Equal($"{Ba2Find.DefaultMax}", Ba2Find.Spec.Option("--max")!.Default);
+        Assert.Equal($"{Ba2Command.DefaultMaxBytes / 1_000_000_000}", Ba2Command.ExtractSpec.Option("--max-size")!.Default);
+        Assert.Equal(EditCommand.Spec.Option("--response")!.Default, $"{EditCommand.Parse(["My.esm", "--set-text", "MyMod_Line", "--text", "x"], out _, out _)!.Plan.Texts[0].Response}");
     }
 
     [Fact]
