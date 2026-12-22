@@ -239,7 +239,7 @@ public class TriageReachTests
         var c = Context(s, mod, data);
         var f = Run(c);
         var row = Assert.Single(Rows(c, TriageReach.CompareTable));
-        Assert.StartsWith("not compared: the game's copy is in a texture archive", row[5]);
+        Assert.Equal("not compared: the game's copy is in a texture archive, which triage doesn't unpack", row[5]);
         Assert.Equal("?", row[4]);
         var n = Note(f, "textures\\test\\wall_d.dds", "it wasn't compared with the game's copy (the game's copy is in a texture archive");
         Assert.Contains("Not traced: textures are named by materials", n.Text);

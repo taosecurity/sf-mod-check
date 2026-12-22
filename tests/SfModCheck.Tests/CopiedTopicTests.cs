@@ -72,7 +72,7 @@ public class CopiedTopicTests
         Assert.Contains("SFM_CopiedTopic", f.Text);
         Assert.Contains("names 2 lines that belong to another topic", f.Text);
         Assert.Contains($"{talk.Line1} (in topic {talk.Hello})", f.Text);
-        Assert.Contains("1 of the topic's own 1 line isn't in the list", f.Text);
+        Assert.DoesNotContain("own", f.Text);   // a count that `clean` can change: log only
     }
 
     [Fact]
@@ -124,6 +124,31 @@ public class CopiedTopicTests
             List(t, talk.Line1, added.FormKey, talk.Line2);
         }));
         Expect.No(r, ListRule);
+    }
+
+    /// <summary>`clean` keeps a cleaned plugin only when `check` finds no new ERROR in it, so the text must not change
+    /// when `clean` removes a line that equals its master from under the topic.</summary>
+    [Fact]
+    public void Clean_keeps_a_plugin_whose_topic_has_the_error_and_a_line_like_the_masters()
+    {
+        using var w = new World();
+        var talk = AddMaster(w);
+        var master = w.Game.Open(Source).Quests.Single();
+        var path = w.Build("cleaned", m =>
+        {
+            var q = new Quest(talk.Quest, StarfieldRelease.Starfield) { EditorID = "TT_Quest" };
+            m.Quests.Add(q);
+            var t = new DialogTopic(talk.Hello, StarfieldRelease.Starfield) { EditorID = "TT_Hello", Quest = q.ToLink<IQuestGetter>() };
+            q.DialogTopics.Add(t);
+            t.Responses.Add((DialogResponses)master.DialogTopics.First(x => x.FormKey == talk.Hello).Responses.First(x => x.FormKey == talk.Line1).DeepCopy());
+            Line(m, t, "SFM_AddedLine");
+            List(t, talk.Line1, talk.SharedHeader);
+        });
+        Assert.Single(w.Check(path).Findings, f => f.Check == ListRule);
+        var o = new StringWriter();
+        var code = CleanCommand.Run([path, "--data", w.Dir, "--out", Path.Combine(w.Dir, "out"), "--quiet"], "0.0.0", "", o, o);
+        Assert.True(code == 0, o.ToString());
+        Assert.Contains("ITMs removed: 1 (1 INFO)", o.ToString());
     }
 
     [Fact]

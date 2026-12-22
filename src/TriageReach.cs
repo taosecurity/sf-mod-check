@@ -192,7 +192,7 @@ public static class TriageReach
                 readMod = () => Ba2Command.EntryBytes(ms, mi, modItem, MaxCompareBytes);
             }
         }
-        if (gameTexture) { cmp.Outcome = "not compared: the game's copy is in a texture archive, which triage doesn't unpack (its size there leaves out the DDS header)"; return; }
+        if (gameTexture) { cmp.Outcome = "not compared: the game's copy is in a texture archive, which triage doesn't unpack"; return; }
         if (modWhy != null) { cmp.Outcome = "not compared: " + modWhy; return; }
         if (cmp.ModSize > MaxCompareBytes || cmp.GameSize > MaxCompareBytes)
         {

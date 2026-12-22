@@ -90,8 +90,8 @@ public static class FieldCompare
     static readonly Dictionary<Type, IMajorRecordGetter?> Blanks = new();
 
     // A record of r's type that holds no fields, read the way a plugin's own records are, or null when Mutagen can't
-    // read such a record or r isn't of a type with a group of its own (a placed object, a dialogue line: none of those
-    // has a field like this).
+    // read such a record or r isn't of a type with a group of its own. A topic is read inside a quest; no other such type
+    // (a placed object, a dialogue line) has a field like this.
     static IMajorRecordGetter? BlankOf(IMajorRecordGetter r)
     {
         var t = r.GetType();
@@ -104,20 +104,25 @@ public static class FieldCompare
         }
     }
 
-    // A plugin in memory: its header (HEDR), then one group with one record of the type and no fields.
+    // A plugin in memory: its header (HEDR), then one group with one record of the type and no fields. A topic (DIAL) goes
+    // in the child group (type 10) of a quest with no fields.
     static IMajorRecordGetter? ReadBlank(string sig)
     {
-        var type = System.Text.Encoding.ASCII.GetBytes(sig);
+        static byte[] Record(string type, byte id) =>
+            [.. System.Text.Encoding.ASCII.GetBytes(type), .. new byte[8], id, 8, 0, 0, 0, 0, 0, 0, 0x45, 2, 0, 0];
+        static byte[] Group(ReadOnlySpan<byte> label, byte type, byte[] body) =>
+            [.. "GRUP"u8, .. BitConverter.GetBytes(24 + body.Length), .. label, type, .. new byte[11], .. body];
         byte[] file =
         [
             .. "TES4"u8, 18, 0, 0, 0, .. new byte[12], 0x45, 2, 0, 0,
             .. "HEDR"u8, 12, 0, .. BitConverter.GetBytes(0.96f), 1, 0, 0, 0, 0, 9, 0, 0,
-            .. "GRUP"u8, 48, 0, 0, 0, .. type, .. new byte[12],
-            .. type, .. new byte[8], 0, 8, 0, 0, 0, 0, 0, 0, 0x45, 2, 0, 0,
+            .. sig == "DIAL"
+                ? Group("QUST"u8, 0, [.. Record("QUST", 0), .. Group([0, 8, 0, 0], 10, Record(sig, 1))])
+                : Group(System.Text.Encoding.ASCII.GetBytes(sig), 0, Record(sig, 0)),
         ];
         return Mutagen.Bethesda.Starfield.StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(file, writable: false),
             Mutagen.Bethesda.Starfield.StarfieldRelease.Starfield, Mutagen.Bethesda.Plugins.ModKey.FromFileName("Blank.esm"), null)
-            .EnumerateMajorRecords().FirstOrDefault();
+            .EnumerateMajorRecords().LastOrDefault();   // the topic, not its quest
     }
 
     /// <summary>Provides for the commands that show one record's values (find, summary): a nullable field (an optional

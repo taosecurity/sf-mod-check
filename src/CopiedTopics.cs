@@ -42,10 +42,10 @@ public static class CopiedTopics
             var foreign = listed.Where(l => topicsOf(l) is { Count: > 0 } at && !at.Contains(t.FormKey)).ToList();
             if (foreign.Count == 0) continue;
             badTopics++;
-            var missing = t.Responses.Count(i => !listed.Contains(i.FormKey));
+            // the topic's own lines go to the log only: `clean` can remove one, and its check proof takes a changed ERROR for a new one
+            Log.Write($"copied topics: {SafeText.OneLine(name(t))}: {t.Responses.Count(i => !listed.Contains(i.FormKey))} of its own {Lines(t.Responses.Count)} not in its list");
             Report($"{name(t)}: its list of lines (TIFL) names {Lines(foreign.Count)} that {(foreign.Count == 1 ? "belongs" : "belong")} to another topic: " +
-                   string.Join(", ", foreign.Take(3).Select(l => $"{l} (in topic {topicsOf(l).First()})")) + (foreign.Count > 3 ? $" and {foreign.Count - 3} more" : "") +
-                   (missing == 0 ? "" : $"; {missing} of the topic's own {Lines(t.Responses.Count)} {(missing == 1 ? "isn't" : "aren't")} in the list"),
+                   string.Join(", ", foreign.Take(3).Select(l => $"{l} (in topic {topicsOf(l).First()})")) + (foreign.Count > 3 ? $" and {foreign.Count - 3} more" : ""),
                    text => add("ERROR", "topic-info-list", text));
         }
 
