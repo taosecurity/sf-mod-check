@@ -288,6 +288,45 @@ public static class TriageCommand
         "usage: sf-mod-check triage <mod.zip | mod.7z | mod.rar | mod folder | plugin> [--game <folder>] [--out <folder>]\n" +
         "                         [--manalyze <manalyze.exe>] [--quiet] [--verbose] [--log <file>]";
 
+    /// <summary>The file name endings KindOf knows: what triage, diff and release --moved-since take besides a folder.</summary>
+    public static readonly string[] InputExtensions = [".esm", ".esp", ".esl", ".zip", ".7z", ".rar"];
+
+    public static readonly CommandSpec Spec = new("triage", "Look over a downloaded mod before you use it.")
+    {
+        Help = "Writes a report that lists what the mod holds and what is worth a person's look, with the reason for each. It is not a verdict. " +
+               "It works offline, runs nothing from the mod and changes nothing in it.",
+        Arguments =
+        [
+            new("mod", "The mod's download, its folder, or one plugin.", Accepts.Archive, Accepts.Folder, Accepts.Plugin) { Required = true, Extensions = InputExtensions },
+        ],
+        Options =
+        [
+            new("--game", "The game's folder or its Data folder, to compare the mod with the game's own files. Without it, Steam's usual folder is used.", Accepts.DataFolder, Accepts.Folder)
+                { What = "the game's folder (or its Data folder)" },
+            new("--out", "The folder for the report. Without it, the folder the mod is in, or the current folder when the mod is inside a game install.", Accepts.Folder)
+                { What = "a folder for the report", Example = "triage-report", Output = true },
+            new("--manalyze", "The path of manalyze.exe, to run Manalyze on each DLL and EXE as well, with its offline plugins only.", Accepts.File)
+                { What = "the path of manalyze.exe" },
+            CommonOptions.Quiet with { Help = "Leave out the tool's name and version line, the summary line and the LOOK lines, which are all in the report." },
+            CommonOptions.Verbose,
+            CommonOptions.Log,
+        ],
+        Writes = WriteKind.Folder,
+        WritesTo = "--out",
+        Returns =
+        [
+            new(OutputKind.Text, "stdout"),
+            new(OutputKind.Html, "--out") { File = "*-triage.html" },
+            new(OutputKind.Text, "--out") { File = "*-triage.txt" },
+            new(OutputKind.Json, "--out") { File = "*-triage.json" },
+        ],
+        ExitCodes =
+        [
+            new(0, ExitResult.Ok, "The report was written. It can list things to look at."),
+            new(2, ExitResult.Failed, "It could not run, so there is no report."),
+        ],
+    };
+
     /// <summary>The sections, in report order. Tests can swap them.</summary>
     public static List<(string Name, Func<TriageContext, IEnumerable<TriageFinding>> Run)> Sections { get; } =
     [
@@ -335,47 +374,22 @@ public static class TriageCommand
         var o = new TriageOptions();
         bool quiet = false, verbose = false;
         string? logFile = null, game = null;
-        string? Value(ref int i, string what, string? example = null) => Cli.Value(a, ref i, what, Usage, example);
-        for (int i = 0; i < a.Length; i++)
+        var reader = new OptionReader(Spec);
+        reader.Value("--game", v => { game = v; });
+        reader.Value("--out", v => { o.Out = v; });
+        reader.Value("--manalyze", v => { o.Manalyze = v; });
+        reader.Value("--log", v => { logFile = v; });
+        reader.Switch("--verbose", () => verbose = true);
+        reader.Switch("--quiet", () => quiet = true);
+        reader.Argument(v =>
         {
-            switch (a[i])
-            {
-                case "--game":
-                    if (Value(ref i, "the game's folder (or its Data folder)") is not { } g) return BadArgs();
-                    game = g; break;
-                case "--out":
-                    if (Value(ref i, "a folder for the report", "triage-report") is not { } of) return BadArgs();
-                    o.Out = of; break;
-                case "--manalyze":
-                    if (Value(ref i, "the path of manalyze.exe") is not { } ma) return BadArgs();
-                    o.Manalyze = ma; break;
-                case "--log":
-                    if (Value(ref i, "a file name") is not { } lf) return BadArgs();
-                    logFile = lf; break;
-                case "--verbose": verbose = true; break;
-                case "--quiet": quiet = true; break;
-                case "-h": case "--help": Console.WriteLine(Usage); return 0;   // asked-for help: stdout, exit 0 (0.13.0)
-                default:
-                    if (a[i].StartsWith("--"))
-                    {
-                        Console.Error.WriteLine($"unknown option {a[i]}");
-                        Console.Error.WriteLine(Usage);
-                        return BadArgs();
-                    }
-                    if (a[i].Trim().Length == 0)
-                    {
-                        Console.Error.WriteLine("the mod's name is empty: give the path of the mod's download, for example: sf-mod-check triage SomeMod-1.2.zip");
-                        return BadArgs();
-                    }
-                    if (o.Input != "")
-                    {
-                        Console.Error.WriteLine($"one mod per run: got {o.Input} and {a[i]}. Run triage once for each (a path with spaces needs quotes around it).");
-                        return BadArgs();
-                    }
-                    o.Input = a[i];
-                    break;
-            }
-        }
+            if (v.Trim().Length == 0) return new("the mod's name is empty: give the path of the mod's download, for example: sf-mod-check triage SomeMod-1.2.zip");
+            if (o.Input != "") return new($"one mod per run: got {o.Input} and {v}. Run triage once for each (a path with spaces needs quotes around it).");
+            o.Input = v;
+            return null;
+        });
+        if (reader.Read(a, out var help) is { } problem) { problem.Print(Usage); return BadArgs(); }
+        if (help) { Console.WriteLine(Usage); return 0; }   // asked-for help: stdout, exit 0 (0.13.0)
         if (o.Input == "")
         {
             Console.Error.WriteLine(Usage);

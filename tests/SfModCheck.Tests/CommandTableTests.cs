@@ -207,6 +207,9 @@ public class CommandTableTests
     [InlineData("PatchCommand.cs")]
     [InlineData("PatchCheck.cs")]
     [InlineData("GapCheck.cs")]
+    [InlineData("ReleaseCommand.cs")]
+    [InlineData("TriageCommand.cs")]
+    [InlineData("DiffCommand.cs")]
     public void A_file_on_the_table_reads_no_option_by_hand(string file) => Assert.DoesNotMatch(new Regex(@"case\s+""--"), Src(file));
 
     [Fact]
@@ -242,6 +245,14 @@ public class CommandTableTests
         Assert.Equal($"{OverridesCommand.DefaultMax}", OverridesCommand.Spec.Option("--max")!.Default);
         Assert.Contains($"the limit is {FindCommand.DefaultMax}", FindCommand.Spec.Option("--max")!.Help);
         Assert.Equal(PatchCommand.DefaultName, PatchCommand.Spec.Option("--name")!.Default);
+        Assert.Equal(new ReleaseOptions().Profile, ReleaseCommand.Spec.Option("--profile")!.Default);
+    }
+
+    [Fact]
+    public void Triage_and_diff_take_the_file_types_the_table_names()
+    {
+        Assert.All(TriageCommand.InputExtensions, e => Assert.NotNull(TriageCommand.KindOf("MyMod" + e)));
+        Assert.Equal(Enum.GetValues<TriageInputKind>().Where(k => k != TriageInputKind.Folder), TriageCommand.InputExtensions.Select(e => TriageCommand.KindOf("MyMod" + e)!.Value).Distinct().Order());
     }
 
     [Theory]   // 0.36.0: gap and patch check left this out while they read their own options

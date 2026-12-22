@@ -146,6 +146,73 @@ public static class ReleaseCommand
         "  it; sound-bank-name and music-track-silent (NOTE). --accept takes sound-event-missing and\n" +
         "  sound-bank-manifest-missing (the detail is the event's GUID in braces, or the bank's path under Data).";
 
+    public static readonly CommandSpec Spec = new("release", "Check a mod's release zip before you upload it.")
+    {
+        Help = "Unpacks each zip into a temp folder and says OK or FAIL for what would break the mod for a player: a plugin name the game " +
+               "drops, an archive it never loads, a missing script or file, and everything check finds in each plugin. It changes nothing.",
+        Arguments =
+        [
+            new("input", "A release zip, a folder laid out like Data, a .ba2 or a plugin. Loose .ba2 files and plugins are checked together as one package.",
+                Accepts.Archive, Accepts.Folder, Accepts.Plugin)
+                { Required = true, Repeatable = true, Extensions = [".zip", ".ba2", ".esm", ".esp", ".esl"] },
+        ],
+        Options =
+        [
+            CommonOptions.Data,
+            CommonOptions.MastersDir with { Help = "A folder with the plugins and archives of the mods this one builds on." },
+            new("--master-archive", "An archive of the mod this one patches. The scripts, models, materials, textures and sounds in it count as present.", Accepts.Archive)
+                { What = "the path of a .ba2", Extensions = [".ba2"], Repeatable = true },
+            new("--profile", "The set of rules that can make the release FAIL.", Accepts.Choice)
+            {
+                What = "basic, house or creations", Default = "basic",
+                Choices =
+                [
+                    new("basic", "Only what breaks the mod in the game fails."),
+                    new("house", "The packaging rules fail too."),
+                    new("creations", "The basic rules, and Bethesda Creations' rules for PC, Xbox and PlayStation."),
+                ],
+            },
+            new("--creations-master", "With --profile creations: the file name of a master by another author that you have seen on Creations for every platform.", Accepts.Text)
+                { What = "a plugin's file name, for example OtherMod.esm", Repeatable = true, Needs = ["--profile"] },
+            new("--size-total", "With --profile creations: count every input as one Creation for the 2 GB rule.", Accepts.Switch) { Needs = ["--profile"] },
+            new("--tested", "The zip or a .ba2 of the build you tested in the game. A script or plugin that differs from it is a REVIEW line.", Accepts.Archive)
+                { What = "the zip or .ba2 of the build you tested", Extensions = [".zip", ".ba2"], Repeatable = true },
+            new("--stage", "The folder the release was built from, laid out like Data. A file in it that the release lacks is a PROBLEM.", Accepts.Folder)
+                { What = "the folder the release was built from" },
+            new("--moved-since", "An older build of the mod. A persistent reference that kept its FormID but moved since then is a WARNING.", Accepts.Plugin, Accepts.Archive, Accepts.Folder)
+                { What = "the older build of the mod (a plugin, a .zip, .7z or .rar, or a folder)", Extensions = TriageCommand.InputExtensions },
+            new("--moved-as-problem", "Make the moved references a PROBLEM.", Accepts.Switch) { Needs = ["--moved-since"] },
+            new("--editorid-prefix", "Report every new record whose EditorID doesn't start with this prefix as a PROBLEM.", Accepts.Text)
+                { What = "the prefix every new record's EditorID starts with" },
+            new("--editorid-exceptions", "A text file of EditorIDs that keep a name without the prefix.", Accepts.File)
+                { What = "a text file of EditorIDs that keep their names", Needs = ["--editorid-prefix"] },
+            new("--accept", "Accept one known finding, given as its rule, the plugin's file name and its detail with colons between them. It still prints, but no longer counts.", Accepts.Text)
+                { What = "an entry <rule>:<plugin>:<detail>", Example = "script-missing:OtherMod.esm:OtherMod:Toggle", ValueName = "rule:plugin:detail", Repeatable = true },
+            new("--accept-file", "A text file of --accept entries, one per line.", Accepts.File)
+                { What = "a text file of --accept entries (one per line)", Example = "known-gaps.txt", Repeatable = true },
+            new("--dmmdeps", "The path of dmmdeps-fat.exe, to run DMMDeps as well. It finds files the plugins use that the release lacks. Only the one reviewed build is run.", Accepts.File)
+                { What = "the path of dmmdeps-fat.exe" },
+            new("--papyrus", "The path of papyrus.exe (papyrus-tools), to lint the script sources in the release. Only the one tested build is run.", Accepts.File)
+                { What = "the path of papyrus.exe (papyrus-tools)", Needs = ["--ck-sources"] },
+            new("--ck-sources", "The Creation Kit's Tools\\ContentResources.zip, which holds the game's own script sources for the lint.", Accepts.Archive)
+                { What = "the Creation Kit's Tools\\ContentResources.zip", Extensions = [".zip"], Needs = ["--papyrus"] },
+            new("--psc", "A script source folder to lint instead of the release's Scripts\\Source. Give the folder above the namespace folders.", Accepts.Folder)
+                { What = "a script source folder (the one above the namespace folders)", Repeatable = true, Needs = ["--papyrus"] },
+            new("--psc-import", "A folder with the script sources of another mod that your scripts extend or call.", Accepts.Folder)
+                { What = "a folder of other scripts' sources to import", Repeatable = true, Needs = ["--papyrus"] },
+            CommonOptions.Quiet with { Help = "Leave out the tool's name and version line and the summary line." },
+            CommonOptions.Verbose,
+            CommonOptions.Log,
+        ],
+        Returns = [new(OutputKind.Text, "stdout")],
+        ExitCodes =
+        [
+            new(0, ExitResult.Ok, "The release is OK. It can have warnings and lines to review."),
+            new(1, ExitResult.Attention, "The release has problems."),
+            new(2, ExitResult.Failed, "It could not run."),
+        ],
+    };
+
     static readonly string[] PluginExts = [".esm", ".esp", ".esl"];
 
     /// <summary>The most a zip may unpack to (a damaged or crafted zip could fill the disk). 12 GB is far above any release.</summary>
@@ -205,111 +272,80 @@ public static class ReleaseCommand
         var o = new ReleaseOptions();
         bool quiet = false, verbose = false;
         string? logFile = null;
-        string? Value(ref int i, string what) => Cli.Value(a, ref i, what, Usage);
-        for (int i = 0; i < a.Length; i++)
+        var reader = new OptionReader(Spec);
+        reader.Value("--data", v => { o.DataDir = v; o.DataGiven = true; });
+        reader.Value("--masters-dir", o.MastersDirs.Add);
+        reader.Value("--master-archive", o.MasterArchives.Add);
+        reader.Value("--dmmdeps", v => { o.DmmDeps = v; });
+        reader.Value("--papyrus", v => { o.Papyrus = v; });
+        reader.Value("--ck-sources", v => { o.CkSources = v; });
+        reader.Value("--psc", o.Psc.Add);
+        reader.Value("--psc-import", o.PscImport.Add);
+        reader.Value("--profile", v =>
         {
-            switch (a[i])
-            {
-                case "--data":
-                    if (Value(ref i, "the game's Data folder") is not { } d) return BadArgs();
-                    o.DataDir = d; o.DataGiven = true; break;
-                case "--masters-dir":
-                    if (Value(ref i, "a folder") is not { } m) return BadArgs();
-                    o.MastersDirs.Add(m); break;
-                case "--master-archive":
-                    if (Value(ref i, "the path of a .ba2") is not { } ma) return BadArgs();
-                    o.MasterArchives.Add(ma); break;
-                case "--dmmdeps":
-                    if (Value(ref i, "the path of dmmdeps-fat.exe") is not { } dm) return BadArgs();
-                    o.DmmDeps = dm; break;
-                case "--papyrus":
-                    if (Value(ref i, "the path of papyrus.exe (papyrus-tools)") is not { } pa) return BadArgs();
-                    o.Papyrus = pa; break;
-                case "--ck-sources":
-                    if (Value(ref i, "the Creation Kit's Tools\\ContentResources.zip") is not { } ck) return BadArgs();
-                    o.CkSources = ck; break;
-                case "--psc":
-                    if (Value(ref i, "a script source folder (the one above the namespace folders)") is not { } ps) return BadArgs();
-                    o.Psc.Add(ps); break;
-                case "--psc-import":
-                    if (Value(ref i, "a folder of other scripts' sources to import") is not { } pi) return BadArgs();
-                    o.PscImport.Add(pi); break;
-                case "--profile":
-                    if (Value(ref i, "basic, house or creations") is not { } pr) return BadArgs();
-                    if (pr is not ("basic" or "house" or "creations"))
-                    {
-                        Console.Error.WriteLine($"--profile is basic (only problems that break the mod in game fail), house (our packaging rules fail too) or creations (basic plus Bethesda Creations' rules for PC, Xbox and PlayStation), not \"{pr}\"");
-                        return BadArgs();
-                    }
-                    o.Profile = pr; break;
-                case "--creations-master":
-                    if (Value(ref i, "a plugin's file name, for example OtherMod.esm") is not { } cm) return BadArgs();
-                    o.CreationsMasters.Add(cm); break;
-                case "--tested":
-                    if (Value(ref i, "the zip or .ba2 of the build you tested") is not { } te) return BadArgs();
-                    if (!te.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && !te.EndsWith(".ba2", StringComparison.OrdinalIgnoreCase))
-                    {
-                        Console.Error.WriteLine($"--tested takes the .zip or a .ba2 of the build you tested, not \"{te}\"");
-                        return BadArgs();
-                    }
-                    o.Tested.Add(te); break;
-                case "--stage":
-                    if (Value(ref i, "the folder the release was built from") is not { } st) return BadArgs();
-                    if (o.Stage != null)
-                    {
-                        Console.Error.WriteLine("--stage is given twice: give the one folder the release was built from");
-                        return BadArgs();
-                    }
-                    o.Stage = st; break;
-                case "--size-total": o.SizeTotal = true; break;
-                case "--accept":
-                    if (Value(ref i, "an entry <rule>:<plugin>:<detail>") is not { } ac) return BadArgs();
-                    if (ReleaseAccept.Parse(ac, "--accept", out var acError) is not { } entry) { Console.Error.WriteLine(acError); return BadArgs(); }
-                    o.Accept.Add(entry); break;
-                case "--accept-file":
-                    if (Value(ref i, "a text file of --accept entries (one per line)") is not { } af) return BadArgs();
-                    if (ReleaseAccept.ReadFile(af, out var afError) is not { } entries) { Console.Error.WriteLine(afError); return BadArgs(); }
-                    o.Accept.AddRange(entries);
-                    o.AcceptFiles.Add(af); break;
-                case "--editorid-prefix":   // 0.31.0
-                    if (Value(ref i, "the prefix every new record's EditorID starts with") is not { } pre) return BadArgs();
-                    if (EditorIdPrefix.BadPrefix(pre) is { } badPre) { Console.Error.WriteLine(badPre); return BadArgs(); }
-                    o.EditorIdPrefix = pre; break;
-                case "--editorid-exceptions":
-                    if (Value(ref i, "a text file of EditorIDs that keep their names") is not { } exf) return BadArgs();
-                    if (EditorIdPrefix.Read(exf, out var exError) is not { } ex) { Console.Error.WriteLine(exError); return BadArgs(); }
-                    o.EditorIdExceptions = ex; break;
-                case "--moved-since":   // 0.31.0
-                    if (Value(ref i, "the older build of the mod (a plugin, a .zip, .7z or .rar, or a folder)") is not { } ms) return BadArgs();
-                    if (o.MovedSince != null)
-                    {
-                        Console.Error.WriteLine("--moved-since is given twice: give the one older build to compare with (the build players have now)");
-                        return BadArgs();
-                    }
-                    o.MovedSince = ms; break;
-                case "--moved-as-problem": o.MovedAsProblem = true; break;
-                case "--log":
-                    if (Value(ref i, "a file name") is not { } lf) return BadArgs();
-                    logFile = lf; break;
-                case "--verbose": verbose = true; break;
-                case "--quiet": quiet = true; break;
-                case "-h": case "--help": Console.WriteLine(Usage); return 0;   // asked-for help: stdout, exit 0 (0.13.0)
-                default:
-                    if (a[i].StartsWith("--"))
-                    {
-                        Console.Error.WriteLine($"unknown option {a[i]}");
-                        Console.Error.WriteLine(Usage);
-                        return BadArgs();
-                    }
-                    if (a[i].Trim().Length == 0)
-                    {
-                        Console.Error.WriteLine("a zip name is empty: give the path of the mod's release zip, for example: sf-mod-check release MyMod-1.0.0.zip");
-                        return BadArgs();
-                    }
-                    o.Zips.Add(a[i]);
-                    break;
-            }
-        }
+            if (!Spec.Option("--profile")!.Choices.Any(c => c.Value == v))
+                return new($"--profile is basic (only problems that break the mod in game fail), house (our packaging rules fail too) or creations (basic plus Bethesda Creations' rules for PC, Xbox and PlayStation), not \"{v}\"");
+            o.Profile = v;
+            return null;
+        });
+        reader.Value("--creations-master", o.CreationsMasters.Add);
+        reader.Value("--tested", v =>
+        {
+            if (!v.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && !v.EndsWith(".ba2", StringComparison.OrdinalIgnoreCase))
+                return new($"--tested takes the .zip or a .ba2 of the build you tested, not \"{v}\"");
+            o.Tested.Add(v);
+            return null;
+        });
+        reader.Value("--stage", v =>
+        {
+            if (o.Stage != null) return new("--stage is given twice: give the one folder the release was built from");
+            o.Stage = v;
+            return null;
+        });
+        reader.Switch("--size-total", () => o.SizeTotal = true);
+        reader.Value("--accept", v =>
+        {
+            if (ReleaseAccept.Parse(v, "--accept", out var error) is not { } entry) return new(error!);
+            o.Accept.Add(entry);
+            return null;
+        });
+        reader.Value("--accept-file", v =>
+        {
+            if (ReleaseAccept.ReadFile(v, out var error) is not { } entries) return new(error!);
+            o.Accept.AddRange(entries);
+            o.AcceptFiles.Add(v);
+            return null;
+        });
+        reader.Value("--editorid-prefix", v =>   // 0.31.0
+        {
+            if (EditorIdPrefix.BadPrefix(v) is { } bad) return new(bad);
+            o.EditorIdPrefix = v;
+            return null;
+        });
+        reader.Value("--editorid-exceptions", v =>
+        {
+            if (EditorIdPrefix.Read(v, out var error) is not { } exceptions) return new(error!);
+            o.EditorIdExceptions = exceptions;
+            return null;
+        });
+        reader.Value("--moved-since", v =>   // 0.31.0
+        {
+            if (o.MovedSince != null) return new("--moved-since is given twice: give the one older build to compare with (the build players have now)");
+            o.MovedSince = v;
+            return null;
+        });
+        reader.Switch("--moved-as-problem", () => o.MovedAsProblem = true);
+        reader.Value("--log", v => { logFile = v; });
+        reader.Switch("--verbose", () => verbose = true);
+        reader.Switch("--quiet", () => quiet = true);
+        reader.Argument(v =>
+        {
+            if (v.Trim().Length == 0) return new("a zip name is empty: give the path of the mod's release zip, for example: sf-mod-check release MyMod-1.0.0.zip");
+            o.Zips.Add(v);
+            return null;
+        });
+        if (reader.Read(a, out var help) is { } problem) { problem.Print(Usage); return BadArgs(); }
+        if (help) { Console.WriteLine(Usage); return 0; }   // asked-for help: stdout, exit 0 (0.13.0)
         if (o.Zips.Count == 0)
         {
             Console.Error.WriteLine(Usage);

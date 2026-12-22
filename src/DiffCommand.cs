@@ -92,6 +92,43 @@ public static class DiffCommand
 
     public const string Example = "sf-mod-check diff \"C:\\Mods\\MyMod-1.0.zip\" \"C:\\Mods\\MyMod-1.1.zip\"";
 
+    static readonly Param AVersion = new("", "", Accepts.Plugin, Accepts.Archive, Accepts.Folder) { Required = true, Extensions = TriageCommand.InputExtensions };
+
+    public static readonly CommandSpec Spec = new("diff", "Compare two versions of a plugin or a mod.")
+    {
+        Help = "Reports the records added, removed and changed, with the fields that differ. For two mods (each a download or a folder) it also " +
+               "compares their loose files, archives and scripts. It changes neither version.",
+        Arguments =
+        [
+            AVersion with { Name = "old", Help = "The old version." },
+            AVersion with { Name = "new", Help = "The new version: a plugin when the old one is a plugin, or else a download or a folder." },
+        ],
+        Options =
+        [
+            CommonOptions.Data with { Help = "The game's Data folder, for the EditorIDs of records in the masters. Without it, Steam's usual folder is used." },
+            new("--json", "Report as JSON instead of text. It always lists everything.", Accepts.Switch),
+            new("--out", "Write the report to this file. Standard output then gets only the RESULT line.", Accepts.File)
+                { What = "a file name for the report", Example = "diff-report.txt", Output = true },
+            new("--all", "List everything in the text report, where long lists are otherwise cut short, and each cell's records.", Accepts.Switch),
+            CommonOptions.Quiet,
+            CommonOptions.Verbose,
+            CommonOptions.Log,
+        ],
+        Returns =
+        [
+            new(OutputKind.Text, "stdout"),
+            new(OutputKind.Json, "stdout") { With = ["--json"] },
+            new(OutputKind.Text, "--out") { With = ["--out"] },
+            new(OutputKind.Json, "--out") { With = ["--out", "--json"] },
+        ],
+        ExitCodes =
+        [
+            new(0, ExitResult.Ok, "There are no real differences."),
+            new(1, ExitResult.Attention, "The two versions differ."),
+            new(2, ExitResult.Failed, "It could not run."),
+        ],
+    };
+
     /// <summary>The JSON report's shape version (NOTES.md "0.11.0 diff relay"; bumped on any breaking change).</summary>
     public const int JsonSchema = 1;
 
@@ -101,41 +138,22 @@ public static class DiffCommand
     {
         var o = new DiffOptions();
         var inputs = new List<string>();
-        for (int i = 0; i < a.Length; i++)
+        var reader = new OptionReader(Spec);
+        reader.Value("--data", v => { o.DataDir = v; o.DataGiven = true; });
+        reader.Value("--out", v => { o.Out = v; });
+        reader.Value("--log", v => { o.Log = v; });
+        reader.Switch("--json", () => o.Json = true);
+        reader.Switch("--verbose", () => o.Verbose = true);
+        reader.Switch("--quiet", () => o.Quiet = true);
+        reader.Switch("--all", () => o.All = true);
+        reader.Argument(v =>
         {
-            string? Value(string what, out string? error)
-            {
-                error = null;
-                if (i + 1 < a.Length && !a[i + 1].StartsWith("--") && a[i + 1].Trim().Length > 0) return a[++i];
-                error = $"{a[i]} needs {what} after it{(i + 1 < a.Length && a[i + 1].Trim().Length == 0 ? " (it was given an empty value)" : "")}, " +
-                        $"for example: {a[i]} {OptionExample(a[i])}";
-                return null;
-            }
-            string? err;
-            switch (a[i])
-            {
-                case "--data":
-                    if (Value("the game's Data folder", out err) is not { } d) return new(null, err);
-                    o.DataDir = d; o.DataGiven = true; break;
-                case "--out":
-                    if (Value("a file name for the report", out err) is not { } of) return new(null, err);
-                    o.Out = of; break;
-                case "--log":
-                    if (Value("a file name", out err) is not { } lf) return new(null, err);
-                    o.Log = lf; break;
-                case "--json": o.Json = true; break;
-                case "--verbose": o.Verbose = true; break;
-                case "--quiet": o.Quiet = true; break;
-                case "--all": o.All = true; break;
-                case "-h": case "--help": return new(null, null, Help: true);
-                default:
-                    if (a[i].StartsWith("--")) return new(null, $"unknown option {a[i]}");
-                    if (a[i].Trim().Length == 0)
-                        return new(null, $"an input is empty: give the old and the new version, for example: {Example}");
-                    inputs.Add(a[i]);
-                    break;
-            }
-        }
+            if (v.Trim().Length == 0) return new($"an input is empty: give the old and the new version, for example: {Example}");
+            inputs.Add(v);
+            return null;
+        });
+        if (reader.Read(a, out var help) is { } problem) return new(null, problem.Message);   // RunLogged prints the usage after every error
+        if (help) return new(null, null, Help: true);
         if (inputs.Count == 0) return new(null, $"give the old and the new version to compare, for example: {Example}");
         if (inputs.Count == 1) return new(null, $"only one input ({inputs[0]}): give the old and the new version, for example: {Example}");
         if (inputs.Count > 2)
@@ -145,12 +163,6 @@ public static class DiffCommand
         o.New = inputs[1];
         return new(o, null);
     }
-
-    static string OptionExample(string option) => option switch
-    {
-        "--out" => "diff-report.txt",
-        _ => Cli.Example(option),
-    };
 
     /// <summary>What kind of input a path is: a folder, an archive or a plugin by its extension; null when it is none of
     /// them (or doesn't exist).</summary>

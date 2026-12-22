@@ -80,7 +80,8 @@ public static class CommandTable
     /// <summary>Every command on the table, in the order a menu shows them.</summary>
     public static readonly CommandSpec[] All = [CheckCli.Spec, FindCommand.Spec, CellCommand.Spec, LinesCommand.Spec, ScenesCommand.Spec,
         SummaryCommand.Spec, TextCommand.Spec, OverridesCommand.Spec, VoiceLinesCommand.Spec, VoiceFormatCommand.Spec,
-        ConflictCommand.Spec, PatchCommand.Spec, PatchCheck.Spec, GapCheck.Spec];
+        ConflictCommand.Spec, PatchCommand.Spec, PatchCheck.Spec, GapCheck.Spec,
+        ReleaseCommand.Spec, TriageCommand.Spec, DiffCommand.Spec];
 }
 
 /// <summary>Options that several commands share, declared once. A command that needs another wording or type copies one
