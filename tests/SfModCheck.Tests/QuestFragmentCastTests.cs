@@ -1,6 +1,7 @@
 // The quest-fragment-cast rule (0.36.0): a stage fragment that casts the quest to a script the quest doesn't carry, or
 // a parent of one. Made-up quests and made-up scripts built byte by byte (PexBytes), in the shape the compiler writes
 // for "Quest __temp = self as Quest" and "MyScript kmyQuest = __temp as MyScript". No game data.
+using BuildKit;
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Starfield;
@@ -163,12 +164,89 @@ public class QuestFragmentCastTests
         List<string> Run()
         {
             var found = new List<string>();
-            QuestFragmentCasts.Check(mod, fk => fk == full.FormKey ? full : null, Scripts, r => r.EditorID ?? "", (sev, check, text) => found.Add($"{sev} {check} {text}"));
+            QuestFragmentCasts.Check(mod, fk => fk == full.FormKey ? [full] : [], Scripts, r => r.EditorID ?? "", (sev, check, text) => found.Add($"{sev} {check} {text}"));
             return found;
         }
         Assert.Empty(Run());
         part.VirtualMachineAdapter.Fragments.Add(new QuestScriptFragment { Stage = 20, ScriptName = Fragments, FragmentName = Stage20 });
         Assert.Contains("casts the quest to SFM:Other (stage 20), but the quest carries SFM:Carried", Assert.Single(Run()));
+    }
+
+    // Papyrus's own type test, "If __temp is SFM:Guarded", guards the cast as "If kmyQuest" does
+    [Fact]
+    public void A_cast_guarded_by_the_is_operator_is_a_warning()
+    {
+        using var w = new World();
+        static PIns Is(string obj, string type) => new(OpCode("is"), [PV.Id("::temp2"), PV.Id(obj), PV.Id(type)]);
+        static PIns SkipUnless() => new(OpCode("jmpf"), [PV.Id("::temp2"), PV.Int(3)]);
+        PFn Guarded(string function, PIns test) => new(function,
+            Locals: [("::NoneVar", "None"), ("::temp2", "Bool"), ("__temp", "Quest"), ("kmyQuest", "SFM:Guarded")],
+            Code: [Cast("__temp", "self"), test, SkipUnless(), Cast("kmyQuest", "__temp"), Call]);
+        Write(w, Fragments, "Quest", Guarded(Stage10, Is("__temp", "sfm:guarded")));
+        var r = w.Check(w.Build("isok", m => AddQuest(m, "SFM_IsQuest", [], (10, Stage10))));
+        Expect.Finding(r, "WARNING", Rule, "casts the quest to SFM:Guarded (stage 10)");
+        Assert.DoesNotContain(r.Findings, f => f.Check == Rule && f.Severity == "ERROR");
+        // a test for another script, or of another object, guards nothing
+        foreach (var (file, test) in new[] { ("isother", Is("__temp", "SFM:Else")), ("isobj", Is("akOther", "SFM:Guarded")) })
+        {
+            Write(w, Fragments, "Quest", Guarded(Stage10, test));
+            r = w.Check(w.Build(file, m => AddQuest(m, "SFM_IsQuest", [], (10, Stage10))));
+            Expect.Finding(r, "ERROR", Rule, "casts the quest to SFM:Guarded (stage 10)");
+        }
+    }
+
+    static byte OpCode(string name) => (byte)Array.FindIndex(Pex.Opcodes, o => o.Name == name);
+
+    // ShatteredSpace.esm's partial copies of vanilla quests add scripts, and a mod's own partial copy comes on top: the
+    // quest has the scripts and stages of every copy from the newest full one up.
+    [Fact]
+    public void A_partial_form_keeps_what_the_partial_copies_under_it_add()
+    {
+        using var s = new Sandbox();
+        var data = s.Sub("Data");
+        void Put(string name, string parent, params PFn[] fns)
+        {
+            var path = Path.Combine([data, "Scripts", .. name.Split(':')]) + ".pex";
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, Script(name, parent, fns));
+        }
+        const string stage30 = "Fragment_Stage_0030_Item_00";
+        Put("SFM:Carried", "Quest");
+        Put("SFM:Added", "Quest");
+        Put(Fragments, "Quest", Fragment(Stage10, "SFM:Added", Call), Fragment(Stage20, "SFM:Carried", Call), Fragment(stage30, "SFM:Other", Call));
+        ReleaseNeedsTests.Write(data, "SfmBase.esm", (m, _) => AddQuest(m, "SFM_LayerQuest", ["SFM:Carried"]));
+        string Partial(string name, string under, Action<Quest> add)
+        {
+            using var g = new GameData(data);
+            var mod = Plugin.New(name, PluginStyle.Light, "test", "made-up partial copy");
+            var baseMod = g.Open("SfmBase.esm");
+            // a link to the plugin under it, so that it is a master
+            mod.FormLists.AddNew(Path.GetFileNameWithoutExtension(name) + "_List").Items
+                .Add(g.Open(under).MiscItems.First().FormKey.ToLink<IStarfieldMajorRecordGetter>());
+            var q = mod.Quests.GetOrAddAsOverride(baseMod.Quests.First());
+            q.Stages.Clear();
+            q.VirtualMachineAdapter = new QuestAdapter { Script = new ScriptEntry { Name = Fragments } };
+            add(q);
+            q.MajorRecordFlagsRaw |= 0x4000;
+            mod.MiscItems.AddNew(Path.GetFileNameWithoutExtension(name) + "_Misc");
+            PluginWriter.Write(mod, data, g, new WriteOptions { GapCheck = false, FixEffects = false });
+            return Path.Combine(data, name);
+        }
+        Partial("SfmMid.esm", "SfmBase.esm", q =>
+        {
+            q.VirtualMachineAdapter!.Scripts.Add(new ScriptEntry { Name = "SFM:Added" });
+            q.Stages.Add(new QuestStage { Index = 30, Flags = QuestStage.Flag.RunOnStart });
+        });
+        static void Runs(Quest q, int stage, string fn) =>
+            q.VirtualMachineAdapter!.Fragments.Add(new QuestScriptFragment { Stage = (ushort)stage, ScriptName = Fragments, FragmentName = fn });
+        List<Finding> Casts(string plugin) =>
+            Checker.Run(new Options { Plugin = plugin, DataDir = data, MastersDirs = [data] }).Findings.Where(f => f.Check == Rule).ToList();
+
+        Assert.Empty(Casts(Partial("SfmTop.esm", "SfmMid.esm", q => { Runs(q, 10, Stage10); Runs(q, 20, Stage20); })));
+        // a stage only the partial copy under it adds is a stage of the quest too
+        var f = Assert.Single(Casts(Partial("SfmTop2.esm", "SfmMid.esm", q => Runs(q, 30, stage30))));
+        Assert.Equal("ERROR", f.Severity);
+        Assert.Contains("casts the quest to SFM:Other (stage 30), but the quest carries SFM:Added, SFM:Carried", f.Text);
     }
 
     [Fact]

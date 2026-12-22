@@ -204,6 +204,28 @@ public class ReleaseNeedsTests
         Assert.DoesNotContain(findings, f => f.Text.Contains("actor.pex") || f.Text.Contains("b.pex"));
     }
 
+    /// <summary>0.36.0 code review: a file that replaces a master mod's copy is used, so it gets that REVIEW and not a second
+    /// one that calls it an unreferenced leftover.</summary>
+    [Fact]
+    public void Dmmdeps_shipped_file_matched_in_a_masters_archive_gets_one_review()
+    {
+        using var s = new Sandbox();
+        var plugin = Path.Combine(s.Sub("p"), "Patch.esm");
+        File.WriteAllBytes(plugin, ReleaseRulesTests.Plugin("Starfield.esm", "Base.esm"));
+        var sources = new Dictionary<string, string> { ["scripts\\base\\b.pex"] = "Base - Main.ba2" };
+        var staged = new HashSet<string> { "scripts\\base\\b.pex", "scripts\\base\\left.pex" };
+        var keep = new HashSet<string>(StringComparer.Ordinal);
+        var findings = new List<ReleaseFinding>();
+        var warn = ReleaseNeeds.SortWarn("Patch.esm", plugin, ["scripts\\base\\b.pex"], sources, keep, staged, findings);
+        findings.AddRange(ReleaseNeeds.MapLists("Patch-0.1.0.zip", staged, [("Patch.esm", keep, warn, new List<string>())],
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase), new Dictionary<string, HashSet<string>>()));
+        var f = Assert.Single(findings, f => f.Text.Contains("b.pex"));
+        Assert.Equal(Level.Review, f.Level);
+        Assert.Contains("also in its master's archive Base - Main.ba2", f.Text);
+        // a file DMMDeps matched nowhere still gets the leftover REVIEW
+        Assert.Contains("didn't find it used", Assert.Single(findings, f => f.Text.Contains("left.pex")).Text);
+    }
+
     [Fact]
     public void Dmmdeps_unshipped_stale_match_the_games_archives_hold_counts_as_found()
     {

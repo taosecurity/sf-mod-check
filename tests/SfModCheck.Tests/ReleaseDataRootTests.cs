@@ -78,6 +78,32 @@ public class ReleaseDataRootTests
         Assert.Equal(want, Findings(Context(s, flat, "run-flat3", o => { o.Stage = stage; o.Tested.Add(testedRooted); })));
     }
 
+    /// <summary>0.36.0 code review: the folder the zip was made from has the zip's layout, so the stage may have the Data
+    /// folder at its top too. Its files are compared under the names the game sees, whatever the zip's layout.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("Data/")]
+    public void A_stage_under_a_Data_folder_gets_the_flat_stages_findings(string zipPrefix)
+    {
+        using var s = new Sandbox();
+        string Stage(string folder, string prefix)
+        {
+            var stage = s.Sub(folder);
+            foreach (var rel in new[] { "RnRoot.esm", "RnRoot - Main.ba2", "Scripts/RnRoot/Packed.pex", "Scripts/RnRoot/Loose.pex", "Interface/RnRoot.swf", "Interface/Forgot.swf" })
+            {
+                var p = Path.Combine(stage, prefix + rel);
+                Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+                File.WriteAllBytes(p, [1]);
+            }
+            return stage;
+        }
+        var zip = Zip(s, "zip", zipPrefix);
+        List<string> Run(string run, string stage) => ReleaseTested.Run(Context(s, zip, run, o => o.Stage = stage)).Select(f => $"{f.Level} [{f.Rule}] {f.Text}").ToList();
+        var want = Run("run-flat", Stage("stage-flat", ""));
+        Assert.Contains(@"interface\forgot.swf", Assert.Single(want, x => x.Contains("[stage]")));
+        Assert.Equal(want, Run("run-rooted", Stage("stage-rooted", "Data/")));
+    }
+
     [Fact]
     public void DMMDeps_gets_the_same_scratch_Data_folder_from_both_zips()
     {

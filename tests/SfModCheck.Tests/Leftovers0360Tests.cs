@@ -135,6 +135,19 @@ public class Leftovers0360Tests
         finally { FindTree.MaxLines = lines; }
     }
 
+    /// <summary>The list --learn-condition-functions writes names the Mutagen version that made it (0.36.0 code review: it
+    /// said 0.54.4 whatever version was loaded).</summary>
+    [Fact]
+    public void The_learned_condition_functions_name_the_loaded_Mutagen()
+    {
+        using var s = new Sandbox();
+        var data = s.Sub("Data");
+        ReleaseNeedsTests.Write(data, "Starfield.esm", (_, _) => { });
+        var list = Path.Combine(s.Dir, "functions.txt");
+        Rules.LearnConditionFunctions(data, list);
+        Assert.Contains($"that Mutagen {ProgramVersion.Mutagen}'s list lacks", File.ReadLines(list).First());
+    }
+
     /// <summary>A test folder's name has no extension: a random one could be .hkx, which --out refuses by name.</summary>
     [Fact]
     public void Test_folder_names_have_no_extension()

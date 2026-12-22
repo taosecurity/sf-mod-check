@@ -232,14 +232,16 @@ public static class ReleaseTested
     // ---------------------------------------------------------------- --stage
 
     /// <summary>The stage's files as normalized paths, without what never goes in an archive: archives, achlists,
-    /// DMMDeps output, plugins and script sources.</summary>
+    /// DMMDeps output, plugins and script sources. With a Data folder at the top, as in a zip made from the stage, the
+    /// files in it, named from there (ReleasePackage.DataPrefixOf).</summary>
     public static SortedSet<string> StagedFiles(string stage)
     {
         var opts = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0, IgnoreInaccessible = false };
         var set = new SortedSet<string>(StringComparer.Ordinal);
-        foreach (var f in Directory.EnumerateFiles(stage, "*", opts))
+        var names = Directory.EnumerateFiles(stage, "*", opts).Select(f => Ba2Names.Normalize(Path.GetRelativePath(stage, f))).ToList();
+        var prefix = ReleasePackage.DataPrefixOf(names);
+        foreach (var norm in names.Where(n => n.StartsWith(prefix, StringComparison.Ordinal)).Select(n => n[prefix.Length..]))
         {
-            var norm = Ba2Names.Normalize(Path.GetRelativePath(stage, f));
             if (norm.EndsWith(".ba2", StringComparison.Ordinal) || norm.EndsWith(".achlist", StringComparison.Ordinal)
                 || ReleaseNeeds.IsGeneratedName(norm)
                 || IsPlugin(norm) || norm.StartsWith(@"scripts\source\", StringComparison.Ordinal))

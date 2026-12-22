@@ -656,7 +656,8 @@ public static class ReleaseNeeds
     /// folder, so DMMDeps falls back to every archive its cache ever indexed, mods included, and the cache never drops
     /// one (found 2026-11-19: every file of one mod matched that mod's own archive, cached on an earlier run). So: a match
     /// in an official archive stays a "replaces the game's copy" REVIEW; a match in an archive of one of the plugin's
-    /// masters is a REVIEW naming that archive; any other match is a stale cache entry, and the file counts as found
+    /// masters is a REVIEW naming that archive (a shipped file moves to keep, as it is used); any other
+    /// match is a stale cache entry, and the file counts as found
     /// (moved to keep), with one NOTE per plugin. A master's file the zip doesn't ship (staged given) is only a reference to
     /// the master's copy, not a replacement, so it makes no REVIEW. A stale match the zip doesn't ship counts as found only
     /// when elsewhere (the game's and the masters' archives) holds it; otherwise it moves to keep, so MapLists reports it
@@ -678,6 +679,7 @@ public static class ReleaseNeeds
             var owner = stem.Contains(" - ") ? stem[..stem.IndexOf(" - ", StringComparison.Ordinal)] : stem;
             if (masters.Contains(owner))
             {
+                if (staged?.Contains(p) == true) keep.Add(p);   // shipped and used, so MapLists doesn't also call it a leftover (0.36.0)
                 if (staged == null || staged.Contains(p))
                     findings.Add(new(Level.Review, "dmmdeps", $"{name} uses {p}, which is also in its master's archive {file} (DMMDeps): make sure replacing the master mod's copy is deliberate"));
             }

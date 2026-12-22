@@ -828,7 +828,8 @@ so the game plays them silent, and everything `check` finds in each plugin.
   plugin is compared byte for byte with the tested plugin of the same file name (a `.ba2` alone has no plugin, so
   plugins are compared only when a zip is given). A difference is a REVIEW line, since it is expected only where you
   changed something after the test. Can be given more than once (a zip and its archives, or several archives).
-- `--stage <folder>` (0.15.0): the folder the release was built from, laid out like Data. Every file in it must be in
+- `--stage <folder>` (0.15.0): the folder the release was built from, laid out like Data, or with a `Data` folder
+  at its top (0.36.0). Every file in it must be in
   one of the release's archives or shipped loose in the zip; one that isn't is a PROBLEM, since the game won't see it.
   Archives, `.achlist` files, DMMDeps output (`*_deps.csv`, `*_deps.json`), plugins and `Scripts\Source` are left
   out, since they never go in an archive. A file in an archive that isn't staged is a REVIEW line (an archive left
@@ -2608,7 +2609,8 @@ Each finding names its check in brackets.
     setter found and each call left unresolved.
 - **quest stage fragments** (0.36.0, rule `quest-fragment-cast`): a quest's stage fragments reach the quest's script by
   casting the quest to it. When the quest doesn't carry that script (or a child of it), the cast gives None and the
-  calls through it fail: an ERROR, or a WARNING when the fragment tests the cast first or never uses it, and a NOTE
+  calls through it fail: an ERROR, or a WARNING when the fragment tests the cast first (or the quest, with `is`) or
+  never uses it, and a NOTE
   naming the quests whose scripts couldn't be found or read. It reads the compiled scripts from the same places as the
   assets check, so `--no-assets` skips it. `release` and `triage` run it too.
 - **copied dialogue topics** (0.36.0): `topic-info-list` (ERROR) for a topic whose list of lines names lines that sit

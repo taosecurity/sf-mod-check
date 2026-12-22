@@ -22,8 +22,9 @@ public static class QuestFragmentCasts
     // what every quest is, whatever scripts it carries, and the plain types the quest converts to
     static readonly string[] Always = ["Quest", "Form", "ScriptObject", "Bool", "Int", "Float", "String", "Var"];
 
-    /// <summary>Runs the check on one plugin. questOf and scripts are the same as for QuestStages.Check.</summary>
-    public static void Check(IStarfieldModGetter mod, Func<FormKey, IQuestGetter?> questOf, Func<string, (PexFile? Pex, string? Problem)> scripts,
+    /// <summary>Runs the check on one plugin. copies gives the masters' copies of a quest, the newest first; scripts is the
+    /// same as for QuestStages.Check.</summary>
+    public static void Check(IStarfieldModGetter mod, Func<FormKey, IEnumerable<IQuestGetter>> copies, Func<string, (PexFile? Pex, string? Problem)> scripts,
         Func<IMajorRecordGetter, string> name, Action<string, string, string> add)
     {
         var official = Checker.IsOfficial(mod.ModKey.FileName.String);
@@ -33,15 +34,17 @@ public static class QuestFragmentCasts
         foreach (var q in mod.Quests)
         {
             if (q.VirtualMachineAdapter is not { } vm) continue;
-            // a partial form keeps the full copy's stages and scripts beside its own
-            var full = Rules.IsPartial(q) ? questOf(q.FormKey) : null;
-            var stages = q.Stages.Concat(full?.Stages ?? []).Select(s => (int)s.Index).ToHashSet();
+            // a partial form keeps the stages and scripts of the copies under it, down to the newest full one
+            var layers = new List<IQuestGetter> { q };
+            if (Rules.IsPartial(q))
+                foreach (var c in copies(q.FormKey)) { layers.Add(c); if (!Rules.IsPartial(c)) break; }
+            var stages = layers.SelectMany(l => l.Stages).Select(s => (int)s.Index).ToHashSet();
             var fragments = vm.Fragments.Where(f => stages.Contains(f.Stage) && !string.IsNullOrWhiteSpace(f.FragmentName))
                 .Select(f => (Script: (string.IsNullOrWhiteSpace(f.ScriptName) ? vm.Script?.Name : f.ScriptName)?.Trim() ?? "", Function: f.FragmentName.Trim(), Stage: (int)f.Stage))
                 .Where(f => f.Script != "").ToList();
             if (fragments.Count == 0) continue;
             withFragments++;
-            var carried = vm.Scripts.Concat(full?.VirtualMachineAdapter?.Scripts ?? []).Select(s => s.Name?.Trim() ?? "")
+            var carried = layers.SelectMany(l => l.VirtualMachineAdapter?.Scripts ?? []).Select(s => s.Name?.Trim() ?? "")
                 .Where(s => s != "").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             foreach (var group in fragments.GroupBy(f => f.Script, StringComparer.OrdinalIgnoreCase))
             {
@@ -136,6 +139,8 @@ public static class QuestFragmentCasts
                     }
                     if (i.Name is "callmethod" or "propget" or "propset") Note(i.Args[1], called);
                     if (i.Name is "jmpt" or "jmpf") Note(i.Args[0], tested);
+                    // "__temp is MyScript": the quest is tested for that script before the cast
+                    if (i.Name == "is" && i.Args[1].IsIdent && holds.ContainsKey(i.Args[1].Text)) tested.Add(i.Args[2].Text);
                     if (i.Name.StartsWith("cmp_", StringComparison.Ordinal)) { Note(i.Args[1], tested); Note(i.Args[2], tested); }
                     // the variable the instruction writes no longer holds the quest
                     var written = i.Name switch

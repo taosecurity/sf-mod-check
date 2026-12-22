@@ -25,7 +25,7 @@ A made-up mod whose quest has a fragment script made for another quest, and a to
 
 ### Fixes
 
-- **`release` reads a zip whose game files sit under a `Data` folder** (beside files such as a README) as it reads a flat zip, including `--stage`, `--tested`, loose sound banks, DMMDeps and the Papyrus lint. Such a zip's loose sound banks now get `sound-bank-manifest-missing` and `sound-bank-name`, which never ran on them. It could report files as missing that the zip holds.
+- **`release` reads a zip whose game files sit under a `Data` folder** (beside files such as a README) as it reads a flat zip, including `--stage` (whose folder may have the `Data` folder too), `--tested`, loose sound banks, DMMDeps and the Papyrus lint. Such a zip's loose sound banks now get `sound-bank-manifest-missing` and `sound-bank-name`, which never ran on them. It could report files as missing that the zip holds.
 - **`edit --set-light` and `clean`'s light-slot verdict count a record stored past the end of the master list as the plugin's own.**
 - **`find --where` and `summary` read a 0 or false in a partial copy's optional field as set.**
 - **A record with a field Mutagen can't read is named.** `check`, `conflict`, `find --refs` and `clean` read every field of every record once, so a plugin can get a new `read` WARNING. The record stays in the read. A field Mutagen drops without an error is still not found.
@@ -35,11 +35,12 @@ A made-up mod whose quest has a fragment script made for another quest, and a to
 - `release --moved-since` gives a NOTE for a release without a plugin, not a WARNING or PROBLEM.
 - `gap` and `patch check` say "(it was given an empty value)" for an empty option value, as the other commands do. `gap`'s help and messages say that Mutagen 0.55.0 loses the same fields as 0.54.4.
 - `find --full` on a cell lists its `Ownership` first, so a long tree's cut doesn't hide the owner. A quest Mutagen can't read is marked a partial form, so `find` says so. When a repaired copy of a plugin can't be made, it is read as before.
+- `lines --type` without a value suggests `--type Combat`; it suggested `LCTN`, which `lines` refuses.
 - `find --help` says where `--full` and `--stages` take a partial form's missing fields from.
 
 ### `release --dmmdeps`
 
-- The pinned build is DMMDeps v0.4.5 (`dmmdeps-fat.exe`); older builds are refused. A shipped file on DMMDeps' warn list gets one REVIEW, not two. The scene-quirk list is learned once again after the upgrade.
+- The pinned build is DMMDeps v0.4.5 (`dmmdeps-fat.exe`); older builds are refused. A shipped file on DMMDeps' warn list, or one that replaces a master mod's copy, gets one REVIEW, not two. The scene-quirk list is learned once again after the upgrade.
 
 ### Changes for builders, and speed
 

@@ -344,7 +344,7 @@ public static class Rules
             Console.WriteLine($"  {mod.ModKey}: {conds} conditions so far ({sw.Elapsed.TotalSeconds:F0} s)");
         }
         using var o = new StreamWriter(outPath, false, new UTF8Encoding(false)) { NewLine = "\n" };
-        o.WriteLine("# Condition function numbers the official masters use that Mutagen 0.54.4's list lacks: <function number> <uses>  # where (plugin, record type).");
+        o.WriteLine($"# Condition function numbers the official masters use that Mutagen {ProgramVersion.Mutagen}'s list lacks: <function number> <uses>  # where (plugin, record type).");
         o.WriteLine($"# Made by sf-mod-check --learn-condition-functions from {string.Join(", ", game.LoadOrder.Select(m => m.ModKey.FileName.String))}.");
         o.WriteLine($"# {conds} conditions, {failed} records Mutagen couldn't read. Mutagen's list has {KnownFunctionCount} functions.");
         foreach (var (fn, n) in counts) o.WriteLine($"{fn} {n}  # {string.Join(", ", where[fn])}");

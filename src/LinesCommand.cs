@@ -55,7 +55,7 @@ public static class LinesCommand
             new("--compare", "Count this NPC's lines too, and mark the types the first NPC has none of as missing.", Accepts.Record)
                 { What = "the NPC to compare with: an EditorID, a FormKey or a console FormID", RecordTypes = ["NPC_"] },
             new("--type", "Keep only lines of this Category (Combat) or Category / Subtype (Combat / Hit). Letter case is ignored.", Accepts.Text)
-                { What = "a line type, such as Combat or \"Combat / Hit\"", Example = "LCTN", ValueName = "line type" },
+                { What = "a line type, such as Combat or \"Combat / Hit\"", Example = "Combat", ValueName = "line type" },
             new("--max", "List at most this many lines. 0 lists them all. The counts are always complete.", Accepts.Integer)
                 { What = "a number of lines (0 = all)", Example = "20", Minimum = 0, Default = $"{DefaultMax}" },
             new("--no-files", "Don't look for the voice and lip files. This is faster.", Accepts.Switch),

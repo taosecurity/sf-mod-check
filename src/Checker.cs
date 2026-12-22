@@ -657,7 +657,7 @@ public static class Checker
             Log.Write("assets: skipped (--no-assets)");
             Log.Write("quest stages: skipped (--no-assets: the check reads the plugin's scripts)");
             if (o.Scripts is { } scripts && mod is IStarfieldModGetter castMod)
-                try { QuestFragmentCasts.Check(castMod, QuestOf, scripts, Name, add); }
+                try { QuestFragmentCasts.Check(castMod, fk => game.LinkCache.ResolveAll<IQuestGetter>(fk), scripts, Name, add); }
                 catch (Exception e) when (Fatal.Recoverable(e))
                 {
                     add("WARNING", "quest-fragment-cast", $"the check of the stage fragments stopped ({e.GetType().Name}: {SafeText.OneLine(e.Message)}), so they were not checked or only partly checked");
@@ -703,7 +703,7 @@ public static class Checker
             QuestStages.Check(questMod, QuestOf, source.Get, Name, add);
             Stage("quest stages");
             // 7b. (0.36.0) stage fragments that cast the quest to a script it doesn't carry (QuestFragmentCasts.cs)
-            QuestFragmentCasts.Check(questMod, QuestOf, source.Get, Name, add);
+            QuestFragmentCasts.Check(questMod, fk => game.LinkCache.ResolveAll<IQuestGetter>(fk), source.Get, Name, add);
             Stage("quest fragment casts");
         }
         catch (Exception e) when (Fatal.Recoverable(e))

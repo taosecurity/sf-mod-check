@@ -349,6 +349,10 @@ public class LinesTests
         Assert.Equal(0, code);
         Assert.Contains("RESULT: FOUND 3 lines of LnNpc (0 shared, 1 type)", stdout);
 
+        // the example in the message for a missing value is one the command takes (0.36.0 code review: it was LCTN)
+        (code, _, stderr) = s.InOrder("LnNpc", "--type");
+        Assert.Equal(2, code);
+        Assert.Contains("for example: --type Combat", stderr);
         (code, stdout, stderr) = s.InOrder("LnNpc", "--type", "Gossip");
         Assert.Equal(2, code);
         Assert.Contains("--type needs a dialogue Category (Player, Command, Scene, Combat, Favor, Detection, Service, Misc)", stderr);
