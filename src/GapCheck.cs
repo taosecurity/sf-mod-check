@@ -134,7 +134,7 @@ public static class GapCheck
     public const string Usage =
         "usage: sf-mod-check gap <plugin> [--data <Data folder>] [--masters-dir <folder>]... [--quiet] [--verbose] [--log <file>]\n" +
         "         Compares every record the plugin overrides with its master's copy and reports what the Mutagen library\n" +
-        "         0.54.4 is known to lose when it writes a plugin (ERROR), any other field the master has and the plugin\n" +
+        "         (0.54.4 and 0.55.0) is known to lose when it writes a plugin (ERROR), any other field the master has and the plugin\n" +
         "         lacks (WARNING; it may be on purpose), and overridden placed references missing from the ONAM list.\n" +
         "         Masters are looked for in the plugin's own folder, then each --masters-dir in order, then --data.\n" +
         "         --data         the game's Data folder (default: Steam's usual folder)\n" +
@@ -511,7 +511,7 @@ public static class GapCheck
         if (troiLost)
         {
             var knock = T("NAM9") > 0 && M("NAM9") == 0 ? " and NAM9 (text hash) after it" : "";
-            errors.Add($"{where}: TROI dropped{knock} (official Mutagen 0.54.4 doesn't know TROI, so a plugin written with it loses the field; " +
+            errors.Add($"{where}: TROI dropped{knock} (official Mutagen, 0.54.4 and 0.55.0, doesn't know TROI, so a plugin written with it loses the field; " +
                        "write the plugin with a build that keeps it)");
         }
         if (sig is "REFR" or "ACHR" or "CELL")
@@ -524,7 +524,7 @@ public static class GapCheck
                 if (lost.Count == 0) continue;
                 var (x, y) = lost[0];
                 errors.Add($"{where}: XTV2 traversal flags changed in {lost.Count} entr{(lost.Count == 1 ? "y" : "ies")} " +
-                           $"(e.g. 0x{x:x} -> 0x{y:x}; official Mutagen 0.54.4 keeps only bit 0x4)");
+                           $"(e.g. 0x{x:x} -> 0x{y:x}; official Mutagen, 0.54.4 and 0.55.0, keeps only bit 0x4)");
                 break;
             }
         }

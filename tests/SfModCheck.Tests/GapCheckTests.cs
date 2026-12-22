@@ -353,6 +353,7 @@ public class GapCheckTests
             var (code, stdout, _) = ExeTests.RunSplit("gap", h);
             Assert.Equal(0, code);
             Assert.StartsWith("usage: sf-mod-check gap <plugin>", stdout);
+            Assert.Contains("(0.54.4 and 0.55.0)", stdout);   // 0.36.0: the losses are the same in both, so not an old version's only
             Assert.Empty(stdout.Split('\n').Where(l => l.StartsWith("RESULT: ")));
         }
         Assert.Contains("sf-mod-check gap <plugin>", ExeTests.RunSplit("--help").Stdout);   // listed in the top-level usage

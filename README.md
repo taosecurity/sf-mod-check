@@ -245,7 +245,7 @@ program, `.ini` or loose asset name, a link to one, an existing file whose first
 (a colon in the name) and a folder are refused with exit 2. Since 0.31.0 it also never writes over a load order (an
 existing file whose lines are all plugin names, `*` marks and `#` comments, as in `Plugins.txt`, whatever its name) or,
 for `patch check`, the `--manifest` file or the patch's own `patch-sources.json`, or for `check` and `release`, the
-`--editorid-exceptions` file (and, since 0.31.1, an `--ini` file of `check` or `conflict`), and the RESULT line names the reason
+`--editorid-exceptions` file (and, since 0.31.1, an `--ini` file of `check` or `conflict`, and since 0.36.0 of `ba2 find`), and the RESULT line names the reason
 (`RESULT: CANNOT CHECK (--log names a load order)`; before, every refusal read "the log file can't be written"). Give
 it a `.txt` name such as `sf-mod-check-log.txt`.
 

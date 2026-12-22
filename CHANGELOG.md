@@ -33,7 +33,7 @@ A made-up mod whose quest has a fragment script made for another quest, and a to
 - **A plugin that loads a master with a header list over 65,535 bytes is now checked.** 0.35.1 said the master "is damaged". (BuildKit 0.9.1.)
 - **`conflict` and `ba2 find` stop with exit code 2 when an `--ini` file isn't there**, as `check` does, so a command that ran in 0.35.1 can now stop. `ba2 find --log` refuses the `--ini` file.
 - `release --moved-since` gives a NOTE for a release without a plugin, not a WARNING or PROBLEM.
-- `gap` and `patch check` say "(it was given an empty value)" for an empty option value, as the other commands do.
+- `gap` and `patch check` say "(it was given an empty value)" for an empty option value, as the other commands do. `gap`'s help and messages say that Mutagen 0.55.0 loses the same fields as 0.54.4.
 - `find --full` on a cell lists its `Ownership` first, so a long tree's cut doesn't hide the owner. A quest Mutagen can't read is marked a partial form, so `find` says so. When a repaired copy of a plugin can't be made, it is read as before.
 - `find --help` says where `--full` and `--stages` take a partial form's missing fields from.
 
