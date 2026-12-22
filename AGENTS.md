@@ -1079,7 +1079,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   forwarded, <n> picks used, <n> shared lists merged, <n> choices kept the winner's value, <n> records not built, <n> masters (report: <path>;
   <s> s)` (0.36.0: `<n> records not built (<n> because a partial form holds only part of a field)` when that is why; the
   report's "Not built" row names the plugin and the missing parts, or the plugin whose copy of the record or its parent
-  Mutagen can't read; a field `--pick` on such a record gets a WARNING instead), or `RESULT: OK, nothing to patch: ...`, `RESULT: FAILED, <n> read-back differences (don't use this patch),
+  Mutagen can't read; a field `--pick` on such a record gets a WARNING instead; a run that leaves records out still
+  ends `RESULT: OK` with exit code 0, so read that count, and the report for each record's name), or `RESULT: OK, nothing to patch: ...`, `RESULT: FAILED, <n> read-back differences (don't use this patch),
   ...`, `RESULT: CANNOT BUILD (...)` or `RESULT: STOPPED (...)`. Exit codes: 0 = written (or nothing to patch); 1 =
   written, but the read-back found a difference (don't use it); 2 = couldn't run; 3 = stopped at `--max-memory`.
 - **patch check input** (0.15.0): `sf-mod-check patch check <patch.esm>` with `--manifest <patch-sources.json>`

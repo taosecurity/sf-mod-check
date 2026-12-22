@@ -575,10 +575,10 @@ public static class Checker
                     var fields = LinkFields.Of(from, l.Type, l.FormKey);
                     foreach (var field in fields.Count > 0 ? fields : ["a field that can't be named"])
                     {
+                        if (Judge(l.Type, field, t.Sig) is not { } severity) continue;
                         var used = SeenByField.Value.GetValueOrDefault((l.Type.Name, field));
-                        if (used?.Contains(t.Sig) == true) continue;
-                        var doubt = MayFit(l.Type, allowed, used, t.Sig);
-                        add(doubt ? "WARNING" : "ERROR", "links",
+                        var doubt = severity == "WARNING";
+                        add(severity, "links",
                             $"{Name(from)} links to {l.FormKey}, {Conflict.Impact.WithArticle(t.Sig)}, where it expects {TypeName(l.Type)} ({Short(allowed)}"
                             + (used?.IsSubsetOf(allowed) == false ? $" or what the official masters use there: {Short(used)}" : "") + $"; field {field})"
                             + (doubt ? $". This may be right: Mutagen's list for this field is incomplete, and the official masters {(used == null ? "never fill it" : $"just never use {Conflict.Impact.WithArticle(t.Sig)} there")}" : ""));
@@ -768,16 +768,32 @@ public static class Checker
     static readonly Lazy<Dictionary<string, HashSet<string>>> Seen = new(() =>
         SeenByField.Value.GroupBy(x => x.Key.Kind).ToDictionary(g => g.Key, g => g.SelectMany(x => x.Value).ToHashSet()));
 
+    /// <summary>What a type outside Mutagen's list for the link is in this field: null = fine, because the official masters
+    /// use it there, else the severity.</summary>
+    internal static string? Judge(Type linkType, string field, string sig)
+    {
+        var used = SeenByField.Value.GetValueOrDefault((linkType.Name, field));
+        return used?.Contains(sig) == true ? null : MayFit(linkType, field, AllowedSigs(linkType)!, used, sig) ? "WARNING" : "ERROR";
+    }
+
     /// <summary>The one doubt left about a type that is outside Mutagen's list for the link and that the official masters
     /// don't use in the field (used; null = they never fill it). Mutagen's list is known to be incomplete there (the masters
     /// go past it in the field, or in others of this kind when they never fill it), and the type is one they use for this
-    /// kind of link, or one base object where they use others. They never count ammo with GetItemCount, but a mod may.</summary>
-    internal static bool MayFit(Type linkType, HashSet<string> allowed, HashSet<string>? used, string sig)
+    /// kind of link, or one base object where they use others. They never count ammo with GetItemCount, but a mod may.
+    /// Only a link declared as a group of types (a placeable object, an item) leaves that doubt. One declared as a single
+    /// type (a perk, a spell, an actor value) is strict, whatever odd type the masters hold there (CRIT of 2026-12-22: a
+    /// recipe's required perk could be a weapon). The one exception is a real mod's: HasActorRefOwner with a ship.</summary>
+    static bool MayFit(Type linkType, string field, HashSet<string> allowed, HashSet<string>? used, string sig)
     {
+        if (!LinkGroups.Value.Contains(linkType) && field != "HasActorRefOwnerConditionData.FirstParameter") return false;
         var kind = Seen.Value.GetValueOrDefault(linkType.Name) ?? [];
         var past = (used ?? kind).Where(x => !x.StartsWith('~') && !allowed.Contains(x)).ToHashSet();
         return past.Count > 0 && (kind.Contains(sig) || BaseObjects.Value.Contains(sig) && past.Overlaps(BaseObjects.Value));
     }
+
+    // The link types that stand for a group of record types.
+    static readonly Lazy<HashSet<Type>> LinkGroups = new(() =>
+        LinkInterfaceMapping.Instance.InterfaceToObjectTypes(GameCategory.Starfield).Keys.ToHashSet());
 
     // Mutagen's base objects, and the ones only xEdit's Starfield definitions list (sigBaseObjects). A released Creation
     // places a talking activator (TACT).

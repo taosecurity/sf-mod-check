@@ -138,6 +138,68 @@ public class LinkTypeTests
         Assert.Equal(severity == "WARNING", links.Any(f => f.Text.EndsWith(". This may be right: Mutagen's list for this field is incomplete, and the official masters just never use an AMMO there")));
     }
 
+    // A link declared as one plain record type is strict, also where the official masters use another type in the field (three
+    // recipes require a resource as a perk) or never fill it. Until this fix a base object there was only a WARNING.
+    [Theory]
+    [InlineData("perk", "WEAP", "ConstructibleRequiredPerk.Perk")]
+    [InlineData("perk", "SPEL", "ConstructibleRequiredPerk.Perk")]
+    [InlineData("perk", "BOOK", "ConstructibleRequiredPerk.Perk")]
+    [InlineData("perk", "MISC", "ConstructibleRequiredPerk.Perk")]
+    [InlineData("perk", "FLST", "ConstructibleRequiredPerk.Perk")]
+    [InlineData("npc property", "WEAP", "ObjectProperty.ActorValue")]
+    [InlineData("npc property", "SPEL", "ObjectProperty.ActorValue")]
+    [InlineData("weapon skill", "WEAP", "WEAP.Skill")]
+    [InlineData("weapon skill", "SPEL", "WEAP.Skill")]
+    [InlineData("weapon resistance", "ARMO", "WEAP.Resistance")]
+    [InlineData("book spell", "WEAP", "BookSpell.Spell")]
+    public void A_wrong_type_in_a_field_of_one_type_is_an_error(string kind, string type, string field)
+    {
+        using var w = new World();
+        var r = w.Check(w.Build("strict", m =>
+        {
+            FormKey target = type switch
+            {
+                "WEAP" => m.Weapons.AddNew("SFM_WrongTarget").FormKey,
+                "SPEL" => m.Spells.AddNew("SFM_WrongTarget").FormKey,
+                "BOOK" => m.Books.AddNew("SFM_WrongTarget").FormKey,
+                "MISC" => m.MiscItems.AddNew("SFM_WrongTarget").FormKey,
+                "ARMO" => m.Armors.AddNew("SFM_WrongTarget").FormKey,
+                _ => m.FormLists.AddNew("SFM_WrongTarget").FormKey,
+            };
+            switch (kind)
+            {
+                case "perk":
+                    m.ConstructibleObjects.AddNew("SFM_From").RequiredPerks = [new ConstructibleRequiredPerk { Perk = target.ToLink<IPerkGetter>() }];
+                    break;
+                case "npc property":
+                    m.Npcs.AddNew("SFM_From").Properties = [new ObjectProperty { ActorValue = target.ToLink<IActorValueInformationGetter>() }];
+                    break;
+                case "weapon skill": m.Weapons.AddNew("SFM_From").Skill.SetTo(target); break;
+                case "weapon resistance": m.Weapons.AddNew("SFM_From").Resistance.SetTo(target); break;
+                default: m.Books.AddNew("SFM_From").Teaches = new BookSpell { Spell = target.ToLink<ISpellGetter>() }; break;
+            }
+        }));
+        var f = Assert.Single(Links(r), f => f.Text.Contains($" {type}, where it expects "));
+        Assert.Equal("ERROR", f.Severity);
+        Assert.Contains("SFM_From", f.Text);
+        Assert.EndsWith($"; field {field})", f.Text);
+    }
+
+    /// <summary>Every field of Mutagen's records, with every record type: where the declared type is one plain type, nothing
+    /// but the one field real mods need (HasActorRefOwner) leaves a doubt.</summary>
+    [Fact]
+    public void Only_a_group_of_types_or_a_named_field_leaves_a_doubt()
+    {
+        var types = typeof(IStarfieldModGetter).Assembly.GetTypes().Where(t => t.IsInterface && t.Name.EndsWith("Getter") && typeof(IMajorRecordGetter).IsAssignableFrom(t))
+            .SelectMany(t => Checker.SigsOf(t) ?? []).ToHashSet();
+        var groups = LinkInterfaceMapping.Instance.InterfaceToObjectTypes(GameCategory.Starfield).Keys.ToHashSet();
+        var doubts = LinkFields.All().Where(x => Checker.AllowedSigs(x.Kind) is { } allowed && types.Any(s => !allowed.Contains(s) && Checker.Judge(x.Kind, x.Field, s) == "WARNING")).ToList();
+        Assert.Contains(doubts, x => x.Field == "GetIsIDConditionData.FirstParameter");
+        Assert.Contains(doubts, x => x.Field == "REFR.Base");
+        Assert.Equal(["HasActorRefOwnerConditionData.FirstParameter"], doubts.Where(x => !groups.Contains(x.Kind)).Select(x => x.Field));
+        Assert.True(types.Count > 150 && LinkFields.All().Count(x => !groups.Contains(x.Kind)) > 500, "this test looks in the wrong place");
+    }
+
     // Mutagen has no talking activator (TACT) at all, but xEdit lists it as a base object, and a released Creation places
     // one. Here an activator, its record and group renamed in the file.
     [Fact]
