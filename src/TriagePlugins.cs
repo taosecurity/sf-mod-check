@@ -3,7 +3,8 @@
 //   header      kind (full, medium, light; master flag), masters and the missing ones, unused masters, own FormID range
 //               against the flag's limit, record counts, text that isn't valid UTF-8 (raw read, no Mutagen)
 //   records     added, overridden and deleted, by record type and by the plugin each override's record comes from (raw)
-//   check       sfmodcheck's own checks (Checker.Run without the assets step): ITMs (Overrides.FindItms), links, ids...
+//   check       sfmodcheck's own checks (Checker.Run without the assets step): ITMs (Overrides.FindItms), links, ids...,
+//               and quest-fragment-cast on the mod's scripts and the game's (0.36.0)
 //               ERRORs become LOOK lines and WARNINGs NOTE lines, one per check with a count; every line in a table
 //   comparison  the official masters plus the mod in one load order, ConflictAnalyzer limited to the mod's records:
 //               official changes the mod undoes (a later official master changed a record the mod overrides from an
@@ -174,7 +175,8 @@ public static class TriagePlugins
                 return false;
             }
         }
-        foreach (var p in readable) Step($"the plugin check of {p.Name}", () => CheckLines(c, p, dirs, checkT, itmT, Note, Look));
+        var scripts = ScriptReader(c, readable);
+        foreach (var p in readable) Step($"the plugin check of {p.Name}", () => CheckLines(c, p, dirs, scripts, checkT, itmT, Note, Look));
         // the check's masters and link caches are gone now; their memory is given back before the game is read again
         GC.Collect();
         GC.WaitForPendingFinalizers();
@@ -427,7 +429,7 @@ public static class TriagePlugins
         return i > 0 ? text[..i] : text;
     }
 
-    static void CheckLines(TriageContext c, Facts p, List<string> dirs, TriageTable checkT, TriageTable itmT,
+    static void CheckLines(TriageContext c, Facts p, List<string> dirs, Func<string, (PexFile? Pex, string? Problem)> scripts, TriageTable checkT, TriageTable itmT,
                            Action<string, string> note, Action<string, string> look)
     {
         Result r;
@@ -436,7 +438,7 @@ public static class TriagePlugins
         {
             // the assets step is left out: scripts are checked below against the mod and the game's own archives only
             var data = Directory.Exists(c.DataDir) ? c.DataDir : dirs[0];
-            r = Checker.Run(new Options { Plugin = p.Full, DataDir = data, DataIsOwnFolder = data != c.DataDir, MastersDirs = dirs, NoAssets = true });
+            r = Checker.Run(new Options { Plugin = p.Full, DataDir = data, DataIsOwnFolder = data != c.DataDir, MastersDirs = dirs, NoAssets = true, Scripts = scripts });
         }
         catch (Exception e) when (Fatal.Recoverable(e))
         {
@@ -467,7 +469,7 @@ public static class TriagePlugins
                      .OrderBy(g => g.Key.Severity == "ERROR" ? 0 : 1).ThenBy(g => g.Key.Check, StringComparer.Ordinal))
         {
             var n = g.Count();
-            var text = $"sf-mod-check's plugin check: {n:N0} {(g.Key.Severity == "ERROR" ? "error" : "warning")}{(n == 1 ? "" : "s")} in its {g.Key.Check} check " +
+            var text = $"sf-mod-check's plugin check: {n:N0} {g.Key.Severity.ToLowerInvariant()}{(n == 1 ? "" : "s")} in its {g.Key.Check} check " +
                        $"({SafeText.OneLine(g.First().Text)}{(n > 1 ? $"; all {n:N0} are in the table" : "")})";
             if (g.Key.Severity == "ERROR") look(p.Rel, text); else note(p.Rel, text);
         }
@@ -958,15 +960,15 @@ public static class TriagePlugins
 
     // ---------------------------------------------------------------- scripts
 
-    static void Scripts(TriageContext c, List<Facts> facts, List<PluginInfo> ours, LoadOrderSetup lo, Action<string, string> note, Action<string, string> look)
+    /// <summary>The mod's loose scripts, then the scripts in its archives that load (named after one of its plugins), by
+    /// the path the game looks for, each with the file of the mod that holds it.</summary>
+    static Dictionary<string, string> ModScripts(TriageContext c, List<Facts> facts)
     {
-        var table = c.Report.Table(S, "Attached scripts not found", "Plugin", "Script", "File the game looks for", "Used by");
-        // the mod's loose scripts, and the scripts in its archives that load (named after one of its plugins)
-        var have = new HashSet<string>(StringComparer.Ordinal);
+        var have = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var rel in c.Files)
         {
             var gp = TriageFiles.GamePath(c, rel);
-            if (gp.EndsWith(".pex", StringComparison.Ordinal)) have.Add(gp);
+            if (gp.EndsWith(".pex", StringComparison.Ordinal)) have.TryAdd(gp, rel);
         }
         var stems = facts.Select(p => RelPath.FileNameWithoutExtension(p.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var rel in c.Files.Where(x => x.EndsWith(".ba2", StringComparison.Ordinal)))
@@ -974,11 +976,42 @@ public static class TriagePlugins
             var n = RelPath.FileNameWithoutExtension(rel);
             var dash = n.IndexOf(" - ", StringComparison.Ordinal);
             if (dash <= 0 || !stems.Contains(n[..dash])) continue;   // no plugin of the mod loads it (the Files section says so)
-            try { foreach (var e in Ba2Names.Read(c.Full(rel))) if (e.EndsWith(".pex", StringComparison.Ordinal)) have.Add(e); }
+            try { foreach (var e in Ba2Names.Read(c.Full(rel))) if (e.EndsWith(".pex", StringComparison.Ordinal)) have.TryAdd(e, rel); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { Log.Write($"triage plugins: {rel}: {e.Message}"); }
         }
+        return have;
+    }
+
+    /// <summary>Reads a compiled script for quest-fragment-cast (0.36.0): the mod's own copy, else the game's archives'.
+    /// Each script is read once, and nothing is listed until the first one is asked for.</summary>
+    static Func<string, (PexFile? Pex, string? Problem)> ScriptReader(TriageContext c, List<Facts> facts)
+    {
+        const string notFound = "not in the files triage read or the game's archives";
+        var mine = new Lazy<Dictionary<string, string>>(() => ModScripts(c, facts));
+        var known = new Dictionary<string, (PexFile? Pex, string? Problem)>(StringComparer.OrdinalIgnoreCase);
+        (PexFile?, string?) Read(string pex)
+        {
+            var file = mine.Value.TryGetValue(pex, out var rel) ? c.Full(rel)
+                : c.HasGame && VanillaIndex.Get(c.DataDir).ArchiveOf(pex) is { } ba2 ? Path.Combine(c.DataDir, ba2) : null;
+            if (file == null) return (null, notFound);
+            if (RelPath.Extension(rel ?? file).ToLowerInvariant() != ".ba2") return (Pex.ReadFile(file), null);
+            var (_, data, error) = TriageScripts.ArchiveScripts(file, n => n == pex).FirstOrDefault();
+            return data != null ? (Pex.Read(data, pex), null) : (null, error ?? notFound);
+        }
+        return script =>
+        {
+            if (known.TryGetValue(script, out var hit)) return hit;
+            try { return known[script] = Read(Assets.PexPath(script)); }
+            catch (Exception e) when (Fatal.Recoverable(e)) { return known[script] = (null, SafeText.OneLine(e.Message)); }
+        };
+    }
+
+    static void Scripts(TriageContext c, List<Facts> facts, List<PluginInfo> ours, LoadOrderSetup lo, Action<string, string> note, Action<string, string> look)
+    {
+        var table = c.Report.Table(S, "Attached scripts not found", "Plugin", "Script", "File the game looks for", "Used by");
+        var have = ModScripts(c, facts);
         var vanilla = VanillaIndex.Get(c.DataDir);
-        bool Has(string pex) => have.Contains(pex) || vanilla.ArchiveOf(pex) != null;
+        bool Has(string pex) => have.ContainsKey(pex) || vanilla.ArchiveOf(pex) != null;
         // 0.31.0 (check 15): a bare plugin brings only its own archives, so a script loose in the Scripts folder beside
         // it was called missing, though the game runs it from there. Such scripts are looked up by name only (never
         // read: they may be any mod's) and named in a NOTE.

@@ -180,4 +180,117 @@ public class QuestFragmentCastTests
         Expect.Finding(w.Check(p), "ERROR", Rule, "SFM_NoAssetsQuest");
         Expect.No(w.Check(p, o => o.NoAssets = true), Rule);
     }
+
+    // ---- release: the same rule on the zip's own scripts, then the --masters-dir and --master-archive archives, then the game's ----
+
+    static byte[] Script(string name, string parent, params PFn[] fns) => PexBytes.Build([new PObj(name, parent, States: [("", fns)])]);
+
+    /// <summary>release's needs step on a made-up zip: the plugin, and its scripts loose or in its own archive. The
+    /// game's folder holds a made-up Starfield.esm and, with game given, "Starfield - Misc.ba2".</summary>
+    static List<ReleaseFinding> Release(Sandbox s, bool loose, Action<StarfieldMod> build, (string Name, byte[] Data)[] scripts,
+        (string Name, byte[] Data)[]? game = null, Action<ReleaseOptions>? configure = null)
+    {
+        var data = s.Sub("Data");
+        ReleaseNeedsTests.Write(data, "Starfield.esm", (_, _) => { });
+        if (game != null) File.WriteAllBytes(Path.Combine(data, "Starfield - Misc.ba2"), Ba2(game));
+        var pkg = s.Sub("RnCast");
+        ReleaseNeedsTests.Write(pkg, "RnCast.esm", (m, _) => build(m));
+        if (!loose) File.WriteAllBytes(Path.Combine(pkg, "RnCast - Main.ba2"), Ba2(scripts));
+        else
+            foreach (var (name, bytes) in scripts)
+            {
+                var path = Path.Combine([pkg, "Scripts", .. name.Split(':')]) + ".pex";
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllBytes(path, bytes);
+            }
+        return ReleaseNeeds.Run(ReleaseNeedsTests.Context(s, pkg, data, configure)).ToList();
+    }
+
+    static byte[] Ba2((string Name, byte[] Data)[] scripts) =>
+        TriageScriptsTests.Ba2(scripts.Select(x => ("scripts/" + x.Name.Replace(':', '/').ToLowerInvariant() + ".pex", x.Data, true)).ToArray());
+
+    static List<ReleaseFinding> Casts(List<ReleaseFinding> f) => f.Where(x => x.Rule == "plugin-check" && x.Text.Contains($"[{Rule}]")).ToList();
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Release_reports_the_cast_as_a_problem(bool loose)
+    {
+        using var s = new Sandbox();
+        var f = Release(s, loose, m => AddQuest(m, "SFM_BadQuest", ["SFM:Carried"], (10, Stage10)),
+            [("SFM:Carried", Script("SFM:Carried", "Quest")), ("SFM:Other", Script("SFM:Other", "Quest")), (Fragments, Script(Fragments, "Quest", Fragment(Stage10, "SFM:Other", Call)))]);
+        var hit = Assert.Single(Casts(f));
+        Assert.Equal(Level.Problem, hit.Level);
+        Assert.StartsWith("RnCast.esm: ", hit.Text);
+        Assert.Contains("SFM_BadQuest", hit.Text);
+        Assert.Contains("casts the quest to SFM:Other (stage 10), but the quest carries SFM:Carried", hit.Text);
+        // the plugin check's own line counts it
+        Assert.Contains(f, x => x.Level == Level.Note && x.Rule == "plugin-check" && x.Text.StartsWith("RnCast.esm: FAILED, 1 errors"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Release_says_nothing_about_a_cast_to_a_carried_script(bool loose)
+    {
+        using var s = new Sandbox();
+        var f = Release(s, loose, m => AddQuest(m, "SFM_GoodQuest", ["SFM:Carried"], (10, Stage10)),
+            [("SFM:Carried", Script("SFM:Carried", "Quest")), (Fragments, Script(Fragments, "Quest", Fragment(Stage10, "SFM:Carried", Call)))]);
+        Assert.Empty(Casts(f));
+        Assert.Contains(f, x => x.Level == Level.Note && x.Rule == "plugin-check" && x.Text.StartsWith("RnCast.esm: OK, 0 errors"));
+    }
+
+    [Theory]
+    [InlineData("masters-dir")]
+    [InlineData("master-archive")]
+    [InlineData("game")]
+    public void Release_reads_scripts_from_the_zip_then_the_masters_then_the_game(string from)
+    {
+        using var s = new Sandbox();
+        var elsewhere = s.Sub("masters");
+        var parent = new[] { ("SFM:Carried", Script("SFM:Carried", "SFM:Base")) };
+        var ba2 = Path.Combine(elsewhere, "Other - Main.ba2");
+        if (from != "game")
+        {
+            File.WriteAllText(Path.Combine(elsewhere, "Other.esm"), "not read");
+            File.WriteAllBytes(ba2, Ba2(parent));
+        }
+        // the game's SFM:Carried extends nothing of the mod's when a master replaces it, and its copy of the fragment
+        // script is a bad one that the zip's copy replaces
+        var game = new[]
+        {
+            from == "game" ? parent[0] : ("SFM:Carried", Script("SFM:Carried", "Quest")),
+            ("SFM:Base", Script("SFM:Base", "Quest")),
+            (Fragments, Script(Fragments, "Quest", Fragment(Stage10, "SFM:Other", Call))),
+        };
+        var f = Release(s, false, m => AddQuest(m, "SFM_ParentQuest", ["SFM:Carried"], (10, Stage10)),
+            [(Fragments, Script(Fragments, "Quest", Fragment(Stage10, "SFM:Base", Call)))], game,
+            o => { if (from == "masters-dir") o.MastersDirs.Add(elsewhere); if (from == "master-archive") o.MasterArchives.Add(ba2); });
+        Assert.Empty(Casts(f));
+        Assert.Contains(f, x => x.Rule == "plugin-check" && x.Text.StartsWith("RnCast.esm: OK, 0 errors"));
+    }
+
+    [Fact]
+    public void Release_notes_a_fragment_script_found_nowhere_as_not_checked()
+    {
+        using var s = new Sandbox();
+        var f = Release(s, true, m => AddQuest(m, "SFM_NoFragQuest", [], (10, Stage10)), []);
+        var hit = Assert.Single(Casts(f));
+        Assert.Equal(Level.Note, hit.Level);
+        Assert.Contains("SFM:QF_Cast: not found", hit.Text);
+        Assert.Contains("SFM_NoFragQuest", hit.Text);
+    }
+
+    [Fact]
+    public void Release_lists_at_most_25_quests_and_counts_the_rest()
+    {
+        using var s = new Sandbox();
+        var f = Release(s, false, m => { for (int i = 0; i < 28; i++) AddQuest(m, $"SFM_Bad{i:00}Quest", [], (10, Stage10)); },
+            [(Fragments, Script(Fragments, "Quest", Fragment(Stage10, "SFM:Other", Call)))]);
+        var hits = Casts(f);
+        Assert.Equal(26, hits.Count);
+        Assert.All(hits, x => Assert.Equal(Level.Problem, x.Level));
+        Assert.Contains("... and 3 more", hits[^1].Text);
+        Assert.Contains(f, x => x.Rule == "plugin-check" && x.Text.StartsWith("RnCast.esm: FAILED, 28 errors"));
+    }
 }

@@ -108,6 +108,64 @@ public class TriagePluginsTests
         m.Cells.Add(new CellBlock { SubBlocks = new ExtendedList<CellSubBlock> { new CellSubBlock { Cells = new ExtendedList<Cell> { cell } } } });
     }
 
+    // ---- 0.36.0: quest-fragment-cast, on the mod's scripts and the game's ----
+
+    /// <summary>A mod with one quest whose stage 10 fragment casts it to the script given; the quest carries SFM:Carried,
+    /// which extends the game's SFM:Base. The mod's scripts are loose or in its own archive.</summary>
+    static List<TriageFinding> CastRun(Game game, string castTo, bool loose, bool shipFragment = true)
+    {
+        const string frag = "SFM:QF_Cast", fn = "Fragment_Stage_0010_Item_00";
+        static byte[] Script(string name, string parent, params PFn[] fns) => PexBytes.Build([new PObj(name, parent, States: [("", fns)])]);
+        File.WriteAllBytes(Path.Combine(game.Data, "Starfield - Misc.ba2"), TriageScriptsTests.Ba2(("scripts/sfm/base.pex", Script("SFM:Base", "Quest"), true)));
+        game.Mod("TrCast.esm", (m, _) =>
+        {
+            var q = m.Quests.AddNew("TrC_Quest");
+            q.Stages.Add(new QuestStage { Index = 10, Flags = QuestStage.Flag.RunOnStart });
+            q.VirtualMachineAdapter = new QuestAdapter { Script = new ScriptEntry { Name = frag } };
+            q.VirtualMachineAdapter.Scripts.Add(new ScriptEntry { Name = "SFM:Carried" });
+            q.VirtualMachineAdapter.Fragments.Add(new QuestScriptFragment { Stage = 10, ScriptName = frag, FragmentName = fn });
+        });
+        var scripts = new List<(string Name, byte[] Data)> { ("carried", Script("SFM:Carried", "SFM:Base")) };
+        if (shipFragment)
+            scripts.Add(("qf_cast", Script(frag, "Quest", new PFn(fn, Locals: [("::NoneVar", "None"), ("__temp", "Quest"), ("kmyQuest", castTo)],
+                Code: [new PIns(0x0E, [PV.Id("__temp"), PV.Id("self")]), new PIns(0x0E, [PV.Id("kmyQuest"), PV.Id("__temp")]), PIns.CallMethod("GiveReward", "kmyQuest", "::NoneVar")]))));
+        if (loose)
+        {
+            var dir = Path.Combine(game.ModDir, "Scripts", "SFM");
+            Directory.CreateDirectory(dir);
+            foreach (var (name, bytes) in scripts) File.WriteAllBytes(Path.Combine(dir, name + ".pex"), bytes);
+        }
+        else File.WriteAllBytes(Path.Combine(game.ModDir, "TrCast - Main.ba2"), TriageScriptsTests.Ba2(scripts.Select(x => ("scripts/sfm/" + x.Name + ".pex", x.Data, true)).ToArray()));
+        return Run(game.Context());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_stage_fragment_that_casts_the_quest_to_a_script_it_does_not_carry_is_a_look(bool loose)
+    {
+        using var game = new Game();
+        var look = One(CastRun(game, "SFM:Other", loose), TriageLevel.Look, "trcast.esm", "1 error in its quest-fragment-cast check");
+        Assert.Contains("casts the quest to SFM:Other (stage 10), but the quest carries SFM:Carried", look.Text);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_stage_fragment_that_casts_the_quest_to_a_parent_in_the_games_archives_is_fine(bool loose)
+    {
+        using var game = new Game();
+        Assert.DoesNotContain(CastRun(game, "SFM:Base", loose), x => x.Text.Contains("quest-fragment-cast"));
+    }
+
+    [Fact]
+    public void A_fragment_script_found_nowhere_is_noted_as_not_checked()
+    {
+        using var game = new Game();
+        var note = One(CastRun(game, "SFM:Base", true, shipFragment: false), TriageLevel.Note, "trcast.esm", "1 note in its quest-fragment-cast check");
+        Assert.Contains("SFM:QF_Cast: not in the files triage read or the game's archives", note.Text);
+    }
+
     [Fact]
     public void A_missing_script_keeps_its_full_look_and_names_skipped_links()
     {

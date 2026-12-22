@@ -13,6 +13,7 @@
 //                      as the earlier Python check maps them.
 //   3. plugin-check    Checker.Run on every zip plugin, the zips' plugin folders searched for masters first, without
 //                      the assets check (step 1 does it with the right folders, so no script is reported twice).
+//                      quest-fragment-cast runs here too (0.36.0), on the scripts step 1 finds.
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -52,7 +53,7 @@ public static class ReleaseNeeds
         if (c.Options.DmmDeps is { } exe) DmmDeps(c, exe, scripts, index, findings);
         else findings.Add(new(Level.Note, "dmmdeps", "DMMDeps wasn't given (--dmmdeps), so only sf-mod-check's own check of the files the " +
                                                      "plugins need ran: attached scripts, models, the .mesh geometry of the mod's own models, materials, textures, NPC face data and the sounds of the mod's own sound banks (the voice files are checked by voice-missing)."));
-        PluginCheck(c, plugins, findings);
+        PluginCheck(c, plugins, scripts, findings);
         return findings;
     }
 
@@ -60,7 +61,12 @@ public static class ReleaseNeeds
 
     /// <summary>What step 1 learned per plugin, for the DMMDeps step: the script names its records attach, and the
     /// paths already reported missing (not reported again by DMMDeps).</summary>
-    internal sealed record PluginScripts(HashSet<string> Names, HashSet<string> Reported);
+    internal sealed record PluginScripts(HashSet<string> Names, HashSet<string> Reported)
+    {
+        /// <summary>Reads a compiled script for the plugin check's quest-fragment-cast (0.36.0). Null when step 1 stopped
+        /// before the archives were known, which has its own finding.</summary>
+        public Func<string, (PexFile? Pex, string? Problem)>? Read { get; set; }
+    }
 
     /// <summary>Step 1 per plugin. index: the run's asset index (the zips' files and every material database the zips,
     /// the game's and the masters' archives hold), for the DMMDeps step; null when no plugin got that far.</summary>
@@ -107,6 +113,9 @@ public static class ReleaseNeeds
                 // material database those archives and the zips hold (0.14.0). Like the archive names, the databases
                 // pool across the plugins of one run: a later plugin also sees an earlier plugin's masters' databases.
                 index.Fallback = external.Has;
+                // 0.36.0: the zips' loose scripts, this plugin's archives, the other zip archives, then the ones outside
+                result[path].Read = new QuestStages.ScriptSource(index,
+                    index.OwnArchives(name).Concat(index.GeneralArchivesInLoadOrder().Reverse()).Concat(external.ScriptArchives()).Distinct(StringComparer.OrdinalIgnoreCase).ToList()).Get;
                 foreach (var (ba2, entry) in external.Cdbs) index.AddCdb(ba2, entry);
                 // the loose sound banks of this plugin's own zip are its own, so each is reported under the plugin it
                 // ships with; the first plugin also takes those of zips with no plugin (0.14.0)
@@ -378,6 +387,12 @@ public static class ReleaseNeeds
             iniPaths.Where(p => order.Contains(p, StringComparer.OrdinalIgnoreCase))
                 .Concat(order.Where(o => !iniPaths.Contains(o, StringComparer.OrdinalIgnoreCase))).ToList();
 
+        readonly List<string> scriptArchives = new();
+
+        /// <summary>The archives read that hold compiled scripts, the last loaded first (0.36.0): the masters' and the
+        /// --master-archive ones, then the --masters-dir mods', then the game's.</summary>
+        public IEnumerable<string> ScriptArchives() => Enumerable.Reverse(scriptArchives);
+
         void Read(string ba2)
         {
             if (!read.Add(Path.GetFullPath(ba2))) return;
@@ -386,14 +401,17 @@ public static class ReleaseNeeds
                 var type = Ba2Names.Type(ba2);
                 if (type == "GNRL") order.Add(Path.GetFullPath(ba2));
                 int n = 0;
+                var scripts = false;
                 foreach (var name in Ba2Names.Read(ba2))
                 {
+                    scripts |= name.EndsWith(".pex", StringComparison.Ordinal);
                     if (type == "GNRL" && name.EndsWith(".cdb", StringComparison.Ordinal)) Cdbs.Add((ba2, name));
                     if (name.EndsWith(".pex", StringComparison.Ordinal) || name.StartsWith("meshes\\", StringComparison.Ordinal) ||
                         name.StartsWith("textures\\", StringComparison.Ordinal) || name.StartsWith("materials\\", StringComparison.Ordinal) ||
                         name.StartsWith("geometries\\", StringComparison.Ordinal) ||
                         name.StartsWith("sound\\soundbanks\\", StringComparison.Ordinal)) { names.Add(name); n++; }
                 }
+                if (type == "GNRL" && scripts) scriptArchives.Add(ba2);
                 Log.Write($"needs: archive {ba2}: {n} scripts, models, mesh geometry, materials, textures and sound-bank files");
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -811,7 +829,7 @@ public static class ReleaseNeeds
 
     // ---------------------------------------------------------------- 3. plugin check
 
-    static void PluginCheck(ReleaseContext c, List<(ReleasePackage Package, string Path)> plugins, List<ReleaseFinding> findings)
+    static void PluginCheck(ReleaseContext c, List<(ReleasePackage Package, string Path)> plugins, Dictionary<string, PluginScripts> scripts, List<ReleaseFinding> findings)
     {
         var dirs = PluginDirs(c).Concat(c.Options.MastersDirs).ToList();
         // --editorid-prefix (0.31.0): an exceptions line is unused only when no plugin of the run matched it
@@ -825,7 +843,7 @@ public static class ReleaseNeeds
             {
                 r = Checker.Run(new Options
                 {
-                    Plugin = path, DataDir = c.DataDir, MastersDirs = dirs, NoAssets = true,
+                    Plugin = path, DataDir = c.DataDir, MastersDirs = dirs, NoAssets = true, Scripts = scripts[path].Read,
                     EditorIdPrefix = c.Options.EditorIdPrefix, EditorIdExceptions = c.Options.EditorIdExceptions, ReportUnusedEditorIdExceptions = false,
                 });
             }
@@ -838,7 +856,7 @@ public static class ReleaseNeeds
             }
             foreach (var g in r.Findings.GroupBy(f => (f.Severity, f.Check)).OrderBy(g => g.Key.Severity == "ERROR" ? 0 : 1))
             {
-                var level = g.Key.Severity == "ERROR" ? Level.Problem : Level.Warning;
+                var level = g.Key.Severity switch { "ERROR" => Level.Problem, "NOTE" => Level.Note, _ => Level.Warning };
                 foreach (var f in g.Take(MaxPerCheck)) findings.Add(new(level, "plugin-check", $"{name}: [{f.Check}] {f.Text}"));
                 if (g.Count() > MaxPerCheck) findings.Add(new(level, "plugin-check", $"{name}: [{g.Key.Check}] ... and {g.Count() - MaxPerCheck} more (sf-mod-check check {name} lists them all)"));
             }

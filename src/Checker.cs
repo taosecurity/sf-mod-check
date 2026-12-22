@@ -37,6 +37,9 @@ public sealed class Options
     /// <summary>Skip the assets check (0.6.0; package-check passes it: it checks staged scripts itself, and its
     /// masters folder holds plugins only, not their archives).</summary>
     public bool NoAssets;
+    /// <summary>With NoAssets, where the caller (release, triage) finds compiled scripts, so quest-fragment-cast still runs
+    /// (0.36.0): the script, or null with the reason. Null = the check is skipped with the assets.</summary>
+    public Func<string, (PexFile? Pex, string? Problem)>? Scripts;
     /// <summary>INI files read after Starfield.ini and StarfieldCustom.ini for the archive lists (--ini).</summary>
     public List<string> Inis = new();
     /// <summary>Voice archives of other languages are skipped (--language, default en).</summary>
@@ -649,7 +652,19 @@ public static class Checker
 
         // 6. assets (0.6.0): attached scripts and model paths must be a loose file or in an archive that loads (the
         // plugin's and its masters' "<name> - *.ba2", and the INIs' archive lists)
-        if (o.NoAssets) { Log.Write("assets: skipped (--no-assets)"); Log.Write("quest stages: skipped (--no-assets: the check reads the plugin's scripts)"); return; }
+        if (o.NoAssets)
+        {
+            Log.Write("assets: skipped (--no-assets)");
+            Log.Write("quest stages: skipped (--no-assets: the check reads the plugin's scripts)");
+            if (o.Scripts is { } scripts && mod is IStarfieldModGetter castMod)
+                try { QuestFragmentCasts.Check(castMod, QuestOf, scripts, Name, add); }
+                catch (Exception e) when (Fatal.Recoverable(e))
+                {
+                    add("WARNING", "quest-fragment-cast", $"the check of the stage fragments stopped ({e.GetType().Name}: {SafeText.OneLine(e.Message)}), so they were not checked or only partly checked");
+                    Log.Write($"quest fragment casts: stopped ({e})");
+                }
+            return;
+        }
         // the plugin's own archives and loose files come from its own folder first, even with --masters-dir (0.16.2:
         // without it, a script in the plugin's own "<plugin> - Main.ba2" was a false ERROR, while release read the same
         // files); the masters' archives keep the masters' search order, --masters-dir then Data (code review round 1:
