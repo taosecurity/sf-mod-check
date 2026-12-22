@@ -2857,7 +2857,7 @@ Needs the [.NET SDK](https://dotnet.microsoft.com/download) 10 (since 0.34.0; th
     dotnet test tests/SfModCheck.Tests -c Release
 
 Package versions are fixed by the lock files (`packages.public.lock.json`): Mutagen comes through
-[BuildKit](https://github.com/taosecurity/BuildKit) 0.8.0 from nuget.org (Mutagen 0.55.0). The tool package and the stand-alone exe:
+[BuildKit](https://github.com/taosecurity/BuildKit) 0.9.1 from nuget.org (Mutagen 0.55.0). The tool package and the stand-alone exe:
 
     dotnet pack src -c Release -p:SfModCheckPack=true -o out
     dotnet publish src -c Release -r win-x64 -p:SfModCheckStandalone=true -o out/exe

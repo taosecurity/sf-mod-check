@@ -38,12 +38,12 @@
     <None Update="command-list.schema.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!-- official Mutagen.Bethesda.Starfield comes through BuildKit (0.55.0 through BuildKit 0.8.0) -->
+  <!-- official Mutagen.Bethesda.Starfield comes through BuildKit (0.55.0 through BuildKit 0.9.1) -->
   <ItemGroup Condition="'$(UseBuildKitPackage)' != 'true'">
     <ProjectReference Include="$(BuildKitProject)" />
   </ItemGroup>
   <ItemGroup Condition="'$(UseBuildKitPackage)' == 'true'">
-    <PackageReference Include="Taosecurity.Starfield.BuildKit" Version="[0.8.0]" />
+    <PackageReference Include="Taosecurity.Starfield.BuildKit" Version="[0.9.1]" />
   </ItemGroup>
 
 </Project>

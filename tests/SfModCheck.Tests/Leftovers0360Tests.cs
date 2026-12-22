@@ -86,4 +86,31 @@ public class Leftovers0360Tests
         Assert.Equal(Level.Note, only.Level);
         Assert.Equal("the release has no plugin, so there are no references to compare with old", only.Text);
     }
+
+    /// <summary>A master whose header holds a list too long for the normal field size (an XXXX field, as a city mod's ONAM
+    /// list) opens, so the plugins that load it are checked. 0.35.1 (BuildKit 0.8.0) called it damaged and stopped.</summary>
+    [Fact]
+    public void A_master_with_a_very_large_header_list_opens()
+    {
+        using var s = new Sandbox();
+        var data = s.Sub("Data");
+        var options = new WriteOptions { GapCheck = false, FixEffects = false };
+        var big = Plugin.New("BigHeader.esm", PluginStyle.Full, "test", "made-up master with a long ONAM list");
+        var keyword = big.Keywords.AddNew("BH_Keyword");
+        using (var g = new GameData(data)) PluginWriter.Write(big, data, g, options);
+        var path = Path.Combine(data, "BigHeader.esm");
+        var onam = Enumerable.Range(0, 20000).SelectMany(i => BitConverter.GetBytes(0x800 + i * 7)).ToArray();
+        File.WriteAllBytes(path, Bytes.RewriteHeader(File.ReadAllBytes(path), fields => fields.Add(("ONAM", onam))));
+
+        var child = Plugin.New("Child.esm", PluginStyle.Full, "test", "made-up plugin");
+        child.FormLists.AddNew("CH_List").Items.Add(keyword.FormKey.ToLink<IStarfieldMajorRecordGetter>());
+        using (var g = new GameData(data))
+        {
+            g.Open("BigHeader.esm");
+            PluginWriter.Write(child, data, g, options);
+        }
+        var (code, stdout, stderr) = ExeTests.RunSplit(["check", Path.Combine(data, "Child.esm"), "--data", data]);
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("RESULT: OK", stdout);
+    }
 }

@@ -54,7 +54,8 @@ public static class Bytes
         return list;
     }
 
-    /// <summary>Rebuilds the TES4 header from an edited field list (sizes fixed).</summary>
+    /// <summary>Rebuilds the TES4 header from an edited field list (sizes fixed; a field over 65535 bytes gets an XXXX
+    /// field first, with its real size, and says 0 itself).</summary>
     public static byte[] RewriteHeader(byte[] b, Action<List<(string Type, byte[] Data)>> edit)
     {
         var size = (int)U32(b, 4);
@@ -63,8 +64,10 @@ public static class Bytes
         var body = new MemoryStream();
         foreach (var (t, d) in fields)
         {
+            var big = d.Length > ushort.MaxValue;
+            if (big) body.Write([.. "XXXX"u8, 4, 0, .. BitConverter.GetBytes(d.Length)]);
             body.Write(Encoding.ASCII.GetBytes(t));
-            body.Write(BitConverter.GetBytes((ushort)d.Length));
+            body.Write(BitConverter.GetBytes(big ? (ushort)0 : (ushort)d.Length));
             body.Write(d);
         }
         var head = b[..24];
