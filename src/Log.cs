@@ -24,7 +24,7 @@ public static class Log
     /// ("--log names a load order") for a refused name, else "the log file can't be written".</summary>
     public static string FailWhy { get; private set; } = "the log file can't be written";
 
-    /// <summary>The --ini files of check and conflict, for <see cref="ToFile"/>'s list of files the log never goes over
+    /// <summary>The --ini files of check, conflict and ba2 find, for <see cref="ToFile"/>'s list of files the log never goes over
     /// (0.31.1, next step 8).</summary>
     public static (string Path, string What)[] KeepInis(IEnumerable<string> inis) => inis.Select(i => (i, "the --ini file")).ToArray();
 

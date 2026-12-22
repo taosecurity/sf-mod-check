@@ -71,8 +71,7 @@ public sealed record ObjectiveInfo(int Index, List<string> Flags, string? Text, 
 /// copy of the quest (0.32.0: a copy of another record type left out), in load order (empty when only one plugin has the quest). 0.31.1 (Round 5 C1): a partial form (flag 0x4000)
 /// holds only some fields and the game takes the rest from the copy before it, so StagesFrom, ObjectivesFrom and
 /// ScriptsFrom name the plugin each part was read from (the newest copy that is not partial or holds that part;
-/// ScriptsFrom is null when no copy has script data). WinnerPartial: the winning copy is a partial form;
-/// NoFullCopy: every loaded copy is a partial form (so a part none of them holds reads as empty).</summary>
+/// ScriptsFrom is null when no copy has script data). WinnerPartial: the winning copy is a partial form.</summary>
 public sealed class QuestStagesInfo
 {
     public required string Source;
@@ -80,7 +79,6 @@ public sealed class QuestStagesInfo
     public bool WinnerPartial;
     public string StagesFrom = "", ObjectivesFrom = "";
     public string? ScriptsFrom;
-    public bool NoFullCopy;
     public List<StageInfo> Stages = new();
     public List<ObjectiveInfo> Objectives = new();
 }
@@ -111,7 +109,6 @@ public static class FindStages
         int start = 0;
         for (var i = copies.Count - 1; i >= 0; i--)
             if (copies[i].Rec is not IQuestGetter) { start = i + 1; break; }
-        info.NoFullCopy = copies.Skip(start).All(c => FieldCompare.IsPartial(c.Rec));
         if (start > 0) Log.Write($"stages: {copies[start - 1].Plugin.FileName}'s copy is not a quest, so the copies before it are not read");
         IQuestGetter From(Func<IQuestGetter, bool> holds, out string plugin)
         {

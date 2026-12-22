@@ -192,10 +192,11 @@ public static class Ba2Find
 
         if (!quiet && !json) Console.Error.WriteLine(byline);
         if (verbose) Log.ToStderr();
-        if (logFile != null && Log.ToFile(logFile) is { } logError) { Console.Error.WriteLine(logError); cantWhy = Log.FailWhy; return 2; }
+        if (logFile != null && Log.ToFile(logFile, Log.KeepInis(inis)) is { } logError) { Console.Error.WriteLine(logError); cantWhy = Log.FailWhy; return 2; }
         Log.Write($"sf-mod-check {version} ba2 find on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}, .NET {Environment.Version}");
         Log.Write($"arguments: {string.Join(" ", a.Select(x => x.Contains(' ') ? $"\"{x}\"" : x))}");
         if (!input.Resolve(out var why)) { cantWhy = why; return 2; }
+        if (AssetIndex.IniProblem(inis) is { } badIni) { Console.Error.WriteLine(badIni.Message); cantWhy = badIni.Why; return 2; }
 
         var sw = Stopwatch.StartNew();
         LoadOrderSetup lo;

@@ -220,7 +220,10 @@ public static class MovedRefs
             Log.Write($"moved-since: {name}: {r.Compared} compared, {r.Moved.Count} moved, {r.NotRead} not read");
         }
         // The check was asked for and nothing could be compared (Round 5 B2): say so at the requested level, not only in NOTEs.
-        if (paired == 0)
+        // 0.36.0: a release without a plugin has nothing to compare, which is no fault of the older build.
+        if (!c.AllPlugins.Any())
+            findings.Add(new(Level.Note, Rule, $"the release has no plugin, so there are no references to compare with {SafeText.OneLine(oldName)}"));
+        else if (paired == 0)
         {
             Log.Write("moved-since: no release plugin pairs with the older build, so no moved-reference check ran");
             findings.Add(new(level, Rule, $"no release plugin has a plugin of the same file name in the older build {SafeText.OneLine(oldName)}, so no moved-reference check ran " +

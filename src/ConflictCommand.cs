@@ -228,6 +228,7 @@ public static class ConflictCommand
         // The load order (LoadOrderInput, 0.16.0): --plugins, else the game's own Plugins.txt, or an MO2 profile with --mo2.
         // Without one it stops: guessing an order (every plugin in Data, alphabetical) gives wrong answers.
         if (!input.Resolve(out var why)) { cantWhy = why; return 2; }
+        if (AssetIndex.IniProblem(inis) is { } badIni) { Console.Error.WriteLine(badIni.Message); cantWhy = badIni.Why; return 2; }
         var dataDir = input.DataDir;
         var pluginsTxt = input.PluginsTxt!;
         outDir = Path.GetFullPath(outDir ?? "sf-mod-check-conflict");

@@ -227,6 +227,22 @@ public sealed class AssetIndex
         return on;
     }
 
+    /// <summary>Why an --ini file given by hand can't be used (the message, and the RESULT line's reason), or null. 0.32.0
+    /// for check; 0.36.0 for conflict and ba2 find, which skipped a mistyped name with only a log line.</summary>
+    public static (string Message, string Why)? IniProblem(IEnumerable<string> inis)
+    {
+        foreach (var ini in inis)
+        {
+            if (File.Exists(ini)) continue;
+            var full = Path.GetFullPath(ini);
+            var why = Directory.Exists(full) ? "that is a folder, not an INI file" : "no such file";
+            Log.Write($"stopped: --ini {full}: {why}");
+            return ($"can't use --ini {SafeText.OneLine(full)}: {why}. Check the path (a path with spaces needs quotes around it), or leave out --ini.",
+                    $"the --ini file {SafeText.OneLine(Path.GetFileName(full))}: {why}");
+        }
+        return null;
+    }
+
     /// <summary>The default INIs: Starfield.ini in the game folder (the Data folder's parent), then StarfieldCustom.ini
     /// in Documents\My Games\Starfield, then any --ini files.</summary>
     public static List<string> DefaultInis(string dataDir, IEnumerable<string> extra)

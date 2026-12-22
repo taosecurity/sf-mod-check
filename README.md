@@ -215,8 +215,9 @@ Coming from sfmodcheck 0.7.0 or older: the package has a new name, so remove the
   still count and one `WARNING assets` line says the scripts, models, materials, textures and sounds weren't checked.
 - `--ini <file>`: also read this INI's `[Archive]` lists for the archives the game loads, after `Starfield.ini` in the
   game folder and `StarfieldCustom.ini` in `Documents\My Games\Starfield`; can be given more than once. Use it for an
-  install whose INIs are elsewhere. Since 0.32.0, an `--ini` file that isn't there stops `check` with exit 2 (the
-  RESULT line names it); the two default INIs are still skipped quietly when missing.
+  install whose INIs are elsewhere. An `--ini` file that isn't there stops `check` (since 0.32.0), `conflict` and
+  `ba2 find` (since 0.36.0) with exit 2, and the RESULT line names it; the two default INIs are still skipped quietly
+  when missing.
 - `--language <code>`: the voice language whose archives count (`<plugin> - Voices_<code>.ba2`; default `en`;
   the game's codes are en, de, fr, es, it, ja, pl, ptbr and zhhans).
 - `--verbose`: print the troubleshooting log on stderr (lines start with `log: `). See below.
