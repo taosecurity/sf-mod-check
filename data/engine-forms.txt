@@ -211,4 +211,4 @@
 0003B3 AVIF DistantContainerAbility
 0003B4 AVIF SpaceshipCustomized
 0003B5 AVIF SpaceshipPainted
-000014 REFR PlayerRef
+000014 ACHR PlayerRef

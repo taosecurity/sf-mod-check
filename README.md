@@ -2569,9 +2569,8 @@ Each finding names its check in brackets.
   that same field (`data\link-types-seen.txt`). Any other type is an ERROR that names the field: a recipe that makes a
   quest, or a recipe whose required perk is a weapon. It is a WARNING ("This may be right") only where the field takes a
   group of types (an item, a placeable object), Mutagen's list for it is known to be incomplete, and the type is a
-  likely one: the official masters never count ammo with the condition `GetItemCount`, but a mod may. The one field of a
-  single type that can give this WARNING is the condition `HasActorRefOwner` with a placed object (REFR), because a
-  released mod uses it with a ship. Some odd types pass (Known limits).
+  likely one: the official masters never count ammo with the condition `GetItemCount`, but a mod may. Some odd types
+  pass (Known limits).
   0.35.1 accepted a type that the official masters use in one field in every field of the same kind of link.
   Some fields may hold any record (as far as Mutagen says), such as a form
   list's entries, a script property or a condition's reference. Their links have no type to test, so the summary and

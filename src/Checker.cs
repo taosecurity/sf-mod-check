@@ -773,7 +773,7 @@ public static class Checker
     internal static string? Judge(Type linkType, string field, string sig)
     {
         var used = SeenByField.Value.GetValueOrDefault((linkType.Name, field));
-        return used?.Contains(sig) == true ? null : MayFit(linkType, field, AllowedSigs(linkType)!, used, sig) ? "WARNING" : "ERROR";
+        return used?.Contains(sig) == true ? null : MayFit(linkType, AllowedSigs(linkType)!, used, sig) ? "WARNING" : "ERROR";
     }
 
     /// <summary>The one doubt left about a type that is outside Mutagen's list for the link and that the official masters
@@ -782,10 +782,10 @@ public static class Checker
     /// kind of link, or one base object where they use others. They never count ammo with GetItemCount, but a mod may.
     /// Only a link declared as a group of types (a placeable object, an item) leaves that doubt. One declared as a single
     /// type (a perk, a spell, an actor value) is strict, whatever odd type the masters hold there (CRIT of 2026-12-22: a
-    /// recipe's required perk could be a weapon). The one exception is a real mod's: HasActorRefOwner with a ship.</summary>
-    static bool MayFit(Type linkType, string field, HashSet<string> allowed, HashSet<string>? used, string sig)
+    /// recipe's required perk could be a weapon).</summary>
+    static bool MayFit(Type linkType, HashSet<string> allowed, HashSet<string>? used, string sig)
     {
-        if (!LinkGroups.Value.Contains(linkType) && field != "HasActorRefOwnerConditionData.FirstParameter") return false;
+        if (!LinkGroups.Value.Contains(linkType)) return false;
         var kind = Seen.Value.GetValueOrDefault(linkType.Name) ?? [];
         var past = (used ?? kind).Where(x => !x.StartsWith('~') && !allowed.Contains(x)).ToHashSet();
         return past.Count > 0 && (kind.Contains(sig) || BaseObjects.Value.Contains(sig) && past.Overlaps(BaseObjects.Value));
