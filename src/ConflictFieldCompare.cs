@@ -108,8 +108,9 @@ public static class FieldCompare
     {
         for (int at = copies.Count - 1; at > 0 && at > after; at--)
         {
-            if (!Provides(copies[at], p, out var part)) continue;
+            // a full copy holds every field whole, so it isn't read here: one of its fields may be one Mutagen can't read
             if (!IsPartial(copies[at])) { if (olderToo) continue; return null; }
+            if (!Provides(copies[at], p, out var part)) continue;
             for (int from = at - 1; from >= 0 && copies[from].GetType() == copies[at].GetType(); from--)
             {
                 if (!Provides(copies[from], p, out var whole)) continue;

@@ -243,6 +243,31 @@ public class PatchTests
         Assert.Contains("Mutagen can't read ModC.esm's copy", stdout + stderr);
     }
 
+    // 0.36.0, code review round 9: ModM's full copy sits between the master and the two mods, and one of its fields
+    // (XALG, a byte long here) can't be read. No partial form is involved, and nothing is taken from ModM, so the item is
+    // built as 0.35.1 built it.
+    [Fact]
+    public void An_unreadable_field_in_a_full_copy_in_the_middle_does_not_stop_the_record()
+    {
+        using var game = new Game();
+        game.Mod("ModM.esm", (m, b) => Misc(m, b).Weight = 1.5f);
+        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
+        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
+        var path = Path.Combine(game.Data, "ModM.esm");
+        var bytes = File.ReadAllBytes(path);
+        bytes = PluginEdit.Rewrite(bytes, bytes[..(24 + (int)Bytes.U32(bytes, 4))], (rec, stored) => rec.Sig != "MISC" ? null
+            : new PluginEdit.RecordChange(rec.FormId, body => PluginEdit.PackFields(Subrecords.Parse(body, out _).Where(f => f.Type != "XALG").Append(("XALG", new byte[] { 1 })))));
+        File.WriteAllBytes(path, bytes);
+        Assert.ThrowsAny<Exception>(() => Assert.Single(game.Open(path).MiscItems).XALG);
+
+        var (code, stdout, stderr) = game.Patch(["Base.esm", "ModM.esm", "ModA.esm", "ModB.esm"]);
+        Assert.True(code == 0, stdout + stderr);
+        var report = File.ReadAllText(Path.Combine(game.Out, "patch-report.md"));
+        Assert.True(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")), report);
+        var misc = Assert.Single(game.Open(Path.Combine(game.Out, "ConflictPatch.esm")).MiscItems);
+        Assert.Equal((10, 2f), (misc.Value, misc.Weight));
+    }
+
     [Fact]
     public void Two_losers_on_one_field_use_the_later_one_and_the_pick_line_works()
     {
