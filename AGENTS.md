@@ -1064,8 +1064,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   no report); 3 = stopped at `--max-memory` (no report).
 - **patch input:** the same as `conflict`, plus `--only` (plugin file names), `--pick` lines and `--include-official`. **patch output:** in
   `--out` (default `sf-mod-check-patch`): the patch plugin (light, loads last; `--name`, default
-  `ConflictPatch.esm`), `patch-report.md` (its Notes name each field a partial copy leaves out or holds only at its
-  default value, which read the same; the patch keeps the earlier value), `Plugins-with-patch.txt` (the load order with the patch line at the end)
+  `ConflictPatch.esm`), `patch-report.md`, `Plugins-with-patch.txt` (the load order with the patch line at the end)
   and `patch-sources.json` (see below); when the load order already holds a plugin of the patch's name, also
   `Plugins-without-patch.txt` (the order it was built from). `patch-sources.json` (0.15.0) records what the patch was built from, in schema 1, with `schema`, `tool`,
   `made`, `patch` {`name`, `size`, `sha256`}, `loadOrder.plugins` (file names only, without the patch), `masters`

@@ -2074,17 +2074,6 @@ public static class PatchCommand
             Log.Write($"patch: {LogName(first.RecordType, first.EditorID, fk)} left out: the patched record would equal today's");
             return;
         }
-        // A partial copy's field that holds only the default value reads the same as one it leaves out (FieldCompare.IsBlank).
-        // Compose took it as left out; the report says so when that kept another value (0.36.0).
-        for (int j = 0; j < vs.Count; j++)
-        {
-            if (!FieldCompare.IsPartial(vs[j].Rec)) continue;
-            var unsure = getterFields.Where(p => today[p.Name] < j && Held(p.Name, j) is { } v && !FieldCompare.IsEmpty(v)
-                && FieldCompare.IsBlank(vs[j].Rec, p, v) && !FieldCompare.DeepEq(v, Held(p.Name, today[p.Name]), 0)).Select(p => p.Name).ToList();
-            if (unsure.Count > 0)
-                plan.Notes.Add($"{first.RecordType} {first.EditorID} [{fk}]: {vs[j].Plugin.FileName}'s partial copy holds no {string.Join(", ", unsure)}, " +
-                    "or only the default value (the two read the same), so the patch doesn't take it from that copy");
-        }
         // A quest's topics and scenes and a topic's lines are records of their own: only the record itself goes in here,
         // and WritePatch puts the patch's own topics and lines inside it (0.19.0).
         ClearChildRecords(rec);

@@ -3,6 +3,7 @@
 using System.Collections;
 using System.Reflection;
 using Mutagen.Bethesda.Plugins.Records;
+using SF = Mutagen.Bethesda.Starfield;
 
 namespace SfModCheck.Conflict;
 
@@ -71,58 +72,44 @@ public static class FieldCompare
     public static bool Provides(IMajorRecordGetter r, PropertyInfo p, out object? value)
     {
         value = Get(p, r);
-        return !(IsPartial(r) && (IsEmpty(value) || IsBlank(r, p, value)));
+        return !(IsPartial(r) && (IsEmpty(value) || !IsHeld(r, p)));
     }
 
-    /// <summary>Whether a value is only what Mutagen gives for a field the file doesn't hold (0.36.0): a size of zeros, a
-    /// light's field of view of 90, an empty description. Such a field is never null, so IsEmpty can't tell. It is
-    /// compared with the same field of a made-up record of that type that holds no fields. A copy that stores that very
-    /// value reads the same.</summary>
-    public static bool IsBlank(IMajorRecordGetter r, PropertyInfo p, object? value)
+    /// <summary>Whether the plugin's own copy of the record holds the subrecord a field is read from (0.36.0). Mutagen gives
+    /// some fields a value even when the file doesn't hold them (a size of zeros, a light's field of view of 90, an empty
+    /// description, a topic's priority of 50), so the value can't tell. Its reader keeps what it found of
+    /// field X in a private member: _XOverlay, _XLocation or _X, null when the file has none, or _X_IsSet for a field inside
+    /// a larger subrecord. A field without one counts as held: PartialDefaultFieldTests checks every record type, and fails
+    /// when such a field reads as set in a copy that holds nothing.</summary>
+    public static bool IsHeld(IMajorRecordGetter r, PropertyInfo p)
     {
-        if (value is null || BlankOf(r) is not { } blank) return false;
-        object? none;
-        try { none = Get(p, blank); }
-        catch (Exception e) when (Fatal.Recoverable(e)) { return false; }   // an NPC's Flags and Level: no default to mistake
-        return DeepEq(value, none, 0);
+        Func<object, bool>? held;
+        var key = (r.GetType(), p.Name);
+        lock (HeldBy)
+            if (!HeldBy.TryGetValue(key, out held)) HeldBy[key] = held = HeldTest(key.Item1, p.Name);
+        return held is null || held(r);
     }
 
-    static readonly Dictionary<Type, IMajorRecordGetter?> Blanks = new();
+    static readonly Dictionary<(Type, string), Func<object, bool>?> HeldBy = new();
 
-    // A record of r's type that holds no fields, read the way a plugin's own records are, or null when Mutagen can't
-    // read such a record or r isn't of a type with a group of its own. A topic is read inside a quest; no other such type
-    // (a placed object, a dialogue line) has a field like this.
-    static IMajorRecordGetter? BlankOf(IMajorRecordGetter r)
+    static Func<object, bool>? HeldTest(Type? t, string field)
     {
-        var t = r.GetType();
-        lock (Blanks)
+        // three fields with a reader of their own: a weather's 29 cloud textures and 32 cloud layers are always there, each
+        // one null (or a layer with nothing in it) when the file says nothing, and a magic effect's archetype is in its DATA
+        if (typeof(SF.IWeatherGetter).IsAssignableFrom(t) && field == "CloudTextures")
+            return r => ((IEnumerable)r.GetType().GetProperty(field)!.GetValue(r)!).Cast<object?>().Any(c => c is not null);
+        if (typeof(SF.IWeatherGetter).IsAssignableFrom(t) && field == nameof(SF.IWeatherGetter.Clouds))
+            return r => ((SF.IWeatherGetter)r).Clouds.Any(c => c.Enabled is not null || c.XSpeed is not null || c.YSpeed is not null || c.Colors is not null || c.Alphas is not null);
+        if (typeof(SF.IMagicEffectGetter).IsAssignableFrom(t) && field == nameof(SF.IMagicEffectGetter.Archetype)) field = "DATA";
+        const BindingFlags Own = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+        for (; t is not null; t = t.BaseType)
         {
-            if (Blanks.TryGetValue(t, out var made)) return made;
-            try { made = SfModCheck.Checker.SigsOf(t)?.Select(ReadBlank).FirstOrDefault(b => b?.GetType() == t); }
-            catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"no empty {r.Registration.ClassType.Name} to compare partial copies with: {e.GetType().Name}"); }
-            return Blanks[t] = made;
+            if (t.GetProperty($"_{field}_IsSet", Own) is { } isSet && isSet.PropertyType == typeof(bool)) return r => (bool)isSet.GetValue(r)!;
+            // _XOverlay first: an armor addon's BoneDataModifiers has a _XLocation too, which is never filled
+            foreach (var name in new[] { $"_{field}Overlay", $"_{field}Location", $"_{field}" })
+                if (t.GetField(name, Own) is { } at && (!at.FieldType.IsValueType || Nullable.GetUnderlyingType(at.FieldType) is not null)) return r => at.GetValue(r) is not null;
         }
-    }
-
-    // A plugin in memory: its header (HEDR), then one group with one record of the type and no fields. A topic (DIAL) goes
-    // in the child group (type 10) of a quest with no fields.
-    static IMajorRecordGetter? ReadBlank(string sig)
-    {
-        static byte[] Record(string type, byte id) =>
-            [.. System.Text.Encoding.ASCII.GetBytes(type), .. new byte[8], id, 8, 0, 0, 0, 0, 0, 0, 0x45, 2, 0, 0];
-        static byte[] Group(ReadOnlySpan<byte> label, byte type, byte[] body) =>
-            [.. "GRUP"u8, .. BitConverter.GetBytes(24 + body.Length), .. label, type, .. new byte[11], .. body];
-        byte[] file =
-        [
-            .. "TES4"u8, 18, 0, 0, 0, .. new byte[12], 0x45, 2, 0, 0,
-            .. "HEDR"u8, 12, 0, .. BitConverter.GetBytes(0.96f), 1, 0, 0, 0, 0, 9, 0, 0,
-            .. sig == "DIAL"
-                ? Group("QUST"u8, 0, [.. Record("QUST", 0), .. Group([0, 8, 0, 0], 10, Record(sig, 1))])
-                : Group(System.Text.Encoding.ASCII.GetBytes(sig), 0, Record(sig, 0)),
-        ];
-        return Mutagen.Bethesda.Starfield.StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(file, writable: false),
-            Mutagen.Bethesda.Starfield.StarfieldRelease.Starfield, Mutagen.Bethesda.Plugins.ModKey.FromFileName("Blank.esm"), null)
-            .EnumerateMajorRecords().LastOrDefault();   // the topic, not its quest
+        return null;
     }
 
     /// <summary>Provides for the commands that show one record's values (find, summary): a nullable field (an optional

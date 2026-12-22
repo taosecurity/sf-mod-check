@@ -547,9 +547,7 @@ The report lists each patched record and what came from where, for example:
 How it builds each record:
 
 1. It starts from the record as the game uses it today: each field from the last plugin that has it (a Starfield
-   partial form only carries the fields it changes, so the others come from the plugins before it). Some fields, such
-   as an item's size, read the same when a partial form leaves them out and when it sets them to their default value.
-   The patch then keeps the earlier plugin's value and says so under Notes in the report.
+   partial form only carries the fields it changes, so the others come from the plugins before it).
 2. It copies each **Forwardable** field forward from the plugin that lost it. The winner didn't change that field, so
    nothing the winner meant is undone.
    - **Lists** (keywords, a location's references, a companion's reactions) are merged entry by entry instead. Each
@@ -2856,8 +2854,7 @@ Things found and left alone, because they need an unusual file or setup and no w
 - In `ba2 find`, a link loop inside a linked folder can list a name twice, and a glob with about ten `*` can hit the 2-second regex limit and end with CANNOT CHECK. A junction folder might be dropped by a glob on a PC without the tool's redirection guard; this is unproven.
 - `ba2 extract --force` over an existing file deletes that file when the new entry fails to unpack, and two entry names that differ only in case go to one file. Archives written by the Creation Kit or Archive2 don't hold such pairs.
 - `ba2 extract` was checked on textures from PC archives. A console archive's textures (`_xbox.ba2`, `_ps.ba2`) may be stored in the console's own layout, which `extract` doesn't convert, so such a `.dds` can look scrambled.
-- A field that is never empty (an item's size, a light's field of view, a description) counts as left out when a partial copy holds only its default value, because the two read the same. `patch-report.md` names such a field.
-- `conflict`, `patch` and `find --versions` take a 0 or false that a partial copy sets in an optional field as left out. None of 172 real plugins checked on 2026-12-22 does that. `find --where`, `find --fields` and `summary` read it as set.
+- `conflict`, `patch` and `find --versions` take a 0 or false that a partial copy sets as left out. So do `find --where`, `find --fields` and `summary`, except in an optional field, where they read it as set. None of 172 real plugins checked on 2026-12-22 sets an optional field to 0 or false in a partial copy.
 - `release` and `triage` read a quest's scripts from the first of a plugin's own archives that holds them. It matters only when two archives of one plugin hold different copies of a script.
 - `quest-fragment-cast` doesn't follow the order of a function's code or who calls it. A fragment that calls through the cast and tests it only later gets the WARNING, and a helper function in a fragment script is checked even when no fragment calls it. Neither came up in the 38 installed mods checked on 2026-12-22. It also counts a script that the quest lists with the Removed flag as carried.
 - `edit --drop-master` refuses a plugin whose weapons hold effect-sequence data (REFL), because the FormIDs inside it are raw bytes whose layout isn't known. The refusal is clear, and such plugins are rare.
