@@ -1,5 +1,5 @@
 // sf-mod-check find --stages (0.30.0): a quest's (QUST) stages as the game reads them from the winning copy (0.31.1: or,
-// when the winner is a partial form, from the newest copy that holds them; see Build). For each
+// when the winner is a partial form, from the newest full copy, or partial copy that holds them; see Build). For each
 // stage: its index and flags, and its log entries in order (the entry's number in the stage, its flags, its text, its
 // note and its conditions through find's condition printer). Then the quest's objectives: index, flags, display text and
 // targets (alias and conditions). Everything comes from the record and, for a log entry with a stage fragment, from the

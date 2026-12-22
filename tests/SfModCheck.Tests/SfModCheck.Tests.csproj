@@ -33,6 +33,11 @@
     <None Include="..\shared\**" CopyToOutputDirectory="PreserveNewest" LinkBase="shared" />
   </ItemGroup>
 
+  <!-- 0.36.0: a copy of the PMT command list schema (CommandsCommandTests.cs) -->
+  <ItemGroup>
+    <None Update="command-list.schema.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- official Mutagen.Bethesda.Starfield comes through BuildKit (0.55.0 through BuildKit 0.8.0) -->
   <ItemGroup Condition="'$(UseBuildKitPackage)' != 'true'">
     <ProjectReference Include="$(BuildKitProject)" />

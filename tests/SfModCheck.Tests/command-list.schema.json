@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://taosecurity.github.io/starfield-pmt-guide/appendix/command-list.schema.json",
+  "title": "PMT command list v1",
+  "description": "What <tool> commands --json prints. The rules are on https://taosecurity.github.io/starfield-pmt-guide/appendix/command-list.html.",
+  "type": "object",
+  "required": ["format", "formatVersion", "tool", "toolVersion", "commands"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "pmt-command-list" },
+    "formatVersion": { "const": 1 },
+    "tool": { "$ref": "#/$defs/line" },
+    "toolVersion": { "$ref": "#/$defs/line" },
+    "commands": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/command" } }
+  },
+  "$defs": {
+    "line": { "type": "string", "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$" },
+    "text": { "type": "string", "pattern": "\\S" },
+    "names": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/line" } },
+    "optionName": { "type": "string", "pattern": "^--?[A-Za-z0-9][A-Za-z0-9-]*$" },
+    "argumentName": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "writes": { "enum": ["nothing", "file", "folder"] },
+    "command": {
+      "type": "object",
+      "required": ["name", "summary", "writes", "returns", "exitCodes"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "^([a-z0-9][a-z0-9-]*( [a-z0-9][a-z0-9-]*)*)?$" },
+        "summary": { "$ref": "#/$defs/line" },
+        "help": { "$ref": "#/$defs/text" },
+        "arguments": { "type": "array", "items": { "$ref": "#/$defs/argument" } },
+        "options": { "type": "array", "items": { "$ref": "#/$defs/option" } },
+        "oneOf": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/names", "minItems": 2 } },
+        "writes": { "$ref": "#/$defs/writes" },
+        "writesTo": { "$ref": "#/$defs/optionName" },
+        "preview": {
+          "type": "object",
+          "required": ["option", "writes"],
+          "additionalProperties": false,
+          "properties": {
+            "option": { "$ref": "#/$defs/optionName" },
+            "writes": { "$ref": "#/$defs/writes" }
+          }
+        },
+        "returns": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/result" } },
+        "exitCodes": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/exitCode" } }
+      }
+    },
+    "value": {
+      "type": "object",
+      "required": ["accepts", "help"],
+      "properties": {
+        "accepts": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "plugin", "archive", "folder", "file", "load-order", "mo2-folder", "data-folder", "record", "record-type",
+              "text", "integer", "number", "choice", "switch", "group"
+            ]
+          }
+        },
+        "help": { "$ref": "#/$defs/text" },
+        "valueName": { "$ref": "#/$defs/line" },
+        "default": { "$ref": "#/$defs/line" },
+        "separator": { "type": "string", "minLength": 1, "maxLength": 1 },
+        "recordTypes": {
+          "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "pattern": "^[A-Z0-9_]{4}$" }
+        },
+        "extensions": {
+          "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "pattern": "^\\.[a-z0-9.]+$" }
+        },
+        "minimum": { "type": "number" },
+        "maximum": { "type": "number" },
+        "choices": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["value"],
+            "additionalProperties": false,
+            "properties": { "value": { "$ref": "#/$defs/line" }, "help": { "$ref": "#/$defs/text" } }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "accepts": { "contains": { "const": "choice" } } } },
+          "then": { "required": ["choices"] },
+          "else": { "properties": { "choices": false } }
+        },
+        {
+          "if": { "properties": { "accepts": { "contains": { "enum": ["switch", "group"] } } } },
+          "then": { "properties": { "accepts": { "maxItems": 1 }, "default": false, "separator": false } }
+        }
+      ]
+    },
+    "part": {
+      "$ref": "#/$defs/value",
+      "required": ["name"],
+      "properties": {
+        "name": { "$ref": "#/$defs/argumentName" },
+        "accepts": { "items": { "not": { "enum": ["switch", "group"] } } }
+      },
+      "unevaluatedProperties": false
+    },
+    "argument": {
+      "$ref": "#/$defs/value",
+      "required": ["name"],
+      "properties": {
+        "name": { "$ref": "#/$defs/argumentName" },
+        "accepts": { "items": { "not": { "enum": ["switch", "group"] } } },
+        "required": { "type": "boolean" },
+        "repeatable": { "type": "boolean" },
+        "needs": { "$ref": "#/$defs/names" },
+        "excludes": { "$ref": "#/$defs/names" }
+      },
+      "unevaluatedProperties": false
+    },
+    "option": {
+      "$ref": "#/$defs/value",
+      "required": ["name"],
+      "properties": {
+        "name": { "$ref": "#/$defs/optionName" },
+        "required": { "type": "boolean" },
+        "repeatable": { "type": "boolean" },
+        "output": { "type": "boolean" },
+        "belongsTo": { "$ref": "#/$defs/optionName" },
+        "needs": { "$ref": "#/$defs/names" },
+        "excludes": { "$ref": "#/$defs/names" },
+        "parts": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/part" } }
+      },
+      "if": { "properties": { "accepts": { "contains": { "const": "group" } } } },
+      "then": { "required": ["parts"] },
+      "else": { "properties": { "parts": false } },
+      "unevaluatedProperties": false
+    },
+    "result": {
+      "type": "object",
+      "required": ["kind", "where"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["text", "json", "tsv", "html", "markdown", "plugin", "files"] },
+        "where": { "anyOf": [{ "const": "stdout" }, { "$ref": "#/$defs/optionName" }] },
+        "with": { "$ref": "#/$defs/names" },
+        "file": { "$ref": "#/$defs/line" },
+        "records": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*(\\.[A-Za-z][A-Za-z0-9]*)*$" }
+      }
+    },
+    "exitCode": {
+      "type": "object",
+      "required": ["code", "result", "meaning"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "result": { "enum": ["ok", "attention", "failed"] },
+        "meaning": { "$ref": "#/$defs/line" }
+      }
+    }
+  }
+}

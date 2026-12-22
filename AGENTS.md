@@ -555,7 +555,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
         sf-mod-check find MyQuest --stages
         sf-mod-check find MyQuest --stages --json
 
-    In place of `fields:` it prints `stages: n (from the winning copy in <plugin>[, which overrides <plugins>])` (0.31.1: when the winning copy is a partial form, the stages, objectives and script data come from the newest copy that holds them and the text names it; `--json` `stages` adds `winnerPartial`, `stagesFrom`, `objectivesFrom`, `scriptsFrom`),
+    In place of `fields:` it prints `stages: n (from the winning copy in <plugin>[, which overrides <plugins>])` (0.31.1: when the winning copy is a partial form, the stages, objectives and script data come from the newest full copy, or partial copy that holds them, and the text names it; `--json` `stages` adds `winnerPartial`, `stagesFrom`, `objectivesFrom`, `scriptsFrom`),
     each stage (index, flags) with its log entries (numbered from 0 in the stage: flags, text, note, conditions),
     then `objectives: n`, each with its flags, display text, targets (alias, flags, keyword, conditions) and
     `changed by stage n (log entry n): shows it` lines in stage order. A log entry with a stage fragment gets a

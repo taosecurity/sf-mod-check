@@ -52,7 +52,8 @@ public static class FindCommand
         "  --max     with --plugin and no record: list at most this many records (default 100; 0 lists them all);\n" +
         "            with --refs: list at most this many referring records (default 100; 0 lists them all)\n" +
         "  --full    print every nested value of the winning copy as an indented tree (zeros included) instead of the\n" +
-        "            main fields; --json adds it as \"tree\". On a dialogue topic (DIAL) it also lists the topic's lines\n" +
+        "            main fields; a field that a partial form leaves out comes from the newest earlier copy that holds\n" +
+        "            it. --json adds it as \"tree\". On a dialogue topic (DIAL) it also lists the topic's lines\n" +
         "            (INFOs): each one's winner and each response's number, text, emotion and face fields (\"infos\").\n" +
         "            A sound GUID (SoundReference, WWED) also prints in the form a Wwise bank manifest uses\n" +
         "            ({XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}), so you can look it up in a sound bank's .json file\n" +
@@ -77,15 +78,16 @@ public static class FindCommand
         "            and their traversals and links. Values show only when a subrecord fits the known layout to its last\n" +
         "            byte; otherwise it says where it stops. No coordinates or raw bytes are printed. --json adds \"navmesh\"\n" +
         "            (each NVMI entry, up to 5,000), and \"navmeshSummary\" to a listing.\n" +
-        "  --stages  for a quest (QUST): its stages from the winning copy (when that copy is a partial form, each part it\n" +
-        "            lacks from the newest copy that holds it), each with its flags and log entries (text, note and\n" +
-        "            conditions), then its objectives (display text, flags, targets); --json adds it as \"stages\". It\n" +
-        "            replaces the fields block. A log entry's stage fragment is read from its compiled script (loose\n" +
-        "            files, then the archives): the stages it sets and the objectives it shows, completes or fails, when\n" +
-        "            the numbers are constants in the code; any other such call (a number from a property included) is\n" +
-        "            listed as one sf-mod-check can't read, and a script that isn't found is said plainly. Other\n" +
-        "            objective calls (CompleteAllObjectives and the like) are shown as written. Each objective lists the\n" +
-        "            stages that show, complete or fail it. Any other record type is refused (exit 2).\n" +
+        "  --stages  for a quest (QUST): its stages from the winning copy (when that copy is a partial form,\n" +
+        "            each part it lacks from the newest full copy, or partial copy that holds it), each with its flags\n" +
+        "            and log entries (text, note and conditions), then its objectives (display text, flags, targets);\n" +
+        "            --json adds it as \"stages\". It replaces the fields block. A log entry's stage fragment is read\n" +
+        "            from its compiled script (loose files, then the archives): the stages it sets and the objectives it\n" +
+        "            shows, completes or fails, when the numbers are constants in the code; any other such call (a number\n" +
+        "            from a property included) is listed as one sf-mod-check can't read, and a script that isn't found is\n" +
+        "            said plainly. Other objective calls (CompleteAllObjectives and the like) are shown as written. Each\n" +
+        "            objective lists the stages that show, complete or fail it. Any other record type is refused (exit\n" +
+        "            2).\n" +
         "       sf-mod-check find --type <SIG> --where \"<field> <op> [<value>]\" [--where ...] [--editorid-match <regex>]\n" +
         "                         [load-order options as above, or --plugin] [--max <n>] [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "       sf-mod-check find --editorid-match <regex> [--type <SIG>] [load-order options as above, or --plugin] [--max <n>] [...]\n" +
@@ -131,7 +133,7 @@ public static class FindCommand
                 { What = "a regular expression", ValueName = "regular expression", Excludes = NotWithAList },
             new("--fields", "Print these fields of every listed record. Without a filter it lists every record of the type.", Accepts.Text)
                 { What = "field names separated by commas, such as \"Name,Keywords\"", Repeatable = true, Separator = ',', ValueName = "field names", Needs = ["--type"], Excludes = NotWithAList },
-            new("--full", "Print every value of the winning copy as a tree. For a dialogue topic it also lists the lines.", Accepts.Switch) { Needs = ["record", "--plugin"] },
+            new("--full", "Print every value of the winning copy as a tree. A field that a partial form leaves out comes from the earlier copy. For a dialogue topic it also lists the lines.", Accepts.Switch) { Needs = ["record", "--plugin"] },
             new("--versions", "List every copy of the record and what each one changes.", Accepts.Switch) { Needs = ["record"] },
             new("--refs", "List the records that point at this record. Over a whole load order this takes a while.", Accepts.Switch) { Needs = ["record"] },
             new("--layout", "List the winning copy's subrecords as the file stores them.", Accepts.Switch) { Needs = ["record", "--plugin"] },

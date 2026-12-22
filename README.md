@@ -1164,7 +1164,7 @@ It takes one quest, given as for `find` (an EditorID, a FormKey or a console For
 - `stages: n (from the winning copy in <plugin>[, which overrides <plugins>])`: every stage of the copy the game
   uses, with its index and flags by name (`RunOnStart`, for example). Since 0.31.1, when the winning copy is a
   partial form (a DLC copy that holds only some fields) the stages, the objectives and the script data each come from
-  the newest copy that holds them, and the text names it: `stages: 26 (from Starfield.esm: the winning copy in
+  the newest full copy, or partial copy that holds them, and the text names it: `stages: 26 (from Starfield.esm: the winning copy in
   SFBGS050.esm is a partial form that holds no stages; ...)`.
 - Under each stage, its log entries, numbered from 0 in the order the stage holds them: the flags, the text (or
   `(no text)`), the note, and each condition in `find`'s usual form. A stage with none says `(no log entries)`.
