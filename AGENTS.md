@@ -19,7 +19,12 @@ lacks a required system (a ship only NPCs fly can ignore it). Since 0.19.0 it wa
 `quest-stage-unset` and `quest-stage-missing`): a stage of a quest the plugin adds that nothing in the plugin sets
 (no start stage, dialogue or scene "set parent quest stage" value, or script `SetStage` call it can read), and a
 script call that sets a stage the quest doesn't have. Both are WARNINGs, never errors; a quest or plugin whose
-scripts can't be fully read gets one `NOTE [quest-stage-unset]` line instead. It is a command-line cousin of part of
+scripts can't be fully read gets one `NOTE [quest-stage-unset]` line instead. Since 0.36.0 three more rules can FAIL a
+plugin that was OK in 0.35.1, with exit code 1: `quest-fragment-cast` (a stage fragment casts the quest to a script it
+doesn't carry: ERROR; a WARNING when the fragment tests the cast first or never uses it; a NOTE when a script couldn't
+be read), `topic-info-list` (ERROR: a dialogue topic's list of lines names another topic's lines) and, as a WARNING
+that leaves exit code 0, `topic-group-shared` (a group header with lines of its own still links a master's shared
+line). It is a command-line cousin of part of
 xEdit's "Check for Errors".
 
 Use it when someone has made or changed a mod and wants to know whether the plugin is sound before they play it or
@@ -33,7 +38,8 @@ building it). Use it when mods may be fighting over the same records, or after a
 Its third command, `sf-mod-check release <zip>`, checks the release zip a mod author is about to upload (Nexus, Bethesda
 Creations or a friend) and prints OK or FAIL: plugin names the game drops, scripts and files the mod needs that the zip
 lacks, sound files packed so the game plays them silent, and the `check` checks on every plugin in the zip. Use it as
-the last step before an upload.
+the last step before an upload. Since 0.36.0 it runs `quest-fragment-cast` too, so a zip that passed in 0.35.1 can now
+FAIL; the two quest-stage WARNING rules still run only in `check`. The same goes for `triage`, where an ERROR is a LOOK.
 
 Its fourth command, `sf-mod-check triage <mod>`, looks over someone else's mod (a downloaded .zip, .7z or .rar, a
 folder, or one plugin) before it is installed or rebuilt, and writes one report (HTML, text and JSON): every file with
@@ -168,7 +174,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
    the material databases, the game's and any a plugin ships) is
    on by default: `--no-assets` turns it off (for a plugin whose
    archive isn't built yet), `--ini <file>` adds an INI's archive lists (installs whose INIs aren't in the usual
-   places), and `--language de` counts German voice archives instead of English. A path with a part that ends in a
+   places; since 0.36.0 an `--ini` file that isn't there stops `check`, `conflict` and `ba2 find` with exit 2), and `--language de` counts German voice archives instead of English. A path with a part that ends in a
    dot or a space (`meshes\armor.\helm.nif`) gets its own text: a WARNING when Windows' trimmed path is a loose file
    (it breaks once packed into a `.ba2`), else the usual missing finding with the trimmed path named (0.10.0). The
    log (`--log` or `--verbose`) also lists records that lack a field every official record of their type has; that
@@ -332,7 +338,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     older build's plugin of the same file name and lists every own persistent reference that kept its FormID but
     moved (more than 0.01 m, a rotation axis by more than 0.01 radians, or to another cell, except when the persistent flag flipped, the reference stays in the same world and one build has it under that world's persistent cell) as a `WARNING [moved-ref]`
     line, because a save that has seen the reference keeps its old place. `--moved-as-problem` makes them PROBLEMs.
-    Each plugin gets a NOTE with the counts; a plugin the older build lacks is a NOTE; when no release plugin pairs with the older build (0.31.1) it is one finding at the requested level. Tell the user to give a moved
+    Each plugin gets a NOTE with the counts; a plugin the older build lacks is a NOTE; when no release plugin pairs with the older build (0.31.1) it is one finding at the requested level (a release with no plugin at all gets a NOTE, 0.36.0). Tell the user to give a moved
     reference a new FormID, or to test on a character that never loaded the mod.
 
         sf-mod-check release MyMod-1.1.0.zip --moved-since MyMod-1.0.0.zip --moved-as-problem
@@ -438,7 +444,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
 
         sf-mod-check diff OldCopy\SomeMod.esm SomeMod.esm --all --out diff.txt
 
-    Check a plugin a Mutagen-based tool wrote for the data Mutagen 0.54.4 loses (0.15.0; the same check as the
+    Check a plugin a Mutagen-based tool wrote for the data Mutagen loses (found on 0.54.4; 0.55.0 loses the same fields) (0.15.0; the same check as the
     `release` command's `mutagen-gap` rule):
 
         sf-mod-check gap out\MyMod.esm --masters-dir out
@@ -846,7 +852,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     `patch-sources.json`, the `--manifest` file, the load order's `Plugins.txt` and the `--log` file, with the reason on the
     RESULT line. Since 0.31.0 `--log` also refuses an existing load order (a file whose lines are all plugin names, `*`
     marks and `#` comments, as in `Plugins.txt`) and, for `patch check`, the `--manifest` file and the patch's
-    `patch-sources.json`; since 0.31.1 `check` and `conflict` also refuse an `--ini` file; every `--log` refusal names its reason on the RESULT line (`CANNOT CHECK (--log names a load
+    `patch-sources.json`; since 0.31.1 `check` and `conflict` (and, since 0.36.0, `ba2 find`) also refuse an `--ini` file; every `--log` refusal names its reason on the RESULT line (`CANNOT CHECK (--log names a load
     order)`). `check` names a master loop in one ERROR: `A.esm and B.esm list each other as masters (a master loop)`,
     `master X.esm lists itself as a master` or `the masters form a loop: A.esm needs B.esm needs C.esm needs A.esm`.
 31. Read the text a player will see in a mod (0.28.0), for example in an audit or evaluation, without the mod's download
@@ -872,6 +878,16 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     output to a file (replacing it; a plugin, BA2, archive, string-file, script or DLL name, also with trailing dots or spaces, a name with a colon, or a folder, is refused). Exit 0 = listed (also when
     nothing is found), 2 = couldn't run; last line `RESULT: text: 2 strings in 1 record (1 new, 0 changed) in
     Mod.esm`. It lists text, it doesn't judge it. Quote text for the user as the plugin holds it; `triage` doesn't list text.
+32. List the commands and their options (0.36.0), for example to build a menu over the tool. It reads no file:
+
+        sf-mod-check commands
+        sf-mod-check commands --json
+
+    The first prints one line for each command and `RESULT: LISTED 23 commands (...)`. `--json` prints only one JSON
+    object in the PMT command list v1 format (`format` `pmt-command-list`, `formatVersion` 1, `tool`, `toolVersion`,
+    `commands`, each with `name`, `summary`, `arguments`, `options`, `writes`, `returns` and `exitCodes`; the format:
+    https://taosecurity.github.io/starfield-pmt-guide/appendix/command-list.html). Exit 0 listed, 2 bad arguments.
+    A 0.35.1 or older exe answers `commands` with exit code 2.
 
 ## 6. Inputs and outputs
 
@@ -914,8 +930,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   `INCOMPLETE ...` lines, and always one last line `RESULT: REPORT WRITTEN (<n> to look at, <n> notes) <html path>` or
   `RESULT: NO REPORT (...)`. Exit codes: 0 = report written (whatever it found: there is no "fail"); 2 = bad input,
   setup or an error that stops the run. Scripts should read the exit code and the JSON.
-- **`gap`:** input is one plugin and its masters. Output: a summary line, `  ERROR   ...` lines (data Mutagen 0.54.4
-  loses, and full masters' placed references missing from the ONAM list; since 0.30.0 a plugin with light or
+- **`gap`:** input is one plugin and its masters. Output: a summary line, `  ERROR   ...` lines (data Mutagen
+  loses, found on 0.54.4 and the same on 0.55.0, and full masters' placed references missing from the ONAM list; since 0.30.0 a plugin with light or
   medium masters no longer gets a false ONAM ERROR for its own references), `  WARNING ...` lines (other fields the master has and
   the plugin lacks; at most 200, then `  ... n more warnings`), a count line, then always one last line
   `RESULT: OK (0 errors, n warnings)`, `RESULT: FAIL (n errors, n warnings)` or `RESULT: CANNOT CHECK (...)`. A

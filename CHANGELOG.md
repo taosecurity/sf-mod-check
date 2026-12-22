@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.36.0 (unreleased)
+
+`check` finds two more kinds of mistake that the game doesn't forgive (a quest fragment's cast to a script the quest lacks, and a copied dialogue topic), every command's options are now one declared table that `commands --json` prints, and `ba2 extract` writes textures. Mutagen stays at 0.55.0; BuildKit moves to 0.9.1 and the DMMDeps pin to v0.4.5.
+
+**A plugin that was OK in 0.35.1 can now FAIL with exit code 1**, and so can a zip that passed `release`.
+
+### Example
+
+A made-up mod whose quest has a fragment script made for another quest, and a topic copied from a master with the original's list of lines. 0.35.1 says `RESULT: OK, 0 errors, 1 warnings`. `sf-mod-check check MyMod.esm --data . --no-hints` in 0.36.0 (the summary line, then):
+
+    ERROR [topic-info-list] MyMod_CopiedTopic [DIAL:000809:MyMod.esm]: its list of lines (TIFL) names 1 line that belongs to another topic: 000802:TestTalk.esm (in topic 000801:TestTalk.esm); 1 of the topic's own 1 line isn't in the list
+    ERROR [quest-fragment-cast] MyMod_RewardQuest [QUST:000808:MyMod.esm]: fragment script MyMod:QF_Reward casts the quest to MyMod:OtherQuest (stage 10), but the quest carries MyMod:RewardQuest, so the cast gives None and the calls through it fail
+    WARNING [dialogue] MyMod_CopiedLine [INFO:00080A:MyMod.esm]: response 1 has Emotion 00000000 (the official masters use FFFFFFFF for none, or an emotion keyword)
+    RESULT: FAILED, 2 errors, 1 warnings (MyMod.esm: 11 records, 12 links; 6.5 s)
+
+### What's new
+
+- **Rule `quest-fragment-cast`.** A stage fragment that casts the quest to a script it doesn't carry (or a child of one) is an ERROR, a WARNING when the fragment tests the cast first or never uses it, and a NOTE when a script can't be found or read. `check`, `release` and `triage` run it (`triage`: a LOOK). The two quest-stage WARNING rules (`quest-stage-unset`, `quest-stage-missing`) still run only in `check`.
+- **Rules `topic-info-list` (ERROR) and `topic-group-shared` (WARNING)** for a copied dialogue topic. A topic whose list of lines names lines of another topic fails; a group header with lines of its own that still links a master's shared line is a WARNING.
+- **`sf-mod-check commands [--json]`** lists the commands; `--json` prints every command, option and exit code in the PMT command list v1 format. Each command reads its options from the same table. A 0.35.1 exe answers `commands` with exit code 2.
+- **`ba2 extract` writes textures from texture archives** as complete `.dds` files (exit 2 before). `ba2 list` now gives a texture's size with that 148-byte header.
+- **`ba2 find` matches a bare file name in every folder.** A pattern with no folder that doesn't start with `*` is matched against the whole file name, so `meshes*` now matches only names that start with "meshes" (`meshes\*` lists the folder as before).
+
+### Fixes
+
+- **`release` reads a zip whose game files sit under a `Data` folder** (beside files such as a README) as it reads a flat zip, including `--stage`, `--tested`, loose sound banks, DMMDeps and the Papyrus lint. Such a zip's loose sound banks now get `sound-bank-manifest-missing` and `sound-bank-name`, which never ran on them. It could report files as missing that the zip holds.
+- **`edit --set-light` and `clean`'s light-slot verdict count a record stored past the end of the master list as the plugin's own.**
+- **`find --where` and `summary` read a 0 or false in a partial copy's optional field as set.**
+- **A record with a field Mutagen can't read is named.** `check`, `conflict`, `find --refs` and `clean` read every field of every record once, so a plugin can get a new `read` WARNING. The record stays in the read. A field Mutagen drops without an error is still not found.
+- **Records Mutagen can't read are counted apart from load-order problems** ("N records not read in full"). Scripts that read `loadOrderProblems` for them must read `recordsNotRead` now.
+- **A plugin that loads a master with a header list over 65,535 bytes is now checked.** 0.35.1 said the master "is damaged". (BuildKit 0.9.1.)
+- **`conflict` and `ba2 find` stop with exit code 2 when an `--ini` file isn't there**, as `check` does, so a command that ran in 0.35.1 can now stop. `ba2 find --log` refuses the `--ini` file.
+- `release --moved-since` gives a NOTE for a release without a plugin, not a WARNING or PROBLEM.
+- `gap` and `patch check` say "(it was given an empty value)" for an empty option value, as the other commands do.
+- `find --full` on a cell lists its `Ownership` first, so a long tree's cut doesn't hide the owner. A quest Mutagen can't read is marked a partial form, so `find` says so. When a repaired copy of a plugin can't be made, it is read as before.
+- `find --help` says where `--full` and `--stages` take a partial form's missing fields from.
+
+### `release --dmmdeps`
+
+- The pinned build is DMMDeps v0.4.5 (`dmmdeps-fat.exe`); older builds are refused. A shipped file on DMMDeps' warn list gets one REVIEW, not two. The scene-quirk list is learned once again after the upgrade.
+
+### Changes for builders, and speed
+
+- The release zip is now built on Windows.
+- `conflict` takes longer on a large load order: about 24 percent more wall time and 31 percent more CPU time in two alternating pairs of runs on a busy PC. The full field read adds at most about 7 percent to a `check`. `triage`'s search for what names a replaced game file adds 10 to 20 seconds.
+
 ## 0.35.1 (2026-12-18)
 
 A fix release: Bethesda's own plugins now load in the order the game uses.

@@ -286,7 +286,9 @@ public static class TriageCommand
 {
     public const string Usage =
         "usage: sf-mod-check triage <mod.zip | mod.7z | mod.rar | mod folder | plugin> [--game <folder>] [--out <folder>]\n" +
-        "                         [--manalyze <manalyze.exe>] [--quiet] [--verbose] [--log <file>]";
+        "                         [--manalyze <manalyze.exe>] [--quiet] [--verbose] [--log <file>]\n" +
+        "  An ERROR of the check command's rules is a LOOK, quest-fragment-cast included (0.36.0); the two quest-stage\n" +
+        "  WARNING rules run only in check.";
 
     /// <summary>The file name endings KindOf knows: what triage, diff and release --moved-since take besides a folder.</summary>
     public static readonly string[] InputExtensions = [".esm", ".esp", ".esl", ".zip", ".7z", ".rar"];

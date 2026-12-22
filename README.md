@@ -67,6 +67,8 @@ commands:
 - [`edit`](#make-a-small-safe-change-to-a-plugin-sf-mod-check-edit) (0.25.0) makes a few narrow changes to a finished
   plugin (drop an unused master, set the light flag, replace one line's text) and writes a checked **new** copy.
   sf-mod-check never changes your files: every other command only reads them.
+- [`commands`](#the-commands-as-a-list-sf-mod-check-commands-since-0360) (0.36.0) lists the commands, and `--json`
+  gives every option and exit code to a program.
 
 **First command:** drag `MyMod.esm` onto `sf-mod-check.exe`. Or, from a prompt:
 
@@ -100,7 +102,7 @@ environment variables keep working.
 
 It does the same kind of job as part of xEdit's "Check for Errors", but from the command line, so it fits a build
 script or a release checklist, and it gives each problem one line that says what is wrong and where. It is built on
-[Mutagen](https://github.com/Mutagen-Modding/Mutagen) 0.54.4.
+[Mutagen](https://github.com/Mutagen-Modding/Mutagen) 0.55.0.
 
 What each version added is in [CHANGELOG.md](CHANGELOG.md); 0.9.0 added the `patch` command. sf-mod-check has been
 used on its author's own mods since 2026-11-07, and reports from other mods are welcome (see
@@ -495,16 +497,14 @@ as findings yet. A script should still read only the exit code and the RESULT li
 **Plugins and records it can't read:** a plugin that can't be opened at all is skipped and listed as a load-order
 problem. Running out of memory is never skipped that way: the run stops with `CANNOT CHECK` and writes no report.
 
-A record that Mutagen 0.54.4 can't read (a field written by a newer Creation Kit, or a damaged one) skips only
-that plugin's group of records of that type, and the rest of the load order is still checked. The report's "Tool
-limits hit" section lists the plugin, the record type and, where Mutagen names it, the record, once each. The RESULT
-line then adds "read problems (records not compared ...)". Run `sf-mod-check check` on that plugin to see the record.
-Since 0.35.0 a record Mutagen can't read is left out and the rest of the plugin's records are still compared, so
-plugins that stopped reading now show their full findings. Each such record is named under "Records not read in full"
-(0.36.0; a load-order problem before), and so is a record Mutagen can read except for some of its fields.
-The record itself isn't compared, in any plugin (the plugins after it would be judged against an earlier version, so a
-patch that undoes its change would look like an ITM); the "Tool limits hit" section counts it on that plugin's
-"not compared" line.
+A record that Mutagen 0.55.0 can't read (a field written by a newer Creation Kit, or a damaged one) is left out, and
+the rest of that plugin's records are still compared (since 0.35.0), so plugins that stopped reading now show their
+full findings. Each such record is named under "Records not read in full" (0.36.0; a load-order problem before), and
+so is a record Mutagen can read except for some of its fields. The RESULT line counts them apart from the load-order
+problems ("N records not read in full"), and in JSON they are `recordsNotRead`, not `loadOrderProblems`. A record left
+out isn't compared, in any plugin (the plugins after it would be judged against an earlier version, so a patch that
+undoes its change would look like an ITM); the "Tool limits hit" section counts it on that plugin's "not compared"
+line. Run `sf-mod-check check` on that plugin to see the record.
 
 **What it doesn't check:** the scripts' code and assets other than attached scripts, model paths, materials,
 textures, the `.mesh` geometry of the mods' own models and the sounds of the mods' own sound banks (face data, which only `release` looks for, voice files, music; see the
@@ -900,12 +900,12 @@ texture, `.mesh` geometry or sound shows the same way, as a WARNING line that na
 | `music-track-silent` | never (NOTE) | 0.23.0: a single music track the plugin adds (or makes silent by an override) has no start event and no event mapping, so it plays nothing. |
 | `face-missing` | basic, house (NOTE) | 0.14.0: an NPC a plugin adds with its own face (head parts, tints, face morphs or morph blends), or an override that changes another plugin's NPC face, has none of its five baked face files: `meshes\actors\character\facegendata\facegeom\<plugin>\<id>.nif` and the `_ao`, `_color`, `_normal` and `_rough` `.dds` under `textures\actors\character\facecustomization\<plugin>\`. `<plugin>` is the file name of the plugin that defines the NPC and `<id>` its local ID in 8 hex digits. An NPC whose template gives its Traits isn't looked at. It is a NOTE, not a WARNING, because some of Bethesda's own NPCs have no baked face data either, and others only part of it, so one file is enough to count. Runs with `--dmmdeps` too, since DMMDeps doesn't report a missing face file. Since 0.15.0, an override that changes an NPC's face, where every face file found is outside the zips (the defining plugin's own), gets a NOTE that the baked face is stale: the game shows the master's old face. |
 | `dmmdeps` | basic, house | With `--dmmdeps`: a file the plugin needs isn't in the zip (PROBLEM), a file is referenced but found nowhere (PROBLEM; a material that a loaded material database, `.cdb`, holds counts as found, with one NOTE per plugin, because the game ships its own materials compiled there and not as `.mat` files), a file in the zip is not used (REVIEW), or also in the game's archives (REVIEW). |
-| `plugin-check` | basic, house | An ERROR from the same checks as `check`, run on every plugin in the zips, or a plugin that can't be checked. Since 0.31.0, `--editorid-prefix <prefix>` (and `--editorid-exceptions <file>`) run the `editorid-prefix` check on each plugin: a new record without the prefix is a PROBLEM, each plugin's counts are a NOTE, and an exceptions line that matches no record in any plugin of the run is a WARNING. |
-| `mutagen-gap` | basic, house | Data the Mutagen library 0.54.4 loses when it writes a plugin, and a missing ONAM list (the game ignores edits to the master's placed references). |
+| `plugin-check` | basic, house | An ERROR from the same checks as `check`, run on every plugin in the zips, or a plugin that can't be checked. Since 0.36.0 this includes `quest-fragment-cast`, read from the zips' scripts, then the masters' and the game's archives, so a zip that passed `release` in 0.35.1 can now FAIL; the two quest-stage WARNING rules (`quest-stage-unset`, `quest-stage-missing`) still run only in `check`. Since 0.31.0, `--editorid-prefix <prefix>` (and `--editorid-exceptions <file>`) run the `editorid-prefix` check on each plugin: a new record without the prefix is a PROBLEM, each plugin's counts are a NOTE, and an exceptions line that matches no record in any plugin of the run is a WARNING. |
+| `mutagen-gap` | basic, house | Data the Mutagen library loses when it writes a plugin (0.55.0 still loses the same fields as 0.54.4), and a missing ONAM list (the game ignores edits to the master's placed references). |
 | `master`, `one-plugin`, `script-source`, `root-md`, `private-file` | house only | A `BlueprintShips` master; more than one plugin in a zip; `.psc` sources in the zip; a root `.md` such as `README.md` with no mod name in it (it overwrites another mod's copy in Data; use `README-<ModName>.md`); a file such as `PERMISSION.md` that should never ship. |
 | `not-a-zip` | never (NOTE) | 0.15.0: an input that is a folder or the run's loose files, not a zip, so the zip-only rules `one-plugin` and `root-md` were skipped. Run `release` on the zip you upload to check them. |
 | `tested` | basic, house | 0.15.0, with `--tested`: a compiled script that can't be read for the comparison (PROBLEM), or a `--tested` zip or `.ba2` that can't be read (one PROBLEM, and nothing is compared). A script that differs from the tested build, is missing now or is new since the test, a plugin that differs, and a plugin with no namesake in the tested zip are REVIEW lines; a script the same as the tested build and a byte-identical plugin are NOTE lines. |
-| `moved-ref` | with `--moved-as-problem` (else WARNING) | 0.31.0, with `--moved-since <older build>` (a plugin, a `.zip`, `.7z` or `.rar`, or a folder): a persistent reference the plugin adds kept its FormID but moved since the older build's plugin of the same file name (by more than 0.01 m, a rotation axis by more than 0.01 radians, or to another cell, except when the persistent flag flipped, the reference stays in the same world and one build has it under that world's persistent cell, where the flag alone puts an exterior reference). A save that has seen the reference keeps its old place, so the move does nothing for players who already have the mod: give the reference a new FormID, or test on a character that never loaded the mod. Each plugin's counts are a NOTE; a plugin the older build lacks is a NOTE; when no release plugin has a plugin of the same name in the older build (0.31.1), that is one finding at the same level, since no check ran; an older build that can't be read is one finding at the same level. Example: `sf-mod-check release MyMod-1.1.0.zip --moved-since MyMod-1.0.0.zip`. |
+| `moved-ref` | with `--moved-as-problem` (else WARNING) | 0.31.0, with `--moved-since <older build>` (a plugin, a `.zip`, `.7z` or `.rar`, or a folder): a persistent reference the plugin adds kept its FormID but moved since the older build's plugin of the same file name (by more than 0.01 m, a rotation axis by more than 0.01 radians, or to another cell, except when the persistent flag flipped, the reference stays in the same world and one build has it under that world's persistent cell, where the flag alone puts an exterior reference). A save that has seen the reference keeps its old place, so the move does nothing for players who already have the mod: give the reference a new FormID, or test on a character that never loaded the mod. Each plugin's counts are a NOTE; a plugin the older build lacks is a NOTE; when no release plugin has a plugin of the same name in the older build (0.31.1), that is one finding at the same level, since no check ran (a release with no plugin at all gets a NOTE, 0.36.0); an older build that can't be read is one finding at the same level. Example: `sf-mod-check release MyMod-1.1.0.zip --moved-since MyMod-1.0.0.zip`. |
 | `stage` | basic, house | 0.15.0, with `--stage`: a staged file in none of the release's archives and not loose in the zip (PROBLEM; the game won't see it). A file in an archive that isn't staged is a REVIEW line; a stage that matches is one NOTE. |
 | `accept` | never (WARNING) | 0.15.2: an `--accept` or `--accept-file` entry that matched no finding. Check the rule, the plugin's file name and the detail against the finding, or remove the entry. |
 | `papyrus-lint` | never | Lint findings (WARNING only). A NOTE when a zip or `--psc` folder holds no sources, and when `--psc` or `--psc-import` is given without `--papyrus` and `--ck-sources`. |
@@ -919,7 +919,7 @@ texture, `.mesh` geometry or sound shows the same way, as a WARNING line that na
 
 ## Check a plugin for Mutagen losses: `sf-mod-check gap`
 
-Run it on a plugin you wrote with a tool built on the Mutagen library (0.54.4), before you test or ship it. It
+Run it on a plugin you wrote with a tool built on the Mutagen library (0.54.4 or 0.55.0, which lose the same fields), before you test or ship it. It
 compares every record the plugin overrides with its master's copy, field by field, and says what Mutagen is known to
 lose when it writes a plugin. It is the same check as the `release` command's `mutagen-gap` rule, on one plugin
 without a zip (0.15.0).
@@ -935,7 +935,7 @@ without a zip (0.15.0).
 - `--quiet`: no byline on stderr, and no WARNING lines when there are errors. `--verbose`, `--log <file>`: as for `check`.
 
 Output is a summary line (own records, overrides, how many were compared), then `ERROR` lines for what Mutagen
-0.54.4 is known to lose (a hazard's OPDS, material swap entries, a dialogue response's TROI, traversal flags, SFTR
+is known to lose (found on 0.54.4; 0.55.0 still loses the same fields: a hazard's OPDS, material swap entries, a dialogue response's TROI, traversal flags, SFTR
 fields the master leaves out, and overridden placed references of full masters missing from the ONAM list, whose
 edits the game ignores; since 0.30.0 a plugin with light or medium masters no longer gets a false ONAM ERROR for its
 own references) and `WARNING` lines for any other field the master's copy has and the plugin's lacks (it may
@@ -2200,7 +2200,7 @@ setup or an error that stops the run. There is no "fail" exit.
 | Files | every file with its size and SHA-256 (a skipped file is listed with "link" or "same name" in place of its size, and a file whose hash couldn't be read with "?"); each `.ba2`'s contents; version numbers in names; which archives load with which plugin; archives inside the mod (not opened); FOMOD installers; files outside the usual Data layout | an archive no plugin loads; an archive that can't be read; a file name (loose, or inside one of the mod's archives) with a character outside plain ASCII, or a loose path inside Data over 200 characters (the `release` rule `file-name`, since 0.15.0; up to 5 named, then one LOOK counts the rest) |
 | Replaces vanilla | loose files and archive entries whose path is also in the game's own archives; since 0.32.0, for each one, how it differs from the game's copy (the lines added and removed in a text file) and the records and files that name it | the mod replaces a game script (every quest and mod that uses it gets the mod's copy); a plugin or archive with the game's own name |
 | Menu files (SWF) | since 0.32.0, only when the mod ships a `.swf` or `.gfx` (loose or in its own archive): each one unpacked, its version and frame rate, and, against the game's copy at the same path, whether it is the same, how many bytes differ, and the class, symbol and string names one copy has and the other lacks; the network names it holds | network names (such as `URLLoader`, `Socket`, `navigateToURL`, a web address) the game's copy doesn't have, or any in a new menu; a file that can't be read as a menu file |
-| Plugins | masters (missing, unused), light/medium/full flag, FormID range, text that isn't valid UTF-8; records added, overridden and deleted by type and origin; changed fields in official records; ONAM; attached scripts; `check`'s own findings | a missing master; ITMs; deleted official records; official changes the mod undoes (it overrides a record a later official master changed, without that master); temporary references missing from ONAM; scripts that aren't there; `check` ERRORs |
+| Plugins | masters (missing, unused), light/medium/full flag, FormID range, text that isn't valid UTF-8; records added, overridden and deleted by type and origin; changed fields in official records; ONAM; attached scripts; `check`'s own findings | a missing master; ITMs; deleted official records; official changes the mod undoes (it overrides a record a later official master changed, without that master); temporary references missing from ONAM; scripts that aren't there; `check` ERRORs (0.36.0: `quest-fragment-cast` included, read from the mod's and the game's scripts; the two quest-stage WARNING rules run only in `check`) |
 | Scripts | each `.pex` (loose or in an archive) read from its bytecode: name, parent, every function it calls, whether it logs with `Debug.Trace` | console commands; INI changes; calls to scripts in neither the mod nor the game; timers that restart themselves or start from frequent events; `GetFormFromFile` or text naming another mod's plugin; file paths that run or point outside Data |
 | Binaries | each `.dll`, `.exe` and `.asi` read from its bytes: machine, build time, PDB path, ASLR/DEP/CFG, imports grouped by what they allow, exports, SFSE plugin data (game versions, Address Library or signature scanning), signature | network, process-creation and memory-injection imports; URLs and IP addresses in its strings; an SFSE DLL without `SFSEPlugin_Version`; a DLL named like a Windows DLL the game would load instead |
 
@@ -2508,6 +2508,17 @@ The same run with `--json --out diff.json` writes the whole report as JSON (its 
       "exit_code": 1
     }
 
+## The commands as a list: `sf-mod-check commands` (since 0.36.0)
+
+    sf-mod-check commands [--json]
+
+It reads no game file and changes nothing. Without `--json` it prints one line for each command, then
+`RESULT: LISTED 23 commands (...)`. With `--json` it prints one JSON object and nothing else: every command with its
+arguments, options and exit codes, in the PMT command list v1 format
+([what each field means](https://taosecurity.github.io/starfield-pmt-guide/appendix/command-list.html)), for a program
+that builds menus and forms. The same list is what each command reads its options from, so the list and the tool
+can't drift apart. Exit 0 = listed, 2 = bad arguments (`RESULT: CANNOT LIST`).
+
 ## What it checks
 
 Each finding names its check in brackets.
@@ -2539,6 +2550,7 @@ Each finding names its check in brackets.
   override that changes the record's type is an ERROR (the game keeps whichever record loads first and silently drops
   the other), except an armor record on an armor addon's FormID or the other way round, a WARNING (the game lets
   those two replace each other, but it is usually a wrong FormID). Records the game's engine creates itself (such as PlayerRef) count as existing.
+  The FormIDs that a perk activity's text holds aren't read by this rule (`find --refs` reads them).
 - **conditions**: a condition whose form parameter is empty where the official masters always fill it for that
   function (WARNING: the condition tests nothing), and a condition whose function number sf-mod-check doesn't know
   (WARNING).
@@ -2594,6 +2606,15 @@ Each finding names its check in brackets.
   - Stages that another mod's scripts or the game's engine set can't be seen, so read each WARNING as "check this".
     Bethesda's own plugins aren't checked, and `--no-assets` skips this check too. `--verbose` lists each quest, each
     setter found and each call left unresolved.
+- **quest stage fragments** (0.36.0, rule `quest-fragment-cast`): a quest's stage fragments reach the quest's script by
+  casting the quest to it. When the quest doesn't carry that script (or a child of it), the cast gives None and the
+  calls through it fail: an ERROR, or a WARNING when the fragment tests the cast first or never uses it, and a NOTE
+  naming the quests whose scripts couldn't be found or read. It reads the compiled scripts from the same places as the
+  assets check, so `--no-assets` skips it. `release` and `triage` run it too.
+- **copied dialogue topics** (0.36.0): `topic-info-list` (ERROR) for a topic whose list of lines names lines that sit
+  under another topic, and `topic-group-shared` (WARNING) for a group header that has lines of its own but still links
+  a master's shared line. Both usually come from copying a topic and keeping the original's lists.
+  These three rules mean that a plugin that was OK in 0.35.1 can now FAIL with exit code 1.
 - **dialogue**: a response with Emotion 0, where the official masters use "none" or an emotion keyword (WARNING).
 - **scenes**: the quest aliases a scene uses must exist in its quest. Actors, actions and dialogue targets that name a
   missing alias are ERRORs; alias conditions that do are WARNINGs; a scene with no quest is a WARNING because it can't
@@ -2761,8 +2782,8 @@ What the run prints on stderr (unless `--quiet`), and writes to the log:
   records. sf-mod-check sees this only when an ID lands past a master list or past the plugin's own range.
 - **Partial forms** (record flag 0x4000) hold only some fields on purpose; the scenes check uses the last full version
   of a quest for that reason.
-- **Mutagen 0.54.4's link-type lists are incomplete** for Starfield, so "wrong type" also accepts any type the
-  official masters themselves link to (`data\link-types-seen.txt`). After a game update that list can be out of date
+- **Mutagen's link-type lists are incomplete** for Starfield (found on 0.54.4, not rechecked on 0.55.0), so "wrong
+  type" also accepts any type the official masters themselves link to (`data\link-types-seen.txt`). After a game update that list can be out of date
   until a new sf-mod-check release relearns it.
 - **BlueprintShips files load last** (0.12.0): the game loads the official `BlueprintShips-*.esm` files after every
   plugin, whatever Plugins.txt says, oldest file first. A mod's edit of a ship that such a file also holds never
@@ -2774,8 +2795,8 @@ What the run prints on stderr (unless `--quiet`), and writes to the log:
 ## Known gaps
 
 - A form parameter flagged "use aliases" isn't checked as an alias number: in the official masters many of them hold
-  values such as -2 that can't be alias numbers, so Mutagen 0.54.4's reading of that flag isn't reliable enough for a
-  rule. Conditions on other record types (perks, spells, condition forms) that name an alias aren't checked either,
+  values such as -2 that can't be alias numbers, so Mutagen's reading of that flag (tried on 0.54.4, not rechecked on
+  0.55.0) isn't reliable enough for a rule. Conditions on other record types (perks, spells, condition forms) that name an alias aren't checked either,
   because those records have no quest of their own.
 - In NAVI, only the traversal entries are read directly; edge, preferred and door links come through Mutagen and are
   checked as links.
@@ -2812,8 +2833,8 @@ What the run prints on stderr (unless `--quiet`), and writes to the log:
   this matched 935 of the 936 material paths it names in plain text and none of 3 made-up paths (2026-11-23).
 - `check` checks one plugin against its masters. Conflicts between mods are `sf-mod-check conflict`'s job.
 - The `mutagen-gap` rule compares fields only. A quest's `Unknown` value in Mutagen isn't a field: it is the last 4
-  bytes of the header of the quest's child group (its dialogue and scenes). Mutagen 0.54.4 writes 0 there whatever
-  the value was, so a Mutagen-built plugin that overrides a quest with dialogue has 0 there, and the rule doesn't
+  bytes of the header of the quest's child group (its dialogue and scenes). Mutagen 0.54.4 wrote 0 there (not rechecked
+  on 0.55.0) whatever the value was, so a Mutagen-built plugin that overrides a quest with dialogue has 0 there, and the rule doesn't
   report it. No effect in the game has been seen. `patch` writes no child group for a quest, so it doesn't carry the
   value either.
 - A plugin's archives are every `<plugin> - *.ba2` (Mutagen's rule). That also takes archives with any suffix
@@ -2894,8 +2915,8 @@ The field-priority table is made from source code, not from the game. To make it
 
     python -I data/gen/gen_field_priorities.py --xedit-core <TES5Edit clone>/Core --mutagen-repo <Mutagen clone>
 
-The xEdit clone should be at commit b0e67b16 (release 4.1.5r); the Mutagen clone needs commit 0188012c (the
-Mutagen.Bethesda.Starfield 0.54.4 package), which is read with `git archive`, so its checkout can be anywhere.
+The xEdit clone should be at commit b0e67b16 (release 4.1.5r); the Mutagen clone needs commit 3a19f92b (the
+Mutagen.Bethesda.Starfield 0.55.0 package), which is read with `git archive`, so its checkout can be anywhere.
 `--json <file>` also writes the full view (every xEdit member and the values inside it), `--log <file>` or
 `--verbose` records what was read and decided, and `python -I data/gen/test_gen_field_priorities.py` is the
 generator's self-test. Exit codes: 0 written, 1 an input is missing (the message names it), 2 a source isn't given.
