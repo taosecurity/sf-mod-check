@@ -1107,8 +1107,8 @@ public static class FindCommand
 
     /// <summary>0.32.0 (partial-winner guard): a top-level field as the game uses it. A partial form (record flag 0x4000)
     /// holds only the fields it changes, and the game keeps the earlier copy's value for the rest, so the value comes
-    /// from the newest copy that is not a partial form or holds the field (FieldCompare.Provides, as find --where and
-    /// --versions read it); with none, the winning copy's own value. A copy of another record class (a FormKey reused as
+    /// from the newest copy that is not a partial form or holds the field (FieldCompare.ProvidesOptional, as find --where
+    /// reads it); with none, the winning copy's own value. A copy of another record class (a FormKey reused as
     /// another type) stops the walk. from, when given, gets the index of the copy the value came from. 0.32.0 code review:
     /// a nullable field (an optional subrecord) counts as left out only when it is null, so a partial copy that sets it to
     /// 0 or false shows that value, not the earlier copy's. The header flags are always the winning copy's.</summary>
@@ -1122,15 +1122,7 @@ public static class FindCommand
             // the record header (its flags) is the winning copy's own; a partial form's header isn't a field it leaves
             // out (0.32.0 code review)
             if (p.Name == "MajorRecordFlagsRaw") break;
-            bool provides;
-            object? v;
-            if (Nullable.GetUnderlyingType(p.PropertyType) != null)
-            {
-                v = FieldCompare.Get(p, r);
-                provides = v != null || !FieldCompare.IsPartial(r);
-            }
-            else provides = FieldCompare.Provides(r, p, out v);
-            if (provides) { from?.Add(i); return v; }
+            if (FieldCompare.ProvidesOptional(r, p, out var v)) { from?.Add(i); return v; }
         }
         from?.Add(copies.Count - 1);
         return FieldCompare.Get(p, winner);

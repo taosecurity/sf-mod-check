@@ -315,13 +315,12 @@ public static class SummaryCommand
     internal static List<string> ChangedFields(IMajorRecordGetter ov, IMajorRecordGetter master)
     {
         var l = new List<string>();
-        bool partial = FieldCompare.IsPartial(ov);
         foreach (var p in DiffFields.Compared(ov.GetType()))
         {
             try
             {
-                object? vo = FieldCompare.Get(p, ov), vm = FieldCompare.Get(p, master);
-                if (partial && FieldCompare.IsEmpty(vo)) continue;
+                if (!FieldCompare.ProvidesOptional(ov, p, out var vo)) continue;
+                var vm = FieldCompare.Get(p, master);
                 if (!DeepCompare.DiffIgnoringPadding.Eq(vo, vm, 0)) l.Add(p.Name);
             }
             catch (Exception e) when (Fatal.Recoverable(e)) { l.Add($"{p.Name} (unreadable)"); }

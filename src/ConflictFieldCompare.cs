@@ -74,6 +74,16 @@ public static class FieldCompare
         return !(IsPartial(r) && IsEmpty(value));
     }
 
+    /// <summary>Provides for the commands that show one record's values (find, summary): a nullable field (an optional
+    /// subrecord) counts as left out only when it is null, so a partial copy that sets it to 0 or false provides it
+    /// (0.32.0 for find --fields, shared with --where and summary in 0.36.0).</summary>
+    public static bool ProvidesOptional(IMajorRecordGetter r, PropertyInfo p, out object? value)
+    {
+        if (Nullable.GetUnderlyingType(p.PropertyType) == null) return Provides(r, p, out value);
+        value = Get(p, r);
+        return value != null || !IsPartial(r);
+    }
+
     // Since 0.5.2 the comparison itself is DeepCompare (DeepCompare.cs), shared with check's itm rule; conflict keeps its
     // own settings there (Equals first, then the walk). ignoreUnknown: skip Mutagen's undocumented "Unknown*" members.
     public static bool DeepEq(object? a, object? b, int depth, bool ignoreUnknown = false) =>

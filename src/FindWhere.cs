@@ -614,7 +614,7 @@ internal static class FindWhere
             var r = copies[i].Rec;
             var p = Prop(r.GetType(), f.Path[0], true);
             if (p == null) break;
-            try { if (FieldCompare.Provides(r, p, out top)) break; }
+            try { if (FieldCompare.ProvidesOptional(r, p, out top)) break; }
             catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"where: {r.FormKey}'s {p.Name} in {copies[i].Plugin.FileName} can't be read ({e.GetType().Name})"); top = null; break; }
             top = null;
         }
