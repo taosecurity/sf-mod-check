@@ -86,9 +86,11 @@ public class PatchQuestTests
     static ConditionFloat Cond(float value, Condition.Flag flags = 0) =>
         new() { CompareOperator = CompareOperator.EqualTo, Flags = flags, Data = new GetValueConditionData(), ComparisonValue = value };
 
-    static void Ok((int Code, string Stdout, string Stderr) run)
+    /// <param name="byHand">records left out for the user to do by hand; the run then ends with exit code 2 (0.36.1)</param>
+    static void Ok((int Code, string Stdout, string Stderr) run, int byHand = 0)
     {
-        Assert.True(run.Code == 0, run.Stdout + run.Stderr);
+        Assert.True(run.Code == (byHand == 0 ? 0 : 2), run.Stdout + run.Stderr);
+        if (byHand > 0) Assert.Contains($", {byHand} to do by hand, ", ExeTests.ResultLine(run.Stdout));
         Assert.DoesNotContain("reads back differently", run.Stdout + run.Stderr);
         Assert.StartsWith("RESULT: OK, patch ", ExeTests.ResultLine(run.Stdout));
     }
@@ -655,7 +657,7 @@ public class PatchQuestTests
         game.Mod("ModC.esm", q => { q.Name = "C quest"; Topic(q).Priority = 70; Topic(q).Responses.Clear(); });
         PatchCellsTests.MakeUnreadable(Path.Combine(game.Data, "ModC.esm"), sig);
         var (code, stdout, stderr) = game.Patch();
-        Assert.True(code == 0, stdout + stderr);
+        Assert.True(code == 2, stdout + stderr);   // 0.36.1: a record to do by hand
         Assert.Contains("Mutagen can't read ModC.esm's copy", game.Report);
         Assert.False(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")), stdout);
     }
@@ -691,7 +693,7 @@ public class PatchQuestTests
             q.Summary = "A summary";
         });
         game.Mod("ModB.esm", q => { Info(q, "B_Info1").StartScenePhase = "B phase"; q.Name = "Renamed"; });
-        Ok(game.Patch());
+        Ok(game.Patch(), byHand: 1);
         Assert.Contains("this dialogue line sits under topic B\\_Topic in Base.esm and topic A\\_Topic in ModA.esm; a line can't be in two topics, so it is not patched: pick one in xEdit", game.Report);
         var quest = game.Quest();
         Assert.Equal(("Renamed", "A summary"), (quest.Name?.String, quest.Summary));
@@ -715,7 +717,7 @@ public class PatchQuestTests
             q.Summary = "A summary";
         });
         game.Mod("ModB.esm", q => { Topic(q).Priority = 80; Info(q, "B_Info1").StartScenePhase = "B phase"; q.Name = "Renamed"; });
-        Ok(game.Patch());
+        Ok(game.Patch(), byHand: 2);
         Assert.Contains("this topic belongs to quest B\\_Quest in Base.esm and quest A\\_Quest in ModA.esm; a topic can't be in two quests, so it is not patched", game.Report);
         Assert.Contains("its topic 000801:Base.esm can't be written", game.Report);
         Assert.Empty(game.Quest().DialogTopics);

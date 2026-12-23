@@ -576,8 +576,11 @@ flags. Taking the field from the partial form would lose the other parts. The re
 and names the plugin and the missing parts, and the RESULT line says `1 records not built (1 because a partial form holds
 only part of a field)`. Copy the field by hand in xEdit.
 
-A run that leaves records out this way still ends `RESULT: OK` with exit code 0, because the patch it wrote is right as
-far as it goes. So read the count of records not built in the RESULT line; the report names each of them.
+A run that leaves out records you have to do by hand still writes the patch with the rest, and its RESULT line still
+starts with `RESULT: OK`, because the patch is right as far as it goes. The line then gives their number
+(`3 records not built, 2 to do by hand`), and since 0.36.1 the run ends with exit code 2 (it was 0). The report names
+each of them. The navmesh info map and a change lost to a BlueprintShips file (below) are "not built" too, but there is
+nothing to do for them, so they don't count as "to do by hand" and don't change the exit code.
 
 A changed object or dialogue line isn't built when Mutagen can't read the copy of its cell, worldspace, topic or quest
 that the game uses (0.36.0). The patch would need that parent record too, and would undo the plugin's copy of it. The
@@ -768,9 +771,11 @@ patch or load order that can't be read, a bad argument). `--help` prints the usa
 **For your own game only:** the patch holds other authors' data, so don't publish it.
 
 **Exit codes:** 0 = patch written (or nothing to patch: the RESULT line says so and no plugin is written); 1 = the
-patch was written but reading it back found a difference: don't use it, and report it with a `--log` file; 2 =
-couldn't run (`RESULT: CANNOT BUILD`); 3 = stopped at `--max-memory` (`RESULT: STOPPED`). The last line on stdout is
-always the RESULT line, for example:
+patch was written but reading it back found a difference: don't use it, and report it with a `--log` file; 2 = it
+left out records you have to do by hand (since 0.36.1; the line starts with `RESULT: OK` and says `<n> to do by hand`,
+and the patch, if there was anything to patch, holds the rest), or it couldn't run (`RESULT: CANNOT BUILD`, no patch
+written); 3 = stopped at `--max-memory` (`RESULT: STOPPED`). In a script, tell the two kinds of 2 apart by the start
+of the RESULT line. It is always the last line on stdout, for example:
 
     RESULT: OK, patch C:\Mods\sf-mod-check-patch\ConflictPatch.esm: 3 records, 5 fields forwarded, 0 picks used, 1 shared lists merged, 1 choice kept the winner's value, 2 records not built, 6 masters (report: ...\patch-report.md; 9 s)
 

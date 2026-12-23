@@ -137,7 +137,7 @@ public class PartialDefaultFieldTests
         File.WriteAllLines(txt, files.Select(f => "*" + f));
         var output = Path.Combine(s.Dir, "patch");
         var (code, o, e) = ExeTests.RunSplit(["patch", "--data", data, "--plugins", txt, "--quiet", "--out", output]);
-        Assert.True(code == 0, o + e);
+        Assert.True(code == (o.Contains(" to do by hand") ? 2 : 0), $"exit {code}: {o}{e}");
         return (output, o + e);
     }
 
@@ -186,7 +186,7 @@ public class PartialDefaultFieldTests
         using var s = new Sandbox();
         var (output, said) = RunPatch(s, m => m.Notes, (key, who) => new Note(key, StarfieldRelease.Starfield)
         { EditorID = "PD_Note", Name = who, Weight = who == "Thin" ? 7 : 1, Data = new NoteVoice() }, "EDID", "DATA");
-        Assert.Contains("1 records not built", said);
+        Assert.Contains("1 records not built, 1 to do by hand (report: ", said);
         Assert.Contains("PD_Note", File.ReadAllText(Path.Combine(output, "patch-report.md")).Replace("\\", ""));
         Assert.False(File.Exists(Path.Combine(output, "ConflictPatch.esm")));
     }

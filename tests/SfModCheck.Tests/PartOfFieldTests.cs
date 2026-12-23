@@ -23,7 +23,7 @@ public class PartOfFieldTests
     /// what is missing, and no patch was written.</summary>
     static void Refused((string Folder, string Said) run, string reason)
     {
-        Assert.Contains("1 records not built " + Why, run.Said);
+        Assert.Contains("1 records not built " + Why + ", 1 to do by hand (report: ", run.Said);
         Assert.Contains(reason, File.ReadAllText(Path.Combine(run.Folder, "patch-report.md")).Replace("\\", ""));
         Assert.False(File.Exists(Path.Combine(run.Folder, "ConflictPatch.esm")));
     }
@@ -63,8 +63,52 @@ public class PartOfFieldTests
         File.WriteAllLines(txt, ["*PdBase.esm", "*PdA.esm", "*PdThin.esm", "*PdC.esm"]);
         var output = Path.Combine(s.Dir, "patch2");
         var (code, o, e) = ExeTests.RunSplit(["patch", "--data", Path.Combine(s.Dir, "Data"), "--plugins", txt, "--quiet", "--out", output]);
-        Assert.True(code == 0, o + e);
+        Assert.True(code == 2, o + e);
         Refused((output, o + e), "the copy in PdThin.esm leaves out Model.File, which PdA.esm's copy has");
+    }
+
+    /// <summary>0.36.1: a run that left out a record to do by hand still writes the patch with the rest, gives the number in
+    /// its RESULT line and ends with exit code 2 (0.36.0: 0). The same mods without that record end with 0.</summary>
+    [Fact]
+    public void Patch_writes_the_rest_and_ends_with_exit_code_2_when_it_left_out_a_record()
+    {
+        using var s = new Sandbox();
+        PartialDefaultFieldTests.RunPatch(s, m => m.MiscItems, Item, "EDID", "FLLD");
+        var data = Path.Combine(s.Dir, "Data");
+        string[] others = ["PdTwo.esm", "PdTwoA.esm", "PdTwoB.esm"];
+        foreach (var file in others)
+        {
+            var m = Plugin.New(file, PluginStyle.Full, "test", "made-up");
+            m.MiscItems.Set(new MiscItem(FormKey.Factory("000800:PdTwo.esm"), StarfieldRelease.Starfield)
+                { EditorID = "PF_Two", Value = file == "PdTwoA.esm" ? 10 : 1, Weight = file == "PdTwoB.esm" ? 2 : 1 });
+            using var g = new GameData(data);
+            if (file != "PdTwo.esm") g.Open("PdTwo.esm");
+            PluginWriter.Write(m, data, g, new WriteOptions { GapCheck = false, FixEffects = false });
+        }
+
+        (int Code, string Result) Patch(string folder, IEnumerable<string> plugins)
+        {
+            var txt = Path.Combine(s.Dir, folder + ".txt");
+            File.WriteAllLines(txt, plugins.Select(p => "*" + p));
+            var output = Path.Combine(s.Dir, folder);
+            var (code, o, e) = ExeTests.RunSplit(["patch", "--data", data, "--plugins", txt, "--quiet", "--out", output]);
+            Assert.True(File.Exists(Path.Combine(output, "ConflictPatch.esm")), o + e);
+            using var game = new GameData(data, [output]);
+            var item = Assert.Single(game.Open("ConflictPatch.esm").MiscItems);
+            Assert.Equal(("PF_Two", 10, 2f), (item.EditorID, item.Value, item.Weight));
+            return (code, ExeTests.ResultLine(o));
+        }
+
+        var (code, result) = Patch("both", ["PdBase.esm", "PdA.esm", "PdC.esm", "PdThin.esm", .. others]);
+        Assert.StartsWith("RESULT: OK, patch ", result);
+        Assert.Contains("1 record not built " + Why + ", 1 to do by hand, ", result);
+        Assert.Equal(2, code);
+
+        (code, result) = Patch("rest", others);
+        Assert.StartsWith("RESULT: OK, patch ", result);
+        Assert.Contains("0 records not built, ", result);
+        Assert.DoesNotContain("by hand", result);
+        Assert.Equal(0, code);
     }
 
     [Fact]
@@ -125,7 +169,7 @@ public class PartOfFieldTests
         File.WriteAllLines(txt, files.Select(f => "*" + f));
         var output = Path.Combine(s.Dir, "patch");
         var (code, o, e) = ExeTests.RunSplit(["patch", "--data", data, "--plugins", txt, "--quiet", "--out", output]);
-        Assert.True(code == 0, o + e);
+        Assert.True(code == 2, o + e);
         Refused((output, o + e), "a partial form holds only part of MapMarker: the copy in PdThin.esm leaves out MapMarker.Name, MapMarker.Type, which PdC.esm's copy has");
     }
 

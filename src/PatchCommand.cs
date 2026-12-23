@@ -18,7 +18,8 @@
 //                      [--include-official] [--max-memory <GB>] [--quiet] [--verbose] [--log <file>]
 // --include-official (0.10.0, off by default) also restores changes one official plugin loses to another.
 // Exit 0 = patch written (or nothing to patch), 1 = written, but reading it back found a difference (don't use it),
-// 2 = could not run, 3 = stopped at --max-memory. Every run ends with one RESULT line.
+// 2 = could not run, or (0.36.1) the run is OK but left out records to do by hand, 3 = stopped at --max-memory.
+// Every run ends with one RESULT line.
 using System.Collections;
 using System.Diagnostics;
 using System.Globalization;
@@ -84,7 +85,7 @@ public static class PatchCommand
         [
             new(0, ExitResult.Ok, "The patch was written, or there was nothing to patch."),
             new(1, ExitResult.Failed, "Reading the patch back found a difference, so don't use it."),
-            new(2, ExitResult.Failed, "It could not run."),
+            new(2, ExitResult.Failed, "It could not run, or it left out records to do by hand. The RESULT line then says OK, and the patch holds the rest."),
             new(3, ExitResult.Failed, "It stopped at --max-memory, so no patch was written."),
         ],
     };
@@ -485,6 +486,9 @@ public static class PatchCommand
             // 0.36.0: said in the RESULT line, because such a record would have gone in with a wrong value before
             int inPart = plan.NotBuilt.Count(n => n.Why.Contains(InPartWords, StringComparison.Ordinal));
             var inPartText = inPart == 0 ? "" : $" ({inPart} because {InPartWords} a field)";
+            // 0.36.1 (the user's answer of 2026-12-22): a run that refused records says how many and ends with exit code 2
+            int byHand = plan.NotBuilt.Count(n => n.ByHand);
+            var byHandText = byHand == 0 ? "" : $", {byHand} to do by hand";
             var reportPath = Path.Combine(outDir, "patch-report.md");
             var patchPath = Path.Combine(outDir, name);
             var withPatchTxt = Path.Combine(outDir, "Plugins-with-patch.txt");
@@ -499,9 +503,9 @@ public static class PatchCommand
                 if (File.Exists(sourcesPath)) File.Delete(sourcesPath);
                 WriteReport(reportPath, plan, lo, name, null, null, version, input.Mo2, input.RerunOptions());
                 resultPrinted = true;
-                Console.WriteLine($"RESULT: OK, nothing to patch: {plan.Forwarded} forwardable fields, {plan.NotBuilt.Count} records not built{inPartText} " +
+                Console.WriteLine($"RESULT: OK, nothing to patch: {plan.Forwarded} forwardable fields, {plan.NotBuilt.Count} records not built{inPartText}{byHandText} " +
                                   $"(report: {reportPath}; {sw.Elapsed.TotalSeconds:F0} s)");
-                return 0;
+                return byHand == 0 ? 0 : 2;
             }
 
             Analyzer.Where = $"writing {patchPath}";
@@ -523,10 +527,10 @@ public static class PatchCommand
             var listsMerged = plan.Choices.Count(c => c.Merged);
             var head = mismatches.Count == 0 ? "RESULT: OK" : $"RESULT: FAILED, {mismatches.Count} read-back differences (don't use this patch)";
             Console.WriteLine($"{head}, patch {patchPath}: {plan.Records.Count} records, {plan.Forwarded} fields forwarded, {plan.Choices.Count(c => c.Picked && !c.Merged)} picks used, {listsMerged} shared lists merged, " +
-                              $"{choiceKept} choice{(choiceKept == 1 ? "" : "s")} kept the winner's value, {plan.NotBuilt.Count} record{(plan.NotBuilt.Count == 1 ? "" : "s")} not built{inPartText}, " +
+                              $"{choiceKept} choice{(choiceKept == 1 ? "" : "s")} kept the winner's value, {plan.NotBuilt.Count} record{(plan.NotBuilt.Count == 1 ? "" : "s")} not built{inPartText}{byHandText}, " +
                               $"{masters.Count} masters (report: {reportPath}; {sw.Elapsed.TotalSeconds:F0} s)");
             Fatal.AfterResult(() => Log.Write($"result: {plan.Records.Count} records, {plan.Forwarded} forwarded, {mismatches.Count} read-back differences, {sw.Elapsed.TotalSeconds:F1} s"));
-            return mismatches.Count == 0 ? 0 : 1;
+            return mismatches.Count > 0 ? 1 : byHand == 0 ? 0 : 2;
         }
         finally { foreach (var p in lo.Plugins) p.Mod.Dispose(); }
     }
@@ -578,6 +582,9 @@ public static class PatchCommand
     {
         /// <summary>It loses to an official BlueprintShips file, so no patch can bring it back (0.12.0).</summary>
         public bool Blueprint { get; init; }
+        /// <summary>The user has something to do for it (0.36.1). Not so for a change lost to a BlueprintShips file or for
+        /// the navmesh info map, which nobody can or should copy: nearly every load order has one of those.</summary>
+        public bool ByHand => !Blueprint && !Impact.IsNavi(RecordType);
     }
     /// <param name="Sources">for each field copied whole, the plugin's version of the record its value came from</param>
     /// <param name="Merged">for each list field merged entry by entry, its entries as the plugins hold them</param>

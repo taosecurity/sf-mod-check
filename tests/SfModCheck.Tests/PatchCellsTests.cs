@@ -1019,7 +1019,7 @@ public class PatchCellsTests
         game.Mod("ModC.esm", (m, b, c) => { if (sig == "CELL") Game.CellIn(m, c, cell).WaterHeight = 7; else Game.WorldIn(m, b).WaterEnvironmentMap = "modc.dds"; });
         MakeUnreadable(Path.Combine(game.Data, "ModC.esm"), sig);
         var (code, stdout, stderr) = game.Patch("Base.esm", "ModA.esm", "ModB.esm", "ModC.esm");
-        Assert.True(code == 0, stdout + stderr);
+        Assert.True(code == 2, stdout + stderr);   // 0.36.1: a record to do by hand
         Assert.Contains("Mutagen can't read ModC.esm's copy", File.ReadAllText(Path.Combine(game.Out, "patch-report.md")));
         Assert.False(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")), stdout);
     }
@@ -1062,7 +1062,7 @@ public class PatchCellsTests
         PartialDefaultFieldTests.KeepOnly(Path.Combine(game.Data, "ModThin.esm"), "WNAM");
         PartialDefaultFieldTests.KeepOnly(Path.Combine(game.Data, "ModLast.esm"), whole ? ["WNAM", "PNAM"] : ["WNAM"]);
         var (code, stdout, stderr) = game.Patch("Base.esm", "ModA.esm", "ModB.esm", "ModFull.esm", "ModThin.esm", "ModLast.esm");
-        Assert.True(code == 0, stdout + stderr);
+        Assert.True(code == 2, stdout + stderr);   // 0.36.1: the worldspace's own change is to do by hand in both cases
         if (!whole)
         {
             Assert.Contains("the copy in ModLast.esm leaves out Parent.Flags, which ModFull.esm's copy has", File.ReadAllText(Path.Combine(game.Out, "patch-report.md")));

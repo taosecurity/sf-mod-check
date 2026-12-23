@@ -403,7 +403,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     is listed there too but must not be copied by hand. The `conflict` run on `Plugins-with-patch.txt` still lists
     those records, Choices that kept the winner's value, and harmless lost changes (only a reorder, letter case or
     undocumented fields; letter case includes a file name stored as raw bytes since 0.13.0), which `patch` leaves alone by design. Exit 1 means the read-back
-    found a difference: tell the user not to install that patch. Other options: `--plugins`, `--mo2`, `--profile`,
+    found a difference: tell the user not to install that patch. Exit 2 with `RESULT: OK` (0.36.1) means the patch is
+    good but some records are left for the user to do by hand: give them the report's "Not built" list. Other options: `--plugins`, `--mo2`, `--profile`,
     `--data`, `--extra-data`, `--max-memory`, `--log` as for `conflict`; `--out <folder>` (never the Data folder, the
     `--extra-data` folder or an MO2 mod or Overwrite folder; with `--mo2` the user adds the patch in MO2 with Create
     empty mod, as the patch report says); `--name
@@ -1080,10 +1081,14 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   <s> s)` (0.36.0: `<n> records not built (<n> because a partial form holds only part of a field)` when that is why; the
   report's "Not built" row names the plugin and the missing parts, or the plugin whose copy of the record or its parent
   Mutagen can't read (only Mutagen's error text when one field of that copy can't be read, and no row at all for an
-  unreadable exterior cell: README, Known limits); a field `--pick` on such a record gets a WARNING instead; a run that leaves records out still
-  ends `RESULT: OK` with exit code 0, so read that count, and the report for each record's name), or `RESULT: OK, nothing to patch: ...`, `RESULT: FAILED, <n> read-back differences (don't use this patch),
+  unreadable exterior cell: README, Known limits); a field `--pick` on such a record gets a WARNING instead; a run that leaves out
+  records to do by hand still writes the patch with the rest and starts with `RESULT: OK`, but since 0.36.1 it says
+  `<n> records not built, <n> to do by hand` and ends with exit code 2; the navmesh info map and a change lost to a
+  BlueprintShips file are not built either, but don't count as to do by hand; the report has each record's name), or `RESULT: OK, nothing to patch: ...`, `RESULT: FAILED, <n> read-back differences (don't use this patch),
   ...`, `RESULT: CANNOT BUILD (...)` or `RESULT: STOPPED (...)`. Exit codes: 0 = written (or nothing to patch); 1 =
-  written, but the read-back found a difference (don't use it); 2 = couldn't run; 3 = stopped at `--max-memory`.
+  written, but the read-back found a difference (don't use it); 2 = `RESULT: OK` with `<n> to do by hand` (0.36.1:
+  the patch is written and can be used, or there was nothing else to patch), or `RESULT: CANNOT BUILD` (couldn't run);
+  3 = stopped at `--max-memory`.
 - **patch check input** (0.15.0): `sf-mod-check patch check <patch.esm>` with `--manifest <patch-sources.json>`
   (default: the one beside the patch), `--plugins`, `--data` and `--extra-data` (the load order now, as for `patch`),
   `--json <file>`, `--quiet`, `--verbose`, `--log <file>`. Read only. **patch check output:** on stdout, PROBLEM
