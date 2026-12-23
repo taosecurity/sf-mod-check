@@ -520,6 +520,130 @@ public class DataMirrorTests
         }
     }
 
+    // 0.36.1: edit wrote its new file from an older copy of its input, with only a warning. It stops now; every other
+    // command still reads the older copy with the warning.
+
+    /// <summary>A made-up Data folder with a base game and a Mod.esm holding one item of the given name.</summary>
+    static string PutMod(string data, string itemName, DateTime time)
+    {
+        if (!File.Exists(Path.Combine(data, "Starfield.esm")))
+            using (var g = new GameData(data)) PluginWriter.Write(BuildKit.Plugin.New("Starfield.esm", PluginStyle.Full, "test", "made-up base game"), data, g, NoGap);
+        var m = BuildKit.Plugin.New("Mod.esm", PluginStyle.Full, "test", "made-up mod");
+        m.MiscItems.AddNew("L_Rock").Name = Localized.Text(itemName);
+        var path = Path.Combine(data, "Mod.esm");
+        File.Delete(path);
+        using (var g = new GameData(data)) PluginWriter.Write(m, data, g, NoGap);
+        File.SetLastWriteTimeUtc(path, time);
+        return path;
+    }
+
+    static FileStream HoldLock(string mirror, string data) =>
+        new(Path.Combine(DataMirror.FolderFor(mirror, data), DataMirror.LockName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+
+    static (int Code, string Stdout, string Stderr) Edit(params string[] args)
+    {
+        var o = new StringWriter(); var e = new StringWriter();
+        return (EditCommand.Run(args, "9.9.9", "byline", o, e), o.ToString(), e.ToString());
+    }
+
+    [Fact]
+    public void Edit_stops_when_its_inputs_copy_was_kept_old_and_other_commands_go_on_with_the_warning()
+    {
+        using var s = new Sandbox();
+        var (data, mirror) = Folders(s);
+        var plugin = PutMod(data, "Old Rock", T0);
+        var err = new StringWriter();
+        var before = DataMirror.Settings;
+        DataMirror.Settings = Fast(err);
+        try
+        {
+            DataMirror.Sync(data, mirror, true, DataMirror.Settings);
+            PutMod(data, "Newer Rock", T0.AddMinutes(5));
+            var real = DataMirror.Settings.OpenSource;
+            DataMirror.Settings.OpenSource = path => Path.GetFileName(path) == "Mod.esm" ? throw new IOException(Sharing) : real(path);
+            DataFolder.Reset(mirror, quiet: true);
+            var newFile = Path.Combine(s.Dir, "Out.esm");
+            var (code, stdout, stderr) = Edit(plugin, "--out", newFile, "--set-light", "--data", data);
+            Assert.True(code == 2, $"exit {code}\n{stdout}{stderr}");
+            Assert.Contains("RESULT: REFUSED (The copy of Mod.esm in the SFMODCHECK_MIRROR folder", stdout);
+            Assert.Contains("is out of date", stdout);
+            Assert.Contains("Run edit again when the mod manager has finished", stderr);
+            Assert.False(File.Exists(newFile), "a new file was made from the older copy");
+            Assert.Contains("warning: mirror: can't copy Mod.esm", err.ToString());
+            // --json says the same
+            var (jcode, json, _) = Edit(plugin, "--out", newFile, "--set-light", "--data", data, "--json");
+            Assert.Equal(2, jcode);
+            var node = System.Text.Json.Nodes.JsonNode.Parse(json)!;
+            Assert.Equal("refused", (string?)node["result"]);
+            Assert.Contains("Mod.esm", (string?)node["error"]);
+            Assert.Contains("mod manager has finished", (string?)node["fix"]);
+            // another command reads the older copy, as before
+            var input = new DiffInput { Path = plugin, Kind = TriageInputKind.Plugin };
+            DiffCommand.Gather(input, Path.Combine(s.Dir, "unpacked"), data, DataFolder.Plugins(data));
+
+            // a plugin outside the Data folder is never copied: edit reads it live, whatever its namesake's copy is
+            var build = PutMod(s.Sub("build"), "Built Rock", T0);
+            var (bcode, bout, berr) = Edit(build, "--out", newFile, "--set-light", "--data", data);
+            Assert.True(bcode == 0, $"exit {bcode}\n{bout}{berr}");
+            Assert.Contains("RESULT: KEPT", bout);
+            Assert.True(File.ReadAllBytes(newFile).AsSpan().IndexOf("Built Rock"u8) > 0, "the new file isn't made from the build folder's plugin");
+        }
+        finally
+        {
+            DataFolder.Reset();
+            DataMirror.Settings = before;
+        }
+    }
+
+    [Fact]
+    public void Edit_goes_on_when_another_run_holds_the_lock_but_its_inputs_copy_is_current()
+    {
+        using var s = new Sandbox();
+        var (data, mirror) = Folders(s);
+        var plugin = PutMod(data, "Lucky Rock", T0);
+        var before = DataMirror.Settings;
+        DataMirror.Settings = Fast(new StringWriter());
+        try
+        {
+            DataMirror.Sync(data, mirror, true, DataMirror.Settings);
+            DataFolder.Reset(mirror, quiet: true);
+            using var held = HoldLock(mirror, data);
+            var newFile = Path.Combine(s.Dir, "Out.esm");
+            var (code, stdout, stderr) = Edit(plugin, "--out", newFile, "--set-light", "--data", data);
+            Assert.True(code == 0, $"exit {code}\n{stdout}{stderr}");
+            Assert.True(DataFolder.Results.Single().UsedAsIs);
+            Assert.True(File.Exists(newFile));
+        }
+        finally
+        {
+            DataFolder.Reset();
+            DataMirror.Settings = before;
+        }
+    }
+
+    [Fact]
+    public async Task The_exe_stops_edit_but_not_text_when_another_program_holds_the_lock_and_the_copy_is_older()
+    {
+        using var s = new Sandbox();
+        var (data, mirror) = Folders(s);
+        var plugin = PutMod(data, "Old Rock", T0);
+        DataMirror.Sync(data, mirror, true, Fast(new StringWriter()));
+        PutMod(data, "Newer Rock", T0.AddMinutes(5));
+        var newFile = Path.Combine(s.Dir, "Out.esm");
+        using var held = HoldLock(mirror, data);   // this test is the other program: both runs wait their 10 s side by side
+        var edit = Task.Run(() => Run(mirror, "edit", plugin, "--out", newFile, "--set-light", "--data", data, "--quiet"));
+        var text = Task.Run(() => Run(mirror, "text", plugin, "--data", data, "--quiet"));
+        var (code, stdout, stderr) = await edit;
+        var (tcode, tout, terr) = await text;
+        Assert.True(tcode == 0, $"exit {tcode}\n{tout}{terr}");
+        Assert.Contains("Old Rock", tout);
+        Assert.Contains("warning: mirror: another sf-mod-check run is still updating", terr);
+        Assert.True(code == 2, $"exit {code}\n{stdout}{stderr}");
+        Assert.Contains("RESULT: REFUSED (The copy of Mod.esm in the SFMODCHECK_MIRROR folder", stdout);
+        Assert.Contains("Run edit again when the mod manager has finished", stderr);
+        Assert.False(File.Exists(newFile), "a new file was made from the older copy");
+    }
+
     /// <summary>The built program with SFMODCHECK_MIRROR set to mirror (null = not set; ExeTests.RunSplit always clears it).</summary>
     static (int Code, string Stdout, string Stderr) Run(string? mirror, params string[] args)
     {

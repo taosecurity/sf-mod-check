@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.36.1 (unreleased)
+
+### Fixes
+
+- **`edit` stops when it would read an out-of-date copy of its plugin.** With `SFMODCHECK_MIRROR` set, a plugin in the Data folder is read from a copy. When that copy was older than the plugin (another program held the plugin open, or another sf-mod-check run was still updating the copies), `edit` only warned and built the new file from the older version. It now writes nothing, names the plugin and ends with exit code 2. Every other command still reads the older copy with the warning, and a plugin outside the Data folder is never copied. If you used `edit` with `SFMODCHECK_MIRROR` in 0.33.0 to 0.36.0 and saw a "mirror" warning, run it again.
+
 ## 0.36.0 (2026-12-22)
 
 `check` finds two more kinds of mistake that the game doesn't forgive (a quest fragment's cast to a script the quest lacks, and a copied dialogue topic), every command's options are now one declared table that `commands --json` prints, and `ba2 extract` writes textures. Mutagen stays at 0.55.0; BuildKit moves to 0.9.1 and the DMMDeps pin to v0.4.5.

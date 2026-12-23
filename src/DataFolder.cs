@@ -120,6 +120,23 @@ public static class DataFolder
             $"{Path.GetDirectoryName(mapped)} (see the warning above); try again once nothing else is changing the Data folder", path);
     }
 
+    /// <summary>Whether a plugin's copy (a path CopyPath gave) is older than the plugin: this process's sync kept the
+    /// older copy because the plugin couldn't be copied, or used the copies as they were while another run held the lock
+    /// and this one differs from its plugin in size or time. lockHeld says it was the second. False for a path that
+    /// isn't a copy.</summary>
+    public static bool CopyIsOld(string copy, out bool lockHeld)
+    {
+        lockHeld = false;
+        if (RealOf(copy) is not { } real) return false;
+        var name = Path.GetFileName(copy);
+        var sync = Results.First(r => PathCase.Equals(r.Folder, Path.GetDirectoryName(Path.GetFullPath(copy))));
+        if (sync.KeptOld.Contains(name, PathCase)) return true;
+        if (!sync.UsedAsIs) return false;
+        lockHeld = true;
+        var (live, mine) = (new FileInfo(Path.Combine(real, name)), new FileInfo(copy));
+        return !live.Exists || !mine.Exists || live.Length != mine.Length || live.LastWriteTimeUtc != mine.LastWriteTimeUtc;
+    }
+
     /// <summary>The Data folder a copy's folder was made from; null for any other folder.</summary>
     public static string? RealOfFolder(string? dir)
     {
