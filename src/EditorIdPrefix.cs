@@ -112,8 +112,8 @@ public static class EditorIdPrefix
         $"({(ex != null ? System.IO.Path.GetFileName(ex.Path) : "no exceptions file")}), {c.ToRename} to rename, {c.NoEditorId} without an EditorID";
 
     /// <summary>A prefix the option takes: not empty, no spaces or control characters (an EditorID holds neither).</summary>
-    public static string? BadPrefix(string p) =>
-        p.Length == 0 ? "--editorid-prefix needs the prefix every new record's EditorID starts with, for example: --editorid-prefix Abc"
-        : p.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)) ? $"--editorid-prefix takes a prefix with no spaces or control characters, not \"{SafeText.OneLine(p)}\""
+    public static string? BadPrefix(string p, string option = "--editorid-prefix") =>
+        p.Length == 0 ? $"{option} needs the prefix every new record's EditorID starts with, for example: {option} Abc"
+        : p.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)) ? $"{option} takes a prefix with no spaces or control characters, not \"{SafeText.OneLine(p)}\""
         : null;
 }

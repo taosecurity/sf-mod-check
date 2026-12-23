@@ -1,6 +1,6 @@
 // `sf-mod-check copy` (0.37.0): the command line and the text report around CopyRecords.Run.
 //   sf-mod-check copy <plugin> --record <record>... --out <new.esm> [--records-from <file>] [--with-children]
-//                     [--data <dir>] [--masters-dir <dir>]... [--quiet] [--verbose] [--log <file>]
+//                     [--as-new --prefix <prefix>] [--data <dir>] [--masters-dir <dir>]... [--quiet] [--verbose] [--log <file>]
 // Exit 0 = every record copied, 1 = a proof failed (the new file deleted), 2 = refused, couldn't run, or some records left out.
 using System.Text;
 
@@ -12,8 +12,8 @@ static class CopyCommand
 
     public const string Usage =
         "usage: sf-mod-check copy <plugin> --record <record>... --out <new plugin> [--records-from <file>]\n" +
-        "                         [--with-children] [--data <Data folder>] [--masters-dir <folder>]... [--quiet] [--verbose]\n" +
-        "                         [--log <file>]\n" +
+        "                         [--with-children] [--as-new --prefix <prefix>] [--data <Data folder>] [--masters-dir <folder>]...\n" +
+        "                         [--quiet] [--verbose] [--log <file>]\n" +
         "  Copies records from a plugin into a NEW plugin, as overrides: the new plugin changes the same records, and holds them\n" +
         "  as the plugin stores them. The plugin itself is never changed. Its masters are added where a copy needs them, and so\n" +
         "  is the plugin itself when a copied record is its own or links to one of its records.\n" +
@@ -26,6 +26,12 @@ static class CopyCommand
         "  --records-from a text file with one FormKey or console FormID on each line; blank lines and # lines are left out\n" +
         "  --with-children also copy everything that belongs to a named cell, worldspace, quest or topic: its placed objects and\n" +
         "                 navmeshes, its cells, its topics, lines, scenes and branches\n" +
+        "  --as-new       make each named record a new record of the new plugin, with a new FormID, instead of an override. A link\n" +
+        "                 from one new record to another follows the copy; every other link stays. What a record belongs to is\n" +
+        "                 still brought along as an override. Partial forms, deleted records, game settings, navmeshes,\n" +
+        "                 worldspaces and exterior cells can't be new records, so they are left out. Files aren't copied: a new\n" +
+        "                 record uses the original's scripts and models, and a new dialogue line has no voice file.\n" +
+        "  --prefix       with --as-new: the text that goes in front of each new record's EditorID, for example Abc_\n" +
         "  --out          the new plugin file; it must not exist yet, and it can't have the name of the plugin or of one of its\n" +
         "                 masters. It is a full plugin, so an .esl name is refused.\n" +
         "  --data         the game's Data folder, for the masters (default: Steam's usual folder)\n" +
@@ -38,7 +44,7 @@ static class CopyCommand
 
     public static readonly CommandSpec Spec = new("copy", "Copy records from a plugin into a new plugin.")
     {
-        Help = "The copies are overrides of the same records, stored as the plugin has them, and the masters they need are added. " +
+        Help = "The copies are overrides of the same records (with --as-new, new records), stored as the plugin has them, and the masters they need are added. " +
                "The new file is kept only when three proofs pass on it, and the plugin itself is never changed.",
         Arguments = [new("plugin", "The plugin to copy from. It is never changed.", Accepts.Plugin) { Required = true }],
         Options =
@@ -48,6 +54,10 @@ static class CopyCommand
             new("--records-from", "A text file that names the records to copy, with one FormKey or console FormID on each line. Blank lines and # lines are left out.", Accepts.File)
                 { What = "a text file with one FormKey or console FormID on each line", Example = "records.txt" },
             new("--with-children", "Also copy everything that belongs to a named cell, worldspace, quest or topic: its placed objects and navmeshes, its cells, its topics, lines, scenes and branches.", Accepts.Switch),
+            new("--as-new", "Make each named record a new record of the new plugin, with a new FormID, instead of an override. Links between the new records follow the copies, and what a record belongs to is still an override.", Accepts.Switch)
+                { Needs = ["--prefix"] },
+            new("--prefix", "The text that goes in front of each new record's EditorID.", Accepts.Text)
+                { What = "the start of the new EditorIDs, without spaces", Example = "Abc_", ValueName = "prefix", Needs = ["--as-new"] },
             new("--out", "The new plugin file. It must not exist yet, its folder must exist, and it can't have the name of the plugin or of one of its masters.", Accepts.Plugin)
                 { What = "the new plugin's file name", Example = "MyPatch.esm", ValueName = "new plugin", Required = true, Output = true },
             CommonOptions.Data with { Help = "The game's Data folder, for the masters. Without it, Steam's usual folder is used, or the plugin's own folder when Steam's has no Starfield.esm." },
@@ -70,10 +80,10 @@ static class CopyCommand
 
     sealed class Args
     {
-        public string? Input, Out, RecordsFrom, Log;
+        public string? Input, Out, RecordsFrom, Prefix, Log;
         public List<string> Records = [], MastersDirs = [];
         public string DataDir = DataFolder.Default;
-        public bool DataGiven, WithChildren, Quiet, Verbose;
+        public bool DataGiven, WithChildren, AsNew, Quiet, Verbose;
     }
 
     static (Args? Args, string? Error, bool Help) Parse(string[] a)
@@ -93,6 +103,8 @@ static class CopyCommand
         reader.Value("--masters-dir", o.MastersDirs.Add);
         reader.Value("--log", v => { o.Log = v; });
         reader.Switch("--with-children", () => o.WithChildren = true);
+        reader.Switch("--as-new", () => o.AsNew = true);
+        reader.Value("--prefix", v => EditorIdPrefix.BadPrefix(v, "--prefix") is { } bad ? new(bad) : Once(ref o.Prefix, v, "--prefix"));
         reader.Switch("--quiet", () => o.Quiet = true);
         reader.Switch("--verbose", () => o.Verbose = true);
         reader.Argument(v => o.Input == null ? Once(ref o.Input, v, "the plugin")
@@ -101,6 +113,8 @@ static class CopyCommand
         if (help) return (null, null, true);
         if (string.IsNullOrWhiteSpace(o.Input)) return (null, $"give the plugin to copy from, for example: {Example}", false);
         if (o.Records.Count == 0 && o.RecordsFrom == null) return (null, $"name at least one record with --record or --records-from, for example: {Example}", false);
+        if (o.AsNew && o.Prefix == null) return (null, "--as-new needs --prefix, because a new record can't have the original's EditorID, for example: --as-new --prefix Abc_", false);
+        if (o.Prefix != null && !o.AsNew) return (null, "--prefix works only with --as-new, because an override keeps its EditorID; add --as-new or leave --prefix out", false);
         return (o, null, false);
     }
 
@@ -181,7 +195,7 @@ static class CopyCommand
         try
         {
             var records = o.RecordsFrom == null ? o.Records : [.. o.Records, .. ReadRecords(o.RecordsFrom)];
-            outcome = CopyRecords.Run(o.Input!, o.Out, records, o.WithChildren, dataDir, o.MastersDirs, dataIsOwnFolder: dataDir != o.DataDir);
+            outcome = CopyRecords.Run(o.Input!, o.Out, records, o.WithChildren, o.Prefix, dataDir, o.MastersDirs, dataIsOwnFolder: dataDir != o.DataDir);
         }
         catch (EditRefusedException r)
         {
@@ -203,7 +217,14 @@ static class CopyCommand
         sb.AppendLine($"sf-mod-check {version} copy: {SafeText.OneLine(Path.GetFileName(o.Input))} -> {outName}");
         foreach (var r in o.LeftOut) sb.AppendLine($"NOT COPIED: {r.Record.Shown}: {r.Why}");
         if (o.Copied.Count == 0) return (sb.Append($"RESULT: NOT KEPT (none of the {Count(o.LeftOut.Count)} can be copied, so no file was written; {seconds:F1} s)").ToString(), 2);
-        foreach (var r in o.Copied) sb.AppendLine($"copied {r.Shown}{(r.Renumbered > 0 ? $": {r.Renumbered} link{(r.Renumbered == 1 ? "" : "s")} renumbered for the new masters" : "")}{(r.Along ? " (brought along: a record that belongs to it is copied)" : "")}");
+        static string Links(int n) => $"{n} link{(n == 1 ? "" : "s")}";
+        foreach (var r in o.Copied)
+        {
+            var asNew = r.AsNew ? $" as {(r.NewEditorId is { } edid ? SafeText.OneLine(edid) + " " : "")}[{r.NewId:X6}:{outName}]" : "";
+            string[] links = [.. r.Renumbered > 0 ? [$"{Links(r.Renumbered)} renumbered for the new masters"] : Array.Empty<string>(), .. r.Followed > 0 ? [$"{Links(r.Followed)} to other copies"] : Array.Empty<string>()];
+            sb.AppendLine($"copied {r.Shown}{asNew}{(links.Length > 0 ? ": " + string.Join(", ", links) : "")}{(r.Along ? " (brought along: a record that belongs to it is copied)" : "")}");
+        }
+        if (o.AsNew) sb.AppendLine("note: files aren't copied. The new records use the originals' scripts and models, and a new dialogue line has no voice file.");
         foreach (var m in o.Masters) sb.AppendLine($"master {SafeText.OneLine(m.Name)}: {m.Why}");
         foreach (var p in o.Proof) sb.AppendLine($"proof {p.Name}: {(p.Passed ? "passed" : "FAILED")}: {SafeText.OneLine(p.Reason)}");
         if (o.Failed is { } f)
@@ -212,7 +233,7 @@ static class CopyCommand
             return (sb.Append($"RESULT: NOT KEPT (the {f.Name} proof failed; {seconds:F1} s)").ToString(), 1);
         }
         sb.AppendLine($"kept {SafeText.OneLine(o.Out)}");
-        var along = o.Copied.Count(r => r.Along) is > 0 and var n ? $", {n} of them brought along" : "";
+        var along = (o.AsNew ? $", {o.Copied.Count(r => r.AsNew)} of them as new" : "") + (o.Copied.Count(r => r.Along) is > 0 and var n ? $", {n} of them brought along" : "");
         var tail = $"{o.Proof.Count} proofs passed; {outName}; {seconds:F1} s)";
         return o.LeftOut.Count > 0
             ? (sb.Append($"RESULT: INCOMPLETE ({o.Copied.Count} of {Count(o.Copied.Count + o.LeftOut.Count)} copied{along}, {o.LeftOut.Count} left out; {tail}").ToString(), 2)

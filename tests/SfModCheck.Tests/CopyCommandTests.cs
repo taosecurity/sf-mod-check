@@ -1,4 +1,4 @@
-// 0.37.0: `copy` writes records of a plugin as overrides into a new one. Each test builds made-up plugins, runs the built program
+// 0.37.0: `copy` writes records of a plugin into a new one, as overrides or as new records (--as-new). Each test builds made-up plugins, runs the built program
 // (or the command in process, to force a bad write) and reads the new plugin's numbers by its own master list.
 using System.Buffers.Binary;
 using BuildKit;
@@ -206,6 +206,10 @@ public class CopyCommandTests
     [InlineData("name at least one record with --record or --records-from")]
     [InlineData("copy takes one plugin per run", "Other.esm", "--record", "x")]
     [InlineData("give --out once", "--out", "Other.esm", "--record", "x")]
+    [InlineData("--as-new needs --prefix", "--as-new", "--record", "x")]
+    [InlineData("--prefix works only with --as-new", "--prefix", "N_", "--record", "x")]
+    [InlineData("--prefix takes a prefix with no spaces or control characters", "--as-new", "--prefix", "N _", "--record", "x")]
+    [InlineData("--prefix needs the start of the new EditorIDs", "--as-new", "--prefix", "", "--record", "x")]
     [InlineData("is neither a FormKey (000801:MyMod.esm) nor a console FormID", "--records-from", "<list>")]
     public void Wrong_arguments_are_refused(string message, params string[] rest)
     {
@@ -440,6 +444,244 @@ public class CopyCommandTests
             Assert.Contains(more, line);
             Assert.False(File.Exists(New(game)));
             Assert.Empty(Directory.GetDirectories(game.Dir).Where(d => d.Contains(".tmp-")));   // no temporary folder stays
+        }
+        finally { EditProof.CorruptForTest = null; }
+    }
+
+    static uint NextId(string path) => BitConverter.ToUInt32(RawPlugin.Read(path).Header.Subrecords().Single(s => s.Sig == "HEDR").Data, 8);
+
+    /// <summary>New records get IDs from 000800 and the prefix. Links between them follow the copies (DSDL is one Mutagen keeps as bytes),
+    /// and the others stay, so the plugin itself is no master here.</summary>
+    [Theory]
+    [InlineData(PluginStyle.Full)]
+    [InlineData(PluginStyle.Medium)]
+    [InlineData(PluginStyle.Light)]
+    public void As_new_makes_new_records_whose_links_follow_the_copies(PluginStyle style)
+    {
+        using var game = Made(style);
+        var (code, stdout, stderr) = Copy(game, "--record", "B_Misc", "--record", "Mod_K1", "--record", "Mod_K2", "--as-new", "--prefix", "N_");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.StartsWith("RESULT: KEPT (3 records copied, 3 of them as new; 3 proofs passed; ", ExeTests.ResultLine(stdout));
+        Assert.Equal(["Base.esm", "Small2.esm"], GameData.HeaderMasters(New(game)));
+        var records = Records(New(game));
+        Assert.Equal(["N_B_Misc", "N_Mod_K1", "N_Mod_K2"], records.Select(PatchLinksTests.Edid).Order());
+        Assert.Equal([0x01000800u, 0x01000801u, 0x01000802u], records.Select(r => r.FormId).Order());   // Base.esm is the one full master
+        Assert.Equal(0x803u, NextId(New(game)));
+        string Is(string edid) => $"New.esm {Record(New(game), edid).FormId & 0xFFFFFF:X6}";
+        Assert.Equal($"Base.esm 000801, Small2.esm 000802, {Is("N_Mod_K1")}", Links(game, "N_B_Misc", "KWDA"));
+        Assert.Equal(Is("N_Mod_K2"), Links(game, "N_B_Misc", "DSDL"));
+        Assert.Matches(@"(?m)^copied MISC B_Misc \[\w{6}:Base\.esm\] as N_B_Misc \[00080\d:New\.esm\]: (1 link renumbered for the new masters, )?2 links to other copies\r?$", stdout);
+        Assert.Contains("note: files aren't copied.", stdout);
+    }
+
+    /// <summary>A link to a record that isn't copied stays on the original, whatever its number.</summary>
+    [Fact]
+    public void As_new_leaves_other_links_on_the_original()
+    {
+        using var game = Made();
+        var (code, stdout, stderr) = Copy(game, "--record", "B_Misc", "--as-new", "--prefix", "N_");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Equal(["Base.esm", "Small2.esm", "Mod.esm"], GameData.HeaderMasters(New(game)));
+        Assert.Equal("Base.esm 000801, Small2.esm 000802, Mod.esm 000801", Links(game, "N_B_Misc", "KWDA"));
+        Assert.Equal("Mod.esm 000802", Links(game, "N_B_Misc", "DSDL"));
+        Assert.DoesNotContain("to other copies", stdout);
+    }
+
+    /// <summary>The parents of a new record are overrides, and only those of a master are in ONAM. A new cell is in the block of its ID:
+    /// 000800 is 2048, so block 8 and sub-block 4.</summary>
+    [Theory]
+    [InlineData("M_Ref", false, "M_Cell 3 2 0|N_M_Ref 9:M_Cell 6:M_Cell 3 2 0", 1u)]
+    [InlineData("M_FarRef", false, "M_World 0|M_Outside 5 4 1:M_World 0|N_M_FarRef 9:M_Outside 6:M_Outside 5 4 1:M_World 0", 0u)]
+    [InlineData("M_Topic", false, "M_Quest 0|N_M_Topic 10:M_Quest 0", 0u)]
+    [InlineData("M_Cell", true, "N_M_Cell 3 2 0|N_M_Ref 9:N_M_Cell 6:N_M_Cell 3 2 0|N_M_Stays 8:N_M_Cell 6:N_M_Cell 3 2 0", 1u)]
+    [InlineData("M_Quest", true, "N_M_Quest 0|N_M_Topic 10:N_M_Quest 0|N_M_Line 7:N_M_Topic 10:N_M_Quest 0|N_M_Line2 7:N_M_Topic 10:N_M_Quest 0|N_M_Scene 10:N_M_Quest 0|N_M_Branch 10:N_M_Quest 0", 0u)]
+    public void As_new_puts_new_records_in_the_right_groups(string record, bool children, string layout, uint interiors)
+    {
+        using var game = World();
+        var (code, stdout, stderr) = Copy(game, ["--record", record, "--as-new", "--prefix", "N_", .. children ? ["--with-children"] : Array.Empty<string>()]);
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Equal(layout.Split('|').Order(), Layout(game).Order());
+        Assert.Equal(("", interiors), Header(game));
+        Assert.Equal(!children, GameData.HeaderMasters(New(game)).Contains("Mod.esm"));   // only a parent needs it
+        if (record == "M_Cell")
+        {
+            Assert.Equal(0x800u, Record(New(game), "N_M_Cell").FormId & 0xFFFFFF);
+            Assert.Equal((8u, 4u), Block(New(game), "N_M_Cell"));
+        }
+        if (record == "M_Quest") Assert.Equal($"New.esm {Record(New(game), "N_M_Quest").FormId & 0xFFFFFF:X6}", Links(game, "N_M_Topic", "QNAM"));
+    }
+
+    static (uint Block, uint Sub) Block(string path, string cell)
+    {
+        (uint, uint) found = default;
+        using var f = new RawFile(path);
+        var id = Record(path, cell).FormId;
+        var walker = new RawWalker(f, deep: false, (_, _, _) => { });
+        walker.OnRecord = r => { if (r.FormId == id) found = (walker.CurrentGroups.Single(g => g.Type == 2).Label, walker.CurrentGroups.Single(g => g.Type == 3).Label); };
+        walker.Walk();
+        return found;
+    }
+
+    /// <summary>A parent that is brought along is the original's override, so its links don't follow the copies.</summary>
+    [Fact]
+    public void As_new_leaves_a_parents_links_on_the_original()
+    {
+        using var game = new Game();
+        game.Mod("Mod.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(4);
+            var place = b.Mod.Locations.AddNew("M_Place");
+            var cell = new Cell(b.Mod) { EditorID = "M_Cell", Flags = Cell.Flag.IsInteriorCell };
+            cell.Location.SetTo(place);
+            cell.Temporary.Add(new PlacedObject(b.Mod) { EditorID = "M_Ref", Base = new FormLink<IPlaceableObjectGetter>(FormKey.Factory("000800:Base.esm")) });
+            b.Mod.Cells.Add(new CellBlock { BlockNumber = 1, GroupType = GroupTypeEnum.InteriorCellBlock, SubBlocks = new ExtendedList<CellSubBlock> { new CellSubBlock { BlockNumber = 1, GroupType = GroupTypeEnum.InteriorCellSubBlock, Cells = new ExtendedList<Cell> { cell } } } });
+        });
+        var id = Record(Path.Combine(game.Data, "Mod.esm"), "M_Place").FormId & 0xFFFFFF;
+        var (code, stdout, stderr) = Copy(game, "--record", "M_Ref", "--record", "M_Place", "--as-new", "--prefix", "N_");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Equal(["M_Cell", "N_M_Place", "N_M_Ref"], Records(New(game)).Select(PatchLinksTests.Edid).Order());
+        Assert.Equal($"Mod.esm {id:X6}", Links(game, "M_Cell", "XLCN"));
+    }
+
+    /// <summary>Mutagen reads an armor addon's bone modifiers but doesn't list them as links.</summary>
+    [Fact]
+    public void As_new_follows_an_armor_addons_bone_modifiers()
+    {
+        using var game = new Game();
+        game.Mod("Mod.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(4);
+            var bone = b.Mod.BoneModifiers.AddNew("M_Bone");
+            b.Mod.ArmorAddons.AddNew("M_Addon").BoneDataModifiers = new Mutagen.Bethesda.Plugins.Records.GenderedItem<ExtendedList<IFormLinkGetter<IBoneModifierGetter>>>(null!, [new FormLink<IBoneModifierGetter>(bone.FormKey)]);
+        });
+        var (code, stdout, stderr) = Copy(game, "--record", "M_Bone", "--record", "M_Addon", "--as-new", "--prefix", "N_");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Matches(@"as N_M_Addon \[\w{6}:New\.esm\]: 1 link to other copies", stdout);
+        Assert.DoesNotContain("Mod.esm", GameData.HeaderMasters(New(game)));
+    }
+
+    /// <summary>A new cell leaves the block it shared with one that stays an override.</summary>
+    [Fact]
+    public void As_new_moves_only_the_new_cell_to_another_block()
+    {
+        using var game = new Game();
+        game.Mod("Mod.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(4);
+            Cell Made(string edid)
+            {
+                var cell = new Cell(b.Mod) { EditorID = edid, Flags = Cell.Flag.IsInteriorCell };
+                cell.Temporary.Add(new PlacedObject(b.Mod) { EditorID = edid + "Ref", Base = new FormLink<IPlaceableObjectGetter>(FormKey.Factory("000800:Base.esm")) });
+                return cell;
+            }
+            b.Mod.Cells.Add(new CellBlock { BlockNumber = 1, GroupType = GroupTypeEnum.InteriorCellBlock, SubBlocks = new ExtendedList<CellSubBlock> { new CellSubBlock { BlockNumber = 1, GroupType = GroupTypeEnum.InteriorCellSubBlock, Cells = new ExtendedList<Cell> { Made("M_One"), Made("M_Two") } } } });
+        });
+        var (code, stdout, stderr) = Copy(game, "--record", "M_OneRef", "--record", "M_Two", "--as-new", "--prefix", "N_", "--with-children");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Equal(["M_One 3 2 0", "N_M_OneRef 9:M_One 6:M_One 3 2 0", "N_M_Two 3 2 0", "N_M_TwoRef 9:N_M_Two 6:N_M_Two 3 2 0"], Layout(game).Order(StringComparer.Ordinal));
+        Assert.Equal((1u, 1u), Block(New(game), "M_One"));
+        Assert.Equal((9u, 4u), Block(New(game), "N_M_Two"));   // 000801 is 2049
+        Assert.Equal(("", 2u), Header(game));
+        var raw = RawPlugin.Read(New(game));
+        Assert.Equal(raw.ItemCount(), BitConverter.ToInt32(raw.Header.Subrecords().Single(s => s.Sig == "HEDR").Data, 4));
+    }
+
+    [Theory]
+    [InlineData("B_Navm", "a new navmesh needs its own entries in the game's navmesh map")]
+    [InlineData("M_World", "a new worldspace needs cells of its own")]
+    [InlineData("M_Outside", "it is an exterior cell, and its place in the worldspace is taken")]
+    [InlineData("M_Topic", "it is a partial form", 0x4000u)]
+    [InlineData("M_Topic", "it is deleted", 0x20u)]
+    public void What_cant_be_a_new_record_is_left_out_and_named(string record, string reason, uint flag = 0)
+    {
+        using var game = World();
+        var path = Path.Combine(game.Data, "Mod.esm");
+        if (flag != 0)
+        {
+            var raw = RawPlugin.Read(path);
+            var at = (int)PluginEdit.Layout(File.ReadAllBytes(path)).Records.Single(r => r.FormId == Record(path, record).FormId).Offset;
+            var bytes = File.ReadAllBytes(path);
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(at + 8), BitConverter.ToUInt32(bytes, at + 8) | flag);
+            File.WriteAllBytes(path, bytes);
+        }
+        var (code, stdout, stderr) = Copy(game, "--record", record, "--record", "M_Stays", "--as-new", "--prefix", "N_");
+        Assert.True(code == 2, stdout + stderr);
+        Assert.StartsWith("RESULT: INCOMPLETE (2 of 3 records copied, 1 of them as new, 1 of them brought along, 1 left out; ", ExeTests.ResultLine(stdout));
+        Assert.Matches($@"(?m)^NOT COPIED: \w{{4}} {record} \[\w{{6}}:\w+\.esm\]: {reason}", stdout);
+        Assert.Equal(["M_Cell", "N_M_Stays"], Records(New(game)).Select(PatchLinksTests.Edid).Order());
+    }
+
+    [Theory]
+    [InlineData("the new EditorID N_Sword for MISC Sword [", "is taken: Mod.esm has a record with that name", "Sword")]
+    [InlineData("the new EditorID B_Spell for MISC Spell [", "is taken: Base.esm has a record with that name", "Spell")]
+    [InlineData("2 of the records would have the new EditorID N_Twin", "", "000802:Mod.esm", "000803:Mod.esm")]
+    public void A_new_name_that_is_taken_is_refused(string reason, string more, params string[] records)
+    {
+        using var game = new Game();
+        game.Mod("Mod.esm", PluginStyle.Full, b =>
+        {
+            foreach (var edid in new[] { "Sword", "Spell", "Twin", "twin", "n_sword" }) b.Mod.MiscItems.AddNew(edid);
+        });
+        var run = Copy(game, [.. records.SelectMany(r => new[] { "--record", r }), "--as-new", "--prefix", reason.Contains("B_") ? "B_" : "N_"]);
+        Refused(game, reason, run);
+        Assert.Contains(more, run.Stderr);
+    }
+
+    /// <summary>An ERROR the original has already isn't the copy's, although check names the record by its new name.</summary>
+    [Fact]
+    public void As_new_keeps_a_copy_with_the_originals_error()
+    {
+        using var game = new Game();
+        game.Mod("Mod.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(1);
+            b.Mod.MiscItems.AddNew("M_Broken").Keywords = [Keyword("000999:Base.esm")];
+        });
+        Assert.Contains("M_Broken", ExeTests.RunSplit("check", Path.Combine(game.Data, "Mod.esm"), "--data", game.Data).Stdout.Split('\n').Single(l => l.Contains("which doesn't exist")));
+        var (code, stdout, stderr) = Copy(game, "--record", "M_Broken", "--as-new", "--prefix", "N_");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("proof check: passed: no new ERROR (1 in all", stdout);
+    }
+
+    /// <summary>A new record that goes wrong is found.</summary>
+    [Theory]
+    [InlineData("edid", " has the EditorID N_B_Misd, not N_B_Misc")]
+    [InlineData("link", " links to other records in the new file")]
+    [InlineData("unlisted link", "'s DSDL field links to another record in the new file")]
+    [InlineData("next", "the header's next free ID is 000802, and the file holds a record 000802 of its own")]
+    [InlineData("block", " isn't in the same groups as in the original")]
+    public void A_bad_new_record_is_not_kept(string what, string reason)
+    {
+        using var game = what == "block" ? World() : Made();
+        EditProof.CorruptForTest = bytes =>
+        {
+            if (what == "next") { bytes[24 + 6 + 8]--; return bytes; }
+            if (what == "block")
+            {
+                bytes[Enumerable.Range(0, bytes.Length - 24).Single(i => bytes.AsSpan(i, 4).SequenceEqual("GRUP"u8) && bytes[i + 12] == 2) + 8]++;
+                return bytes;
+            }
+            var path = Path.Combine(game.Dir, "bad.esm");
+            File.WriteAllBytes(path, bytes);
+            var raw = RawPlugin.Read(path);
+            var r = raw.Records().Single(r => PatchLinksTests.Edid(r) == "N_B_Misc");
+            var fields = r.Subrecords();
+            var data = fields.Single(f => f.Sig == what switch { "edid" => "EDID", "link" => "KWDA", _ => "DSDL" }).Data;
+            // the last character, or the number the link has in Mod.esm, as if it hadn't been followed
+            if (what == "edid") data[^2]++; else Id(what == "link" ? 0x02000801u : 0x02000802u).CopyTo(data, data.Length - 4);
+            raw.Splice(new Dictionary<uint, BuildKit.RawRecord> { [r.FormId] = r.WithSubrecords(fields) });
+            raw.Write(path);
+            return File.ReadAllBytes(path);
+        };
+        try
+        {
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            string[] records = what == "block" ? ["--record", "M_Cell"] : ["--record", "B_Misc", "--record", "Mod_K1", "--record", "Mod_K2"];
+            var code = CopyCommand.Run(Args(game, [.. records, "--as-new", "--prefix", "N_"]), "0", "", stdout, stderr);
+            Assert.True(code == 1, stdout.ToString() + stderr);
+            Assert.Contains(reason, stdout.ToString().Split('\n').Single(l => l.StartsWith("proof copies: FAILED: ")));
+            Assert.False(File.Exists(New(game)));
         }
         finally { EditProof.CorruptForTest = null; }
     }

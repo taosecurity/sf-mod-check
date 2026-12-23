@@ -104,7 +104,9 @@ static class ItmFields
     /// <summary>What differs between two versions of one plugin's record in the plugin files and not in Mutagen's view (diff,
     /// 0.37.0): the fields Mutagen doesn't know, and the two it reads in part.</summary>
     /// <param name="onePlugin">the two files are versions of one plugin; false for a copy in another one</param>
-    internal static List<(string Sig, string From, string To)> Between(IMajorRecordGetter old, LinkPlaces.Source oldFile, IMajorRecordGetter now, LinkPlaces.Source newFile, bool onePlugin = true)
+    /// <param name="copies">copy --as-new: the records whose links must name their copy</param>
+    internal static List<(string Sig, string From, string To)> Between(IMajorRecordGetter old, LinkPlaces.Source oldFile, IMajorRecordGetter now, LinkPlaces.Source newFile, bool onePlugin = true,
+        IReadOnlyDictionary<FormKey, FormKey>? copies = null)
     {
         var (was, has) = (oldFile.Records[old.FormKey], newFile.Records[now.FormKey]);
         var unknown = Unknown(old, oldFile).Union(Unknown(now, newFile)).ToList();
@@ -112,7 +114,7 @@ static class ItmFields
         foreach (var sig in unknown)
         {
             var (a, b) = (Of(was, sig), Of(has, sig));
-            if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, oldFile, p.Second, newFile, onePlugin))) changed.Add(Values(sig, a, b));
+            if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, oldFile, p.Second, newFile, onePlugin, copies))) changed.Add(Values(sig, a, b));
         }
         foreach (var sig in ReadInPart.Except(unknown))
             if (InPart(sig, Of(was, sig), Of(has, sig)) is { } part) changed.Add(part);
@@ -181,7 +183,7 @@ static class ItmFields
     /// <summary>Whether two fields hold the same value. A link has the number its own plugin's master list gives it, so
     /// two numbers can be one record, and one number two.</summary>
     /// <param name="onePlugin">the two are versions of one plugin, so a link to a record of its own is the same one, whatever the files' names</param>
-    static bool Same(byte[] a, LinkPlaces.Source from, byte[] b, LinkPlaces.Source other, bool onePlugin = false)
+    static bool Same(byte[] a, LinkPlaces.Source from, byte[] b, LinkPlaces.Source other, bool onePlugin = false, IReadOnlyDictionary<FormKey, FormKey>? copies = null)
     {
         if (a.Length != b.Length) return false;
         for (int i = 0; i < a.Length; i++)
@@ -190,6 +192,7 @@ static class ItmFields
             {
                 var (x, y) = (BitConverter.ToUInt32(a, i), BitConverter.ToUInt32(b, i));
                 var (p, q) = (from.Decode(x), other.Decode(y));
+                if (copies != null && copies.TryGetValue(new FormKey(ModKey.FromFileName(p.File), p.Local), out var copy)) p = (copy.ModKey.FileName, copy.ID);
                 bool one = p.Local == q.Local && (onePlugin && (p.File == from.Name || q.File == other.Name) ? p.File == from.Name && q.File == other.Name
                     : p.File.Equals(q.File, StringComparison.OrdinalIgnoreCase));
                 if (x != y && one && from.MayBeLink(x)) { i += 3; continue; }

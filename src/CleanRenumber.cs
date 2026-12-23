@@ -7,7 +7,8 @@ using System.Buffers.Binary;
 namespace SfModCheck;
 
 /// <summary>Re-encodes FormIDs stored in one file (a master) for another file's master list (the plugin).</summary>
-internal sealed class IdRecode(IdMap from, IdMap to, Func<string, Style> fileStyle)
+/// <param name="copies">copy --as-new: the new number of each record (its file in lower case, its local ID) whose copy a link must name</param>
+internal sealed class IdRecode(IdMap from, IdMap to, Func<string, Style> fileStyle, IReadOnlyDictionary<(string File, uint Local), uint>? copies = null)
 {
     /// <summary>The plugin's style list a file is in (null when the plugin doesn't list it).</summary>
     Style? ListOf(string file)
@@ -34,6 +35,7 @@ internal sealed class IdRecode(IdMap from, IdMap to, Func<string, Style> fileSty
     public uint? Recode(uint v)
     {
         if (Names(v) is not var (file, local)) return null;
+        if (copies != null && copies.TryGetValue((file.ToLowerInvariant(), local), out var copy)) return copy;
         if (ListOf(file) is not { } written) return null;
         var list = to.List(written);
         int idx = -1;
