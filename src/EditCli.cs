@@ -202,7 +202,7 @@ public static class EditCommand
             return $"won't write the log to {shown}: a ':' after the drive writes into another file or folder (an NTFS stream). Give --log a plain path, {example}";
         if (ProtectedName(full)) return $"won't write the log to {shown}: that name is a plugin, archive or script. Give --log a .txt file, {example}";
         if (DiffCommand.RealPath(full, out var why, out var kind) is not { } real)
-            return $"can't use --log {shown}: {why}, so edit can't make sure it isn't the input or --out. {DiffCommand.PathHint(kind, "--log")}, {example}";
+            return $"can't use --log {shown}: {why}, so it can't be told whether it is the input or --out. {DiffCommand.PathHint(kind, "--log")}, {example}";
         if (ProtectedName(real))
             return $"won't write the log to {shown}: its real path is {SafeText.OneLine(real)}, a plugin, archive or script. Give --log a .txt file, {example}";
         foreach (var (other, name) in new[] { (input, "the input"), (outPath, "--out") })
@@ -257,10 +257,27 @@ public static class EditCommand
         return o.ToJsonString(Indented);
     }
 
-    static string SafeFullPath(string p)
+    internal static string SafeFullPath(string p)
     {
         try { return Path.GetFullPath(p); }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return p; }
+    }
+
+    /// <summary>The Data folder a run reads, and why that one: with no --data and no game in Steam's usual place, the plugin's
+    /// own folder stands in (masters are looked for there first anyway).</summary>
+    internal static (string Dir, string Why) DataFor(string input, string dataDir, bool given)
+    {
+        if (given) return (dataDir, "from --data");
+        if (!TriageCommand.HasStarfield(dataDir))
+        {
+            try
+            {
+                if (Path.GetDirectoryName(Path.GetFullPath(input)) is { } own && Directory.Exists(own))
+                    return (own, "the plugin's own folder (Steam's usual folder has no Starfield.esm; give --data for another one)");
+            }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { /* the input is refused later */ }
+        }
+        return (dataDir, "Steam's usual folder (no --data given)");
     }
 
     static int RunLogged(string[] a, string version, string byline, TextWriter stdout, TextWriter stderr, ref bool json, ref string input, ref string outPath)
@@ -305,21 +322,7 @@ public static class EditCommand
         if (o.DataGiven && !Directory.Exists(o.DataDir))
             return Stop($"the Data folder {SafeFullPath(o.DataDir)} doesn't exist",
                 $"can't use --data {SafeFullPath(o.DataDir)}: that folder doesn't exist. Give the game's Data folder, the one that holds Starfield.esm (a path with spaces needs quotes around it).");
-        var dataDir = o.DataDir;
-        var dataWhy = o.DataGiven ? "from --data" : "Steam's usual folder (no --data given)";
-        if (!o.DataGiven && !TriageCommand.HasStarfield(dataDir))
-        {
-            // no game in Steam's usual place: the plugin's own folder stands in (masters are looked for there first anyway)
-            try
-            {
-                if (Path.GetDirectoryName(Path.GetFullPath(o.Input)) is { } own && Directory.Exists(own))
-                {
-                    dataDir = own;
-                    dataWhy = "the plugin's own folder (Steam's usual folder has no Starfield.esm; give --data for another one)";
-                }
-            }
-            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { /* the input is refused below */ }
-        }
+        var (dataDir, dataWhy) = DataFor(o.Input, o.DataDir, o.DataGiven);
         Log.Write($"Data folder: {SafeFullPath(dataDir)}: {dataWhy}");
         Log.Write($"edits asked for: {(o.Plan.DropMaster != null ? $"drop-master {o.Plan.DropMaster}; " : "")}{(o.Plan.SetLight ? "set-light; " : "")}{o.Plan.Texts.Count} set-text");
 

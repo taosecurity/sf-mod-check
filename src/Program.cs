@@ -23,6 +23,7 @@
 //   sf-mod-check ba2 list|extract <archive> ... (lists or extracts a BA2's files: Ba2Command.cs, 0.22.0; exit 0, 1 or 2)
 //   sf-mod-check voice-format <input>... (a report of voice files' formats and lip files: VoiceFormatCommand.cs, 0.23.0; exit 0 or 2)
 //   sf-mod-check edit <plugin> --out <new> ...  (a few safe edits written to a new, proved file: EditCli.cs, 0.25.0; exit 0, 1 or 2)
+//   sf-mod-check copy <plugin> --record <record>... --out <new>  (records as overrides in a new, proved plugin: CopyCommand.cs, 0.37.0; exit 0, 1 or 2)
 //   sf-mod-check clean <plugin | archive | folder> [...]  (xEdit Quick Auto Clean parity into a new folder: CleanCommand.cs, 0.34.0; exit 0, 1 or 2)
 //   sf-mod-check commands [--json]               (this tool's own commands, as text or as the PMT command list: CommandsCommand.cs, 0.36.0; exit 0 or 2)
 //   sf-mod-check <plugin> [...]                  (same as check: older callers, and a plugin dropped on the exe)
@@ -171,6 +172,7 @@ int Dispatch(string[] args)
     if (args.Length > 0 && args[0] == "cell") return CellCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.27.0
     if (args.Length > 0 && args[0] == "voice-format") return VoiceFormatCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.23.0
     if (args.Length > 0 && args[0] == "edit") return EditCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.25.0
+    if (args.Length > 0 && args[0] == "copy") return CopyCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.37.0
     if (args.Length > 0 && args[0] == "clean") return CleanCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.34.0
     if (args.Length > 0 && args[0] == "commands") return CommandsCommand.Run(args.Skip(1).ToArray(), Version);   // 0.36.0
     var rest = args.Length > 0 && args[0] == "check" ? args.Skip(1).ToArray() : args;

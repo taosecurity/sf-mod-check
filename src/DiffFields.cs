@@ -261,10 +261,10 @@ public static class DiffFields
 
     /// <summary>One version's plugin file with these records as it stores them. A master that isn't found or isn't a plugin was
     /// taken as full by the index, so it is here too.</summary>
-    static PatchLinks.Source Stored(RecordIndex ix, Dictionary<RecKey, IMajorRecordGetter> read, IEnumerable<(RecKey Key, RecInfo At)> records, Func<string, string?>? master)
+    static LinkPlaces.Source Stored(RecordIndex ix, Dictionary<RecKey, IMajorRecordGetter> read, IEnumerable<(RecKey Key, RecInfo At)> records, Func<string, string?>? master)
     {
         var path = new ModPath(ModKey.FromFileName(Path.GetFileName(ix.Path)), ix.Path);
-        var source = new PatchLinks.Source(path.ModKey.FileName, () => new RawFile(ix.Path), ix.Header.Style, [.. ix.Header.Masters],
+        var source = new LinkPlaces.Source(path.ModKey.FileName, () => new RawFile(ix.Path), ix.Header.Style, [.. ix.Header.Masters],
             SeparatedMasterPackage.Factory(GameRelease.Starfield, path, Styles(ix)),
             m => BuildKit.GameData.IsPlainPluginName(m) && master?.Invoke(m) is { } p && RawHeader.Read(p) != null ? p : null, ix.MasterStyles);
         source.Load(records.Where(r => read.ContainsKey(r.Key)).Select(r => (read[r.Key].FormKey, r.At)));

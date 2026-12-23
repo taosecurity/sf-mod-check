@@ -39,10 +39,10 @@ static class ItmFields
 
     /// <summary>The candidates that differ after all.</summary>
     /// <param name="lastFirst">the plugins with the candidates and their masters, the last to load first</param>
-    internal static List<Change> Find(IReadOnlyList<Candidate> candidates, IReadOnlyList<PatchLinks.Source> lastFirst)
+    internal static List<Change> Find(IReadOnlyList<Candidate> candidates, IReadOnlyList<LinkPlaces.Source> lastFirst)
     {
-        var found = candidates.ToDictionary(c => c, _ => new List<PatchLinks.Source>());   // its master versions, down to a full one
-        var selves = new Dictionary<string, PatchLinks.Source>(StringComparer.OrdinalIgnoreCase);
+        var found = candidates.ToDictionary(c => c, _ => new List<LinkPlaces.Source>());   // its master versions, down to a full one
+        var selves = new Dictionary<string, LinkPlaces.Source>(StringComparer.OrdinalIgnoreCase);
         foreach (var source in lastFirst)
         {
             var key = ModKey.FromFileName(source.Name);
@@ -73,9 +73,9 @@ static class ItmFields
         return changes;
     }
 
-    static bool IsPartial(PatchLinks.Stored r) => (r.Flags & FieldCompare.PartialFormFlag) != 0;
+    static bool IsPartial(LinkPlaces.Stored r) => (r.Flags & FieldCompare.PartialFormFlag) != 0;
 
-    static List<(string Sig, string From, string To)> Differs(Candidate c, PatchLinks.Source self, List<PatchLinks.Source> versions)
+    static List<(string Sig, string From, string To)> Differs(Candidate c, LinkPlaces.Source self, List<LinkPlaces.Source> versions)
     {
         var fk = c.Copy.FormKey;
         if (versions.Count == 0) throw new InvalidDataException("no master's file holds a version of it");
@@ -98,12 +98,13 @@ static class ItmFields
             if (InPart(sig, Of(Holder(sig).Records[fk], sig), Of(mine, sig)) is { } part) changed.Add(part);
         return changed;
 
-        PatchLinks.Source Holder(string sig) => versions.FirstOrDefault(v => Of(v.Records[fk], sig).Count > 0) ?? versions[^1];
+        LinkPlaces.Source Holder(string sig) => versions.FirstOrDefault(v => Of(v.Records[fk], sig).Count > 0) ?? versions[^1];
     }
 
     /// <summary>What differs between two versions of one plugin's record in the plugin files and not in Mutagen's view (diff,
     /// 0.37.0): the fields Mutagen doesn't know, and the two it reads in part.</summary>
-    internal static List<(string Sig, string From, string To)> Between(IMajorRecordGetter old, PatchLinks.Source oldFile, IMajorRecordGetter now, PatchLinks.Source newFile)
+    /// <param name="onePlugin">the two files are versions of one plugin; false for a copy in another one</param>
+    internal static List<(string Sig, string From, string To)> Between(IMajorRecordGetter old, LinkPlaces.Source oldFile, IMajorRecordGetter now, LinkPlaces.Source newFile, bool onePlugin = true)
     {
         var (was, has) = (oldFile.Records[old.FormKey], newFile.Records[now.FormKey]);
         var unknown = Unknown(old, oldFile).Union(Unknown(now, newFile)).ToList();
@@ -111,7 +112,7 @@ static class ItmFields
         foreach (var sig in unknown)
         {
             var (a, b) = (Of(was, sig), Of(has, sig));
-            if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, oldFile, p.Second, newFile, onePlugin: true))) changed.Add(Values(sig, a, b));
+            if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, oldFile, p.Second, newFile, onePlugin))) changed.Add(Values(sig, a, b));
         }
         foreach (var sig in ReadInPart.Except(unknown))
             if (InPart(sig, Of(was, sig), Of(has, sig)) is { } part) changed.Add(part);
@@ -164,10 +165,10 @@ static class ItmFields
 
     static string Hex(List<byte[]> fields) => fields.Count == 0 ? None : string.Join(" ", fields.Select(Convert.ToHexString));
 
-    internal static List<byte[]> Of(PatchLinks.Stored r, string sig) => r.Fields.Where(f => f.Sig == sig).Select(f => f.Data).ToList();
+    internal static List<byte[]> Of(LinkPlaces.Stored r, string sig) => r.Fields.Where(f => f.Sig == sig).Select(f => f.Data).ToList();
 
     /// <summary>The fields Mutagen doesn't know; every field when it can't write the record.</summary>
-    static List<string> Unknown(IMajorRecordGetter copy, PatchLinks.Source source)
+    static List<string> Unknown(IMajorRecordGetter copy, LinkPlaces.Source source)
     {
         try { return PatchFields.NotWritten(copy, source); }
         catch (Exception e) when (Fatal.Recoverable(e))
@@ -180,7 +181,7 @@ static class ItmFields
     /// <summary>Whether two fields hold the same value. A link has the number its own plugin's master list gives it, so
     /// two numbers can be one record, and one number two.</summary>
     /// <param name="onePlugin">the two are versions of one plugin, so a link to a record of its own is the same one, whatever the files' names</param>
-    static bool Same(byte[] a, PatchLinks.Source from, byte[] b, PatchLinks.Source other, bool onePlugin = false)
+    static bool Same(byte[] a, LinkPlaces.Source from, byte[] b, LinkPlaces.Source other, bool onePlugin = false)
     {
         if (a.Length != b.Length) return false;
         for (int i = 0; i < a.Length; i++)
@@ -200,20 +201,20 @@ static class ItmFields
     }
 
     /// <summary>A plugin and its open masters, for Find.</summary>
-    internal static List<PatchLinks.Source> Sources(MasterSet masters, Func<Func<string, string>, IReadOnlyCache<IModMasterStyledGetter, ModKey>, PatchLinks.Source> self)
+    internal static List<LinkPlaces.Source> Sources(MasterSet masters, Func<Func<string, string>, IReadOnlyCache<IModMasterStyledGetter, ModKey>, LinkPlaces.Source> self)
     {
         string PathOf(string file) => masters.Locate(file) ?? throw new FileNotFoundException($"{SafeText.OneLine(file)} isn't found");
         var styles = masters.ReadParams().MasterFlagsLookup!;
         return masters.LoadOrder.Reverse().Select(m => Source(m.ModKey.FileName.String, PathOf, styles)).Prepend(self(PathOf, styles)).ToList();
     }
 
-    internal static PatchLinks.Source Source(string name, Func<string, string> pathOf, IReadOnlyCache<IModMasterStyledGetter, ModKey> styles, string? path = null) =>
+    internal static LinkPlaces.Source Source(string name, Func<string, string> pathOf, IReadOnlyCache<IModMasterStyledGetter, ModKey> styles, string? path = null) =>
         new(name, path ?? pathOf(name), SeparatedMasterPackage.Factory(GameRelease.Starfield, new ModPath(ModKey.FromFileName(name), path ?? pathOf(name)), styles), pathOf);
 
     /// <summary>These plugins of a load order, for Find.</summary>
-    internal static List<PatchLinks.Source> Sources(IReadOnlyList<PluginInfo> plugins, Func<PluginInfo, bool> which)
+    internal static List<LinkPlaces.Source> Sources(IReadOnlyList<PluginInfo> plugins, Func<PluginInfo, bool> which)
     {
         var styles = new LoadOrder<IModMasterStyledGetter>(plugins.Select(p => (IModMasterStyledGetter)p.Mod));
-        return plugins.Where(which).OrderByDescending(p => p.Index).Select(p => Source(p.FileName, PatchLinks.Source.PathIn(plugins), styles)).ToList();
+        return plugins.Where(which).OrderByDescending(p => p.Index).Select(p => Source(p.FileName, LinkPlaces.Source.PathIn(plugins), styles)).ToList();
     }
 }

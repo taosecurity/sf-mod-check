@@ -46,7 +46,7 @@ public static class Overrides
     /// with placed references), so a caller can name the fields that changed with the same master lookup. An exception
     /// it throws counts the override as not compared. check and triage pass nothing, so nothing changes for them.</param>
     internal static (List<IMajorRecordGetter> Itms, int NotCompared) FindItms(IMajorRecordGetterEnumerable plugin,
-        IEnumerable<IMajorRecordGetter> overrides, ILinkCache masters, Func<List<PatchLinks.Source>>? stored, Action<IMajorRecordGetter, IMajorRecordGetter>? compared = null,
+        IEnumerable<IMajorRecordGetter> overrides, ILinkCache masters, Func<List<LinkPlaces.Source>>? stored, Action<IMajorRecordGetter, IMajorRecordGetter>? compared = null,
         Action<ItmFields.Change>? storedChange = null)
     {
         var itms = new List<IMajorRecordGetter>();

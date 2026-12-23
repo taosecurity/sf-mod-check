@@ -44,6 +44,7 @@ public static class CheckCli
         "       sf-mod-check ba2 find <pattern> [--plugins <Plugins.txt> | --mo2 <MO2 folder>] [--archives <folder>] [--json] [...]   (sf-mod-check ba2 find --help)\n" +
         "       sf-mod-check voice-format <plugin | archive.ba2 | folder>... [--quiet] [--verbose] [--log <file>]   (sf-mod-check voice-format --help)\n" +
         "       sf-mod-check edit <plugin> --out <new plugin> [--drop-master <master>] [--set-light] [--set-text <record> --text \"<text>\"]... [--json] [...]   (sf-mod-check edit --help)\n" +
+        "       sf-mod-check copy <plugin> --record <record>... --out <new plugin> [--records-from <file>] [...]   (sf-mod-check copy --help)\n" +
         "       sf-mod-check commands [--json]   (sf-mod-check commands --help)\n" +
         "       sf-mod-check --version";
 

@@ -37,7 +37,7 @@ static class PatchFields
         foreach (var from in plan.Records.SelectMany(r => r.MadeFrom).GroupBy(m => m.Plugin.Index).OrderBy(g => g.Key))
         {
             var plugin = from.First().Plugin;
-            var source = new PatchLinks.Source(plugin, lo, game);
+            var source = new LinkPlaces.Source(plugin, lo, game);
             source.Load(from.Select(m => m.Copy.FormKey).ToList());
             foreach (var (_, copy) in from)
                 if (Problem(copy, source) is { } text) Add(copy.FormKey, text);
@@ -90,7 +90,7 @@ static class PatchFields
         if (kept.Count == 0) return 0;
         using var game = new GameData(dataDir, overDirs.Count > 0 ? overDirs : null);
         foreach (var m in masters) game.Open(m);
-        var number = PatchLinks.Numbers(path, game);
+        var number = LinkPlaces.Numbers(path, game);
         var patch = RawPlugin.Read(path);
         var stored = patch.ByFormId();
         var replace = new Dictionary<uint, BuildKit.RawRecord>();
@@ -113,7 +113,7 @@ static class PatchFields
         return changed;
     }
 
-    static string? Problem(IMajorRecordGetter copy, PatchLinks.Source source)
+    static string? Problem(IMajorRecordGetter copy, LinkPlaces.Source source)
     {
         List<string> lost;
         try { lost = NotWritten(copy, source); }
@@ -127,7 +127,7 @@ static class PatchFields
     /// <summary>The fields in the plugin file's copy of a record (loaded into source) that Mutagen doesn't know, or reads as
     /// empty: it writes fewer of them than the file has, or fewer that hold data. The patch would lose them, and Mutagen's
     /// view of the record lacks them (ItmFields).</summary>
-    internal static List<string> NotWritten(IMajorRecordGetter copy, PatchLinks.Source source)
+    internal static List<string> NotWritten(IMajorRecordGetter copy, LinkPlaces.Source source)
     {
         var written = Written(copy, source.Package).ToLookup(f => f.Sig, f => f.Data.Length > 0);
         return source.Records[copy.FormKey].Fields.GroupBy(f => f.Sig, f => f.Data.Length > 0)

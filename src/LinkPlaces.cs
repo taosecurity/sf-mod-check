@@ -1,0 +1,482 @@
+// Where the links of a record are in its stored bytes (0.37.0; from PatchLinks, 0.36.1). Mutagen lists most links, and
+// BuildKit's RecordCopy also knows the fields with links that Mutagen keeps as plain bytes, so nothing here repeats that list.
+// A plugin's records are put into a small plugin of the same name and masters, and written again under another master list
+// twice: by Mutagen alone and by RecordCopy. A number that changed is a link. patch (PatchLinks) writes them under the
+// patch's own master list; copy (Find) under one where every number changes, so it sees every link.
+// Design: NOTES.md, "0.37.0", "Step 5, design of `copy`".
+using System.Buffers.Binary;
+using System.Text;
+using BuildKit;
+using Mutagen.Bethesda;
+using Mutagen.Bethesda.Plugins;
+using Mutagen.Bethesda.Plugins.Masters;
+using Mutagen.Bethesda.Plugins.Records;
+using Mutagen.Bethesda.Starfield;
+using SfModCheck.Conflict;
+
+namespace SfModCheck;
+
+static class LinkPlaces
+{
+    internal const uint FirstModId = 0x800;     // below it a number is nearly always a count, an index or an alias
+    internal const uint FirstStandIn = 0xF00001;   // FormIDs for the records in the small plugins: far above any real record's
+    const string ReferenceName = "sfmodcheck-links.esm";
+
+    /// <summary>A record as the plugin file has it, without its EDID. Its fields are read on first use, so a damaged record
+    /// fails on its own and not with its plugin's others.</summary>
+    internal sealed class Stored(BuildKit.RawRecord raw)
+    {
+        List<(string Sig, byte[] Data)>? fields;
+        public string Sig => raw.Type;
+        public uint Flags => raw.Flags;
+        public ushort FormVersion => raw.FormVersion;
+        public List<(string Sig, byte[] Data)> Fields => fields ??= raw.Subrecords().Where(s => s.Sig != "EDID").ToList();
+    }
+
+    internal static uint U32(byte[] d, int at) => BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(at));
+
+    /// <summary>The number a plugin file stores for a record, or null when the record's file is neither the plugin nor one of
+    /// its masters. Mutagen's own mapping, which RecordCopy uses too.</summary>
+    internal static Func<string, uint, uint?> Numbers(string path, GameData game) => Numbers(PackageOf(path, game));
+
+    static IReadOnlySeparatedMasterPackage PackageOf(string path, GameData game) =>
+        SeparatedMasterPackage.Factory(GameRelease.Starfield, new ModPath(path), game.MasterStyles);
+
+    static Func<string, uint, uint?> Numbers(IReadOnlySeparatedMasterPackage p) =>
+        (file, id) => p.TryLookupModKey(ModKey.FromFileName(file), true, out var style, out var index) ? FormID.Factory(style, index, id).Raw : null;
+
+    /// <summary>A plugin that holds a version of a record, read raw.</summary>
+    internal sealed class Source
+    {
+        public readonly string Name;
+        /// <summary>The plugin's file, or null for one held in memory.</summary>
+        public readonly string? FilePath;
+        public readonly List<string> Masters;
+        public readonly Dictionary<FormKey, Stored> Records = new();
+        /// <summary>Its masters as Mutagen maps them.</summary>
+        public readonly IReadOnlySeparatedMasterPackage Package;
+        /// <summary>The stored FormID of a record of its own, which shows how it stores those; null when it has none.</summary>
+        public uint? OwnRecord { get { Scan(); return ownRecord; } }
+        /// <summary>The number of record 0 for each index its own records are stored under. More than one when some are stored
+        /// past the end of its master list, which Mutagen and xEdit read as its own.</summary>
+        public HashSet<uint> OwnFirsts { get { Scan(); return ownFirsts!; } }
+        uint? ownRecord;
+        HashSet<uint>? ownFirsts;
+        readonly Dictionary<string, Style> styles = new(StringComparer.OrdinalIgnoreCase);
+        readonly IdMap ids;
+        public IdMap Ids => ids;
+        readonly Func<RawFile> open;
+        readonly Func<string, string?> pathOf;
+        readonly Func<string, uint, uint?> numbers;
+        readonly Dictionary<string, HashSet<uint>> newRecords = new(StringComparer.OrdinalIgnoreCase);
+
+        public Source(PluginInfo plugin, LoadOrderSetup lo, GameData game) : this(plugin.FileName, plugin.Path, Opened(plugin, game), PathIn(lo.Plugins)) { }
+
+        /// <param name="pathOf">the file of a master, by its name</param>
+        public Source(string name, string path, IReadOnlySeparatedMasterPackage package, Func<string, string> pathOf)
+            : this(name, () => new RawFile(path), RawHeader.Read(path)!.Style, GameData.HeaderMasters(path), package, pathOf) => FilePath = path;
+
+        /// <param name="pathOf">the file of a master, or null when it isn't found</param>
+        /// <param name="masterStyles">the masters' styles, when they are known already (diff goes on without a master)</param>
+        public Source(string name, Func<RawFile> open, Style style, List<string> masters, IReadOnlySeparatedMasterPackage package, Func<string, string?> pathOf,
+            IReadOnlyDictionary<string, Style>? masterStyles = null)
+        {
+            foreach (var (m, s) in masterStyles ?? new Dictionary<string, Style>()) styles[m] = s;
+            Name = name;
+            Masters = masters;
+            this.open = open;
+            this.pathOf = pathOf;
+            styles[name] = style;
+            ids = Map(name, masters);
+            numbers = Numbers(Package = package);
+        }
+
+        internal static Func<string, string> PathIn(IReadOnlyList<PluginInfo> plugins) => file => plugins.First(p => p.FileName.Equals(file, StringComparison.OrdinalIgnoreCase)).Path;
+
+        static IReadOnlySeparatedMasterPackage Opened(PluginInfo plugin, GameData game)
+        {
+            foreach (var m in GameData.HeaderMasters(plugin.Path)) game.Open(m);
+            game.Open(plugin.FileName);
+            return PackageOf(plugin.Path, game);
+        }
+
+        void Scan()
+        {
+            if (ownFirsts != null) return;
+            var firsts = new HashSet<uint>();
+            Walk(open, (_, r) =>
+            {
+                if (ids.DecodeAsRead(r.FormId).File != ids.Self) return;
+                ownRecord ??= r.FormId;
+                firsts.Add(FirstOf(r.FormId));
+            });
+            ownFirsts = firsts;
+        }
+
+        IdMap Map(string file, List<string> masters) => new(file, StyleOf(file), masters.Select(m => (m, StyleOf(m))));
+
+        Style StyleOf(string file) => styles.TryGetValue(file, out var s) ? s : styles[file] = pathOf(file) is { } path ? RawHeader.Read(path)!.Style : Style.Full;
+
+        static void Walk(Func<RawFile> open, Action<RawFile, RawRecord> each)
+        {
+            using var f = open();
+            new RawWalker(f, deep: false, (_, _, _) => { }) { OnRecord = r => each(f, r) }.Walk();
+        }
+
+        /// <summary>The number of record 0 of the file a stored number belongs to.</summary>
+        public static uint FirstOf(uint number) => number & ((number >> 24) switch { 0xFE => 0xFFFFF000, 0xFD => 0xFFFF0000, _ => 0xFF000000 });
+
+        /// <summary>The number of a master's or its own record 0, as the plugin stores it.</summary>
+        uint First(string file) => file == ids.Self && OwnRecord is { } own ? FirstOf(own) : numbers(file, 0)!.Value;
+
+        /// <summary>The number the plugin stores for a record; null when its file is neither the plugin nor one of its masters.</summary>
+        public uint? Number(string file, uint local) => numbers(file, local);
+
+        /// <summary>Whether any of its links has another number in the patch.</summary>
+        public bool MovesIn(Func<string, uint, uint?> inPatch) =>
+            Masters.Any(m => inPatch(m, 0) != First(m)) || OwnFirsts.Any(f => inPatch(Name, 0) != f);
+
+        /// <summary>The file and local ID a stored number means.</summary>
+        public (string File, uint Local) Decode(uint number)
+        {
+            var (file, local, _, _) = ids.DecodeAsRead(number);
+            return (file, IdMap.Mask(local, StyleOf(file)));
+        }
+
+        /// <summary>Whether the file a stored number points into has a record of its own there. A file that isn't found may have it.</summary>
+        public bool Exists(string file, uint local)
+        {
+            if (!newRecords.TryGetValue(file, out var set))
+            {
+                bool self = file == ids.Self;
+                var path = self ? null : pathOf(file);
+                if (!self && path is null) return true;
+                newRecords[file] = set = new();
+                var map = self ? ids : Map(file, GameData.HeaderMasters(path!));
+                Walk(self ? open : () => new RawFile(path!), (_, r) => { var d = map.DecodeAsRead(r.FormId); if (d.File == map.Self) set.Add(IdMap.Mask(d.Local, map.SelfStyle)); });
+            }
+            return set.Contains(local);
+        }
+
+        /// <summary>Whether a stored number is that of a record that exists. An index past the end of the master list means the
+        /// plugin itself, but counts only when it stores its own records so: nearly every float is such a number.</summary>
+        public bool MayBeLink(uint number)
+        {
+            var (file, local) = Decode(number);
+            return local >= FirstModId && (file != Name || OwnFirsts.Contains(FirstOf(number))) && Exists(file, local);
+        }
+
+        public void Load(List<FormKey> keys)
+        {
+            var want = keys.ToLookup(k => k.ID);
+            Walk(open, (f, r) =>
+            {
+                var (file, local, _, _) = ids.DecodeAsRead(r.FormId);
+                var k = want[file == ids.Self ? IdMap.Mask(local, ids.SelfStyle) : local]
+                    .FirstOrDefault(k => k.ModKey.FileName.String.Equals(file, StringComparison.OrdinalIgnoreCase));
+                if (k.IsNull) return;
+                Records[k] = new(new(r.Sig, r.FormId, r.Flags, f.Span(r.Offset, 24 + (int)r.Size).ToArray()));
+            });
+        }
+
+        /// <summary>Loads records whose places in the file are known.</summary>
+        public void Load(IEnumerable<(FormKey Key, RecInfo At)> records)
+        {
+            using var f = open();
+            foreach (var (k, r) in records)
+                Records[k] = new(new(r.Sig, r.FormId, r.Flags, f.Span(r.Offset, 24 + (int)BitConverter.ToUInt32(f.Span(r.Offset + 4, 4))).ToArray()));
+        }
+
+        /// <summary>The file and first number the stand-in records take: a full master, so they count as changed copies of its records.</summary>
+        public (string File, uint First) StandIns()
+        {
+            var full = Masters.FirstOrDefault(m => StyleOf(m) == Style.Full);
+            if (full is null && ids.SelfStyle != Style.Full) throw new InvalidOperationException($"{Name} has no full master");
+            return (full ?? Name, First(full ?? ids.Self));
+        }
+    }
+
+    /// <summary>A record written under another master list: its fields as Mutagen writes them and as RecordCopy does (null when that
+    /// one can't take the record), and the links Mutagen lists in it.</summary>
+    internal sealed record Both(List<(string Sig, byte[] Data)>? Mutagens, List<(string Sig, byte[] Data)>? Right, HashSet<FormKey> Listed);
+
+    /// <summary>The records of one plugin, written under another master list by RecordCopy and by Mutagen alone.</summary>
+    /// <param name="order">the master list: every master of the plugin and the plugin itself are in it</param>
+    /// <param name="withLinks">whether Both.Listed is filled (patch doesn't need it)</param>
+    internal sealed class Rewritten(Source source, GameData game, IReadOnlyList<string> order, string work, string command, bool withLinks)
+    {
+        static readonly HashSet<string> InCell = ["REFR", "ACHR", "NAVM", "PGRE", "PHZD", "PMIS", "PARW", "PBAR", "PBEA", "PCON", "PFLA"];
+        static readonly HashSet<string> InQuest = ["DIAL", "SCEN", "DLBR"];
+        int folders;
+
+        public Dictionary<FormKey, Both> Run()
+        {
+            var found = new Dictionary<FormKey, Both>();
+            // RecordCopy takes no navmeshes, so those go through Mutagen alone. So does a plugin with its own records under more
+            // than one index: RecordCopy knows one of them, and leaves a link with another as it was.
+            Write(source.Records.Where(r => r.Value.Sig != "NAVM").Select(r => r.Key).ToList(), source.OwnFirsts.Count <= 1, found);
+            Write(source.Records.Where(r => r.Value.Sig == "NAVM").Select(r => r.Key).ToList(), false, found);
+            return found;
+        }
+
+        /// <summary>The numbers under the master list: any plugin written with it gives them.</summary>
+        public Func<string, uint, uint?> Numbering()
+        {
+            var probe = Path.Combine(Folder(), ReferenceName);
+            Save(BuildKit.Plugin.New(ReferenceName, PluginStyle.Full, "sf-mod-check", ""), Path.GetDirectoryName(probe)!);
+            return Numbers(probe, game);
+        }
+
+        HashSet<FormKey> Listed(IMajorRecordGetter r)
+        {
+            try { return r.EnumerateFormLinks(iterateNestedRecords: false).Where(l => !l.IsNull).Select(l => l.FormKey).ToHashSet(); }
+            catch (Exception e) when (Fatal.Recoverable(e))
+            {
+                Log.Write($"{command}: {source.Name}: the links of a {r.GetType().Name} can't be listed: {SafeText.OneLine(e.Message)}");
+                return [];
+            }
+        }
+        string Folder() => Directory.CreateDirectory(Path.Combine(work, $"{++folders}")).FullName;
+
+        /// <summary>Writes these records both ways. When that fails, each half on its own, so one record can't take the others with it.</summary>
+        void Write(List<FormKey> keys, bool copy, Dictionary<FormKey, Both> found)
+        {
+            if (keys.Count == 0) return;
+            try
+            {
+                var (donor, standIns) = Donor(keys);
+                var mutagens = Mutagens(donor, out var listed);
+                var right = copy ? Copies(donor, keys, standIns) : null;
+                var numbers = Numbers(mutagens, game);
+                var (a, b) = (RawPlugin.Read(mutagens).ByFormId(), right is null ? null : RawPlugin.Read(right).ByFormId());
+                foreach (var k in keys)
+                {
+                    var id = numbers(standIns[k].ModKey.FileName, standIns[k].ID)!.Value;
+                    var r = b?[id].Subrecords();
+                    if (r is not null && r.Count != source.Records[k].Fields.Count) throw new InvalidOperationException($"the copy of {k} has {r.Count} fields");
+                    found[k] = new(a[id].Subrecords(), r, listed.GetValueOrDefault(standIns[k]) ?? []);
+                }
+            }
+            catch (Exception e) when (Fatal.Recoverable(e))
+            {
+                if (keys.Count > 1)
+                {
+                    Write(keys[..(keys.Count / 2)], copy, found);
+                    Write(keys[(keys.Count / 2)..], copy, found);
+                    return;
+                }
+                Log.Write($"{command}: {source.Name}'s copy of {keys[0]} can't be checked for links with {(copy ? "RecordCopy" : "Mutagen")}: {e.GetType().Name}: {SafeText.OneLine(e.Message)}");
+                if (copy) Write(keys, false, found);
+                else found[keys[0]] = new(null, null, []);
+            }
+        }
+
+        void Save(StarfieldMod mod, string folder) => PluginWriter.Write(mod, folder, game, new WriteOptions
+        {
+            Masters = order.Select(m => ModKey.FromFileName(m)).ToList(),
+            GapCheck = false,
+        });
+
+        string Mutagens(string donor, out Dictionary<FormKey, HashSet<FormKey>> listed)
+        {
+            var mod = BuildKit.Plugin.New(ReferenceName, PluginStyle.Full, "sf-mod-check", "");
+            using var from = game.OpenPlugin(donor);
+            listed = !withLinks ? [] : from.EnumerateMajorRecords().ToDictionary(r => r.FormKey, Listed);
+            foreach (var b in from.Cells) mod.Cells.Records.Add(b.DeepCopy());
+            foreach (var q in from.Quests) mod.Quests.Add(q.DeepCopy());
+            foreach (var r in from.EnumerateMajorRecords().Where(r => r is not (ICellGetter or IPlacedGetter or INavigationMeshGetter or IQuestGetter or IDialogTopicGetter or IDialogResponsesGetter or ISceneGetter or IDialogBranchGetter)))
+            {
+                var made = (IMajorRecord)r.DeepCopy();
+                (((IMod)mod).TryGetTopLevelGroup(made.GetType()) ?? throw new InvalidOperationException($"no top-level group for {made.GetType().Name}")).AddUntyped(made);
+            }
+            var folder = Folder();
+            Save(mod, folder);
+            return Path.Combine(folder, ReferenceName);
+        }
+
+        string Copies(string donor, List<FormKey> keys, Dictionary<FormKey, FormKey> standIns)
+        {
+            var mod = BuildKit.Plugin.New(ReferenceName, PluginStyle.Full, "sf-mod-check", "");
+            var (cell, quest, topic) = Parents();
+            var list = new List<CopyRecord>();
+            foreach (var k in keys)
+            {
+                var sig = source.Records[k].Sig;
+                list.Add(new(standIns[k], sig, null, InCell.Contains(sig) ? cell : InQuest.Contains(sig) ? quest : sig == "INFO" ? topic : null));
+            }
+            if (list.Any(r => r.Parent == cell)) list.Add(new(cell, "CELL", null));
+            if (list.Any(r => r.Parent == topic)) list.Add(new(topic, "DIAL", null, quest));
+            if (list.Any(r => r.Parent == quest)) list.Add(new(quest, "QUST", null));
+            RecordCopy.Override(mod, game, donor, list, order.Select(m => ModKey.FromFileName(m)));
+            var folder = Folder();
+            Save(mod, folder);
+            return Path.Combine(folder, ReferenceName);
+        }
+
+        (FormKey Cell, FormKey Quest, FormKey Topic) Parents()
+        {
+            var file = ModKey.FromFileName(source.StandIns().File);
+            return (new(file, FirstStandIn), new(file, FirstStandIn + 1), new(file, FirstStandIn + 2));
+        }
+
+        /// <summary>A small plugin with the source's name, masters and these records under stand-in FormIDs, without their
+        /// EditorIDs: placed objects and navmeshes in one cell, topics, scenes and branches in one quest, lines in one topic. A record of the
+        /// source's own shows RecordCopy how it stores those.</summary>
+        (string Path, Dictionary<FormKey, FormKey> StandIns) Donor(List<FormKey> keys)
+        {
+            var (file, first) = source.StandIns();
+            var standIns = keys.Select((k, i) => (k, At: new FormKey(ModKey.FromFileName(file), FirstStandIn + 3 + (uint)i))).ToDictionary(x => x.k, x => x.At);
+            byte[] Bytes(FormKey k) => Record(source.Records[k].Sig, first | standIns[k].ID, source.Records[k].FormVersion, source.Records[k].Fields);
+            byte[] All(Func<string, bool> of) => keys.Where(k => of(source.Records[k].Sig)).SelectMany(Bytes).ToArray();
+            static byte[] Label(uint id) => BitConverter.GetBytes(id);
+            var (cell, quest, topic) = (first | FirstStandIn, first | FirstStandIn + 1, first | FirstStandIn + 2);
+            using var ms = new MemoryStream();
+            var header = Header();
+            ms.Write(header);
+            var placed = All(InCell.Contains);
+            if (placed.Length > 0 || keys.Any(k => source.Records[k].Sig == "CELL"))
+                ms.Write(Group("CELL"u8, 0, Group(Label(0), 2, Group(Label(0), 3, [.. All(s => s == "CELL"), .. Record("CELL", cell, 582, []),
+                    .. Group(Label(cell), 6, Group(Label(cell), 9, placed))]))));
+            var (inQuest, lines) = (All(InQuest.Contains), All(s => s == "INFO"));
+            if (inQuest.Length + lines.Length > 0 || keys.Any(k => source.Records[k].Sig == "QUST"))
+                ms.Write(Group("QUST"u8, 0, [.. All(s => s == "QUST"), .. Record("QUST", quest, 582, []),
+                    .. Group(Label(quest), 10, [.. inQuest, .. Record("DIAL", topic, 582, []), .. Group(Label(topic), 7, lines)])]));
+            var top = keys.Select(k => source.Records[k].Sig).Where(s => !InCell.Contains(s) && !InQuest.Contains(s) && s is not ("CELL" or "QUST" or "INFO"));
+            if (source.OwnRecord != null) top = top.Append("KYWD");
+            foreach (var sig in top.Distinct().ToList())
+                ms.Write(Group(Encoding.Latin1.GetBytes(sig), 0, [.. All(s => s == sig), .. sig == "KYWD" && source.OwnRecord is { } own ? Record("KYWD", own, 582, []) : []]));
+            var path = Path.Combine(Folder(), source.Name);
+            File.WriteAllBytes(path, ms.ToArray());
+            return (path, standIns);
+        }
+
+        // The source's own header, but for the flag that says its text is in string files.
+        byte[] Header()
+        {
+            var bytes = RawPlugin.ReadGroups(source.FilePath!, new HashSet<string>()).Header.Bytes.ToArray();
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(8), U32(bytes, 8) & ~Flags.Localized);
+            return bytes;
+        }
+
+        static byte[] Record(string sig, uint id, ushort formVersion, List<(string Sig, byte[] Data)> fields)
+        {
+            var bytes = new byte[24];
+            Encoding.Latin1.GetBytes(sig).CopyTo(bytes, 0);
+            BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(12), id);
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(20), formVersion);
+            return new BuildKit.RawRecord(sig, id, 0, bytes).WithSubrecords(fields).Bytes;
+        }
+
+        static byte[] Group(ReadOnlySpan<byte> label, int type, byte[] content)
+        {
+            var bytes = new byte[24 + content.Length];
+            "GRUP"u8.CopyTo(bytes);
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(4), bytes.Length);
+            label.CopyTo(bytes.AsSpan(8));
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(12), type);
+            content.CopyTo(bytes, 24);
+            return bytes;
+        }
+    }
+
+    /// <summary>A link in a record: its field (from 0, the EDID not counted; -1 when nothing shows where it is), its place in
+    /// it, its number, and the record it names. Unlisted: only RecordCopy changed it, so Mutagen doesn't know it.</summary>
+    internal readonly record struct Place(int Field, int At, uint Number, string File, uint Local, bool Unlisted = false);
+
+    /// <param name="Links">the record's links</param>
+    /// <param name="Unplaced">numbers that may be links: a copy that would have to change one can't be written</param>
+    internal sealed record Found(List<Place> Links, List<Place> Unplaced);
+
+    static readonly (string Name, PluginStyle Style)[] InFront =
+        [("sfmodcheck-full.esm", PluginStyle.Full), ("sfmodcheck-medium.esm", PluginStyle.Medium), ("sfmodcheck-light.esm", PluginStyle.Light)];
+
+    /// <summary>Opens a plugin whose masters are all in these folders.</summary>
+    internal static Source Open(string path, IReadOnlyList<string> folders)
+    {
+        using var game = new GameData(folders[^1], folders.SkipLast(1));
+        foreach (var m in GameData.HeaderMasters(path)) game.Open(m);
+        game.Open(Path.GetFileName(path));
+        return new(Path.GetFileName(path), path, PackageOf(path, game), m => EditProof.MasterFinder(folders)(m)!);
+    }
+
+    /// <summary>The links of the source's loaded records. One made-up master of each style goes in front of the source's own, so
+    /// every number changes.</summary>
+    /// <param name="folders">where the source and its masters are, the first one first</param>
+    internal static Dictionary<FormKey, Found> Find(Source source, IReadOnlyList<string> folders, string work, string command)
+    {
+        var front = Directory.CreateDirectory(Path.Combine(work, "front")).FullName;
+        foreach (var (name, style) in InFront)
+        {
+            var mod = BuildKit.Plugin.New(name, style, "sf-mod-check", "");
+            mod.Keywords.AddNew("InFront");
+            using var none = new GameData(front);
+            PluginWriter.Write(mod, front, none, new WriteOptions { GapCheck = false });
+        }
+        using var game = new GameData(folders[^1], [front, .. folders.SkipLast(1)]);
+        List<string> order = [.. InFront.Select(m => m.Name), .. source.Masters, source.Name];
+        foreach (var m in order) game.Open(m);
+        var written = new Rewritten(source, game, order, work, command, withLinks: true);
+        var both = written.Run();
+        var numbers = written.Numbering();
+        return both.ToDictionary(b => b.Key, b => PlacesOf(source, source.Records[b.Key], b.Value, numbers));
+    }
+
+    /// <summary>Mutagen's bytes come first. RecordCopy changes any four bytes equal to one of the record's links, so what only it
+    /// changed counts when it overlaps no link of Mutagen's and its ID is 000800 or more.</summary>
+    static Found PlacesOf(Source source, Stored record, Both both, Func<string, uint, uint?> numbers)
+    {
+        var found = new Found([], []);
+        var nth = new Dictionary<string, int>();
+        bool navmesh = record.Sig == "NAVM";
+        for (int i = 0; i < record.Fields.Count; i++)
+        {
+            var (sig, data) = record.Fields[i];
+            int n = nth[sig] = nth.GetValueOrDefault(sig) + 1;
+            byte[]? Whole(byte[]? written) => written?.Length == data.Length ? written : null;
+            var mutagens = Whole(both.Mutagens?.Where(f => f.Sig == sig).Select(f => f.Data).ElementAtOrDefault(n - 1));
+            var right = Whole(both.Right?[i].Data);
+            var taken = new bool[data.Length];
+
+            // the numbers a writer changed as it changes a link, but for those that overlap a link found before
+            void Take(byte[]? written, Func<Place, bool> which, bool sure = true)
+            {
+                if (written is null) return;
+                var hits = new List<Place>();
+                for (int s = 0; s + 4 <= data.Length; s++)
+                {
+                    var number = U32(data, s);
+                    if (number == U32(written, s) || taken.AsSpan(s, 4).Contains(true)) continue;
+                    var (file, local) = source.Decode(number);
+                    var p = new Place(i, s, number, file, local, Unlisted: written == right);
+                    if (numbers(file, local) == U32(written, s) && which(p)) hits.Add(p);
+                }
+                for (int h = 0; h < hits.Count; h++)
+                {
+                    // two readings of one change
+                    bool two = h > 0 && hits[h].At - hits[h - 1].At < 4 || h + 1 < hits.Count && hits[h + 1].At - hits[h].At < 4;
+                    (sure && !two ? found.Links : found.Unplaced).Add(hits[h]);
+                    taken.AsSpan(hits[h].At, 4).Fill(true);
+                }
+            }
+            bool IsListed(Place p) => both.Listed.Contains(new FormKey(ModKey.FromFileName(p.File), p.Local));
+            Take(mutagens, IsListed);
+            Take(mutagens, _ => true);
+            Take(right, p => p.Local >= FirstModId);
+            if (mutagens is null) Take(right, _ => true, sure: false);
+            if (right is null && (!navmesh || mutagens is null))
+                for (int s = 0; s + 4 <= data.Length; s++)
+                    if (!taken.AsSpan(s, 4).Contains(true) && source.MayBeLink(U32(data, s)))
+                    {
+                        var (file, local) = source.Decode(U32(data, s));
+                        found.Unplaced.Add(new(i, s, U32(data, s), file, local));
+                    }
+        }
+        foreach (var l in both.Listed)
+        {
+            var file = l.ModKey.FileName.String;
+            if (found.Links.Concat(found.Unplaced).Any(p => p.Local == l.ID && p.File.Equals(file, StringComparison.OrdinalIgnoreCase))) continue;
+            if (source.Number(file, l.ID) is { } number) found.Unplaced.Add(new(-1, 0, number, file, l.ID));
+        }
+        return found;
+    }
+}

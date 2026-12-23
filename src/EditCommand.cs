@@ -93,13 +93,14 @@ public static class EditProof
     static bool ThroughArchive(string full) => full.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries).Any(IsArchiveName);
     const StringComparison PathCase = StringComparison.OrdinalIgnoreCase;
 
-    /// <summary>Why the input can't be edited (throws EditRefusedException), or returns its full path.</summary>
-    public static string CheckInput(string input)
+    /// <summary>Why the input can't be used (throws EditRefusedException), or returns its full path.</summary>
+    /// <param name="command">the command the messages speak of: edit or copy</param>
+    public static string CheckInput(string input, string command = "edit")
     {
         if (string.IsNullOrWhiteSpace(input))
-            throw new EditRefusedException("No plugin was given.", "Give the plugin to edit, for example `sf-mod-check edit MyMod.esm --out MyMod-fixed.esm --set-light`.");
+            throw new EditRefusedException("No plugin was given.", $"Give the plugin, for example `{(command == "copy" ? CopyCommand.Example : EditCommand.Example)}`.");
         if (HasWildcard(input))
-            throw new EditRefusedException($"The input {SafeText.OneLine(input)} has a wildcard; edit takes one plugin.", "Name one plugin file.");
+            throw new EditRefusedException($"The input {SafeText.OneLine(input)} has a wildcard; {command} takes one plugin.", "Name one plugin file.");
         string full;
         try { full = Path.GetFullPath(input); }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
@@ -107,9 +108,9 @@ public static class EditProof
             throw new EditRefusedException($"The input {SafeText.OneLine(input)} isn't a usable path ({e.Message}).", "Give the plugin's path.");
         }
         if (ThroughArchive(full))
-            throw new EditRefusedException($"The input {SafeText.OneLine(full)} is an archive or inside one.", "Unpack the archive first, then edit the plugin from the unpacked folder.");
+            throw new EditRefusedException($"The input {SafeText.OneLine(full)} is an archive or inside one.", "Unpack the archive first, then give the plugin in the unpacked folder.");
         if (Directory.Exists(full))
-            throw new EditRefusedException($"The input {SafeText.OneLine(full)} is a folder; edit takes one plugin.", "Name one plugin file in it.");
+            throw new EditRefusedException($"The input {SafeText.OneLine(full)} is a folder; {command} takes one plugin.", "Name one plugin file in it.");
         if (!File.Exists(full))
             throw new EditRefusedException($"The input {SafeText.OneLine(full)} doesn't exist.", "Check the path (a path with spaces needs quotes around it).");
         Span<byte> magic = stackalloc byte[4];
@@ -119,19 +120,19 @@ public static class EditProof
         bool sevenZip = n >= 4 && magic.SequenceEqual((ReadOnlySpan<byte>)[0x37, 0x7A, 0xBC, 0xAF]);
         bool rar = n >= 4 && magic.SequenceEqual("Rar!"u8);
         if (zip || sevenZip || rar)
-            throw new EditRefusedException($"The input {SafeText.OneLine(full)} is an archive (a zip, 7z or rar), not a plugin.", "Unpack it first, then edit the plugin from the unpacked folder.");
+            throw new EditRefusedException($"The input {SafeText.OneLine(full)} is an archive (a zip, 7z or rar), not a plugin.", "Unpack it first, then give the plugin in the unpacked folder.");
         if (!GameData.IsPlainPluginName(Path.GetFileName(full)))
             throw new EditRefusedException($"The input {SafeText.OneLine(full)} isn't named like a plugin.", "Give a .esm, .esp or .esl file.");
         return full;
     }
 
-    /// <summary>Why --out can't be used (throws EditRefusedException), or returns its full path. edit never writes over
+    /// <summary>Why --out can't be used (throws EditRefusedException), or returns its full path. They never write over
     /// anything: --out must be a new plugin file name in a folder that exists, and never the input.</summary>
-    public static string CheckOut(string? outPath, string inputFull)
+    public static string CheckOut(string? outPath, string inputFull, string command = "edit")
     {
-        const string example = "for example --out MyMod-fixed.esm";
+        var example = $"for example --out {(command == "copy" ? "MyPatch.esm" : "MyMod-fixed.esm")}";
         if (string.IsNullOrWhiteSpace(outPath))
-            throw new EditRefusedException("--out is missing; edit never changes the input, it writes a checked new copy.", $"Give --out a new file name, {example}.");
+            throw new EditRefusedException($"--out is missing; {command} never changes the input, it writes a checked new {(command == "copy" ? "plugin" : "copy")}.", $"Give --out a new file name, {example}.");
         if (HasWildcard(outPath))
             throw new EditRefusedException($"--out {SafeText.OneLine(outPath)} has a wildcard.", $"Give one new file name, {example}.");
         string full;
@@ -144,17 +145,17 @@ public static class EditProof
         if (OperatingSystem.IsWindows() && DiffCommand.HasStreamColon(full))
             throw new EditRefusedException($"--out {shown} has a ':' after the drive, which writes into another file or folder (an NTFS stream).", $"Give a plain path, {example}.");
         if (ThroughArchive(full))
-            throw new EditRefusedException($"--out {shown} is an archive or inside one; edit writes a plugin file.", $"Give a plugin file name in a folder, {example}.");
+            throw new EditRefusedException($"--out {shown} is an archive or inside one; {command} writes a plugin file.", $"Give a plugin file name in a folder, {example}.");
         if (Directory.Exists(full))
-            throw new EditRefusedException($"--out {shown} is a folder.", $"Give a file name in it, for example --out \"{SafeText.OneLine(Path.Combine(full, "MyMod-fixed.esm"))}\".");
+            throw new EditRefusedException($"--out {shown} is a folder.", $"Give a file name in it, for example --out \"{SafeText.OneLine(Path.Combine(full, command == "copy" ? "MyPatch.esm" : "MyMod-fixed.esm"))}\".");
         if (string.Equals(full, inputFull, PathCase))
-            throw new EditRefusedException($"--out {shown} is the input; edit never changes the input.", $"Give a new file name, {example}.");
+            throw new EditRefusedException($"--out {shown} is the input; {command} never changes the input.", $"Give a new file name, {example}.");
         if (DiffCommand.RealPath(full, out var why) is not { } real)
-            throw new EditRefusedException($"--out {shown} can't be checked ({why}), so edit can't make sure it isn't the input.", $"Give a plain path, {example}.");
+            throw new EditRefusedException($"--out {shown} can't be checked ({why}), so {command} can't make sure it isn't the input.", $"Give a plain path, {example}.");
         if (DiffCommand.RealPath(inputFull) is not { } realIn || string.Equals(real, realIn, PathCase))
-            throw new EditRefusedException($"--out {shown} is the input (through a link), or the input's real path can't be checked; edit never changes the input.", $"Give a new file name in a plain folder, {example}.");
+            throw new EditRefusedException($"--out {shown} is the input (through a link), or the input's real path can't be checked; {command} never changes the input.", $"Give a new file name in a plain folder, {example}.");
         if (File.Exists(full) || File.Exists(real) || Directory.Exists(real))
-            throw new EditRefusedException($"--out {shown} already exists, and edit never overwrites a file.", "Give a new file name, or move the old file away first.");
+            throw new EditRefusedException($"--out {shown} already exists, and {command} never overwrites a file.", "Give a new file name, or move the old file away first.");
         if (!GameData.IsPlainPluginName(Path.GetFileName(full)))
             throw new EditRefusedException($"--out {shown} isn't named like a plugin.", $"Give a .esm, .esp or .esl file name, {example}.");
         var dir = Path.GetDirectoryName(full);
@@ -583,7 +584,7 @@ public static class EditProof
         Checker.Run(new Options { Plugin = plugin, DataDir = dataDir, DataIsOwnFolder = own, MastersDirs = mastersDirs, NoAssets = true, MaxPerCheck = int.MaxValue })
             .Findings.Where(f => f.Severity == "ERROR").Select(f => f.Check + ": " + f.Text).ToList();
 
-    static ProofResult CheckProof(List<string> before, string tmp, string dataDir, bool own, List<string> mastersDirs, string name, string outName, Func<uint, uint>? remap)
+    internal static ProofResult CheckProof(List<string> before, string tmp, string dataDir, bool own, List<string> mastersDirs, string name, string outName, Func<uint, uint>? remap)
     {
         var after = CheckErrors(tmp, dataDir, mastersDirs, own);
         var known = KnownIn(before, name, outName, remap);

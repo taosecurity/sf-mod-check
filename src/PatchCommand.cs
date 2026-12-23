@@ -2448,7 +2448,7 @@ public static class PatchCommand
     }
 
     /// <summary>BuildKit reports on standard output and standard error; that goes to the log, so the RESULT line stays the program's own.</summary>
-    static T Quietly<T>(Func<T> action)
+    internal static T Quietly<T>(Func<T> action)
     {
         var (output, error) = (Console.Out, Console.Error);
         var captured = new StringWriter();

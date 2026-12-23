@@ -760,13 +760,13 @@ public static class PluginEdit
     /// <summary>Copies every group and record after the header. onRecord returns null to copy the record as is;
     /// onLabel (optional) renumbers the label of a FormID group (types 1, 6, 7, 8, 9 and 10). A group that held
     /// something in the input and holds nothing after the copy is left out; a group that was already empty in the input
-    /// is kept byte for byte, unless it is the child group of a dropped record.</summary>
-    public static byte[] Rewrite(byte[] buf, byte[] newHeader, Func<RawRecord, ReadOnlyMemory<byte>, RecordChange?> onRecord, Func<uint, int, uint>? onLabel = null)
+    /// is kept byte for byte, unless it is the child group of a dropped record or dropEmptyGroups is set (copy).</summary>
+    public static byte[] Rewrite(byte[] buf, byte[] newHeader, Func<RawRecord, ReadOnlyMemory<byte>, RecordChange?> onRecord, Func<uint, int, uint>? onLabel = null, bool dropEmptyGroups = false)
     {
         var hsize = (long)BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(4));
         var outS = new MemoryStream(buf.Length + 4096);
         outS.Write(newHeader);
-        Copy(buf, 24 + hsize, buf.Length, outS, onRecord, onLabel, "top level");
+        Copy(buf, 24 + hsize, buf.Length, outS, onRecord, onLabel, "top level", dropEmptyGroups);
         return outS.ToArray();
     }
 
@@ -774,7 +774,7 @@ public static class PluginEdit
     /// quest children): they go with a dropped parent.</summary>
     static readonly HashSet<int> ChildGroups = [1, 6, 7, 10];
 
-    static void Copy(byte[] buf, long pos, long end, MemoryStream o, Func<RawRecord, ReadOnlyMemory<byte>, RecordChange?> onRecord, Func<uint, int, uint>? onLabel, string where)
+    static void Copy(byte[] buf, long pos, long end, MemoryStream o, Func<RawRecord, ReadOnlyMemory<byte>, RecordChange?> onRecord, Func<uint, int, uint>? onLabel, string where, bool dropEmptyGroups)
     {
         uint? dropped = null;   // the stored FormID of the record just dropped, until the next item
         while (pos < end)
@@ -795,12 +795,12 @@ public static class PluginEdit
                 var start = o.Position;
                 o.Write(hdr);
                 var name = type == 0 ? $"GRUP {Encoding.Latin1.GetString(hdr, 8, 4)}" : $"GRUP type {type} {label:X8}";
-                Copy(buf, pos + 24, pos + size, o, onRecord, onLabel, name);
+                Copy(buf, pos + 24, pos + size, o, onRecord, onLabel, name, dropEmptyGroups);
                 var written = o.Position - start;
                 if (written > uint.MaxValue) throw new EditRefusedException("The edited plugin would be over 4 GB.", "Starfield plugins can't be that big; make a smaller edit.");
                 if (childOfDropped && written != 24)
                     throw new WriterPlanException($"internal error: {name} at offset {pos} still holds {written - 24} bytes after its parent record was dropped");
-                if (written == 24 && (size > 24 || childOfDropped))
+                if (written == 24 && (size > 24 || childOfDropped || dropEmptyGroups))
                 {
                     // emptied by this copy, or the child group of a dropped record: leave it out
                     o.Position = start;
@@ -935,20 +935,20 @@ public static class PluginEdit
         return $"{local & 0xFFFFFF:X6}:{file}";
     }
 
-    /// <summary>Finds the one INFO or MESG stored in this plugin that the user named: an EditorID, a FormKey
-    /// (000800:MyMod.esm, own record or override) or a console FormID (8 hex digits; only the local part counts, and it
-    /// names an own record, since the load-order index can't be known from one plugin).</summary>
-    static RawRecord FindTarget(byte[] buf, List<RawRecord> records, IdMap ids, string selfName, string spec)
+    /// <summary>The records stored in this plugin that the user named: an EditorID, a FormKey (000800:MyMod.esm, own record
+    /// or override) or a console FormID (8 hex digits; only the local part counts, and it names an own record, since the
+    /// load-order index can't be known from one plugin).</summary>
+    /// <param name="option">the option the name was given with, for the messages</param>
+    /// <param name="what">the name as the messages show it</param>
+    internal static List<RawRecord> Named(byte[] buf, List<RawRecord> records, IdMap ids, string selfName, string spec, string option, out string what)
     {
         var q = spec.Trim();
         // "Name", 'Name', eid:Name and editorid:Name are always an EditorID (as in find, lines and scenes)
         var forced = FindCommand.ForcedEditorId(q);
         if (forced != null) q = forced;
         else if (FindCommand.EmptyForcedEditorId(q))
-            throw new EditRefusedException($"--set-text {SafeText.OneLine(q)} names no EditorID: the EditorID after it is empty.",
+            throw new EditRefusedException($"{option} {SafeText.OneLine(q)} names no EditorID: the EditorID after it is empty.",
                 "Give the EditorID after eid: (for example eid:MyMod_GreetingInfo), a FormKey, or a console FormID.");
-        List<RawRecord> hits;
-        string what;
         if (forced == null && System.Text.RegularExpressions.Regex.IsMatch(q, @"^(0[xX])?[0-9A-Fa-f]{8}\z"))
         {
             var fid = Convert.ToUInt32(q.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? q[2..] : q, 16);
@@ -959,16 +959,16 @@ public static class PluginEdit
                                                && IdMap.Mask(d.Local, StyleOf(ids, d.File)) == IdMap.Mask(local, StyleOf(ids, d.File)))
                                    .Select(r => KeyOf(ids, r.FormId)).Distinct().ToList();
             if (overrides.Count > 0)
-                throw new EditRefusedException($"--set-text {fid:X8} could mean an override {selfName} carries ({string.Join(", ", overrides.Take(5))}), and a console FormID keeps only its local part.",
+                throw new EditRefusedException($"{option} {fid:X8} could mean an override {selfName} carries ({string.Join(", ", overrides.Take(5))}), and a console FormID keeps only its local part.",
                     "Name the record by its FormKey (six hex digits, a colon and the plugin's file name) or its EditorID.");
-            hits = records.Where(r => ids.DecodeAsRead(r.FormId) is var d && d.File == selfName && IdMap.Mask(d.Local, ids.SelfStyle) == IdMap.Mask(local, ids.SelfStyle)).ToList();
+            return records.Where(r => ids.DecodeAsRead(r.FormId) is var d && d.File == selfName && IdMap.Mask(d.Local, ids.SelfStyle) == IdMap.Mask(local, ids.SelfStyle)).ToList();
         }
-        else if (forced == null && q.Contains(':'))
+        if (forced == null && q.Contains(':'))
         {
             if (!FormKey.TryFactory(q, out var key))
                 throw new EditRefusedException($"{SafeText.OneLine(q)} isn't a FormKey.", "Give six hex digits, a colon and the plugin's file name (for example 000800:MyMod.esm), an EditorID, or a console FormID.");
             what = $"record {key}";
-            hits = records.Where(r =>
+            return records.Where(r =>
             {
                 var d = ids.DecodeAsRead(r.FormId);   // as check names it (0.36.0)
                 if (!d.File.Equals(key.ModKey.FileName.String, StringComparison.OrdinalIgnoreCase)) return false;
@@ -976,13 +976,16 @@ public static class PluginEdit
                 return IdMap.Mask(d.Local, style) == key.ID;
             }).ToList();
         }
-        else
-        {
-            what = $"EditorID {SafeText.OneLine(q)}";
-            // every record with that EditorID; an INFO or MESG wins over another type with the same name
-            var named = records.Where(r => string.Equals(RecordIndex.EditorId(Body(buf, r)), q, StringComparison.OrdinalIgnoreCase)).ToList();
-            hits = named.Any(r => r.Sig is "INFO" or "MESG") ? named.Where(r => r.Sig is "INFO" or "MESG").ToList() : named;
-        }
+        what = $"EditorID {SafeText.OneLine(q)}";
+        return records.Where(r => string.Equals(RecordIndex.EditorId(Body(buf, r)), q, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+
+    /// <summary>The one INFO or MESG a --set-text names.</summary>
+    static RawRecord FindTarget(byte[] buf, List<RawRecord> records, IdMap ids, string selfName, string spec)
+    {
+        var hits = Named(buf, records, ids, selfName, spec, "--set-text", out var what);
+        // an INFO or MESG wins over another type with the same EditorID
+        if (what.StartsWith("EditorID ", StringComparison.Ordinal) && hits.Any(r => r.Sig is "INFO" or "MESG")) hits = hits.Where(r => r.Sig is "INFO" or "MESG").ToList();
         if (hits.Count == 0)
             throw new EditRefusedException($"{selfName} holds no {what}.",
                 "Check the name with `sf-mod-check find <record> --plugin <plugin>`; --set-text edits a record stored in this plugin (its own, or an override it carries).");
