@@ -1,11 +1,13 @@
-// The proofs of `sf-mod-check copy` (0.37.0): the new plugin is kept only when all three pass.
+// The proofs of `sf-mod-check copy` (0.37.0): the new plugin is kept only when all pass.
 //   copies - it holds the chosen records, their parents and nothing else, each in the groups it has in the donor; each equals
 //            the donor's but for the numbers of its links, which a second reader (IdRecode, and Mutagen's view of both files)
 //            reads as the same records, and but for the fields a worldspace is copied without; a new record (--as-new) has
 //            its new ID and EditorID, its links to records copied with it name their copies, and a new cell is in the block
 //            its ID asks for; and the header's ONAM, interior cell count (INCC) and next free ID match the records;
-//   gap    - no gap error or warning that the donor doesn't have;
-//   check  - no check ERROR (assets left out) that the donor doesn't have.
+//   diff   - only with --into: edit's diff proof against that plugin (the target), with the copies and the new masters allowed; when
+//            the masters move the target's own numbers, each of its records is also read like the copies;
+//   gap    - no gap error or warning that the donor or the target doesn't have;
+//   check  - no check ERROR (assets left out) that the donor or the target doesn't have.
 using System.Text.RegularExpressions;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Records;
@@ -29,10 +31,13 @@ static class CopyProof
         {
             var (style, masters, _, _) = PluginEdit.Layout(File.ReadAllBytes(tmp));
             var ids = new IdMap(outName, style, masters.Select(m => (m, StyleOf(m))));
-            var own = (uint)ids.List(Style.Full).Count << 24;   // copy writes a full plugin
+            var form = outcome.Into?.OwnForm ?? Style.Full;   // copy writes a full plugin when it makes a new one
+            var own = CopyTarget.First(form, ids.List(form).Count);
             return (ids, new(donor.Ids, ids, StyleOf), new(donor.Ids, ids, StyleOf, made.ToDictionary(c => (c.Key.ModKey.FileName.String.ToLowerInvariant(), c.Key.ID), c => own | c.NewId)));
         });
-        outcome.Proof.Add(EditProof.Guard("copies", () => Copies(outcome.Copied, donorPath, tmp, donor, folders, recodes.Value.Ids, recodes.Value.Plain, recodes.Value.ToCopies)));
+        outcome.Proof.Add(EditProof.Guard("copies", () => Copies(outcome.Copied, outcome.Into, donorPath, tmp, donor, folders, recodes.Value.Ids, recodes.Value.Plain, recodes.Value.ToCopies)));
+        var target = outcome.Into;
+        if (target != null) outcome.Proof.Add(EditProof.Guard("diff", () => Diff(target, outcome, tmp, find, StyleOf, NewId)));
         // the donor's messages name records by its own numbers, and a new record's original by its old name
         uint Remap(uint number) => recodes.Value.ToCopies.Recode(number) ?? number;
         string Renamed(string message)
@@ -44,24 +49,79 @@ static class CopyProof
             }
             return message;
         }
-        outcome.Proof.Add(EditProof.Guard("gap", () => EditProof.GapProof(GapCheck.Check(donorPath, folders), tmp, folders, name, outName, Remap)));
+        outcome.Proof.Add(EditProof.Guard("gap", () => EditProof.GapProof(GapCheck.Check(donorPath, folders), tmp, folders, name, outName, Remap,
+            alsoKnown: target == null ? null : InTarget(GapCheck.Check(target.FilePath, folders) is var g ? [.. g.Errors.Select(e => "E " + e), .. g.Warnings.Select(w => "W " + w)] : []))));
         outcome.Proof.Add(EditProof.Guard("check", () =>
         {
             var before = EditProof.CheckErrors(donorPath, dataDir, masterDirs, dataIsOwnFolder);
-            return EditProof.CheckProof([.. before, .. before.Select(Renamed).Except(before)], tmp, dataDir, dataIsOwnFolder, masterDirs, name, outName, Remap);
+            return EditProof.CheckProof([.. before, .. before.Select(Renamed).Except(before)], tmp, dataDir, dataIsOwnFolder, masterDirs, name, outName, Remap,
+                target == null ? null : InTarget(EditProof.CheckErrors(target.FilePath, dataDir, masterDirs, dataIsOwnFolder)));
         }));
+        uint NewId(CopiedRecord c) => (c.AsNew ? recodes.Value.ToCopies : recodes.Value.Plain).Recode(c.Rec.FormId)!.Value;
+        Func<string, bool> InTarget(List<string> messages) => EditProof.KnownIn(messages, target!.Name, outName, target.Move);
+    }
+
+    /// <summary>The new file against the target: the target's records are all there and unchanged.</summary>
+    static ProofResult Diff(CopyTarget target, CopyOutcome outcome, string tmp, Func<string, string?> find, Func<string, Style> styleOf, Func<CopiedRecord, uint> newId)
+    {
+        var index = RecordIndex.Build(tmp, m => find(m) is { } p ? RawHeader.Read(p) : null, out var error) ?? throw new InvalidDataException(error);
+        // Renumbered, below, reads every record again when numbers move
+        var allow = new DiffAllowance { Word = "copied record", HeaderCounts = true, OwnMoved = target.Moves, ReproveChanged = (_, _, _) => null };
+        // a link Mutagen doesn't know is a number or bytes to it, which rightly differ
+        if (target.Moves)
+            foreach (var rec in target.Records.Where(r => target.Links[target.KeyOf(r)].Links.Any(p => p.Unlisted && target.Move(p.Number) != p.Number)))
+                allow.Changed[index.KeyOf(target.Move(rec.FormId), out _)] = "renumbered in a field Mutagen doesn't read as a link";
+        allow.MastersAdded.UnionWith(outcome.Masters.Where(m => m.Why != "").Select(m => m.Name));
+        allow.Added.UnionWith(outcome.Copied.Select(c => index.KeyOf(newId(c), out _)));
+        var listed = Onam(target.Bytes).Select(target.KeyOf).ToHashSet();
+        allow.OnamAdded.UnionWith(outcome.Copied.Where(c => !c.AsNew && !listed.Contains(c.Key) && Clean.InOnam(c.Rec, CopyRecords.StyleOf(newId(c)))).Select(c => index.KeyOf(newId(c), out _)));
+        // Mutagen names a plugin's own records by the file name, so the new file is read under the target's
+        var same = target.Name.Equals(Path.GetFileName(tmp), StringComparison.OrdinalIgnoreCase) ? null : PluginEdit.WriteTemp(outcome.Out, target.Name, File.ReadAllBytes(tmp));
+        try
+        {
+            var result = EditProof.DiffProof(target.FilePath, same ?? tmp, allow, find);
+            return result.Passed && target.Moves && Renumbered(target, tmp, styleOf) is { } wrong ? new("diff", false, wrong) : result;
+        }
+        finally { if (same != null) PluginEdit.DeleteTemp(same); }
+    }
+
+    static IEnumerable<uint> Onam(byte[] plugin) => Subrecords.Parse(plugin.AsSpan(24, BitConverter.ToInt32(plugin, 4)), out _).Where(f => f.Type == "ONAM")
+        .SelectMany(f => Enumerable.Range(0, f.Data.Length / 4).Select(i => BitConverter.ToUInt32(f.Data, i * 4)));
+
+    /// <summary>What differs in the target's records besides their numbers, and which link has a wrong one; null when all is right.</summary>
+    static string? Renumbered(CopyTarget target, string tmp, Func<string, Style> styleOf)
+    {
+        var now = File.ReadAllBytes(tmp);
+        var (style, masters, _, records) = PluginEdit.Layout(now);
+        // the target's own records come after the last master of their form, so its name at the end of the list gives their numbers
+        var ids = new IdMap("", style, masters.Select(m => (m, styleOf(m))).Append((target.Name, target.OwnForm)));
+        var recode = new IdRecode(target.Source.Ids, ids, styleOf);
+        var byId = records.GroupBy(r => r.FormId).ToDictionary(g => g.Key, g => g.First());
+        foreach (var rec in target.Records)
+        {
+            if (recode.Recode(rec.FormId) is not { } id || !byId.TryGetValue(id, out var r) || r.Sig != rec.Sig) return $"{target.Shown(rec)} isn't in the new file";
+            var (a, b) = (Subrecords.Parse(PluginEdit.Body(target.Bytes, rec), out _), Subrecords.Parse(PluginEdit.Body(now, r), out _));
+            if (a.Count != b.Count) return $"{target.Shown(rec)} has {b.Count} fields, not {a.Count}";
+            for (int i = 0; i < a.Count; i++)
+                if (a[i].Type != b[i].Type || !CleanRenumber.OnlyRenumbered(a[i].Data, b[i].Data, recode)) return $"{target.Shown(rec)}'s {SafeText.OneLine(a[i].Type)} field changed in more than the numbers of its links";
+            var fields = b.Where(f => f.Type != "EDID").ToList();
+            foreach (var p in target.Links[target.KeyOf(rec)].Links)
+                if (recode.Recode(p.Number) != BitConverter.ToUInt32(fields[p.Field].Data, p.At)) return $"{target.Shown(rec)}'s {SafeText.OneLine(fields[p.Field].Type)} field links to another record in the new file";
+        }
+        return null;
     }
 
     static FormKey NewKey(CopiedRecord c, string outName) => c.AsNew ? new(ModKey.FromFileName(outName), c.NewId) : c.Key;
 
-    static ProofResult Copies(List<CopiedRecord> copied, string donorPath, string tmp, LinkPlaces.Source donor, List<string> folders, IdMap ids, IdRecode plain, IdRecode toCopies)
+    static ProofResult Copies(List<CopiedRecord> copied, CopyTarget? target, string donorPath, string tmp, LinkPlaces.Source donor, List<string> folders, IdMap ids, IdRecode plain, IdRecode toCopies)
     {
         static ProofResult Bad(string why) => new("copies", false, why);
         var (was, now) = (File.ReadAllBytes(donorPath), File.ReadAllBytes(tmp));
         var (_, _, headerSize, records) = PluginEdit.Layout(now);
         if (BitConverter.ToUInt32(now, 24 + 6 + 4) is var count && count != Clean.CountItems(now, 24 + headerSize)) return Bad($"the header counts {count} records and groups, and the file holds {Clean.CountItems(now, 24 + headerSize)}");
-        if (records.Count != copied.Count) return Bad($"the new file holds {records.Count} records, not the {copied.Count} chosen");
-        if (HeaderProblem(now, headerSize, tmp, ids) is { } wrong) return Bad(wrong);
+        if (records.Count != copied.Count + (target?.Records.Count ?? 0)) return Bad($"the new file holds {records.Count} records, not the {copied.Count} chosen{(target != null ? $" and the {target.Records.Count} of {SafeText.OneLine(target.Name)}" : "")}");
+        var chosen = target == null ? null : copied.Select(c => (c.AsNew ? toCopies : plain).Recode(c.Rec.FormId) ?? 0).ToHashSet();
+        if (HeaderProblem(now, headerSize, tmp, ids, chosen) is { } wrong) return Bad(wrong);
         var (oldGroups, newGroups) = (Groups(donorPath, copied.Select(c => c.Rec.Offset).ToHashSet()), Groups(tmp));
         var byId = records.GroupBy(r => r.FormId).ToDictionary(g => g.Key, g => g.First());
         foreach (var c in copied)
@@ -70,6 +130,13 @@ static class CopyProof
             if (recode.Recode(c.Rec.FormId) is not { } id || !byId.TryGetValue(id, out var r) || r.Sig != c.Rec.Sig) return Bad($"{c.Shown} isn't in the new file");
             if (r.Flags != c.Rec.Flags || !was.AsSpan((int)c.Rec.Offset + 16, 8).SequenceEqual(now.AsSpan((int)r.Offset + 16, 8))) return Bad($"{c.Shown}'s record header differs from the original's");
             var (from, to) = (oldGroups[c.Rec.Offset], newGroups[r.Offset]);
+            // under a parent the target holds, the groups around that one are the target's
+            int up = 0;
+            for (var p = c.Parent; p != null; p = p.Parent)
+            {
+                up = from.FindIndex(up, g => PluginEdit.ChildGroups.Contains(g.Type)) + 1;
+                if (p.Held) { (from, to) = (from[..up], to[..Math.Min(up, to.Count)]); break; }
+            }
             var cell = c;
             while (cell != null && cell.Rec.Sig != "CELL") cell = cell.Parent;
             uint? Label((int Type, uint Label) g) => PluginEdit.FormIdGroups.Contains(g.Type) ? toCopies.Recode(g.Label)
@@ -95,7 +162,7 @@ static class CopyProof
         copy.Load(copied.Select(New).ToList());
         var toNew = copied.Where(c => c.AsNew).ToDictionary(c => c.Key, New);
         using var game = new BuildKit.GameData(folders[^1], folders.SkipLast(1));
-        foreach (var m in donor.Masters) game.Open(m);
+        foreach (var m in donor.Masters.Concat(copy.Masters)) game.Open(m);
         using var donorMod = game.OpenPlugin(donorPath);
         game.Open(donor.Name);
         using var copyMod = game.OpenPlugin(tmp);
@@ -116,7 +183,7 @@ static class CopyProof
             }
             if (ItmFields.Between(a, donor, b, copy, onePlugin: false, c.AsNew ? toNew : null) is { Count: > 0 } stored) return Bad($"{c.Shown} differs in {string.Join(", ", stored.Select(s => SafeText.OneLine(s.Sig)))}");
         }
-        return new("copies", true, $"the new file holds the {copied.Count} record{(copied.Count == 1 ? "" : "s")} and nothing else, each equal to the original but for {(toNew.Count > 0 ? "the new IDs and EditorIDs and " : "")}the numbers of its links ({copied.Sum(c => c.Renumbered + c.Followed)})");
+        return new("copies", true, $"the new file holds the {copied.Count} record{(copied.Count == 1 ? "" : "s")} and nothing else{(target != null ? $" but {SafeText.OneLine(target.Name)}'s" : "")}, each equal to the original but for {(toNew.Count > 0 ? "the new IDs and EditorIDs and " : "")}the numbers of its links ({copied.Sum(c => c.Renumbered + c.Followed)})");
     }
 
     /// <summary>The original as its new record must read: with the new EditorID, and with links to the copies. (Its TitleString is made from
@@ -136,20 +203,22 @@ static class CopyProof
     /// <summary>What the header says otherwise than the records: ONAM names each navmesh, topic, line, scene, branch and
     /// temporary reference of a full or medium master once, told by its group and not by its flag, INCC counts the interior cells, and the
     /// next free ID is above the plugin's own records.</summary>
-    static string? HeaderProblem(byte[] now, uint headerSize, string tmp, IdMap ids)
+    /// <param name="copies">with --into, the copies: ONAM is only asked about these, and the diff proof looks at the rest</param>
+    static string? HeaderProblem(byte[] now, uint headerSize, string tmp, IdMap ids, HashSet<uint>? copies)
     {
         var fields = Subrecords.Parse(now.AsSpan(24, (int)headerSize), out _);
-        var listed = fields.Where(f => f.Type == "ONAM").SelectMany(f => Enumerable.Range(0, f.Data.Length / 4).Select(i => BitConverter.ToUInt32(f.Data, i * 4))).ToList();
+        var listed = Onam(now).Where(id => copies?.Contains(id) != false).ToList();
         var (needed, interiors, last) = (new HashSet<uint>(), 0u, 0u);
         Walk(tmp, (r, groups) =>
         {
             var type = groups.First().Type;
             if (type == 3) interiors++;
             if (ids.Decode(r.FormId) is var (file, local, _) && file == ids.Self) last = Math.Max(last, local);
-            else if (type is 7 or 9 or 10 && CopyRecords.StyleOf(r.FormId) != Style.Light) needed.Add(r.FormId);
+            else if (type is 7 or 9 or 10 && CopyRecords.StyleOf(r.FormId) != Style.Light && copies?.Contains(r.FormId) != false) needed.Add(r.FormId);
         });
         if (listed.Count != needed.Count || !needed.SetEquals(listed)) return $"the header's ONAM lists {listed.Count} records, and the file holds {needed.Count} that belong in it";
-        if (last > 0 && BitConverter.ToUInt32(now, 24 + 6 + 8) is var next && next <= last) return $"the header's next free ID is {next:X6}, and the file holds a record {last:X6} of its own";
+        if (last > 0 && (BitConverter.ToUInt32(now, 24 + 6 + 8) & 0xFFFFFF) is var next && next <= last) return $"the header's next free ID is {next:X6}, and the file holds a record {last:X6} of its own";
+        if (copies != null && !fields.Any(f => f.Type == "INCC")) return null;   // some plugins have none
         var incc = fields.Where(f => f.Type == "INCC").Select(f => BitConverter.ToUInt32(f.Data)).SingleOrDefault();
         return incc == interiors ? null : $"the header counts {incc} interior cells, and the file holds {interiors}";
     }

@@ -13,18 +13,18 @@ namespace SfModCheck.Tests;
 
 public class CopyCommandTests
 {
-    static byte[] Id(uint id, int size = 4) { var d = new byte[size]; BinaryPrimitives.WriteUInt32LittleEndian(d, id); return d; }
-    static FormLink<IKeywordGetter> Keyword(string key) => new(FormKey.Factory(key));
+    internal static byte[] Id(uint id, int size = 4) { var d = new byte[size]; BinaryPrimitives.WriteUInt32LittleEndian(d, id); return d; }
+    internal static FormLink<IKeywordGetter> Keyword(string key) => new(FormKey.Factory(key));
 
-    static string New(Game game) => Path.Combine(game.Dir, "New.esm");
-    static string[] Args(Game game, params string[] rest) => [Path.Combine(game.Data, "Mod.esm"), "--data", game.Data, "--out", New(game), "--quiet", .. rest];
-    static (int Code, string Stdout, string Stderr) Copy(Game game, params string[] rest) => ExeTests.RunSplit(["copy", .. Args(game, rest)]);
+    internal static string New(Game game) => Path.Combine(game.Dir, "New.esm");
+    internal static string[] Args(Game game, params string[] rest) => [Path.Combine(game.Data, "Mod.esm"), "--data", game.Data, "--out", New(game), "--quiet", .. rest];
+    internal static (int Code, string Stdout, string Stderr) Copy(Game game, params string[] rest) => ExeTests.RunSplit(["copy", .. Args(game, rest)]);
 
-    static List<BuildKit.RawRecord> Records(string path) => RawPlugin.Read(path).Records().ToList();
-    static BuildKit.RawRecord Record(string path, string edid) => Records(path).Single(r => PatchLinksTests.Edid(r) == edid);
+    internal static List<BuildKit.RawRecord> Records(string path) => RawPlugin.Read(path).Records().ToList();
+    internal static BuildKit.RawRecord Record(string path, string edid) => Records(path).Single(r => PatchLinksTests.Edid(r) == edid);
 
     /// <summary>The records a field of the new plugin links to, by its own master list.</summary>
-    static string Links(Game game, string record, string sig)
+    internal static string Links(Game game, string record, string sig)
     {
         // the new plugin is read beside its masters
         var path = Path.Combine(game.Data, "New.esm");
@@ -36,7 +36,7 @@ public class CopyCommandTests
 
     /// <summary>Mod.esm with three masters: a changed misc item with links to two of them and to the mod's own records, a changed
     /// spell without a link, a new misc item, and a container with a link nobody can place.</summary>
-    static Game Made(PluginStyle style = PluginStyle.Full)
+    internal static Game Made(PluginStyle style = PluginStyle.Full)
     {
         var game = new Game();
         game.Mod("Extra.esm", PluginStyle.Full, b => b.Fill(4));
@@ -142,7 +142,7 @@ public class CopyCommandTests
         Refused(game, reason, Copy(game, "--record", record));
     }
 
-    static void Refused(Game game, string reason, (int Code, string Stdout, string Stderr) run)
+    internal static void Refused(Game game, string reason, (int Code, string Stdout, string Stderr) run)
     {
         Assert.True(run.Code == 2, run.Stdout + run.Stderr);
         Assert.StartsWith("RESULT: REFUSED (" + reason, ExeTests.ResultLine(run.Stdout));
@@ -224,7 +224,7 @@ public class CopyCommandTests
 
     /// <summary>Mod.esm with a spare master, so that its own numbers change. It changes the base game's placed objects and mesh, and has an interior cell
     /// with two objects of its own, one of them persistent, a worldspace with a cell, and a quest with a topic, a line, a scene and a branch.</summary>
-    static Game World(PluginStyle style = PluginStyle.Full)
+    internal static Game World(PluginStyle style = PluginStyle.Full)
     {
         var game = new Game();
         game.Mod("Extra.esm", PluginStyle.Full, b => b.Fill(4));
@@ -258,7 +258,7 @@ public class CopyCommandTests
 
     /// <summary>The new plugin's records, each with its groups from the inside out: "M_Ref 9:M_Cell 6:M_Cell 3 2 0". A group
     /// labelled with a FormID shows the record that has it.</summary>
-    static string[] Layout(Game game)
+    internal static string[] Layout(Game game)
     {
         var names = Records(New(game)).ToDictionary(r => r.FormId, PatchLinksTests.Edid);
         var found = new List<string>();
@@ -270,7 +270,7 @@ public class CopyCommandTests
     }
 
     /// <summary>What the new plugin's header lists in ONAM, by EditorID, and its count of interior cells.</summary>
-    static (string Onam, uint Interiors) Header(Game game)
+    internal static (string Onam, uint Interiors) Header(Game game)
     {
         var names = Records(New(game)).ToDictionary(r => r.FormId, PatchLinksTests.Edid);
         var fields = RawPlugin.Read(New(game)).Header.Subrecords();
@@ -448,7 +448,7 @@ public class CopyCommandTests
         finally { EditProof.CorruptForTest = null; }
     }
 
-    static uint NextId(string path) => BitConverter.ToUInt32(RawPlugin.Read(path).Header.Subrecords().Single(s => s.Sig == "HEDR").Data, 8);
+    internal static uint NextId(string path) => BitConverter.ToUInt32(RawPlugin.Read(path).Header.Subrecords().Single(s => s.Sig == "HEDR").Data, 8);
 
     /// <summary>New records get IDs from 000800 and the prefix. Links between them follow the copies (DSDL is one Mutagen keeps as bytes),
     /// and the others stay, so the plugin itself is no master here.</summary>
@@ -511,7 +511,7 @@ public class CopyCommandTests
         if (record == "M_Quest") Assert.Equal($"New.esm {Record(New(game), "N_M_Quest").FormId & 0xFFFFFF:X6}", Links(game, "N_M_Topic", "QNAM"));
     }
 
-    static (uint Block, uint Sub) Block(string path, string cell)
+    internal static (uint Block, uint Sub) Block(string path, string cell)
     {
         (uint, uint) found = default;
         using var f = new RawFile(path);

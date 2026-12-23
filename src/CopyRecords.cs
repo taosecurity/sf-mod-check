@@ -1,5 +1,6 @@
 // `sf-mod-check copy` (0.37.0): records of one plugin (the donor) in a new plugin, as overrides or, with --as-new, as records of
-// its own (new FormIDs and EditorIDs, and links between the copies follow them). PluginEdit.Rewrite goes over the
+// its own (new FormIDs and EditorIDs, and links between the copies follow them). With --into, the new plugin also holds
+// all of another plugin (the target; CopyMerge.cs). PluginEdit.Rewrite goes over the
 // donor and drops every record that isn't chosen, so the chosen ones come over as stored; LinkPlaces says where their links
 // are, and only a link whose number differs in the new file is written. A record in a group comes with its parents (its cell,
 // worldspace, topic or quest), because the group stands behind the parent. CopyProof.cs proves the file before it is kept.
@@ -18,8 +19,10 @@ namespace SfModCheck;
 /// <param name="along">whether it is only here as the parent of a chosen record</param>
 /// <param name="edid">its EditorID in the donor, null for none</param>
 /// <param name="prefix">--as-new: what its new EditorID starts with; null for an override, which a parent brought along always is</param>
-sealed class CopiedRecord(FormKey key, RawRecord rec, string shown, CopiedRecord? parent, bool along, string? edid, string? prefix)
+/// <param name="held">whether it is such a parent and the --into plugin holds it: that one stays, and this copy is never written</param>
+sealed class CopiedRecord(FormKey key, RawRecord rec, string shown, CopiedRecord? parent, bool along, string? edid, string? prefix, bool held)
 {
+    public bool Held => held;
     public FormKey Key => key;
     public RawRecord Rec => rec;
     public string Shown => shown;
@@ -47,9 +50,14 @@ sealed class CopyOutcome
     public required string Input { get; init; }
     public required string Out { get; init; }
     public List<CopiedRecord> Copied { get; set; } = [];
+    /// <summary>--into: the plugin the copies go into, and the parents of copies it holds.</summary>
+    public CopyTarget? Into { get; init; }
+    public List<CopiedRecord> Held { get; set; } = [];
+    /// <summary>--into: what the new file's other name loses (archives).</summary>
+    public List<string> Warnings { get; init; } = [];
     /// <summary>The chosen records that can't be written whole, and why.</summary>
     public List<(CopiedRecord Record, string Why)> LeftOut { get; } = [];
-    /// <summary>The new plugin's masters, and why each is there.</summary>
+    /// <summary>The new plugin's masters, and why each is there (empty for one the --into plugin has).</summary>
     public List<(string Name, string Why)> Masters { get; set; } = [];
     public List<ProofResult> Proof { get; } = [];
     /// <summary>--as-new: the copies are new records.</summary>
@@ -103,25 +111,37 @@ static class CopyRecords
     /// <param name="records">EditorIDs, FormKeys or console FormIDs</param>
     /// <param name="withChildren">also everything under a named cell, worldspace, quest or topic</param>
     /// <param name="prefix">--as-new: the copies are new records, whose EditorIDs start with this; null for overrides</param>
-    public static CopyOutcome Run(string input, string? outPath, IReadOnlyList<string> records, bool withChildren, string? prefix, string dataDir, IReadOnlyList<string> mastersDirs, bool dataIsOwnFolder)
+    /// <param name="into">--into: the plugin the new one starts from; null for an empty one</param>
+    public static CopyOutcome Run(string input, string? outPath, IReadOnlyList<string> records, bool withChildren, string? prefix, string? into, string dataDir, IReadOnlyList<string> mastersDirs, bool dataIsOwnFolder)
     {
         var inFull = EditProof.CheckInput(input, "copy");
         var outFull = EditProof.CheckOut(outPath, inFull, "copy");
-        var readFrom = dataIsOwnFolder ? inFull : DataFolder.CopyPath(inFull, dataDir);
-        DataFolder.RefuseOldCopy(readFrom, "copy");
+        var intoFull = into == null ? null : EditProof.CheckInput(into, "copy");
+        string ReadFrom(string full)
+        {
+            var path = dataIsOwnFolder ? full : DataFolder.CopyPath(full, dataDir);
+            DataFolder.RefuseOldCopy(path, "copy");
+            return path;
+        }
+        var readFrom = ReadFrom(inFull);
+        var intoFrom = intoFull == null ? null : ReadFrom(intoFull);
         var donorFolder = Path.GetDirectoryName(readFrom)!;
         var pluginDir = dataIsOwnFolder ? dataDir : DataFolder.Plugins(dataDir);
         // the masters' folders, and the donor's own, because the new plugin can have the donor as a master
-        var folders = EditProof.MasterDirs(readFrom, [.. mastersDirs, donorFolder], pluginDir);
+        var folders = EditProof.MasterDirs(readFrom, [.. mastersDirs, donorFolder, .. intoFrom == null ? Array.Empty<string>() : [Path.GetDirectoryName(intoFrom)!]], pluginDir);
         var find = EditProof.MasterFinder(folders);
         var bytes = File.ReadAllBytes(readFrom);
-        var outcome = new CopyOutcome { Input = inFull, Out = outFull, AsNew = prefix != null };
         var (donorName, outName) = (Path.GetFileName(readFrom), Path.GetFileName(outFull));
         var (_, masters, _, all) = PluginEdit.Layout(bytes);
-        Refuse(bytes, donorName, masters, outName, find);
+        Refuse(bytes, donorName, masters, outName, find, intoFrom == null);
+        var target = intoFrom == null ? null : Target(intoFrom, donorName, outName, find, folders);
+        var outcome = new CopyOutcome { Input = inFull, Out = outFull, AsNew = prefix != null, Into = target, Warnings = target == null ? [] : EditProof.NameWarnings(target.FilePath, outName) };
 
         var donor = LinkPlaces.Open(readFrom, folders);
-        var chosen = Choose(readFrom, bytes, donor, all, records, withChildren, prefix);
+        var chosen = Choose(readFrom, bytes, donor, all, records, withChildren, prefix, target);
+        if (chosen.Where(r => !r.Along && !r.AsNew && target?.Holds(r.Key) == true).ToList() is { Count: > 0 } twice)
+            throw new EditRefusedException($"{SafeText.OneLine(target!.Name)} already holds {(twice.Count == 1 ? "" : $"{twice.Count} of the records: ")}{string.Join(", ", twice.Take(3).Select(r => r.Shown))}{(twice.Count > 3 ? " and others" : "")}, and copy never replaces a record.",
+                "Name only records it doesn't hold, or leave out --into to get them in a plugin of their own.");
         Log.Write($"copy: {chosen.Count(r => !r.Along)} of {donorName}'s {all.Count} records chosen, {chosen.Count(r => r.Along)} brought along");
         var leftOut = new HashSet<CopiedRecord>();
         void LeaveOut(CopiedRecord r, string why)
@@ -138,7 +158,8 @@ static class CopyRecords
             var needed = new HashSet<CopiedRecord>();
             foreach (var r in chosen.Where(r => !r.Along && !leftOut.Contains(r)))
                 for (var x = r; x != null && needed.Add(x); x = x.Parent) { }
-            outcome.Copied = chosen.Where(needed.Contains).ToList();
+            outcome.Copied = chosen.Where(r => needed.Contains(r) && !r.Held).ToList();
+            outcome.Held = chosen.Where(r => needed.Contains(r) && r.Held).ToList();
         }
 
         var work = Directory.CreateTempSubdirectory("sf-mod-check-copy-").FullName;
@@ -168,11 +189,10 @@ static class CopyRecords
             CopyNumbers numbers = null!;
             for (bool again = true; again && outcome.Copied.Count > 0;)
             {
-                var next = LinkPlaces.FirstModId;
-                foreach (var r in outcome.Copied.Where(r => r.AsNew)) r.NewId = next++;
-                outcome.Masters = MastersOf(masters, donorName, outcome.Copied, links);
+                GiveIds(outcome.Copied.Where(r => r.AsNew).ToList(), target);
+                outcome.Masters = MastersOf(masters, donorName, outcome.Copied, links, target);
                 (header, var stored) = PatchCommand.Quietly(() => Header(outName, outcome.Masters.Select(m => m.Name).ToList(), folders, Path.Combine(work, "header")));
-                numbers = new(outName, stored, outcome.Copied);
+                numbers = new(outName, target == null ? stored : (file, local) => file == outName ? target.Own(local) : stored(file, local), outcome.Copied);
                 again = false;
                 foreach (var r in outcome.Copied)
                     if (links[r.Key].Unplaced.FirstOrDefault(p => numbers.Link(r, p.File, p.Local) != p.Number) is { File: not null } stuck)
@@ -185,9 +205,12 @@ static class CopyRecords
                 if (again) Settle();
             }
             if (outcome.Copied.Count == 0) return outcome;
-            if (prefix != null) RefuseTaken(outcome.Copied, readFrom, masters.Select(m => find(m)!));
+            if (prefix != null)
+                RefuseTaken(outcome.Copied, ((string[])[readFrom, .. target == null ? Array.Empty<string>() : [target.FilePath]])
+                    .Concat(masters.Concat(target?.Masters ?? []).Distinct(StringComparer.OrdinalIgnoreCase).Select(m => find(m)!)));
+            target?.FindLinks(folders, Path.Combine(work, "into"));
 
-            var output = Write(bytes, header, donor, prefix, outcome.Copied, links, numbers);
+            var output = Write(bytes, header, donor, prefix, outcome, links, numbers);
             output = EditProof.CorruptForTest?.Invoke(output) ?? output;
             tmp = PluginEdit.WriteTemp(outFull, outName, output);
             CopyProof.Prove(outcome, readFrom, tmp, donor, folders, dataDir, dataIsOwnFolder);
@@ -208,30 +231,76 @@ static class CopyRecords
         }
     }
 
-    static void Refuse(byte[] bytes, string donorName, List<string> masters, string outName, Func<string, string?> find)
+    /// <summary>What the plugin the records come from and the one they go into both have to be.</summary>
+    static void RefusePlugin(byte[] bytes, string name, List<string> masters, Func<string, string?> find)
     {
         if ((BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(8)) & Flags.Localized) != 0)
-            throw new EditRefusedException($"{SafeText.OneLine(donorName)} is localized: its text is in string files, so a copy would show wrong text.",
-                "Copy the records in the Creation Kit or xEdit, or copy from a plugin that holds its own text.");
+            throw new EditRefusedException($"{SafeText.OneLine(name)} is localized: its text is in string files, so a copy would show wrong text.",
+                "Copy the records in the Creation Kit or xEdit, or use a plugin that holds its own text.");
         if (masters.FirstOrDefault(m => find(m) == null) is { } missing)
-            throw new EditRefusedException($"{SafeText.OneLine(donorName)}'s master {SafeText.OneLine(missing)} isn't found.",
+            throw new EditRefusedException($"{SafeText.OneLine(name)}'s master {SafeText.OneLine(missing)} isn't found.",
                 "Give the folder that holds it with --masters-dir, or --data for the game's Data folder.");
+    }
+
+    /// <summary>The --into plugin, when the copies can go into it.</summary>
+    static CopyTarget Target(string path, string donorName, string outName, Func<string, string?> find, IReadOnlyList<string> folders)
+    {
+        var name = Path.GetFileName(path);
+        var shown = SafeText.OneLine(name);
+        if (name.Equals(donorName, StringComparison.OrdinalIgnoreCase))
+            throw new EditRefusedException($"--into {shown} is the plugin the records come from.", "Leave out --into to copy them into a new plugin, or name another one.");
+        var bytes = File.ReadAllBytes(path);
+        var (style, masters, _, _) = PluginEdit.Layout(bytes);
+        RefusePlugin(bytes, name, masters, find);
+        // a plugin the donor builds on can't get the donor, or another plugin that builds on it, as a master
+        var (seen, open) = (new HashSet<string>(StringComparer.OrdinalIgnoreCase) { donorName }, new Queue<string>([donorName]));
+        while (open.TryDequeue(out var next))
+            foreach (var m in find(next) is { } file ? RawHeader.Read(file)?.Masters ?? [] : [])
+            {
+                if (m.Equals(name, StringComparison.OrdinalIgnoreCase))
+                    throw new EditRefusedException($"{SafeText.OneLine(next)} has {shown} as a master, so {shown} can't take records that may need {SafeText.OneLine(next)} as a master.",
+                        "Leave out --into to copy the records into a new plugin.");
+                if (seen.Add(m)) open.Enqueue(m);
+            }
+        if (masters.Contains(outName, StringComparer.OrdinalIgnoreCase))
+            throw new EditRefusedException($"--out {SafeText.OneLine(outName)} has the name of one of {shown}'s masters.", "Give --out another file name.");
+        // the game loads every .esl as a light plugin
+        bool Esl(string file) => Path.GetExtension(file).Equals(".esl", StringComparison.OrdinalIgnoreCase);
+        if (style != Style.Light && (Esl(name) || Esl(outName)))
+            throw new EditRefusedException($"{(Esl(name) ? $"--into {shown}" : $"--out {SafeText.OneLine(outName)}")} ends in .esl, which the game always loads as a light plugin, but {shown} isn't marked as one.",
+                Esl(name) ? "Run `sf-mod-check edit` on it with --set-light first." : "Give --out an .esm name.");
+        return new(path, folders, find);
+    }
+
+    /// <summary>The new records' IDs: from 000800, or those the --into plugin has free.</summary>
+    static void GiveIds(List<CopiedRecord> made, CopyTarget? into)
+    {
+        var ids = (into?.FreeIds() ?? Enumerable.Range((int)LinkPlaces.FirstModId, made.Count).Select(i => (uint)i)).Take(made.Count).ToList();
+        if (ids.Count < made.Count)
+            throw new EditRefusedException($"{SafeText.OneLine(into!.Name)} is a {into.Style.ToString().ToLowerInvariant()} plugin with {ids.Count} free IDs, and the {made.Count} new records need one each.",
+                "Copy fewer records, or leave out --into to copy them into a new plugin.");
+        foreach (var (r, id) in made.Zip(ids)) r.NewId = id;
+    }
+
+    static void Refuse(byte[] bytes, string donorName, List<string> masters, string outName, Func<string, string?> find, bool newPlugin)
+    {
+        RefusePlugin(bytes, donorName, masters, find);
         if (outName.Equals(donorName, StringComparison.OrdinalIgnoreCase) || masters.Contains(outName, StringComparer.OrdinalIgnoreCase))
             throw new EditRefusedException($"--out {SafeText.OneLine(outName)} has the name of {(outName.Equals(donorName, StringComparison.OrdinalIgnoreCase) ? "the plugin the records come from" : "one of that plugin's masters")}, which the new plugin may need as a master.",
                 "Give --out another file name, for example MyPatch.esm.");
-        if (Path.GetExtension(outName).Equals(".esl", StringComparison.OrdinalIgnoreCase))
+        if (newPlugin && Path.GetExtension(outName).Equals(".esl", StringComparison.OrdinalIgnoreCase))
             throw new EditRefusedException($"--out {SafeText.OneLine(outName)} ends in .esl, which the game always loads as a light plugin, but copy writes a full one.",
                 "Give --out an .esm name. To make the new plugin light, run `sf-mod-check edit` on it with --set-light.");
     }
 
-    /// <summary>--as-new: a new EditorID must be free in the donor and its masters, and no two copies can have the same.</summary>
-    static void RefuseTaken(List<CopiedRecord> copied, string donorPath, IEnumerable<string> masterPaths)
+    /// <summary>--as-new: a new EditorID must be free in these plugins (the donor, the --into plugin and their masters), and no two copies can have the same.</summary>
+    static void RefuseTaken(List<CopiedRecord> copied, IEnumerable<string> plugins)
     {
         var made = copied.Where(r => r.NewEditorId != null).ToList();
         if (made.GroupBy(r => r.NewEditorId!, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1) is { } twins)
             throw new EditRefusedException($"{twins.Count()} of the records would have the new EditorID {SafeText.OneLine(twins.Key)}: {string.Join(", ", twins.Take(3).Select(r => r.Shown))}.",
                 "Copy them in separate runs, each with its own --prefix.");
-        foreach (var path in masterPaths.Prepend(donorPath))
+        foreach (var path in plugins)
         {
             var taken = EditorIds.Of(path);
             if (made.Find(r => taken.Contains(r.NewEditorId!.ToLowerInvariant())) is { } r)
@@ -239,8 +308,11 @@ static class CopyRecords
         }
     }
 
+    /// <summary>A record as the messages name it.</summary>
+    internal static string Shown(string sig, string? edid, FormKey key) => $"{sig} {(string.IsNullOrEmpty(edid) ? "" : SafeText.OneLine(edid) + " ")}[{SafeText.OneLine(key.ToString())}]";
+
     /// <summary>The records the names mean and the parents they need, in the donor's order, each once.</summary>
-    static List<CopiedRecord> Choose(string path, byte[] bytes, LinkPlaces.Source donor, List<RawRecord> all, IReadOnlyList<string> names, bool withChildren, string? prefix)
+    static List<CopiedRecord> Choose(string path, byte[] bytes, LinkPlaces.Source donor, List<RawRecord> all, IReadOnlyList<string> names, bool withChildren, string? prefix, CopyTarget? into)
     {
         var self = donor.Name;
         var named = new HashSet<long>();
@@ -263,7 +335,7 @@ static class CopyRecords
             string? edid = null;
             try { edid = RecordIndex.EditorId(PluginEdit.Body(bytes, rec)); }
             catch (Exception e) when (Fatal.Recoverable(e)) { }   // a damaged record is left out later, and named by its key
-            return made[rec.Offset] = new(key, rec, $"{rec.Sig} {(string.IsNullOrEmpty(edid) ? "" : SafeText.OneLine(edid) + " ")}[{SafeText.OneLine(key.ToString())}]", parent, along, string.IsNullOrEmpty(edid) ? null : edid, along ? null : prefix);
+            return made[rec.Offset] = new(key, rec, Shown(rec.Sig, edid, key), parent, along, string.IsNullOrEmpty(edid) ? null : edid, along ? null : prefix, along && into?.Holds(key) == true);
         }
         using var f = new RawFile(path);
         var walker = new RawWalker(f, deep: false, (_, _, _) => { });
@@ -283,8 +355,9 @@ static class CopyRecords
         return made.OrderBy(c => c.Key).Select(c => c.Value).ToList();
     }
 
-    /// <summary>The donor's masters that the copies need, in its order, then the donor itself when they need it.</summary>
-    static List<(string Name, string Why)> MastersOf(List<string> donorMasters, string donorName, List<CopiedRecord> copied, Dictionary<FormKey, LinkPlaces.Found> links)
+    /// <summary>The donor's masters that the copies need, in its order, then the donor itself when they need it. With --into, that plugin's
+    /// own come first, as they are.</summary>
+    static List<(string Name, string Why)> MastersOf(List<string> donorMasters, string donorName, List<CopiedRecord> copied, Dictionary<FormKey, LinkPlaces.Found> links, CopyTarget? into)
     {
         var why = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var r in copied.Where(r => !r.AsNew)) why.TryAdd(r.Key.ModKey.FileName, $"{r.Shown} is its record");
@@ -292,8 +365,10 @@ static class CopyRecords
         foreach (var r in copied)
             foreach (var p in links[r.Key].Links.Concat(links[r.Key].Unplaced))
                 if (!(r.AsNew && copies.Contains(new FormKey(ModKey.FromFileName(p.File), p.Local)))) why.TryAdd(p.File, $"{r.Shown} links to it");
-        if (donorMasters.Find(m => m.Equals("Starfield.esm", StringComparison.OrdinalIgnoreCase)) is { } game) why.TryAdd(game, "the game's own plugin");
-        return donorMasters.Append(donorName).Where(why.ContainsKey).OrderBy(m => m.Equals("Starfield.esm", StringComparison.OrdinalIgnoreCase) ? 0 : 1).Select(m => (m, why[m])).ToList();
+        if (into == null && donorMasters.Find(m => m.Equals("Starfield.esm", StringComparison.OrdinalIgnoreCase)) is { } game) why.TryAdd(game, "the game's own plugin");
+        var needed = donorMasters.Append(donorName).Where(why.ContainsKey).OrderBy(m => m.Equals("Starfield.esm", StringComparison.OrdinalIgnoreCase) ? 0 : 1).ToList();
+        if (into == null) return needed.Select(m => (m, why[m])).ToList();
+        return into.Add(needed).Select((m, i) => (m, i < into.Masters.Count ? "" : why[m])).ToList();
     }
 
     /// <summary>The header of an empty plugin with these masters, and the numbers it gives their records.</summary>
@@ -308,13 +383,16 @@ static class CopyRecords
         return (File.ReadAllBytes(path), LinkPlaces.Numbers(path, game));
     }
 
-    static byte[] Write(byte[] donorBytes, byte[] header, LinkPlaces.Source donor, string? prefix, List<CopiedRecord> copied, Dictionary<FormKey, LinkPlaces.Found> links, CopyNumbers numbers)
+    static byte[] Write(byte[] donorBytes, byte[] header, LinkPlaces.Source donor, string? prefix, CopyOutcome outcome, Dictionary<FormKey, LinkPlaces.Found> links, CopyNumbers numbers)
     {
-        var chosen = copied.ToDictionary(r => r.Rec.Offset);
+        var (copied, into) = (outcome.Copied, outcome.Into);
+        // a parent the --into plugin holds is written too, for its group; the merge drops it
+        var chosen = copied.Concat(outcome.Held).ToDictionary(r => r.Rec.Offset);
         PluginEdit.RecordChange? Change(RawRecord rec)
         {
             if (!chosen.TryGetValue(rec.Offset, out var r)) return PluginEdit.RecordChange.Dropped(rec.FormId);
             var id = numbers.Of(r);
+            if (r.Held) return new(id, null);
             r.Links = links[r.Key].Links;
             var moved = r.Links.Select(p => (Place: p, New: numbers.Link(r, p.File, p.Local)!.Value)).Where(p => p.New != p.Place.Number).ToList();
             r.Followed = r.Links.Count(p => numbers.Follows(r, p.File, p.Local));
@@ -326,13 +404,16 @@ static class CopyRecords
         }
         // the group of a parent that isn't copied goes, so its label doesn't matter
         uint Label(uint label, int type) => donor.Decode(label) is var (file, local) ? numbers.Label(file, local) ?? label : label;
-        header = Listed(header, copied, numbers.Of);
-        var output = PluginEdit.Rewrite(donorBytes, header, (rec, _) => Change(rec), Label, dropEmptyGroups: true);
         var made = copied.Where(r => r.AsNew).ToList();
+        if (into != null) header = into.Header(made.Select(r => r.NewId).DefaultIfEmpty().Max());
+        header = Listed(header, copied, numbers.Of, into?.Interiors() ?? 0);
+        var output = PluginEdit.Rewrite(donorBytes, header, (rec, _) => Change(rec), Label, dropEmptyGroups: true);
         if (made.Where(r => r.Rec.Sig == "CELL").ToDictionary(numbers.Of, r => r.NewId) is { Count: > 0 } cells) output = PlaceCells(output, header.Length, cells);
+        if (into != null)
+            output = CopyMerge.Merge(into.Rewritten(header), output, header.Length, into.Reader(Path.GetFileName(outcome.Out)), donorBytes);
         // the header's first field is HEDR: its version, the number of records and groups, the next free ID
         BinaryPrimitives.WriteInt32LittleEndian(output.AsSpan(24 + 6 + 4), Clean.CountItems(output, header.Length));
-        if (made.Count > 0) BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan(24 + 6 + 8), made.Max(r => r.NewId) + 1);
+        if (into == null && made.Count > 0) BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan(24 + 6 + 8), made.Max(r => r.NewId) + 1);
         return output;
     }
 
@@ -373,15 +454,17 @@ static class CopyRecords
     }
 
     /// <summary>The header with what it lists about the records: the masters' records that ONAM must name, and the number of
-    /// interior cells (INCC, which BuildKit writes as 0 in an empty plugin).</summary>
-    static byte[] Listed(byte[] header, List<CopiedRecord> copied, Func<CopiedRecord, uint> number)
+    /// interior cells (INCC, which BuildKit writes as 0 in an empty plugin; an --into plugin without it stays so).</summary>
+    /// <param name="others">the interior cells that are there besides the copies</param>
+    static byte[] Listed(byte[] header, List<CopiedRecord> copied, Func<CopiedRecord, uint> number, int others)
     {
         var fields = Subrecords.Parse(header.AsSpan(24), out _);
-        var onam = copied.Select(r => (r.Rec, r.AsNew, Id: number(r))).Where(r => !r.AsNew && Clean.InOnam(r.Rec, StyleOf(r.Id))).Select(r => r.Id).ToList();
+        var there = fields.Where(f => f.Type == "ONAM").SelectMany(f => Enumerable.Range(0, f.Data.Length / 4).Select(i => LinkPlaces.U32(f.Data, i * 4))).ToHashSet();
+        var onam = copied.Select(r => (r.Rec, r.AsNew, Id: number(r))).Where(r => !r.AsNew && Clean.InOnam(r.Rec, StyleOf(r.Id)) && !there.Contains(r.Id)).Select(r => r.Id).ToList();
         if (onam.Count > 0) Clean.AddToOnam(fields, onam);
-        var interiors = copied.Count(r => r.Rec.Sig == "CELL" && r.Parent == null);
-        fields[fields.FindIndex(f => f.Type == "INCC")] = ("INCC", BitConverter.GetBytes((uint)interiors));
-        Log.Write($"copy: header: {onam.Count} record(s) in ONAM, {interiors} interior cell(s) in INCC");
+        var interiors = others + copied.Count(r => r.Rec.Sig == "CELL" && r.Parent == null);
+        if (fields.FindIndex(f => f.Type == "INCC") is >= 0 and var incc) fields[incc] = ("INCC", BitConverter.GetBytes((uint)interiors));
+        Log.Write($"copy: header: {onam.Count} record(s) added to ONAM, {interiors} interior cell(s)");
         return Clean.PackHeader(header, fields);
     }
 
@@ -390,7 +473,7 @@ static class CopyRecords
 
     /// <summary>A record's fields with these links in their new numbers, and without some. A place's field counts neither those nor the EDID.</summary>
     /// <param name="prefix">what its EditorID gets in front, or null</param>
-    static byte[] Renumber(byte[] body, List<(LinkPlaces.Place Place, uint New)> moved, IReadOnlySet<string>? without, string? prefix)
+    internal static byte[] Renumber(byte[] body, List<(LinkPlaces.Place Place, uint New)> moved, IReadOnlySet<string>? without, string? prefix)
     {
         var fields = Subrecords.Parse(body, out _).Where(f => without?.Contains(f.Type) != true).ToList();
         var at = Enumerable.Range(0, fields.Count).Where(i => fields[i].Type != "EDID").ToList();

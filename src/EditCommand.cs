@@ -41,7 +41,14 @@ public sealed class DiffAllowance
     /// <summary>Masters the new file no longer lists ("master removed: X"); each is required. Records then read the
     /// same by their fields while their stored bytes differ (the renumbering), which is allowed.</summary>
     public HashSet<string> MastersRemoved { get; } = new(StringComparer.OrdinalIgnoreCase);
-    public bool Renumbering => MastersRemoved.Count > 0;
+    public bool Renumbering => MastersRemoved.Count > 0 || OwnMoved;
+    /// <summary>(copy --into) Masters the new file has besides the input's; each is required.</summary>
+    public HashSet<string> MastersAdded { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>(copy --into) The new masters move the numbers of the input's own records.</summary>
+    public bool OwnMoved { get; init; }
+    /// <summary>(copy --into) Records the new file holds besides the input's: exactly these. The header's count of interior
+    /// cells may change with them (the copies proof checks it).</summary>
+    public HashSet<RecKey> Added { get; } = [];
     /// <summary>edit --set-text: the records whose one text field changes, as written.</summary>
     public IReadOnlyList<TextTarget> Texts { get; init; } = [];
     /// <summary>Records removed, each with why (clean: "ITM"). The records the new file lacks must be exactly these.</summary>
@@ -277,12 +284,15 @@ public static class EditProof
         {
             bool ok = allow.SetLight && h.Text == "type: full -> light"
                 || allow.MastersRemoved.Any(m => h.Text.Equals("master removed: " + m, StringComparison.OrdinalIgnoreCase))
+                || allow.MastersAdded.Any(m => h.Text.Equals("master added: " + m, StringComparison.OrdinalIgnoreCase))
                 || allow.HeaderCounts && !h.Real && (h.Text.StartsWith("HEDR record count: ", StringComparison.Ordinal) || h.Text.StartsWith("HEDR next object ID: ", StringComparison.Ordinal));
             if (!ok) return new("diff", false, $"the header changed in a way the {word}s don't make: {h.Text}");
         }
         if (allow.SetLight && !d.Header.Any(h => h.Text == "type: full -> light")) return new("diff", false, "the light flag isn't set in the new file");
         foreach (var m in allow.MastersRemoved)
             if (!d.Header.Any(h => h.Text.Equals("master removed: " + m, StringComparison.OrdinalIgnoreCase))) return new("diff", false, $"{m} is still a master of the new file");
+        foreach (var m in allow.MastersAdded)
+            if (!newIx.Header.Masters.Contains(m, StringComparer.OrdinalIgnoreCase)) return new("diff", false, $"{m} isn't a master of the new file");
         if (d.Removed.FirstOrDefault(r => !allow.Removed.ContainsKey(r.Key)) is { Rec.Sig: not null } gone)
             return new("diff", false, $"a record is gone from the new file{(allow.Removed.Count > 0 ? $" that no {word} removes" : "")}: {Shown(gone.Key, gone.Rec, self)}");
         var removedKeys = d.Removed.Select(r => r.Key).ToHashSet();
@@ -290,9 +300,10 @@ public static class EditProof
             return new("diff", false, newIx.Records.TryGetValue(kept, out var still)
                 ? $"{Shown(kept, still, self)} was to be removed ({allow.Removed[kept]}) but is still in the new file"
                 : $"{kept.Show(self)} was to be removed ({allow.Removed[kept]}) but the input doesn't hold it");
-        if (newIx.PastEnd != oldIx.PastEnd || newIx.Duplicates != oldIx.Duplicates || newIx.Unpackable != oldIx.Unpackable || newIx.Walked != oldIx.Walked - allow.Removed.Count)
-            return new("diff", false, $"the new file's records don't line up with the input's ({newIx.Walked} records walked, {oldIx.Walked} in the input{(allow.Removed.Count > 0 ? $" less {allow.Removed.Count} removed" : "")}; past the master list {newIx.PastEnd} and {oldIx.PastEnd}; duplicates {newIx.Duplicates} and {oldIx.Duplicates}; compressed records that don't unpack {newIx.Unpackable} and {oldIx.Unpackable})");
-        if (d.Added.Count > 0) return new("diff", false, $"the new file has a record the input doesn't: {Shown(d.Added[0].Key, d.Added[0].Rec, self)}");
+        if (newIx.PastEnd != oldIx.PastEnd || newIx.Duplicates != oldIx.Duplicates || newIx.Unpackable != oldIx.Unpackable || newIx.Walked != oldIx.Walked - allow.Removed.Count + allow.Added.Count)
+            return new("diff", false, $"the new file's records don't line up with the input's ({newIx.Walked} records walked, {oldIx.Walked} in the input{(allow.Removed.Count > 0 ? $" less {allow.Removed.Count} removed" : "")}{(allow.Added.Count > 0 ? $" and {allow.Added.Count} added" : "")}; past the master list {newIx.PastEnd} and {oldIx.PastEnd}; duplicates {newIx.Duplicates} and {oldIx.Duplicates}; compressed records that don't unpack {newIx.Unpackable} and {oldIx.Unpackable})");
+        if (d.Added.FirstOrDefault(r => !allow.Added.Contains(r.Key)) is { Rec.Sig: not null } extra) return new("diff", false, $"the new file has a record the input doesn't: {Shown(extra.Key, extra.Rec, self)}");
+        if (d.Added.Count != allow.Added.Count) return new("diff", false, $"{d.Added.Count} records were added, not {allow.Added.Count}");
         if (d.Renumbered.Count > 0) return new("diff", false, $"a record has a new FormID: {Shown(d.Renumbered[0].OldKey, d.Renumbered[0].Old, self)} -> {d.Renumbered[0].NewKey.Local:X6}");
         if (d.FieldsNote != null) return new("diff", false, $"the fields couldn't be compared: {d.FieldsNote}");
         if (allow.Removed.Count > 0 && allow.Reprove?.Invoke(allow.Removed) is { } rp) return new("diff", false, rp);
@@ -345,6 +356,7 @@ public static class EditProof
         var counts = d.Total(true); var ovr = d.Total(false);
         return new("diff", true, $"only the intended changes: {d.Header.Count} header change{(d.Header.Count == 1 ? "" : "s")}, " +
                                  (allow.Removed.Count > 0 ? $"{allow.Removed.Count} record{(allow.Removed.Count == 1 ? "" : "s")} removed (each re-proved), " : "") +
+                                 (allow.Added.Count > 0 ? $"{allow.Added.Count} record{(allow.Added.Count == 1 ? "" : "s")} added, " : "") +
                                  (allow.Changed.Count > 0 ? $"{allow.Changed.Count} record{(allow.Changed.Count == 1 ? "" : "s")} {allow.Changed.Values.First()} (each re-proved), " : "") +
                                  $"{d.Changed.Count} changed record{(d.Changed.Count == 1 ? "" : "s")}, {d.Noise.Count} renumbered without a change in meaning, " +
                                  $"{counts.Same + ovr.Same} the same");
@@ -457,6 +469,7 @@ public static class EditProof
                     return $"the header's HEDR next object ID went from {on:X8} to {nn:X8}, which isn't a raise";
                 continue;
             }
+            if (a[i].Type == "INCC" && allow.Added.Count > 0) continue;
             if (a[i].Type == "ONAM")
             {
                 if (a[i].Data.Length != b[i].Data.Length) return "the header's ONAM list has a different length";
@@ -564,15 +577,15 @@ public static class EditProof
     }
 
     /// <summary>gap: no gap error or warning the input doesn't have. allowedWarning (clean, fix 2) names a new warning
-    /// that is an intended loss.</summary>
-    internal static ProofResult GapProof(GapCheck.Result before, string tmp, IReadOnlyList<string> dirs, string name, string outName, Func<uint, uint>? remap, Func<string, bool>? allowedWarning = null)
+    /// that is an intended loss, and alsoKnown (copy --into) the messages of a second input.</summary>
+    internal static ProofResult GapProof(GapCheck.Result before, string tmp, IReadOnlyList<string> dirs, string name, string outName, Func<uint, uint>? remap, Func<string, bool>? allowedWarning = null, Func<string, bool>? alsoKnown = null)
     {
         var after = GapCheck.Check(tmp, dirs);
         var known = KnownIn(before.Errors.Select(e => "E " + e).Concat(before.Warnings.Select(w => "W " + w)).ToList(), name, outName, remap);
         int intended = 0;
         foreach (var (sev, m) in after.Errors.Select(e => ("E", e)).Concat(after.Warnings.Select(w => ("W", w))))
         {
-            if (known(sev + " " + m)) continue;
+            if (known(sev + " " + m) || alsoKnown?.Invoke(sev + " " + m) == true) continue;
             if (sev == "W" && allowedWarning?.Invoke(m) == true) { intended++; continue; }
             return new("gap", false, $"a new gap {(sev == "E" ? "error" : "warning")}: {SafeText.OneLine(m)}");
         }
@@ -584,12 +597,12 @@ public static class EditProof
         Checker.Run(new Options { Plugin = plugin, DataDir = dataDir, DataIsOwnFolder = own, MastersDirs = mastersDirs, NoAssets = true, MaxPerCheck = int.MaxValue })
             .Findings.Where(f => f.Severity == "ERROR").Select(f => f.Check + ": " + f.Text).ToList();
 
-    internal static ProofResult CheckProof(List<string> before, string tmp, string dataDir, bool own, List<string> mastersDirs, string name, string outName, Func<uint, uint>? remap)
+    internal static ProofResult CheckProof(List<string> before, string tmp, string dataDir, bool own, List<string> mastersDirs, string name, string outName, Func<uint, uint>? remap, Func<string, bool>? alsoKnown = null)
     {
         var after = CheckErrors(tmp, dataDir, mastersDirs, own);
         var known = KnownIn(before, name, outName, remap);
         foreach (var e in after)
-            if (!known(e))
+            if (!known(e) && alsoKnown?.Invoke(e) != true)
                 return new("check", false, $"a new check ERROR: {SafeText.OneLine(e)}");
         return new("check", true, $"no new ERROR ({after.Count} in all, each in the input too)");
     }

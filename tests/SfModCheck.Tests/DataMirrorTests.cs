@@ -674,6 +674,44 @@ public class DataMirrorTests
         return (CleanCommand.Run(args, "9.9.9", "byline", o, e), o.ToString(), e.ToString());
     }
 
+    /// <summary>0.37.0: copy writes a plugin from the one the records come from and, with --into, from another. Neither can be an older copy.</summary>
+    [Theory]
+    [InlineData("Mod.esm")]
+    [InlineData("Mine.esm")]
+    public void Copy_stops_when_the_copy_of_a_plugin_it_reads_was_kept_old(string old)
+    {
+        using var s = new Sandbox();
+        var (data, mirror) = Folders(s);
+        foreach (var name in new[] { "Mod.esm", "Mine.esm" }) PutDirtyMod(data, "Old Rock", T0, name);
+        var before = DataMirror.Settings;
+        DataMirror.Settings = Fast(new StringWriter());
+        try
+        {
+            DataMirror.Sync(data, mirror, true, DataMirror.Settings);
+            PutDirtyMod(data, "Newer Rock", T0.AddMinutes(5), old);
+            var real = DataMirror.Settings.OpenSource;
+            DataMirror.Settings.OpenSource = path => Path.GetFileName(path) == old ? throw new IOException(Sharing) : real(path);
+            DataFolder.Reset(mirror, quiet: true);
+            var made = Path.Combine(s.Dir, "New.esm");
+            (int Code, string Stdout, string Stderr) Copy()
+            {
+                var (o, e) = (new StringWriter(), new StringWriter());
+                return (CopyCommand.Run([Path.Combine(data, "Mod.esm"), "--record", "L_Rock", "--as-new", "--prefix", "N_", "--into", Path.Combine(data, "Mine.esm"), "--out", made, "--data", data], "9.9.9", "byline", o, e), o.ToString(), e.ToString());
+            }
+            var (code, stdout, stderr) = Copy();
+            Assert.True(code == 2, $"exit {code}\n{stdout}{stderr}");
+            Assert.StartsWith($"RESULT: REFUSED (The copy of {old} in the SFMODCHECK_MIRROR folder is out of date", ExeTests.ResultLine(stdout));
+            Assert.Contains("Run copy again", stderr);
+            Assert.False(File.Exists(made), "something was written");
+
+            DataMirror.Settings.OpenSource = real;
+            DataFolder.Reset(mirror, quiet: true);
+            (code, stdout, stderr) = Copy();
+            Assert.True(code == 0, $"exit {code}\n{stdout}{stderr}");
+        }
+        finally { DataFolder.Reset(); DataMirror.Settings = before; }
+    }
+
     [Fact]
     public void The_exe_stops_clean_when_another_program_holds_the_plugin_open_and_the_copy_is_older()
     {
