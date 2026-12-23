@@ -1002,7 +1002,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   `.json` (default `<out>` = the input's folder, or the current folder when the input is inside a game install; when both are, nothing is written and exit 2 asks for `--out`; an `--out` inside a game install is refused the same way; a folder or `--out` path that can't be checked against the game is refused too, with a message saying so).
   The JSON has `triage_not_a_verdict: true`, `input` (name, path, kind, size, sha256), `game_data`, `game_found`,
   `incomplete` (sections that stopped early), `findings` (each `level` NOTE or LOOK, `section`, `file`, `text`) and
-  `tables` (`section`, `title`, `columns`, `rows`). Since 0.17.0 the Plugins section has the table "Changes to
+  `tables` (`section`, `title`, `columns`, `rows`). Since 0.36.1 an attached script that only the mod's Xbox or PlayStation
+  archive holds gets the LOOK for a missing script, with that archive's name. Since 0.17.0 the Plugins section has the table "Changes to
   official records, field by field" (columns Plugin, Record, Field, Path, Kind, Before, After): one row per changed
   value or list entry, with Kind `changed`, `added`, `removed`, `same entries, other order` (a list reordered),
   `same English text, translations dropped` or `same English text, translations added`, or `not shown` (a row that

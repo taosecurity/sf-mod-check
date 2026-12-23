@@ -310,7 +310,12 @@ public static class TriageFiles
                        : " unless a plugin of that name is installed"));
         }
         foreach (var (plugin, list) in paired.OrderBy(p => p.Key, StringComparer.Ordinal))
-            Note(plugin, $"comes with {list.Count} archive{(list.Count == 1 ? "" : "s")} the game loads with it: {string.Join(", ", list.Order(StringComparer.Ordinal))}");
+        {
+            var console = list.Where(AssetIndex.ConsoleArchive).Order(StringComparer.Ordinal).ToList();   // 0.36.1
+            var pc = list.Except(console).Order(StringComparer.Ordinal).ToList();
+            Note(plugin, (pc.Count == 0 ? "comes with no archive the game loads with it" : $"comes with {pc.Count} archive{(pc.Count == 1 ? "" : "s")} the game loads with it: {string.Join(", ", pc)}") +
+                         (console.Count == 0 ? "" : $"; the PC game doesn't load {string.Join(", ", console)}"));
+        }
 
         FileNames(c, archives, Look);
 

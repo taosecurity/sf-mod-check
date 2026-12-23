@@ -962,10 +962,12 @@ public static class TriagePlugins
     // ---------------------------------------------------------------- scripts
 
     /// <summary>The mod's loose scripts, then the scripts in its archives that load (named after one of its plugins), by
-    /// the path the game looks for, each with the file of the mod that holds it.</summary>
-    static Dictionary<string, string> ModScripts(TriageContext c, List<Facts> facts)
+    /// the path the game looks for, each with the file of the mod that holds it. OnlyIn (0.36.1) gives the words for a
+    /// script that only a console archive holds, else null.</summary>
+    static (Dictionary<string, string> Have, Func<string, string?> OnlyIn) ModScripts(TriageContext c, List<Facts> facts)
     {
         var have = new Dictionary<string, string>(StringComparer.Ordinal);
+        var console = new List<(string Archive, HashSet<string> Names)>();
         foreach (var rel in c.Files)
         {
             var gp = TriageFiles.GamePath(c, rel);
@@ -977,10 +979,15 @@ public static class TriagePlugins
             var n = RelPath.FileNameWithoutExtension(rel);
             var dash = n.IndexOf(" - ", StringComparison.Ordinal);
             if (dash <= 0 || !stems.Contains(n[..dash])) continue;   // no plugin of the mod loads it (the Files section says so)
-            try { foreach (var e in Ba2Names.Read(c.Full(rel))) if (e.EndsWith(".pex", StringComparison.Ordinal)) have.TryAdd(e, rel); }
+            try
+            {
+                var full = c.Full(rel);
+                if (AssetIndex.ConsoleArchive(rel)) { console.Add((RelPath.FileName(rel)!, Ba2Names.Read(full).ToHashSet(StringComparer.Ordinal))); continue; }
+                foreach (var e in Ba2Names.Read(full)) if (e.EndsWith(".pex", StringComparison.Ordinal)) have.TryAdd(e, rel);
+            }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { Log.Write($"triage plugins: {rel}: {e.Message}"); }
         }
-        return have;
+        return (have, pex => have.ContainsKey(pex) ? null : AssetIndex.ConsoleOnly(console.Where(x => x.Names.Contains(pex)).Select(x => x.Archive)));
     }
 
     /// <summary>Reads a compiled script for quest-fragment-cast (0.36.0): the mod's own copy, else the game's archives'.
@@ -988,13 +995,13 @@ public static class TriagePlugins
     static Func<string, (PexFile? Pex, string? Problem)> ScriptReader(TriageContext c, List<Facts> facts)
     {
         const string notFound = "not in the files triage read or the game's archives";
-        var mine = new Lazy<Dictionary<string, string>>(() => ModScripts(c, facts));
+        var mine = new Lazy<(Dictionary<string, string> Have, Func<string, string?> OnlyIn)>(() => ModScripts(c, facts));
         var known = new Dictionary<string, (PexFile? Pex, string? Problem)>(StringComparer.OrdinalIgnoreCase);
         (PexFile?, string?) Read(string pex)
         {
-            var file = mine.Value.TryGetValue(pex, out var rel) ? c.Full(rel)
+            var file = mine.Value.Have.TryGetValue(pex, out var rel) ? c.Full(rel)
                 : c.HasGame && VanillaIndex.Get(c.DataDir).ArchiveOf(pex) is { } ba2 ? Path.Combine(c.DataDir, ba2) : null;
-            if (file == null) return (null, notFound);
+            if (file == null) return (null, mine.Value.OnlyIn(pex) ?? notFound);
             if (RelPath.Extension(rel ?? file).ToLowerInvariant() != ".ba2") return (Pex.ReadFile(file), null);
             var (_, data, error) = TriageScripts.ArchiveScripts(file, n => n == pex).FirstOrDefault();
             return data != null ? (Pex.Read(data, pex), null) : (null, error ?? notFound);
@@ -1010,7 +1017,7 @@ public static class TriagePlugins
     static void Scripts(TriageContext c, List<Facts> facts, List<PluginInfo> ours, LoadOrderSetup lo, Action<string, string> note, Action<string, string> look)
     {
         var table = c.Report.Table(S, "Attached scripts not found", "Plugin", "Script", "File the game looks for", "Used by");
-        var have = ModScripts(c, facts);
+        var (have, onlyIn) = ModScripts(c, facts);
         var vanilla = VanillaIndex.Get(c.DataDir);
         bool Has(string pex) => have.ContainsKey(pex) || vanilla.ArchiveOf(pex) != null;
         // 0.31.0 (check 15): a bare plugin brings only its own archives, so a script loose in the Scripts folder beside
@@ -1072,10 +1079,11 @@ public static class TriagePlugins
             }
             foreach (var (pex, (script, users)) in missing.Take(MaxRows))
                 table.Add(p.Name, script, pex, Assets.Users(users.Distinct().ToList()));
+            var pc = missing.Keys.Any(pex => onlyIn(pex) != null) ? "PC " : "";   // a console archive holds one, so "its archives" would be untrue
             if (missing.Count > 0)
-                look(p.Rel, $"{missing.Count:N0} attached script{(missing.Count == 1 ? " is" : "s are")} in neither the mod (loose or in its archives) nor the game's archives, " +
+                look(p.Rel, $"{missing.Count:N0} attached script{(missing.Count == 1 ? " is" : "s are")} in neither the mod (loose or in its {pc}archives) nor the game's archives, " +
                             $"so {(missing.Count == 1 ? "it doesn't" : "they don't")} run: " +
-                            string.Join(", ", missing.Take(3).Select(m => $"{m.Value.Script} (used by {Assets.Users(m.Value.Users.Distinct().ToList())})")) +
+                            string.Join(", ", missing.Take(3).Select(m => $"{m.Value.Script} ({(onlyIn(m.Key) is { } only ? only + "; " : "")}used by {Assets.Users(m.Value.Users.Distinct().ToList())})")) +
                             (missing.Count > 3 ? $" and {missing.Count - 3:N0} more in the table" : "") +
                             // full strength, plus a pointer when a skipped link may hold the script (settled design of 0.9.1)
                             (c.SkippedLinks is > 0 and var n

@@ -189,6 +189,25 @@ public class TriageFilesTests
         Assert.DoesNotContain(f, x => x.Text.Contains("malicious", StringComparison.OrdinalIgnoreCase) || x.Text.Contains("unsafe", StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>0.36.1: a console archive was listed among the archives "the game loads with it".</summary>
+    [Fact]
+    public void A_console_archive_is_not_one_the_pc_game_loads_with_the_plugin()
+    {
+        using var s = new Sandbox();
+        var data = Game(s);
+        var mod = s.Sub("Mod");
+        Put(mod, "Both.esm", "plugin");
+        Put(mod, "Both - Main.ba2", Names("meshes\\both.nif"));
+        Put(mod, "Both - Main_xbox.ba2", Names("meshes\\both.nif"));
+        Put(mod, "Only.esm", "plugin");
+        Put(mod, "Only - Main_xbox.ba2", Names("meshes\\only.nif"));
+        Put(mod, "Only - Main_ps.ba2", Names("meshes\\only.nif"));
+        var f = Run(Context(s, mod, data));
+        const string F = TriageSections.Files;
+        Assert.EndsWith("comes with 1 archive the game loads with it: both - main.ba2; the PC game doesn't load both - main_xbox.ba2", One(f, TriageLevel.Note, F, "both.esm", "comes with").Text);
+        Assert.EndsWith("comes with no archive the game loads with it; the PC game doesn't load only - main_ps.ba2, only - main_xbox.ba2", One(f, TriageLevel.Note, F, "only.esm", "comes with").Text);
+    }
+
     [Fact]
     public void An_archive_listed_by_an_ini_or_meant_for_another_folder()
     {

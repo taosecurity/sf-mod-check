@@ -112,7 +112,7 @@ public class TriagePluginsTests
 
     /// <summary>A mod with one quest whose stage 10 fragment casts it to the script given; the quest carries SFM:Carried,
     /// which extends the game's SFM:Base. The mod's scripts are loose or in its own archive.</summary>
-    static List<TriageFinding> CastRun(Game game, string castTo, bool loose, bool shipFragment = true)
+    static List<TriageFinding> CastRun(Game game, string castTo, bool loose, bool shipFragment = true, string archive = "TrCast - Main.ba2")
     {
         const string frag = "SFM:QF_Cast", fn = "Fragment_Stage_0010_Item_00";
         static byte[] Script(string name, string parent, params PFn[] fns) => PexBytes.Build([new PObj(name, parent, States: [("", fns)])]);
@@ -135,7 +135,7 @@ public class TriagePluginsTests
             Directory.CreateDirectory(dir);
             foreach (var (name, bytes) in scripts) File.WriteAllBytes(Path.Combine(dir, name + ".pex"), bytes);
         }
-        else File.WriteAllBytes(Path.Combine(game.ModDir, "TrCast - Main.ba2"), TriageScriptsTests.Ba2(scripts.Select(x => ("scripts/sfm/" + x.Name + ".pex", x.Data, true)).ToArray()));
+        else File.WriteAllBytes(Path.Combine(game.ModDir, archive), TriageScriptsTests.Ba2(scripts.Select(x => ("scripts/sfm/" + x.Name + ".pex", x.Data, true)).ToArray()));
         return Run(game.Context());
     }
 
@@ -164,6 +164,46 @@ public class TriagePluginsTests
         using var game = new Game();
         var note = One(CastRun(game, "SFM:Base", true, shipFragment: false), TriageLevel.Note, "trcast.esm", "1 note in its quest-fragment-cast check");
         Assert.Contains("SFM:QF_Cast: not in the files triage read or the game's archives", note.Text);
+    }
+
+    [Fact]
+    public void A_fragment_script_only_in_a_console_archive_is_noted_as_not_checked_with_the_archive()
+    {
+        using var game = new Game();
+        var f = CastRun(game, "SFM:Other", false, archive: "TrCast - Main_xbox.ba2");
+        var note = One(f, TriageLevel.Note, "trcast.esm", "in its quest-fragment-cast check");
+        Assert.Contains("SFM:QF_Cast: only in trcast - main_xbox.ba2, which the PC game doesn't load", note.Text);
+        One(f, TriageLevel.Look, "trcast.esm", "2 attached scripts are in neither the mod");
+    }
+
+    /// <summary>0.36.1: a script that only the mod's Xbox archive holds was taken as there, so triage had nothing to look
+    /// at, though the PC game can't find it.</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("archive")]
+    [InlineData("loose")]
+    public void An_attached_script_only_in_a_console_archive_is_missing_on_pc(string? alsoOnPc)
+    {
+        using var game = new Game();
+        game.Mod("TrCon.esm", (m, _) =>
+            m.Activators.AddNew("TrC_Act").VirtualMachineAdapter = new VirtualMachineAdapter { Scripts = { new ScriptEntry { Name = "TrTest:Con" } } });
+        var ba2 = TriageFilesTests.Gnrl(("scripts/TrTest/Con.pex", 10, false));
+        File.WriteAllBytes(Path.Combine(game.ModDir, "TrCon - Main_xbox.ba2"), ba2);
+        if (alsoOnPc == "archive") File.WriteAllBytes(Path.Combine(game.ModDir, "TrCon - Main.ba2"), ba2);
+        if (alsoOnPc == "loose")
+        {
+            Directory.CreateDirectory(Path.Combine(game.ModDir, "Scripts", "TrTest"));
+            File.WriteAllText(Path.Combine(game.ModDir, "Scripts", "TrTest", "Con.pex"), "x");
+        }
+        var f = Run(game.Context());
+        if (alsoOnPc != null)
+        {
+            Assert.DoesNotContain(f, x => x.Text.Contains("in neither the mod") || x.Text.Contains("which the PC game doesn't load"));
+            One(f, TriageLevel.Note, "trcon.esm", "its records attach 1 different script (1 uses); each is in the mod or the game's archives");
+            return;
+        }
+        var look = One(f, TriageLevel.Look, "trcon.esm", "1 attached script is in neither the mod (loose or in its PC archives) nor the game's archives, so it doesn't run");
+        Assert.Contains("TrTest:Con (only in trcon - main_xbox.ba2, which the PC game doesn't load; used by ", look.Text);
     }
 
     [Fact]
