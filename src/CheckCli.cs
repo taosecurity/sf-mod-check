@@ -23,6 +23,7 @@ public static class CheckCli
         "                           [--out <folder>] [--max-memory <GB>] [--no-assets] [--no-priorities] [--ini <file>]... [--language <code>]\n" +
         "                           [--quiet] [--verbose] [--log <file>]\n" +
         "       sf-mod-check release <zip>... [--profile basic|house|creations] [--dmmdeps <exe>] [...]   (sf-mod-check release --help)\n" +
+        "       sf-mod-check forbidden-text <zip | folder | plugin | file> --words <file> [--allow <file>] [--whole-word] [--match-case] [--json] [...]   (sf-mod-check forbidden-text --help)\n" +
         "       sf-mod-check triage <mod.zip | .7z | .rar | folder | plugin> [--game <folder>] [--out <folder>] [...]   (sf-mod-check triage --help)\n" +
         "       sf-mod-check clean <plugin | mod.zip | folder> [--out <folder>] [--preview] [--restore-deleted] [--restore-navmesh] [--remove-noise] [...]   (sf-mod-check clean --help)\n" +
         "       sf-mod-check patch [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]] [--only <a.esm>,<b.esm>] [--pick <FormKey>=<plugin>]... [--out <folder>] [...]   (sf-mod-check patch --help)\n" +
