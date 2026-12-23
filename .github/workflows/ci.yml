@@ -131,5 +131,5 @@ jobs:
         uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841   # v1, pinned to a commit (2026-11-16 security review)
         with:
           user: ${{ vars.NUGET_USER }}
-      - name: Push to nuget.org
-        run: dotnet nuget push "out/*.nupkg" --api-key "${{ steps.nuget.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
+      - name: Push to nuget.org   # the path has no quotes, so bash expands the *; dotnet on Windows took it as a file name
+        run: dotnet nuget push out/*.nupkg --api-key "${{ steps.nuget.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json --skip-duplicate
