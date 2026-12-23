@@ -2,6 +2,66 @@
 
 ## 0.36.1 (unreleased)
 
+Ten new looks into a mod (what is near a spot, what skipped quest stages miss, who checks a stage, leveled list odds, name templates, many records at once, text slips, replaced game files, record flags and forbidden words), and fixes to `patch`, `check` and `release`.
+
+**Two exit codes change.** `patch` now ends with exit code 2 when it left records for you to do by hand or couldn't compare a plugin in full. And the PC game's archives no longer include Xbox or PlayStation ones, so a `check` or `release` that passed can now report a missing file.
+
+### Example
+
+Each new option on made-up plugins. Each block is part of the real output.
+
+`cell --near-ref N_Trigger 5 --up 2 --down 1 --script N_VendorScript`:
+
+    References (3):
+        0.10  height +0.00  N_A_Uses [000828:Base.esm] ACHR base N_UsesTemplate [000809:Base.esm] (NPC_) at (0.10, 0.00, 10.00) temporary; script from template N_Template [000806:Base.esm]; added by Base.esm, winning copy in Base.esm
+    RESULT: 3 references with script N_VendorScript within 5.00 of N_Trigger [000817:Base.esm]
+
+`cell N_Room --at 0 0 10 2`:
+
+    RESULT: 17 references within 2.00 of (0.00, 0.00, 10.00)
+
+`find SQ_FragQuest --stage-effects all`:
+
+    other quests' stages:
+      SetStage(20) on SQ_Quest [000801:SqBase.esm] (property OtherQuest): stage 20
+
+`find SQ_Quest --stage-checks 10`:
+
+    RESULT: FOUND 1 record; 1 record checks stage 10 of SQ_Quest [000801:SqBase.esm] (1 s)
+
+`find LO_List --odds 10`:
+
+    100%  LO_A [000800:LoBase.esm], 1 on average
+
+`find TC_Guard --template-chain`:
+
+    Name: from one of 2 records, through the leveled list TC_Guards [000802:TcBase.esm]
+
+`find --plugin TcBase.esm --npc-names`:
+
+    TC_One [000800:TcBase.esm]: "Dock Guard"
+
+`find --from records.txt`:
+
+    RESULT: NOT FOUND (1 of 3 names; 2 records found for the others) (1 s)
+
+`text Mod.esm --lint`:
+
+    Mod.esm: BOOK M_Book [000800:Mod.esm] Text: "thier": did you mean "their"?; text: "They took thier maps to the the cove."
+    RESULT: WARNINGS (2 findings in 9 strings)
+
+`triage ExampleMod --fail-on-replaced d2.txt`:
+
+    RESULT: NOT NAMED (1 replaced game file isn't named in d2.txt) <folder>\ExampleMod-triage-replaced.json
+
+`flags marks.esm --record SFM_Quest`:
+
+    record QUST 000803:marks.esm SFM_Quest: flags 0x00004000: Partial Form; form version 582
+
+`forbidden-text NewCove-1.0.zip --words old-names.txt --allow allow.txt`:
+
+    RESULT: FAIL (1 hit in 1 file or folder, 2 hidden by the allow list)
+
 ### What's new
 
 - **What is near a reference or a point, inside buildings too.** `cell --near-ref <reference> <radius>` and `cell <cell> --at <x> <y> <z> <radius>` list what sits near a placed reference or a point, nearest first. Inside a building the distance is three-dimensional; in a worldspace it is flat, as with `--near`. `--up` and `--down` keep other floors out, and `--keyword` and `--script` keep only matching references.

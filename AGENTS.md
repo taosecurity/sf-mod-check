@@ -886,11 +886,91 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
         sf-mod-check commands
         sf-mod-check commands --json
 
-    The first prints one line for each command and `RESULT: LISTED 23 commands (...)`. `--json` prints only one JSON
+    The first prints one line for each command and `RESULT: LISTED 25 commands (...)`. `--json` prints only one JSON
     object in the PMT command list v1 format (`format` `pmt-command-list`, `formatVersion` 1, `tool`, `toolVersion`,
     `commands`, each with `name`, `summary`, `arguments`, `options`, `writes`, `returns` and `exitCodes`; the format:
     https://taosecurity.github.io/starfield-pmt-guide/appendix/command-list.html). Exit 0 listed, 2 bad arguments.
     A 0.35.1 or older exe answers `commands` with exit code 2.
+
+33. See what is near a reference or a point, inside buildings too (0.36.1):
+
+        sf-mod-check cell --near-ref MyTrigger 5 --up 2 --down 1 --script MyVendorScript --json
+        sf-mod-check cell MyRoom --at 0 0 10 2 --json
+
+    Nearest first. Three-dimensional in an interior cell, flat (X and Y) in a worldspace (`distanceKind` says which).
+    `--keyword` and `--script` filter; `--up`/`--down` limit height. Exit codes and `RESULT:` as `cell`; no reference in
+    range is still exit 0. JSON: `center`, `radius`, `references`, `total`, `filterUnknown`, `outsideHeight`,
+    `movedOut`, `deleted`, `deletedNoPlace`, `packIns`, `unread`, `result`. Distances are between positions, not edges
+    or walking routes; pack-in contents aren't listed; a mistyped `--script` gives an empty list with a note.
+34. See what a run that skips a quest's stages misses (0.36.1):
+
+        sf-mod-check find MyQuest --stage-effects all --json
+
+    `all` or stages such as `10,25-99`. Each match gets `stageEffects` (`stages` with `effects`, and `combined` by
+    kind). `[only if]` marks a conditional call; a condition isn't shown. A fragment it can't read is named and counted
+    on the RESULT line (still exit 0). Exit 1 = no such record, 2 = refused (not a quest, no such stage).
+35. See which records check a quest stage (0.36.1):
+
+        sf-mod-check find MyQuest --stage-checks 20 --json
+        sf-mod-check find MyQuest --stage-checks all --max 0
+
+    Conditions only (`GetStageDone`, `GetStage`), not scripts. `--max` 100 by default, 0 lists all. JSON:
+    `stageChecks` with `records` (`formKey`, `type`, `editorId`, `winner`, `in`, `text`, `checks`), `questUnknown`
+    (the quest can't be told) and `notChecked`. Exit 0 when the scan ran, also with no record.
+36. See what a leveled list can give (0.36.1):
+
+        sf-mod-check find MyLoot --odds 10 --json
+
+    `odds`: `how`, `nothing`, `plugins`, `entries`, `results`, `never`, `conditional`, `nested`, `assumed`,
+    `notChecked`; chances from 0 to 1. Conditions are taken as true; the roll rules are assumptions, named in
+    `assumed`, not tested in the game. Exit 1 also when the list is marked deleted or can't be read (RESULT says so).
+37. See where an NPC's or ship's name and parts come from (0.36.1):
+
+        sf-mod-check find MyGuard --template-chain --json
+        sf-mod-check find --plugin MyMod.esm --npc-names --json
+
+    `templateChain`: `record`, `name` (`sources`, each with its `chain`), `parts`, `levels`, `notes`, `notChecked`. The
+    name follows Base Data, not Traits. `--npc-names` puts `npcNames` (one entry per plugin or list) in the JSON and
+    leaves `matches` empty; it is exit 1 for a plugin with no NPC, and doesn't go with `--template-chain`, `--full`,
+    `--layout`, `--raw-diff` or `--navmesh`.
+38. Look up many records in one run (0.36.1):
+
+        sf-mod-check find --from records.txt --json
+
+    One EditorID, FormKey or console FormID per line, `#` comments, `-` reads standard input. Exit 0 = every name
+    found, 1 = a name not found, 2 = a found record couldn't be read or the run stopped. RESULT starts `FOUND` or
+    `NOT FOUND`. JSON: `matches` (each with `requested`), then `names`, `shared`, `repeated`, `notFound`, `notRead`,
+    `notSearched`, `recordsNotRead`, `loadOrderProblems`, `result`. `--full` works here and with `--editorid-match`.
+39. Lint the text players read (0.36.1):
+
+        sf-mod-check text MyMod.esm --lint --lint-rules words.txt --lint-fail --json
+
+    RESULT `OK` (0), `WARNINGS` (0), `FAIL` (1, only with `--lint-fail`), `NOT ALL CHECKED` (0, or 2 with
+    `--lint-fail`), `CANNOT CHECK` (2). JSON: `result`, `rules`, `ownRules`, `strings`, `findings` (`plugin`, `type`,
+    `formKey`, `editorId`, `field`, `rule`, `found`, `message`, `at`, `text`), `inMaster`, `otherLanguage`,
+    `notChecked`, `notes`. It isn't a spelling checker and knows English only.
+40. Fail when a mod replaces a game file its description doesn't name (0.36.1):
+
+        sf-mod-check triage MyMod.zip --fail-on-replaced description.txt
+
+    The last line is `RESULT: OK` (0), `RESULT: NOT NAMED` (1) or `RESULT: NOT CHECKED` (1), with the path of
+    `<mod>-triage-replaced.json` (`outcome`, `replaced_count`, `not_named_count`, `not_checked_count`, `replaced` with
+    `path`, `script`, `game_archive`, `mod_files`, `named`, `line`, `line_text`, and `not_checked`). A script counts as
+    named when its bare name is in the text as a word; any other file needs its file name.
+41. Read a plugin's header facts and record flags (0.36.1):
+
+        sf-mod-check flags MyMod.esm --record MyQuest --json
+
+    Exit 0 = every plugin read, 1 = no plugin has the `--record` asked for, 2 = couldn't run or not everything read
+    (RESULT then says `NOT FULLY CHECKED`). JSON: `complete`, `plugins` (`header`, `records`, `groups`,
+    `mastersNotFound`, `types`, `deleted`, `partialForms`, `partialBitElsewhere`, `copies`), `result`.
+42. Look for words that must not appear, such as an old mod name (0.36.1):
+
+        sf-mod-check forbidden-text MyMod-1.0.zip --words old-names.txt --allow allow.txt --json
+
+    RESULT `OK` (0), `FAIL` (1), `NOT ALL SEARCHED` (2), `CANNOT CHECK` (2). Treat 2 as not passed. JSON: `result`,
+    `words`, `hits` (`file`, `place`, `word`, `text`), `allowed`, `unusedAllow`, `notSearched`, `namesOnly`,
+    `leftOut`, `searched`. Sounds, meshes, textures and programs are searched by name only.
 
 ## 6. Inputs and outputs
 
@@ -932,7 +1012,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   say what an override changed. On stdout: a summary line, one `LOOK [section] ...` line per LOOK,
   `INCOMPLETE ...` lines, and always one last line `RESULT: REPORT WRITTEN (<n> to look at, <n> notes) <html path>` or
   `RESULT: NO REPORT (...)`. Exit codes: 0 = report written (whatever it found: there is no "fail"); 2 = bad input,
-  setup or an error that stops the run. Scripts should read the exit code and the JSON.
+  setup or an error that stops the run. With `--fail-on-replaced` (task 40) the last line and exit code are its own. Scripts should read the exit code and the JSON.
 - **`gap`:** input is one plugin and its masters. Output: a summary line, `  ERROR   ...` lines (data Mutagen
   loses, found on 0.54.4 and the same on 0.55.0, and full masters' placed references missing from the ONAM list; since 0.30.0 a plugin with light or
   medium masters no longer gets a false ONAM ERROR for its own references), `  WARNING ...` lines (other fields the master has and

@@ -35,6 +35,9 @@ commands:
   [`--stages`](#a-quests-stages-and-objectives-find---stages) (0.30.0) lists its stages, log entries and objectives.
   `--raw-diff` (0.31.0) compares a copy byte for byte with the copy it overrides, and `--navmesh` (0.31.0) reads
   a navmesh's geometry or a navmesh info map's entries raw.
+  Since 0.36.1 it also shows what a quest's skipped stages do (`--stage-effects`), which records check a stage
+  (`--stage-checks`), what a leveled list can give (`--odds`), where an NPC's or a ship's name comes from
+  (`--template-chain`, `--npc-names`), and many records in one run (`--from`).
 - [`lines`](#dialogue-lines-of-one-npc-sf-mod-check-lines) lists every dialogue line an NPC can speak, by type, and
   [`voice-lines`](#a-plugins-voiced-lines-as-a-list-sf-mod-check-voice-lines) writes a plugin's voiced lines as a list
   for voice tools.
@@ -48,9 +51,11 @@ commands:
   records by type, ITMs, the fields its overrides change, and the cells and placed references it touches.
 - [`text`](#the-text-a-plugin-adds-or-changes-sf-mod-check-text) (0.28.0) lists every string a player can see that a
   plugin adds or changes (item, book, message and terminal text, quest names, dialogue), each with its field path.
+  Since 0.36.1 `--lint` reports typos and wording slips in it.
 - [`cell`](#whats-in-a-cell-or-near-a-point-sf-mod-check-cell) (0.27.0) lists what is in a cell or near a point: each
   placed reference with its base, position, enable parent and who added and changed it, and the persistent anchors a
-  quest alias or a MoveTo can use.
+  quest alias or a MoveTo can use. Since 0.36.1 `--near-ref` and `--at` list what is near a reference or a point,
+  inside buildings too.
 - [`find --where`](#list-records-by-field-find---where) (0.27.0) lists every record of a type that matches simple
   field filters, and `find --editorid-match` lists records by an EditorID pattern. Since 0.31.0,
   [`find --fields`](#export-chosen-fields-find---fields-since-0310) prints chosen fields of every record of a type, as
@@ -67,6 +72,10 @@ commands:
 - [`edit`](#make-a-small-safe-change-to-a-plugin-sf-mod-check-edit) (0.25.0) makes a few narrow changes to a finished
   plugin (drop an unused master, set the light flag, replace one line's text) and writes a checked **new** copy.
   sf-mod-check never changes your files: every other command only reads them.
+- [`flags`](#a-plugins-header-and-record-flags-sf-mod-check-flags-since-0361) (0.36.1) prints a plugin's header facts
+  and its record flags by name.
+- [`forbidden-text`](#words-that-must-not-appear-sf-mod-check-forbidden-text-since-0361) (0.36.1) looks for words that
+  must not appear in a release or a project folder.
 - [`commands`](#the-commands-as-a-list-sf-mod-check-commands-since-0360) (0.36.0) lists the commands, and `--json`
   gives every option and exit code to a program.
 
@@ -1304,6 +1313,180 @@ A quest with stage fragments (the script `SQ:QF_FragQuest` is a made-up loose `.
 
 Exit codes are `find`'s: 0 found, 1 not found, 2 refused or couldn't run.
 
+### What a run that skips stages misses: `find --stage-effects` (since 0.36.1)
+
+`--stage-effects <all | stages>` lists what each stage's script fragment does besides setting this quest's own
+objectives: quests, scenes, other quests' stages, things moved, enabled or disabled, globals, actor values, items, and
+every other call that isn't a plain read. `[only if]` marks a call inside an `if`, after an early return, or in a log
+entry with conditions. The last part joins the chosen stages into one list, so you can see what a run that skips them
+misses.
+
+    sf-mod-check find MyQuest --stage-effects 10-100
+
+From a made-up mod with `--stage-effects all` (the lines before `stage effects:` are left out):
+
+      stage effects: 3 of 3 stage(s) read, stages from SqBase.esm, fragments from SqBase.esm
+        stage 10
+          sets this quest's stage 20
+          not listed: 1 call(s) on this quest's own objectives
+        stage 20
+          SetStage(20) on SQ_Quest [000801:SqBase.esm] (property OtherQuest)
+          SetObjectiveFailed(10, True) on (worked out while the game runs)
+          SetStage(StageProp) (a stage of this quest, worked out while the game runs)
+          SetStage(self.GetCurrentStageID()) (a stage of this quest, worked out while the game runs)
+          NOT READ: SQ:QF_FragQuest.Fragment_Stage_0020_Item_03: the script SQ:QF_FragQuest has no function Fragment_Stage_0020_Item_03
+          not listed: 1 call(s) on this quest's own objectives
+        stage 30
+          NOT READ: SQ:QF_Missing.Fragment_Stage_0030_Item_00: the script SQ:QF_Missing was not found
+      a run that skips every stage misses 4 effect(s), and what 2 fragment(s) that couldn't be read do
+        other quests' stages:
+          SetStage(20) on SQ_Quest [000801:SqBase.esm] (property OtherQuest): stage 20
+        ...
+      not covered: what the quest's other scripts do when a stage is set (OnStageSet), and scenes, dialogue and packages that set or test a stage
+    RESULT: FOUND 1 record, 2 fragments not read (1 s)
+
+What it can't do:
+
+- It says that there is an `if`, not what its condition is.
+- It follows a function of the quest's own scripts one level. A second level, a `Parent.` call and another script's
+  function are listed as "not followed".
+- A target that the code works out (a function's result, an array's element) is shown as written.
+- A property's record is what the record fills in. When the script also changes the property, the line says so.
+- It reads fragments only: not `OnStageSet` events, and not scenes, dialogue or packages that set or test a stage.
+- A record has a name only when the property's script type points at one record type; otherwise its FormKey shows.
+
+### Which records check a quest stage: `find --stage-checks` (since 0.36.1)
+
+`--stage-checks <stage>` lists every record whose conditions check that stage of the quest (`GetStageDone`,
+`GetStage`): dialogue lines, scenes, packages, quests, perks, messages and the rest. Each entry names the place in the
+record, the condition in words and what the stage does to it. `--stage-checks all` lists every tested stage with its
+counts. `--max` limits the records listed (default 100; 0 lists them all).
+
+    sf-mod-check find MyQuest --stage-checks 20
+
+From a made-up mod:
+
+      stage checks: SQ_Quest [000801:SqBase.esm], stage 10
+        QUST: 1 record
+          SQ_Quest [000801:SqBase.esm], winner SqMod.esm
+            Stages[0] (stage 10) LogEntries[1].Conditions: after SQ_Quest [000801:SqBase.esm] stage 10: true once stage 10 is done
+            Objectives[0] (objective 10) Targets[0] (alias 0) Conditions: before SQ_Quest [000801:SqBase.esm] stage 10: true until stage 10 is done
+    RESULT: FOUND 1 record; 1 record checks stage 10 of SQ_Quest [000801:SqBase.esm] (1 s)
+
+With `all`:
+
+      stage checks: SQ_Quest [000801:SqBase.esm], tested stages
+        stage 10: 2 GetStageDone checks, in 1 record
+
+What it can't do:
+
+- It reads conditions, not scripts: a script that calls `GetStageDone` isn't listed.
+- `GetQuestCompleted` and `GetQuestRunning` aren't listed, though a stage can change them.
+- Condition forms are followed one level.
+- A true or false is about the one check, not the whole record.
+- A check whose quest is an alias, package data or empty is listed apart as "quest can't be told".
+- A value that is a global is named, not worked out.
+
+### What a leveled list can give: `find --odds` (since 0.36.1)
+
+`--odds <level>` takes a leveled list (LVLI, LVLN, LVLB or LVLP) and a player level. It shows each result's chance, the
+chance of nothing, and which plugin added each entry. It follows nested lists. It names the entries that can never
+appear: the level is never reached, the chance is none, or the entry sits below one that always gives something in a
+list that is read from top to bottom. The odds take every condition as true, and the entries that have one are named.
+`--max` limits each part (default 20; 0 prints them all). A list that is marked deleted or can't be read is named in
+the RESULT line and ends with exit code 1.
+
+    sf-mod-check find MyLoot --odds 10
+
+From a made-up mod:
+
+      odds: LO_List [000805:LoBase.esm] LVLI at level 10, winner LoMod.esm (copies: LoBase.esm, LoMod.esm)
+        the list gives one entry picked at random
+        chance of nothing: 0%
+        plugins (1):
+          LoBase.esm: 2 entries of 2, 100% of what the list gives
+        entries (2):
+          1. 100%  LO_A [000800:LoBase.esm], level 1, count 1, from LoBase.esm
+          2. 0%  LO_B [000801:LoBase.esm], level 20, count 1, from LoBase.esm; not now: its level 20 is above 10
+        results (1):
+          100%  LO_A [000800:LoBase.esm], 1 on average
+    RESULT: FOUND 1 record; 1 result at level 10, 0% chance of nothing, 0 that can never appear, 0 with a condition (1 s)
+
+What it can't do:
+
+- It doesn't work out conditions. A global has its value from the plugins, not from a save.
+- How the game rolls is assumed (equal chances in a pick-one list, a separate roll for each entry in a "Use All" list,
+  and what happens when an entry gives nothing), and the output names each assumption it used. None was tested in the
+  game.
+- A max count above 1 that the entries can pass isn't worked out, and neither are filter keyword chances, a chance
+  taken from a biome, "Allow Shift Up" or "Do All Before Repeating". The output says so when a list has them.
+- It says what a list gives, not where the game uses the list.
+
+### Where a name and parts come from: `find --template-chain` and `--npc-names` (since 0.36.1)
+
+`--template-chain` takes an NPC or a ship (GBFM). It follows the record's templates and prints the record that really
+supplies each part (stats, factions, inventory, keywords and so on), with the chain to it. A template that is a leveled
+list lists every record it can give. For a ship it prints the name at each level and the one the record says to use.
+`--npc-names` lists the name of every NPC in a plugin (`--plugin` with no record), a form list or a leveled NPC list.
+It doesn't go with `--template-chain`, `--full`, `--layout`, `--raw-diff` or `--navmesh`.
+
+    sf-mod-check find --plugin MyMod.esm --npc-names
+    sf-mod-check find MyGuard --template-chain
+
+From a made-up mod:
+
+    NPC names in TcBase.esm
+      TC_Guard [000803:TcBase.esm]: "Dock Guard" or "Dock Sergeant", from one of 2 records through the leveled list TC_Guards [000802:TcBase.esm]
+      TC_One [000800:TcBase.esm]: "Dock Guard"
+      TC_Two [000801:TcBase.esm]: "Dock Sergeant"
+      Note: a script or a quest alias can give a placed character another name
+
+      template chain: NPC TC_Guard [000803:TcBase.esm], winner TcBase.esm
+        Name: from one of 2 records, through the leveled list TC_Guards [000802:TcBase.esm]
+          "Dock Guard", TC_One [000800:TcBase.esm]
+          "Dock Sergeant", TC_Two [000801:TcBase.esm]
+        Its own: Traits, Stats, Factions, Spell List, AI Data, AI Packages, Model/Animation, Inventory, Script, Def Package List, Attack Data, Keywords, Reaction Radius, Combat Style
+        Base Data: from one of 2 records
+          TC_Guard [000803:TcBase.esm] -> TC_Guards [000802:TcBase.esm] (leveled list) -> TC_One [000800:TcBase.esm]
+          TC_Guard [000803:TcBase.esm] -> TC_Guards [000802:TcBase.esm] (leveled list) -> TC_Two [000801:TcBase.esm]
+        Note: a script or a quest alias can give a placed character another name
+    RESULT: FOUND 1 record; 1 of 15 parts from a template (1 s)
+
+What it can't do:
+
+- The name follows Base Data, not Traits.
+- Which name the game shows for a placed ship isn't proven in every case. A script or a quest alias can rename a placed
+  character, and whether a leveled list's override name shows isn't proven.
+- A biome marker template ends the chain: the planet's biome picks the creature.
+- A partial copy of a ship isn't counted, and is named.
+- List entries' levels, chances and conditions aren't weighed (that is `--odds`).
+
+### Look up many records in one run: `find --from` (since 0.36.1)
+
+`--from <file>` looks up every record a text file names, in one load of the load order: an EditorID, FormKey or console
+FormID on each line, with `#` comments. `--from -` reads standard input. Each record prints as a single `find` prints
+it, and `--full` works too (it now goes with `--editorid-match` as well). The names that weren't found come last with
+the reason, and the exit code is then 1. A name given twice prints once, and an EditorID that several records share
+prints them all.
+
+    sf-mod-check find --from records.txt
+
+From a made-up mod, where `records.txt` holds a comment line, then `FF_Misc`, `FF_Keyword` and `FF_Gone` (the output
+is shortened):
+
+    FF_Misc [000801:FfBase.esm] MISC "Made-up Widget"
+      defined in: FfBase.esm
+      winner: FfBase.esm
+      ...
+    Not found:
+      line 4: FF_Gone: no record has this EditorID
+    RESULT: NOT FOUND (1 of 3 names; 2 records found for the others) (1 s)
+
+`--from` doesn't go with a record, `--where`, `--fields`, `--tsv`, `--max`, `--versions`, `--refs`, `--layout`,
+`--raw-diff`, `--navmesh`, `--stages` or the other one-record options. A console FormID is right only for the load
+order it came from. With `--json` the `result` comes after the records, so a run that is stopped from outside leaves the
+object open.
+
 ## Dialogue lines of one NPC: `sf-mod-check lines`
 
 Use it to see which kinds of dialogue line an NPC speaks, and which kinds it still lacks next to a vanilla companion
@@ -1716,6 +1899,44 @@ A made-up run:
 
 Exit codes: 0 listed (also when nothing is found), 2 couldn't run.
 
+### Typos and wording slips: `text --lint` (since 0.36.1)
+
+`text <plugin> --lint` looks for slips in the text players read: common misspellings, doubled words, a space before
+punctuation, brackets that don't match, and straight and curly quotes mixed. `--lint-only <rule>,...` picks rules;
+`title-case` (capitals inside quest objectives that aren't names in the plugin or its masters) runs only when named
+there. `--lint-rules <file>` adds your own words and patterns, one rule per line (`#` starts a comment):
+
+    word: On/Off | say Enable or Disable
+    pattern: \([^)]*\) | no parentheses in game text
+    allow: Galdor
+
+Every finding is a warning (exit 0). With `--lint-fail` a finding is exit 1, and exit 2 means there was no finding but
+something couldn't be checked. `--max` limits the rows of each list (default 100; 0 lists them all).
+
+    sf-mod-check text MyMod.esm --lint --lint-rules words.txt
+
+From a made-up mod, with the rules `word: maps | say charts` and two more:
+
+    rules-file (1):
+      Mod.esm: BOOK M_Book [000800:Mod.esm] Text: "maps": say charts; text: "They took thier maps to the the cove."
+    misspelling (1):
+      Mod.esm: BOOK M_Book [000800:Mod.esm] Text: "thier": did you mean "their"?; text: "They took thier maps to the the cove."
+    doubled-word (1):
+      Mod.esm: BOOK M_Book [000800:Mod.esm] Text: "the the": the word is there twice; text: "They took thier maps to the the cove."
+    Rules: misspelling, doubled-word, space-before-punctuation, brackets, mixed-quotes, and 2 rules from the rules file.
+    RESULT: WARNINGS (3 findings in 9 strings)
+
+A string that can't be read is a `not read:` line, in plain `text` too.
+
+What it can't do:
+
+- It isn't a spelling checker: it knows about 190 common slips, not every word, and no grammar.
+- The built-in rules know English only. Text that looks like another language is counted, not judged.
+- An override is judged on the strings it changes.
+- `title-case` doesn't know the names of the whole load order or of interior cells. Use `allow:` for the rest.
+- Text made to look garbled, such as an encrypted slate, sets off the brackets rule.
+- A pattern that takes over 2 seconds on one text is dropped for the rest of the run and listed as not checked.
+
 ## What's in a cell, or near a point: `sf-mod-check cell`
 
 Use it to see what a cell holds and who put it there: for example, to find a persistent reference a quest alias can
@@ -1767,6 +1988,39 @@ hold thousands of references, so use `--max`.
     RESULT: CampHall holds 3 references, 1 persistent (2 s)
 
 (The lines are shortened here; the real ones show a little more.)
+
+### Near a reference or a point, inside buildings too: `--near-ref` and `--at` (since 0.36.1)
+
+`cell --near-ref <reference> <radius>` and `cell <cell> --at <x> <y> <z> <radius>` list what sits near a placed
+reference or a point, nearest first. In an interior cell the distance is three-dimensional. In a worldspace it is flat
+(X and Y), as with `--near`, and the report says which one was used. `--up <n>` and `--down <n>` keep other floors out.
+`--keyword <keyword>` and `--script <name>` keep only matching references. An actor counts as having a keyword or script
+when its base has it or takes it from a template. A trigger shows its size, and a marker its bounds.
+
+    sf-mod-check cell --near-ref MyTrigger 5 --up 2 --down 1 --script MyVendorScript
+    sf-mod-check cell MyRoom --at 0 0 10 2
+
+From a made-up mod (the first command; shortened):
+
+    Near N_Trigger [000817:Base.esm] in N_Room [000814:Base.esm], radius 5.00, at most 2.00 above, at most 1.00 below
+      distance: three-dimensional (an interior cell)
+      ...
+      filter: only references with script N_VendorScript
+    References (3):
+        0.10  height +0.00  N_A_Uses [000828:Base.esm] ACHR base N_UsesTemplate [000809:Base.esm] (NPC_) at (0.10, 0.00, 10.00) temporary; script from template N_Template [000806:Base.esm]; added by Base.esm, winning copy in Base.esm
+        ...
+    Outside the height limit: 2 more within the radius
+    ...
+    RESULT: 3 references with script N_VendorScript within 5.00 of N_Trigger [000817:Base.esm]
+
+What it can't do:
+
+- It counts the pack-ins in range and doesn't list what one holds.
+- Distance is between the references' own positions, not their edges, and it isn't a walking route.
+- What a leveled list spawns isn't known. Those references are listed apart as "the filter can't tell".
+- A script's name isn't looked up, so a typo gives an empty list with a note. An unknown keyword is an error. A script
+  that extends the named one doesn't match.
+- An enable parent in another cell leaves the start state unknown, except the player.
 
 ## List records by field: `find --where`
 
@@ -2228,7 +2482,9 @@ harmful; you decide that after reading. `triage` doesn't list the mod's player-f
 It writes `<name>-triage.html` (to read), `<name>-triage.txt` and `<name>-triage.json` (for scripts). On stdout it
 prints the LOOK lines and `RESULT: REPORT WRITTEN (<n> to look at, <n> notes) <path>`, or `RESULT: NO REPORT (...)`
 on bad arguments, bad setup or an error that stops the run (exit 2). Exit codes: 0 report written, 2 bad input,
-setup or an error that stops the run. There is no "fail" exit.
+setup or an error that stops the run. The only "fail" exit is 1, with
+[`--fail-on-replaced`](#fail-when-a-replaced-game-file-isnt-named-triage---fail-on-replaced-since-0361) (0.36.1), which
+then ends with its own RESULT line.
 
 | Section | What it lists | LOOK when |
 |---|---|---|
@@ -2345,6 +2601,35 @@ plugin you name yourself is read even when it is a link, because you chose it; o
 Only real links count: a OneDrive placeholder or another kind of reparse point is read as a normal file or folder.
 An archive with more than 200,000 entries is refused. It reads compiled scripts as bytecode only:
 nothing is decompiled. On a large mod it uses memory like `check` does (city-sized mods: about 5 GB).
+
+### Fail when a replaced game file isn't named: `triage --fail-on-replaced` (since 0.36.1)
+
+`triage <mod> --fail-on-replaced <text file>` lists the game files the mod replaces and checks that the text file, such
+as the mod's description, names each one: a script by its name, any other file by its file name. It ends with
+`RESULT: OK` (exit 0), `RESULT: NOT NAMED` (exit 1) or `RESULT: NOT CHECKED` (exit 1: something couldn't be compared),
+followed by the path of `<mod>-triage-replaced.json`. The usual triage report is still written.
+
+    sf-mod-check triage ExampleMod-1.0.zip --fail-on-replaced description.txt
+
+From a made-up mod (the lines above the RESULT line that list the files, then the RESULT line):
+
+    Game files ExampleMod replaces: 2 found, 2 named in description.txt
+    Compared with 2 game archives on this PC. Files of a DLC or Creation that isn't installed here aren't compared.
+    ...
+    NAMED        scripts\doorscript.pex (script doorscript), in the game's Starfield - Misc.ba2, replaced by examplemod - main.ba2; line 1: It replaces the game's DoorScript.
+    NAMED        scripts\fragments\quests\qf_made_01.pex (script fragments:quests:qf_made_01), in the game's Starfield - Misc.ba2, replaced by examplemod - main.ba2; line 2: And QF_Made_01.
+
+With a text that names only the first script:
+
+    RESULT: NOT NAMED (1 replaced game file isn't named in d2.txt) <folder>\ExampleMod-triage-replaced.json
+
+What it can't do:
+
+- A script counts as named when its bare name is in the text as a whole word, so a script called `game` is "named" by
+  ordinary prose. The NAMED row shows the words around the match.
+- A sentence such as "replaces faces" isn't enough for other files. Name the files.
+- Files of a DLC or Creation that isn't installed on this PC aren't compared.
+- It doesn't say whether the mod's copy differs from the game's.
 
 ## Compare two versions of a mod: `sf-mod-check diff`
 
@@ -2543,12 +2828,101 @@ The same run with `--json --out diff.json` writes the whole report as JSON (its 
       "exit_code": 1
     }
 
+## A plugin's header and record flags: `sf-mod-check flags` (since 0.36.1)
+
+`flags` prints each plugin's header (type, flags, form version, masters in order, record count beside the real count,
+next object ID, author, description, and the ONAM and INCC facts). It lists deleted records and partial forms, and
+counts each record flag by record type. The same flag number means different things in different types, so names are
+per type, and a flag whose meaning isn't known is shown as its number.
+
+    sf-mod-check flags <plugin or archive>... [--record <EditorID or FormKey>] [--type <SIG>] [--max <n>]
+                       [--data <Data folder>] [--masters-dir <folder>]... [--json] [--quiet] [--verbose] [--log <file>]
+
+Only the masters' headers are read, and a master that isn't found is named. Exit 0 = every plugin was read, 1 = no
+plugin has the record asked for, 2 = it couldn't run, or not everything could be read.
+
+    sf-mod-check flags MyMod.esm --record MyQuest
+
+From a made-up plugin (shortened):
+
+    marks.esm
+      type: light
+      header flags: 0x00000101: Master, Light
+      form version: 582; header version: 0.96
+      masters: 3
+        ...
+      record count in the header: 15; in the file: 8 records and 7 groups (15 together)
+      ...
+      record QUST 000803:marks.esm SFM_Quest: flags 0x00004000: Partial Form; form version 582
+      deleted records: 1 (KYWD 1)
+        DELETED  KYWD 000800:marks.esm SFM_Keyword
+      partial forms: 1 (QUST 1)
+        PARTIAL FORM  QUST 000803:marks.esm SFM_Quest
+      ...
+      flags by record type:
+        KYWD  1 record, 1 with a flag
+          0x00000020          1  Deleted
+        MISC  1 record, 1 with a flag
+          0x00004000          1  (meaning not known)
+        ...
+    RESULT: 1 plugin, 8 records, 3 with a flag, 1 deleted, 1 partial form, 1 copy of the record
+
+What it can't do:
+
+- It names a flag only when Mutagen and xEdit agree on it, or a survey of the official plugins backs it. Otherwise it
+  shows the number.
+- A placed object's (REFR) flags other than Persistent and Initially Disabled depend on its base object, so they are
+  shown as numbers.
+- It counts flags and lists records only for deleted records, partial forms and the record asked for. It doesn't say
+  what a flag does in the game.
+
+## Words that must not appear: `sf-mod-check forbidden-text` (since 0.36.1)
+
+`forbidden-text` looks for words that must not appear in a release or a project folder, such as a mod's old name after
+a rename. It searches file and folder names, text files, every field of every plugin record, string files, compiled
+scripts, and the files inside BA2s and archives. A hit fails the check, so it can gate a release.
+
+    sf-mod-check forbidden-text <zip | 7z | rar | folder | plugin | ba2 | file> --words <file> [--allow <file>]
+                                [--whole-word] [--match-case] [--max <n>] [--json] [--quiet] [--verbose] [--log <file>]
+
+`--words` holds one word or phrase per line (`#` starts a comment). `--allow` holds hits to keep quiet: a phrase, or
+`<file pattern> | <phrase>`. `--log` can't be inside the folder being searched.
+
+| RESULT | Exit | Meaning |
+|---|---|---|
+| `OK` | 0 | none of the words was found |
+| `FAIL` | 1 | a word was found |
+| `NOT ALL SEARCHED` | 2 | no word was found, but something that could hold one wasn't searched |
+| `CANNOT CHECK` | 2 | it couldn't run |
+
+    sf-mod-check forbidden-text NewCove-1.0.zip --words old-names.txt --allow allow.txt
+
+From a made-up zip:
+
+    1 hit:
+      New.esm: MISC 01000800, FULL (name): "OldCove" in "OldCove Key"
+    Searched for 1 word in 3 file and folder names, 1 text file, 1 plugin, 0 compiled scripts, 0 string files and 1 archive.
+    RESULT: FAIL (1 hit in 1 file or folder, 2 hidden by the allow list)
+
+What it can't do:
+
+- Sounds, meshes, textures and programs are searched by name only.
+- PDFs, office documents, and archives or plugins under another name aren't opened. They make the result "not all
+  searched", and the allow list can't quiet that.
+- A very short word can match random bytes in a plugin's binary fields. Use a longer word, or `--whole-word`.
+- FormIDs are shown as the plugin stores them.
+- A plugin given alone brings its `<name> - *.ba2` files and string files beside it, not loose scripts.
+- Links and `.git` folders aren't searched, and a link makes the result "not all searched". An empty folder's name in a
+  7z or rar isn't searched.
+- An accented letter stored as a letter plus a combining accent doesn't match the one-character form.
+- Text files over 64 MB are listed as not searched.
+
 ## The commands as a list: `sf-mod-check commands` (since 0.36.0)
 
     sf-mod-check commands [--json]
 
 It reads no game file and changes nothing. Without `--json` it prints one line for each command, then
-`RESULT: LISTED 23 commands (...)`. With `--json` it prints one JSON object and nothing else: every command with its
+`RESULT: LISTED 25 commands (...)`. With `--json` it prints one JSON object and nothing else: every command with its
 arguments, options and exit codes, in the PMT command list v1 format
 ([what each field means](https://taosecurity.github.io/starfield-pmt-guide/appendix/command-list.html)), for a program
 that builds menus and forms. The same list is what each command reads its options from, so the list and the tool
