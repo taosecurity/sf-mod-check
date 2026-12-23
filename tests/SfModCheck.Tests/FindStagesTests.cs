@@ -68,7 +68,7 @@ public class FindStagesTests
 
             PFn Fn(string name, params PIns[] code) => new(name, Locals: [("::temp0", "Quest"), ("::temp1", "Bool"), ("::temp2", "Int"), ("kmyQuest", "Quest")], Code: code);
             var pex = PexBytes.Build([new PObj("SQ:QF_FragQuest", "Quest",
-                Vars: [("::OtherQuest_var", "Quest", PV.None), ("::StageProp_var", "Int", PV.Int(0))],
+                Vars: [("::OtherQuest_var", "Quest", PV.None), ("::StageProp_var", "Int", PV.Int(0))], Props: [new PProp("OtherQuest", "Quest", AutoVar: "::OtherQuest_var")],
                 States: [("",
                 [
                     Fn("Fragment_Stage_0010_Item_00",
@@ -835,5 +835,55 @@ public class FindStagesTests
         (code, _, stderr) = game.Find("--stages", "--type", "QUST", "--where", "Name exists");
         Assert.Equal(2, code);
         Assert.Contains("--stages doesn't go with --where", stderr);
+    }
+
+    // ---- find --stage-effects (0.36.1; what it lists is in StageEffectsTests) ----
+
+    [Fact]
+    public void Stage_effects_lists_what_the_fragments_do_in_place_of_the_fields()
+    {
+        using var game = new Game();
+        var (code, stdout, stderr) = game.Find("SQ_FragQuest", "--stage-effects", "all");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("  stage effects: 3 of 3 stage(s) read, ", stdout);
+        Assert.Contains($"SetStage(20) on SQ_Quest [{game.Quest}] (property OtherQuest): stage 20", stdout);
+        Assert.Contains("NOT READ: SQ:QF_Missing.Fragment_Stage_0030_Item_00", stdout);
+        Assert.Contains("RESULT: FOUND 1 record, 2 fragments not read (", stdout);
+        Assert.DoesNotContain("  fields:", stdout);
+
+        (code, stdout, stderr) = game.Find("SQ_FragQuest", "--stage-effects", "10,25-99", "--json");
+        Assert.True(code == 0, stdout + stderr);
+        var match = JsonDocument.Parse(stdout).RootElement.GetProperty("matches")[0];
+        Assert.False(match.TryGetProperty("stages", out _));
+        Assert.Equal([10, 30], match.GetProperty("stageEffects").GetProperty("stages").EnumerateArray().Select(x => x.GetProperty("index").GetInt32()));
+
+        // a range that matches nothing is named, and the others are still read
+        (code, stdout, _) = game.FindPlugin("SQ_FragQuest", "--stage-effects", "10,50");
+        Assert.Equal(0, code);
+        Assert.Contains("the quest has no stage 50", stdout);
+        Assert.EndsWith("s)", stdout.TrimEnd());
+        Assert.DoesNotContain("not read (", stdout);
+    }
+
+    [Fact]
+    public void Stage_effects_refuses_what_it_cannot_read()
+    {
+        using var game = new Game();
+        void Refused(string message, params string[] args)
+        {
+            var (code, stdout, stderr) = game.Find(args);
+            Assert.True(code == 2, $"{string.Join(' ', args)}: exit {code}\n{stdout}{stderr}");
+            Assert.Contains(message, stderr);
+            Assert.Contains("RESULT: CANNOT CHECK (", stdout);
+        }
+        Refused("--stage-effects needs all, or the stages after it", "SQ_FragQuest", "--stage-effects");
+        Refused("--stage-effects: \"ten\" isn't a stage number or a range; write stages as 10, 10-200 or 10-200,300, or all.", "SQ_FragQuest", "--stage-effects", "ten");
+        Refused("SQ_FragQuest has no stage 40-50, 77, so nothing was read", "SQ_FragQuest", "--stage-effects", "40-50,77");
+        Refused("SQ_Keyword is a KYWD record, and --stage-effects reads only a quest (QUST)", "SQ_Keyword", "--stage-effects", "all");
+        Refused("--stage-effects reads a quest (QUST), so it doesn't go with --type MISC", "SQ_FragQuest", "--type", "MISC", "--stage-effects", "all");
+        Refused("--stage-effects doesn't go with --editorid-match", "--editorid-match", "SQ_", "--stage-effects", "all");
+        var (listing, _, listingError) = ExeTests.RunSplit(["find", "--plugin", Path.Combine(game.Data, "SqBase.esm"), "--data", game.Data, "--stage-effects", "all"]);
+        Assert.Equal(2, listing);
+        Assert.Contains("--stage-effects looks at one quest", listingError);
     }
 }

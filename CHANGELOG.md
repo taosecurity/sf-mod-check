@@ -5,6 +5,7 @@
 ### What's new
 
 - **What is near a reference or a point, inside buildings too.** `cell --near-ref <reference> <radius>` and `cell <cell> --at <x> <y> <z> <radius>` list what sits near a placed reference or a point, nearest first. Inside a building the distance is three-dimensional; in a worldspace it is flat, as with `--near`. `--up` and `--down` keep other floors out, and `--keyword` and `--script` keep only matching references.
+- **What a run that skips a quest's stages misses.** `find <quest> --stage-effects <all | stages>` lists what each stage's script fragment does beyond the quest's own stages and objectives (quests and scenes started, things moved or enabled, globals, items and every other call), and joins the chosen stages into one list. Give the stages as `10`, `10-200` or `10-200,300`.
 
 ### Fixes
 

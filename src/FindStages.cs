@@ -325,12 +325,13 @@ public static class FindStages
     /// <summary>The variable an instruction writes, or null. Most write their first argument; the calls and propget
     /// write their result argument, the array find forms their second (the first is the array), and the jumps, return
     /// and the setters write none.</summary>
-    static string? Writes(PexInstruction i)
+    internal static string? Writes(PexInstruction i)
     {
         var at = i.Name switch
         {
             "callmethod" or "callstatic" or "propget" => 2,
-            "callparent" or "array_findelement" or "array_rfindelement" or "array_findstruct" or "array_rfindstruct" => 1,
+            "callparent" or "array_findelement" or "array_rfindelement" or "array_findstruct" or "array_rfindstruct"
+                or "array_getallmatchingstructs" => 1,
             "jmp" or "jmpt" or "jmpf" or "return" or "propset" or "array_setelement" or "struct_set" or "array_add"
                 or "array_insert" or "array_removelast" or "array_remove" or "array_clear" or "lock_guards" or "unlock_guards" or "nop" => -1,
             _ => 0,
@@ -341,7 +342,7 @@ public static class FindStages
     /// <summary>For each jump target, the variables written on a path that the jump skips or repeats: for a forward jump
     /// the instructions it skips, for a backward one (a loop) the instructions it runs again. One pass can't tell their
     /// value there.</summary>
-    static Dictionary<int, HashSet<string>> JumpForgets(List<PexInstruction> code)
+    internal static Dictionary<int, HashSet<string>> JumpForgets(List<PexInstruction> code)
     {
         var forget = new Dictionary<int, HashSet<string>>();
         for (var s = 0; s < code.Count; s++)
