@@ -59,7 +59,7 @@ public sealed record EditResult(byte[] Output, List<EditChange> Changes)
 
 public static class PluginEdit
 {
-    static readonly HashSet<int> FormIdGroups = [1, 6, 7, 8, 9, 10];
+    internal static readonly HashSet<int> FormIdGroups = [1, 6, 7, 8, 9, 10];
 
     /// <summary>A change to one record: its new stored FormID and, if the body changes, a function from the old
     /// (decompressed) body to the new one. Since 0.34.0 (`clean`, NOTES "(f) Writer additions"): Drop leaves the
@@ -772,7 +772,7 @@ public static class PluginEdit
 
     /// <summary>Group types that follow their parent record directly, labelled with its FormID (world, cell, topic and
     /// quest children): they go with a dropped parent.</summary>
-    static readonly HashSet<int> ChildGroups = [1, 6, 7, 10];
+    internal static readonly HashSet<int> ChildGroups = [1, 6, 7, 10];
 
     static void Copy(byte[] buf, long pos, long end, MemoryStream o, Func<RawRecord, ReadOnlyMemory<byte>, RecordChange?> onRecord, Func<uint, int, uint>? onLabel, string where, bool dropEmptyGroups)
     {

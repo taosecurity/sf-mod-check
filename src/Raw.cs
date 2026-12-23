@@ -257,9 +257,9 @@ public sealed class RawWalker
 
     static bool IsSig(string s) => s.All(c => c is >= 'A' and <= 'Z' or >= '0' and <= '9' or '_');
 
-    /// <summary>A group: Owner is the stored FormID of the record just before it when that is a CELL (the cell a type 6
-    /// cell-children group belongs to, written the same way as the cell's own record).</summary>
-    sealed record Ctx(int Type, uint Label, string LabelSig, Ctx? Parent, uint? Owner = null);
+    /// <summary>A group: Before is the record just before it (the cell a type 6 cell-children group belongs to, with its
+    /// FormID written the same way as the cell's own record).</summary>
+    sealed record Ctx(int Type, uint Label, string LabelSig, Ctx? Parent, RawRecord? Before = null);
 
     /// <summary>While OnRecord runs: the stored FormID of the cell the record sits under (the nearest type 6 group's
     /// cell, or its label when no CELL record comes before it), or null for a record that isn't in a cell (diff 0.11.0).</summary>
@@ -268,7 +268,7 @@ public sealed class RawWalker
     static uint? CellOf(Ctx? c)
     {
         for (; c != null; c = c.Parent)
-            if (c.Type == 6) return c.Owner ?? c.Label;
+            if (c.Type == 6) return c.Before is { Sig: "CELL" } cell ? cell.FormId : c.Label;
         return null;
     }
 
@@ -283,6 +283,14 @@ public sealed class RawWalker
     /// <summary>While OnRecord runs: the stored FormID of the topic the record sits under (its type 7 topic-children
     /// group's label), or null for a record that isn't a topic's line (0.36.0, CopiedTopics).</summary>
     public uint? CurrentTopic { get; private set; }
+
+    Ctx? current;
+    /// <summary>While OnRecord runs: the groups the record sits in, the innermost first, each with the record just before it
+    /// (0.37.0, copy: a world, cell, topic or quest children group belongs to that record).</summary>
+    public IEnumerable<(int Type, uint Label, RawRecord? Before)> CurrentGroups
+    {
+        get { for (var c = current; c != null; c = c.Parent) yield return (c.Type, c.Label, c.Before); }
+    }
 
     static uint? WorldOf(Ctx? c)
     {
@@ -322,7 +330,7 @@ public sealed class RawWalker
                 var label = f.U32(off + 8);
                 var type = f.I32(off + 12);
                 var labelSig = f.Sig(off + 8);
-                var c = new Ctx(type, label, labelSig, ctx, prev is { Sig: "CELL" } p ? p.FormId : null);
+                var c = new Ctx(type, label, labelSig, ctx, prev);
                 Census[$"group type {type} in {(ctx == null ? "top" : "type " + ctx.Type)}"] = Census.GetValueOrDefault($"group type {type} in {(ctx == null ? "top" : "type " + ctx.Type)}") + 1;
                 CheckGroup(off, c, prev);
                 Container(off + 24, off + size, c);
@@ -345,6 +353,7 @@ public sealed class RawWalker
                 CurrentWorld = WorldOf(ctx);
                 CurrentGroupType = ctx?.Type;
                 CurrentTopic = ctx is { Type: 7 } ? ctx.Label : null;
+                current = ctx;
                 OnRecord(rec);
             }
             if (deep) Fields(rec);

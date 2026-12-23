@@ -910,7 +910,7 @@ public static class Clean
                     Log.Write($"clean: undelete: {rec.Sig} {fk} stays in the plugin's cell {cur:X8}: its version in {src.Master} sits in cell {mc.Item2:X6}:{mc.Item1}, which the plugin doesn't hold (clean adds no cell)");
                 }
             }
-            if (master && !persistent && StyleOf(names.First(n => n.Equals(k.File, StringComparison.OrdinalIgnoreCase))) != Style.Light && !listed.Contains(k))
+            if (master && InOnam(rec, StyleOf(names.First(n => n.Equals(k.File, StringComparison.OrdinalIgnoreCase)))) && !listed.Contains(k))
             {
                 toAdd.Add(rec.FormId);
                 result.OnamAdded.Add(fk);
@@ -921,23 +921,8 @@ public static class Clean
         var header = input.AsSpan(0, 24 + (int)hsize).ToArray();
         if (toAdd.Count > 0)
         {
-            bool sorted = onam.Zip(onam.Skip(1)).All(p => p.First <= p.Second);
-            if (sorted) { onam.AddRange(toAdd); onam.Sort(); }
-            else onam.AddRange(toAdd);
-            var data = onam.SelectMany(BitConverter.GetBytes).ToArray();
-            if (onamIdx >= 0) fields[onamIdx] = ("ONAM", data);
-            else
-            {
-                // the Creation Kit writes ONAM right after the master list
-                int at = fields.FindLastIndex(f => f.Type == "MAST");
-                if (at >= 0 && at + 1 < fields.Count && fields[at + 1].Type == "DATA") at++;
-                fields.Insert(at < 0 ? fields.Count : at + 1, ("ONAM", data));
-            }
-            var hb = PluginEdit.PackFields(fields);
-            header = new byte[24 + hb.Length];
-            input.AsSpan(0, 24).CopyTo(header);
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(4), (uint)hb.Length);
-            hb.CopyTo(header, 24);
+            AddToOnam(fields, toAdd);
+            header = PackHeader(header, fields);
             Log.Write($"clean: undelete: {toAdd.Count} ONAM entr{(toAdd.Count == 1 ? "y" : "ies")} added, e.g. {string.Join(", ", result.OnamAdded.Take(3))}");
         }
         result.Output = PluginEdit.Rewrite(input, header, (rec, _) => changes.TryGetValue(rec.Offset, out var c) ? c : null);
@@ -1543,6 +1528,40 @@ public static class Clean
         }
         why = null;
         return PluginEdit.PackFields(fields);
+    }
+
+    /// <summary>Whether a master-flagged plugin lists its change to a master's record in its header's ONAM, without which the
+    /// game ignores the change: a temporary reference, and what the official plugins and Mutagen list too (survey of 2026-12-23:
+    /// every changed navmesh, topic, line and scene; Mutagen also a branch). A light master's records aren't listed. Shared by clean and copy.</summary>
+    /// <param name="origin">the style of the master the record is from</param>
+    internal static bool InOnam(RawRecord rec, Style origin) =>
+        origin != Style.Light && (rec.Sig is "NAVM" or "DIAL" or "INFO" or "SCEN" or "DLBR" || RefSigs.Contains(rec.Sig) && (rec.Flags & PersistentFlag) == 0);
+
+    /// <summary>Adds FormIDs to a header's ONAM, in order when it was in order.</summary>
+    internal static void AddToOnam(List<(string Type, byte[] Data)> header, List<uint> toAdd)
+    {
+        int idx = header.FindIndex(f => f.Type == "ONAM");
+        var onam = idx < 0 ? [] : Enumerable.Range(0, header[idx].Data.Length / 4).Select(i => BitConverter.ToUInt32(header[idx].Data, i * 4)).ToList();
+        bool sorted = onam.Zip(onam.Skip(1)).All(p => p.First <= p.Second);
+        onam.AddRange(toAdd);
+        if (sorted) onam.Sort();
+        var data = onam.SelectMany(BitConverter.GetBytes).ToArray();
+        if (idx >= 0) { header[idx] = ("ONAM", data); return; }
+        // the Creation Kit writes ONAM right after the master list
+        int at = header.FindLastIndex(f => f.Type == "MAST");
+        if (at >= 0 && at + 1 < header.Count && header[at + 1].Type == "DATA") at++;
+        header.Insert(at < 0 ? header.Count : at + 1, ("ONAM", data));
+    }
+
+    /// <summary>A header record with these fields in place of its own.</summary>
+    internal static byte[] PackHeader(byte[] header, List<(string Type, byte[] Data)> fields)
+    {
+        var body = PluginEdit.PackFields(fields);
+        var packed = new byte[24 + body.Length];
+        header.AsSpan(0, 24).CopyTo(packed);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(packed.AsSpan(4), (uint)body.Length);
+        body.CopyTo(packed, 24);
+        return packed;
     }
 
     /// <summary>The records plus groups from pos to the end (what HEDR's count holds in every mod plugin surveyed).</summary>

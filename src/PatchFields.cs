@@ -21,8 +21,8 @@ namespace SfModCheck;
 
 static class PatchFields
 {
-    /// <summary>What a patch leaves out of a worldspace on purpose (PatchCommand.CopyOf).</summary>
-    static readonly HashSet<string> NotCopied = ["RNAM", "OFST", "CLSZ"];
+    /// <summary>What patch and copy leave out of a worldspace on purpose (PatchCommand.CopyOf).</summary>
+    internal static readonly HashSet<string> NotCopied = ["RNAM", "OFST", "CLSZ"];
 
     /// <summary>A field of the patch that Mutagen may write with other values than the plugin it comes from.</summary>
     /// <param name="Data">the field as the plugin file has it</param>

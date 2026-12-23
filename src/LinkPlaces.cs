@@ -24,13 +24,15 @@ static class LinkPlaces
 
     /// <summary>A record as the plugin file has it, without its EDID. Its fields are read on first use, so a damaged record
     /// fails on its own and not with its plugin's others.</summary>
-    internal sealed class Stored(BuildKit.RawRecord raw)
+    /// <param name="without">fields that are left out</param>
+    internal sealed class Stored(BuildKit.RawRecord raw, IReadOnlySet<string>? without = null)
     {
         List<(string Sig, byte[] Data)>? fields;
         public string Sig => raw.Type;
         public uint Flags => raw.Flags;
         public ushort FormVersion => raw.FormVersion;
-        public List<(string Sig, byte[] Data)> Fields => fields ??= raw.Subrecords().Where(s => s.Sig != "EDID").ToList();
+        public List<(string Sig, byte[] Data)> Fields => fields ??= raw.Subrecords().Where(s => s.Sig != "EDID" && without?.Contains(s.Sig) != true).ToList();
+        public Stored Without(IReadOnlySet<string> sigs) => new(raw, sigs);
     }
 
     internal static uint U32(byte[] d, int at) => BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(at));
@@ -212,10 +214,10 @@ static class LinkPlaces
         public Dictionary<FormKey, Both> Run()
         {
             var found = new Dictionary<FormKey, Both>();
-            // RecordCopy takes no navmeshes, so those go through Mutagen alone. So does a plugin with its own records under more
-            // than one index: RecordCopy knows one of them, and leaves a link with another as it was.
-            Write(source.Records.Where(r => r.Value.Sig != "NAVM").Select(r => r.Key).ToList(), source.OwnFirsts.Count <= 1, found);
-            Write(source.Records.Where(r => r.Value.Sig == "NAVM").Select(r => r.Key).ToList(), false, found);
+            // RecordCopy takes no navmeshes and no worldspaces, so those go through Mutagen alone. So does a plugin with its own
+            // records under more than one index: RecordCopy knows one of them, and leaves a link with another as it was.
+            Write(source.Records.Where(r => r.Value.Sig is not ("NAVM" or "WRLD")).Select(r => r.Key).ToList(), source.OwnFirsts.Count <= 1, found);
+            Write(source.Records.Where(r => r.Value.Sig is "NAVM" or "WRLD").Select(r => r.Key).ToList(), false, found);
             return found;
         }
 

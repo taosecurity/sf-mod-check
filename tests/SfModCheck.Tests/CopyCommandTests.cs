@@ -5,6 +5,7 @@ using BuildKit;
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Starfield;
+using Noggog;
 using Xunit;
 using Game = SfModCheck.Tests.PatchLinksTests.Game;
 
@@ -129,18 +130,12 @@ public class CopyCommandTests
     [InlineData("M_Nothing", "Mod.esm holds no EditorID M_Nothing")]
     [InlineData("000900:Mod.esm", "Mod.esm holds no record 000900:Mod.esm")]
     [InlineData("eid:", "--record eid: names no EditorID")]
-    [InlineData("B_Ref", "copy can't copy REFR B_Ref [")]
-    [InlineData("B_Cell", "copy can't copy CELL B_Cell [")]
-    [InlineData("M_Topic", "copy can't copy DIAL M_Topic [")]
     [InlineData("M_Twin", "Mod.esm holds 2 records for EditorID M_Twin")]
     public void A_record_copy_cant_take_is_refused(string record, string reason)
     {
         using var game = new Game();
         game.Mod("Mod.esm", PluginStyle.Full, b =>
         {
-            b.Ref();
-            var quest = b.Mod.Quests.AddNew("M_Quest");
-            quest.DialogTopics.Add(new DialogTopic(b.Mod) { EditorID = "M_Topic", Quest = quest.ToLink<IQuestGetter>() });
             b.Mod.MiscItems.AddNew("M_Twin");
             b.Mod.Keywords.AddNew("M_Twin");
         });
@@ -221,6 +216,185 @@ public class CopyCommandTests
         Assert.Equal(2, code);
         Assert.Contains(message, stderr);
         Assert.Matches("^RESULT: (CANNOT COPY|REFUSED) ", ExeTests.ResultLine(stdout));
+    }
+
+    /// <summary>Mod.esm with a spare master, so that its own numbers change. It changes the base game's placed objects and mesh, and has an interior cell
+    /// with two objects of its own, one of them persistent, a worldspace with a cell, and a quest with a topic, a line, a scene and a branch.</summary>
+    static Game World(PluginStyle style = PluginStyle.Full)
+    {
+        var game = new Game();
+        game.Mod("Extra.esm", PluginStyle.Full, b => b.Fill(4));
+        game.Mod("Mod.esm", style, b =>
+        {
+            b.Fill(4);
+            b.Ref().Scale = 2;
+            b.Ref("B_FarRef").Scale = 3;
+            b.Navm();
+            PlacedObject Placed(string edid) => new(b.Mod) { EditorID = edid, Base = new FormLink<IPlaceableObjectGetter>(FormKey.Factory("000800:Base.esm")) };
+            var cell = new Cell(b.Mod) { EditorID = "M_Cell", Flags = Cell.Flag.IsInteriorCell };
+            cell.Temporary.Add(Placed("M_Ref"));
+            var stays = Placed("M_Stays");
+            stays.MajorRecordFlagsRaw |= 0x400;
+            cell.Persistent.Add(stays);
+            b.Mod.Cells.Add(new CellBlock { BlockNumber = 1, GroupType = GroupTypeEnum.InteriorCellBlock, SubBlocks = new ExtendedList<CellSubBlock> { new CellSubBlock { BlockNumber = 1, GroupType = GroupTypeEnum.InteriorCellSubBlock, Cells = new ExtendedList<Cell> { cell } } } });
+            var outside = new Cell(b.Mod) { EditorID = "M_Outside", Grid = new CellGrid { Point = new P2Int(0, 0) } };
+            outside.Temporary.Add(Placed("M_FarRef"));
+            b.Mod.Worldspaces.AddNew("M_World").SubCells.Add(new WorldspaceBlock { GroupType = GroupTypeEnum.ExteriorCellBlock, Items = new ExtendedList<WorldspaceSubBlock> {
+                new WorldspaceSubBlock { GroupType = GroupTypeEnum.ExteriorCellSubBlock, Items = new ExtendedList<Cell> { outside } } } });
+            var quest = b.Mod.Quests.AddNew("M_Quest");
+            var topic = new DialogTopic(b.Mod) { EditorID = "M_Topic", Quest = quest.ToLink<IQuestGetter>() };
+            topic.Responses.Add(new DialogResponses(b.Mod) { EditorID = "M_Line" });
+            topic.Responses.Add(new DialogResponses(b.Mod) { EditorID = "M_Line2" });
+            quest.DialogTopics.Add(topic);
+            quest.Scenes.Add(new Scene(b.Mod) { EditorID = "M_Scene", Quest = quest.ToNullableLink<IQuestGetter>() });
+            quest.DialogBranches.Add(new DialogBranch(b.Mod) { EditorID = "M_Branch", Quest = quest.ToLink<IQuestGetter>() });
+        }, ["Extra.esm"]);
+        return game;
+    }
+
+    /// <summary>The new plugin's records, each with its groups from the inside out: "M_Ref 9:M_Cell 6:M_Cell 3 2 0". A group
+    /// labelled with a FormID shows the record that has it.</summary>
+    static string[] Layout(Game game)
+    {
+        var names = Records(New(game)).ToDictionary(r => r.FormId, PatchLinksTests.Edid);
+        var found = new List<string>();
+        using var f = new RawFile(New(game));
+        var walker = new RawWalker(f, deep: false, (_, _, _) => { });
+        walker.OnRecord = r => found.Add(string.Join(" ", walker.CurrentGroups.Select(g => PluginEdit.FormIdGroups.Contains(g.Type) ? $"{g.Type}:{names[g.Label]}" : $"{g.Type}").Prepend(names[r.FormId])));
+        walker.Walk();
+        return [.. found];
+    }
+
+    /// <summary>What the new plugin's header lists in ONAM, by EditorID, and its count of interior cells.</summary>
+    static (string Onam, uint Interiors) Header(Game game)
+    {
+        var names = Records(New(game)).ToDictionary(r => r.FormId, PatchLinksTests.Edid);
+        var fields = RawPlugin.Read(New(game)).Header.Subrecords();
+        var onam = fields.Where(f => f.Sig == "ONAM").SelectMany(f => Enumerable.Range(0, f.Data.Length / 4).Select(i => BitConverter.ToUInt32(f.Data, i * 4))).ToList();
+        Assert.Equal(onam.Order(), onam);
+        return (string.Join(" ", onam.Select(id => names[id]).Order()), BitConverter.ToUInt32(fields.Single(f => f.Sig == "INCC").Data));
+    }
+
+    /// <summary>A record in a group brings its parents along, in the same groups under the new numbers.</summary>
+    [Theory]
+    [InlineData("B_Ref", "B_Cell 3 2 0|B_Ref 9:B_Cell 6:B_Cell 3 2 0", "B_Ref", 1u)]
+    [InlineData("B_FarRef", "B_World 0|B_Outside 5 4 1:B_World 0|B_FarRef 9:B_Outside 6:B_Outside 5 4 1:B_World 0", "B_FarRef", 0u)]
+    [InlineData("B_Navm", "B_Cell 3 2 0|B_Navm 9:B_Cell 6:B_Cell 3 2 0", "B_Navm", 1u)]
+    [InlineData("M_Ref", "M_Cell 3 2 0|M_Ref 9:M_Cell 6:M_Cell 3 2 0", "M_Ref", 1u)]
+    [InlineData("M_Stays", "M_Cell 3 2 0|M_Stays 8:M_Cell 6:M_Cell 3 2 0", "", 1u)]
+    [InlineData("M_FarRef", "M_World 0|M_Outside 5 4 1:M_World 0|M_FarRef 9:M_Outside 6:M_Outside 5 4 1:M_World 0", "M_FarRef", 0u)]
+    [InlineData("M_Line", "M_Quest 0|M_Topic 10:M_Quest 0|M_Line 7:M_Topic 10:M_Quest 0", "M_Line M_Topic", 0u)]
+    [InlineData("M_Scene", "M_Quest 0|M_Scene 10:M_Quest 0", "M_Scene", 0u)]
+    [InlineData("M_Cell", "M_Cell 3 2 0", "", 1u)]
+    [InlineData("M_World", "M_World 0", "", 0u)]
+    public void A_record_in_a_group_brings_its_parents(string record, string layout, string onam, uint interiors)
+    {
+        using var game = World();
+        var (code, stdout, stderr) = Copy(game, "--record", record);
+        Assert.True(code == 0, stdout + stderr);
+        var expected = layout.Split('|');
+        Assert.Equal(expected.Order(), Layout(game).Order());
+        Assert.Equal((onam, interiors), Header(game));
+        Assert.Equal(record[0] == 'M', GameData.HeaderMasters(New(game)).Contains("Mod.esm"));
+        Assert.DoesNotContain("Extra.esm", GameData.HeaderMasters(New(game)));
+        var along = expected.Length - 1;
+        Assert.StartsWith($"RESULT: KEPT ({expected.Length} record{(along == 0 ? "" : "s")} copied{(along == 0 ? "" : $", {along} of them brought along")}; 3 proofs passed; ", ExeTests.ResultLine(stdout));
+        Assert.Equal(along, stdout.Split('\n').Count(l => l.Contains(" (brought along: a record that belongs to it is copied)")));
+        Assert.DoesNotContain($" {record} [", string.Join("\n", stdout.Split('\n').Where(l => l.Contains("(brought along"))));
+    }
+
+    /// <summary>A light plugin writes its own records in the light form, and the game leaves a light master's out of ONAM.</summary>
+    [Theory]
+    [InlineData(PluginStyle.Medium, "M_FarRef M_Line M_Topic")]
+    [InlineData(PluginStyle.Light, "")]
+    public void The_groups_of_a_small_plugins_records_are_right_too(PluginStyle style, string onam)
+    {
+        using var game = World(style);
+        var (code, stdout, stderr) = Copy(game, "--record", "M_FarRef", "--record", "M_Line", "--record", "M_Stays");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Equal(["M_Cell 3 2 0", "M_FarRef 9:M_Outside 6:M_Outside 5 4 1:M_World 0", "M_Line 7:M_Topic 10:M_Quest 0", "M_Outside 5 4 1:M_World 0", "M_Quest 0",
+            "M_Stays 8:M_Cell 6:M_Cell 3 2 0", "M_Topic 10:M_Quest 0", "M_World 0"], Layout(game).Order(StringComparer.Ordinal));
+        Assert.Equal((onam, 1u), Header(game));
+    }
+
+    [Theory]
+    [InlineData("M_Cell", "M_Cell M_Ref M_Stays")]
+    [InlineData("M_World", "M_FarRef M_Outside M_World")]
+    [InlineData("M_Quest", "M_Branch M_Line M_Line2 M_Quest M_Scene M_Topic")]
+    [InlineData("M_Topic", "M_Line M_Line2 M_Quest M_Topic")]
+    public void With_children_copies_what_belongs_to_a_named_record(string record, string all)
+    {
+        using var game = World();
+        var (code, stdout, stderr) = Copy(game, "--record", record, "--with-children");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Equal(all, string.Join(" ", Records(New(game)).Select(PatchLinksTests.Edid).Order(StringComparer.Ordinal)));
+        if (record == "M_Quest") Assert.Equal(("M_Branch M_Line M_Line2 M_Scene M_Topic", 0u), Header(game));
+        Assert.Equal(record == "M_Topic" ? 1 : 0, stdout.Split('\n').Count(l => l.Contains("(brought along")));
+    }
+
+    /// <summary>These three index the plugin that holds them, and a wrong RNAM crashed the game (patch leaves them out too).</summary>
+    [Fact]
+    public void A_worldspace_is_copied_without_its_lists()
+    {
+        using var game = World();
+        var path = Path.Combine(game.Data, "Mod.esm");
+        var raw = RawPlugin.Read(path);
+        var world = raw.Records().Single(r => PatchLinksTests.Edid(r) == "M_World");
+        raw.Splice(new Dictionary<uint, BuildKit.RawRecord> { [world.FormId] = world.WithSubrecords([.. world.Subrecords(), ("OFST", new byte[12]), ("CLSZ", new byte[12])]) });
+        raw.Write(path);
+        var fields = Record(path, "M_World").Subrecords();
+        var (code, stdout, stderr) = Copy(game, "--record", "M_World");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Equal(fields.SkipLast(2).Select(f => f.Sig), Record(New(game), "M_World").Subrecords().Select(f => f.Sig));
+    }
+
+    /// <summary>What stands under a parent that can't be copied is left out with it, and a parent nothing needs any more goes.</summary>
+    [Fact]
+    public void What_belongs_to_a_parent_that_is_left_out_is_left_out_too()
+    {
+        using var game = World();
+        game.Damage("Mod.esm", "M_Topic");
+        var (code, stdout, stderr) = Copy(game, "--record", "M_Line", "--record", "B_Ref");
+        Assert.True(code == 2, stdout + stderr);
+        Assert.StartsWith("RESULT: INCOMPLETE (2 of 4 records copied, 1 of them brought along, 2 left out; ", ExeTests.ResultLine(stdout));
+        Assert.Matches(@"(?m)^NOT COPIED: DIAL M_Topic \[\w{6}:Mod\.esm\]: it is damaged \(", stdout);
+        Assert.Matches(@"(?m)^NOT COPIED: INFO M_Line \[\w{6}:Mod\.esm\]: it belongs to DIAL M_Topic \[\w{6}:Mod\.esm\], which isn't copied\r?$", stdout);
+        Assert.Equal(["B_Cell", "B_Ref"], Records(New(game)).Select(PatchLinksTests.Edid).Order());   // the quest was needed only for the line
+        Assert.Equal(["Base.esm"], GameData.HeaderMasters(New(game)));
+    }
+
+    /// <summary>A group label or a header list that goes wrong is found.</summary>
+    [Theory]
+    [InlineData("label", " isn't in the same groups as in the original")]
+    [InlineData("onam", "the header's ONAM lists 1 records, and the file holds 1 that belong in it")]
+    [InlineData("incc", "the header counts 2 interior cells, and the file holds 1")]
+    public void A_bad_group_or_header_is_not_kept(string what, string reason)
+    {
+        using var game = World();
+        EditProof.CorruptForTest = bytes =>
+        {
+            if (what == "label")
+            {
+                var at = Enumerable.Range(0, bytes.Length - 24).Single(i => bytes.AsSpan(i, 4).SequenceEqual("GRUP"u8) && bytes[i + 12] == 9);
+                bytes[at + 8]++;
+            }
+            else
+            {
+                var at = bytes.AsSpan().IndexOf(what == "onam" ? "ONAM"u8 : "INCC"u8);
+                bytes[at + 6]++;
+            }
+            return bytes;
+        };
+        try
+        {
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var code = CopyCommand.Run(Args(game, "--record", "M_Ref"), "0", "", stdout, stderr);
+            Assert.True(code == 1, stdout.ToString() + stderr);
+            Assert.Contains(reason, stdout.ToString().Split('\n').Single(l => l.StartsWith("proof copies: FAILED: ")));
+            Assert.False(File.Exists(New(game)));
+        }
+        finally { EditProof.CorruptForTest = null; }
     }
 
     /// <summary>A write that goes wrong is found, and the file goes.</summary>
