@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.36.1 (unreleased)
+## 0.36.1 (2026-12-23)
 
 Ten new looks into a mod (what is near a spot, what skipped quest stages miss, who checks a stage, leveled list odds, name templates, many records at once, text slips, replaced game files, record flags and forbidden words), and fixes to `patch`, `check` and `release`.
 

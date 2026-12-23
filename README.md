@@ -2659,6 +2659,8 @@ What it can't do:
   ordinary prose. The NAMED row shows the words around the match.
 - A sentence such as "replaces faces" isn't enough for other files. Name the files.
 - Files of a DLC or Creation that isn't installed on this PC aren't compared.
+- The game's loose videos (`Data\Video`) are known from a list made from game version 1.16.244.0, so a replaced video
+  that a later game update added isn't listed.
 - It doesn't say whether the mod's copy differs from the game's.
 
 ## Compare two versions of a mod: `sf-mod-check diff`
