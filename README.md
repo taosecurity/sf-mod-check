@@ -1047,7 +1047,7 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
   plugin of its winning copy (a reference placed in a cell shows `in <the cell>`; the cell itself isn't listed for it). **Only winning
   copies count**, because that is what the game uses: a copy that a later plugin overrides without the link isn't
   listed, so SFSearch's `refs2`, which also lists those copies, can show a few more. Links held in a script's struct
-  members count. At most `--max <n>` records are listed (default 100; `--max 0` lists them all) and the RESULT line
+  members count. The small number in a placed object's snap link isn't a link and doesn't count (since 0.36.1). At most `--max <n>` records are listed (default 100; `--max 0` lists them all) and the RESULT line
   says how many there are. Records whose links can't be read are counted on one note line. In a whole load order
   this reads every plugin and takes about two minutes for a popular location; `--plugin` reads only the plugin and
   its masters. It stops with exit 2 if memory passes 16 GB. It needs a record, as `--versions` does. `--max` works
@@ -2844,7 +2844,7 @@ per type, and a flag whose meaning isn't known is shown as its number.
     sf-mod-check flags <plugin or archive>... [--record <EditorID or FormKey>] [--type <SIG>] [--max <n>]
                        [--data <Data folder>] [--masters-dir <folder>]... [--json] [--quiet] [--verbose] [--log <file>]
 
-Only the masters' headers are read, and a master that isn't found is named. Exit 0 = every plugin was read, 1 = no
+Only the masters' headers are read, and a master that isn't found or can't be read is named. Exit 0 = every plugin was read, 1 = no
 plugin has the record asked for, 2 = it couldn't run, or not everything could be read.
 
     sf-mod-check flags MyMod.esm --record MyQuest

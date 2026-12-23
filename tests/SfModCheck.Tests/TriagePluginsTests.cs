@@ -206,6 +206,22 @@ public class TriagePluginsTests
         Assert.Contains("TrTest:Con (only in trcon - main_xbox.ba2, which the PC game doesn't load; used by ", look.Text);
     }
 
+    /// <summary>0.36.1 code review: the archive's name was cut at its first " - ", so the archive of a plugin whose own name
+    /// holds one was left out and its script was "in neither the mod".</summary>
+    [Theory]
+    [InlineData("TrDash - Patch - Main.ba2", true)]
+    [InlineData("TrDash - Main.ba2", false)]    // another plugin's archive, which TrDash - Patch.esm doesn't load
+    public void An_archive_of_a_plugin_whose_name_holds_a_dash_counts(string archive, bool found)
+    {
+        using var game = new Game();
+        game.Mod("TrDash - Patch.esm", (m, _) =>
+            m.Activators.AddNew("TrD_Act").VirtualMachineAdapter = new VirtualMachineAdapter { Scripts = { new ScriptEntry { Name = "TrTest:Dash" } } });
+        File.WriteAllBytes(Path.Combine(game.ModDir, archive), TriageFilesTests.Gnrl(("scripts/TrTest/Dash.pex", 10, false)));
+        var f = Run(game.Context());
+        if (found) One(f, TriageLevel.Note, "trdash - patch.esm", "its records attach 1 different script (1 uses); each is in the mod or the game's archives");
+        else One(f, TriageLevel.Look, "trdash - patch.esm", "1 attached script is in neither the mod");
+    }
+
     [Fact]
     public void A_missing_script_keeps_its_full_look_and_names_skipped_links()
     {

@@ -9,6 +9,7 @@ using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Records;
+using Mutagen.Bethesda.Starfield;
 using SfModCheck.Conflict;
 
 namespace SfModCheck;
@@ -94,6 +95,8 @@ public static class RecordRefs
                 Analyzer.Where = $"reading the {(walk ? "links" : "FormKeys")} in {p.FileName} for --refs";
                 // Counts: every link to a target; Plain: only those Mutagen's enumerator gives, which a container's own count holds too
                 var hits = new Dictionary<FormKey, (IMajorRecordGetter Rec, Dictionary<(FormKey, Type), int> Counts, Dictionary<(FormKey, Type), int> Plain)>();
+                // how many of a placed object's links are only its snap links' numbers (Checker.IsSnapNumber, 0.36.1)
+                var snaps = new Dictionary<FormKey, Dictionary<FormKey, int>>();
                 var present = new List<FormKey>();
                 // copies that add to what earlier plugins said instead of replacing it: partial forms (the game merges them
                 // with the copy below) and copies whose links couldn't all be read
@@ -127,6 +130,13 @@ public static class RecordRefs
                                 counts[(l.FormKey, l.Type)] = counts.GetValueOrDefault((l.FormKey, l.Type)) + 1;
                             }
                             if (counts != null) plain = new(counts);
+                            if (counts != null && rec is IPlacedObjectGetter { SnapLinks: { } snapLinks })
+                                foreach (var s in snapLinks)
+                                    if (wanted.Contains(s.LinkedReference.FormKey) && Checker.IsSnapNumber(s.LinkedReference.FormKey))
+                                    {
+                                        if (!snaps.TryGetValue(fk, out var numbers)) snaps[fk] = numbers = new();
+                                        numbers[s.LinkedReference.FormKey] = numbers.GetValueOrDefault(s.LinkedReference.FormKey) + 1;
+                                    }
                             // Mutagen's enumerator skips links held in struct members of script properties
                             // and the perk activities' ATAV text names forms as decimal FormIDs (0.34.0)
                             foreach (var l in ScriptStructLinks.Of(rec).Concat(PerkActivityLinks.Of(rec, ids!)))
@@ -180,6 +190,11 @@ public static class RecordRefs
                 foreach (var (child, (container, _)) in parent)
                     foreach (var (k, n) in hits[child].Plain)
                         if (own[container].TryGetValue(k, out var have)) own[container][k] = Math.Max(0, have - n);
+                // last, because a cell's count holds its objects' snap numbers too
+                foreach (var (fk, numbers) in snaps)
+                    foreach (var (t, n) in numbers)
+                        if (own.TryGetValue(fk, out var mine) && mine.TryGetValue((t, typeof(IPlacedObjectGetter)), out var have))
+                            mine[(t, typeof(IPlacedObjectGetter))] = Math.Max(0, have - n);
 
                 // winners: this plugin's copy replaces what earlier plugins said about each record it holds
                 var holding = new HashSet<FormKey>();

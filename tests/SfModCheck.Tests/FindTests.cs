@@ -634,6 +634,55 @@ public class FindTests
         Assert.Contains("RS_Plain [", stdout);
     }
 
+    /// <summary>0.36.1 code review: a snap link's "linked reference" is a small number (7 is common), not a link, so a search
+    /// for the player's NPC record (000007) listed placed objects that have nothing to do with it.</summary>
+    [Fact]
+    public void Refs_doesnt_take_a_snap_links_number_for_a_link()
+    {
+        using var game = new Game();
+        var low = new FormKey(ModKey.FromFileName("FindLow.esm"), 7);
+        FormKey owned, cellKey;
+        using (var g = new GameData(game.Data))
+        {
+            var b = Plugin.New("FindLow.esm", PluginStyle.Full, "test", "made-up base with a low FormID");
+            b.MiscItems.AddNew("FL_Low");
+            PluginWriter.Write(b, game.Data, g, NoGap);
+            // Mutagen writes no FormID below 800, so the record gets its number in the file
+            var path = Path.Combine(game.Data, "FindLow.esm");
+            var bytes = File.ReadAllBytes(path);
+            Bytes.SetU32(bytes, Bytes.Items(bytes).First(i => i.Sig == "MISC").Off + 12, low.ID);
+            File.WriteAllBytes(path, bytes);
+        }
+        using (var g = new GameData(game.Data))
+        {
+            g.Open("FindLow.esm");
+            var s = Plugin.New("FindSnap.esm", PluginStyle.Full, "test", "made-up snap links");
+            var cell = new Cell(s) { EditorID = "FS_Cell" };
+            PlacedObject Placed()
+            {
+                var r = new PlacedObject(s);
+                var snap = new SnapLink();
+                snap.LinkedReference.SetTo(low);
+                r.SnapLinks = [snap];
+                cell.Temporary.Add(r);
+                return r;
+            }
+            Placed();                                                       // the number only: no link
+            var real = Placed();
+            real.Base = low.ToLink<IPlaceableObjectGetter>();               // the number and a real link
+            (owned, cellKey) = (real.FormKey, cell.FormKey);
+            s.Cells.Add(new CellBlock { SubBlocks = new Noggog.ExtendedList<CellSubBlock> { new CellSubBlock { Cells = new Noggog.ExtendedList<Cell> { cell } } } });
+            PluginWriter.Write(s, game.Data, g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName("FindLow.esm")] });
+        }
+        File.AppendAllLines(game.PluginsTxt, ["*FindLow.esm", "*FindSnap.esm"]);
+        var (code, stdout, stderr) = game.Find("FL_Low", "--refs");
+        Assert.True(code == 0, stdout + stderr);
+        var lines = stdout.Replace("\r", "").Split('\n');
+        int at = Array.IndexOf(lines, "  referenced by: 1 record (winning copies)");
+        Assert.True(at > 0, stdout);
+        Assert.Equal($"    (no EditorID) [{owned}] REFR in FS_Cell [{cellKey}], winner FindSnap.esm", lines[at + 1]);
+    }
+
     // 0.34.0: a perk activity names forms as decimal FormIDs in the "Stream" array of its ATAV text, which Mutagen keeps as a
     // string (Skill_BoostPackTraining 146C2C names BoostpackFuel 024021), so --refs reads the text itself
     [Fact]

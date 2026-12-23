@@ -181,12 +181,30 @@ public sealed class RecordFlagsTests : IDisposable
     {
         var r = RecordFlags.Read(new([w.Build("alone")], _ => null));
         Assert.Contains(World.Light, r.Plugins[0].UnknownMasters);
-        Assert.Contains("masters not found: ", Text(r));
+        Assert.Contains("masters not found or not readable: ", Text(r));
         Assert.True(r.Complete);   // the counts don't need the masters
         // looking for one record does: a master of the wrong style shifts the FormIDs
         r = RecordFlags.Read(new([w.Build("alone2")], _ => null, Key: w.LightKw));
         Assert.False(r.Complete);
         Assert.Contains("record: not found in what could be read", Text(r));
+    }
+
+    /// <summary>0.36.1 code review: a master another program holds open was reported as the plugin's own fault, and no record
+    /// was read.</summary>
+    [Fact]
+    public void MasterThatCantBeOpenedIsNamedAndThePluginIsStillRead()
+    {
+        var path = w.Build("lockedmaster");
+        var whole = Read(path).Plugins[0].Records;
+        RawHeader? Locked(string name) => name == World.Light ? throw new UnauthorizedAccessException("access denied") : Master(name);
+        var r = RecordFlags.Read(new([path], Locked));
+        var p = r.Plugins[0];
+        Assert.Null(p.Problem);
+        Assert.Equal([World.Light], p.UnknownMasters);
+        Assert.True(whole > 0 && p.Records == whole);
+        Assert.True(r.Complete);
+        Assert.Contains($"masters not found or not readable: {World.Light}.", Text(r));
+        Assert.False(RecordFlags.Read(new([path], Locked, Key: w.LightKw)).Complete);
     }
 
     [Fact]

@@ -328,8 +328,11 @@ public static class Checker
     // masters go up to 11 there, and 20 read as a link to the player.
     const string SnapNumber = "SnapLink.LinkedReference";
 
+    /// <summary>Whether what Mutagen reads as a snap link's linked reference is such a number; find --refs asks too.</summary>
+    internal static bool IsSnapNumber(FormKey linked) => linked.ID < 0x800;
+
     static bool OnlySnapNumber(IMajorRecordGetter from, IFormLinkGetter l) =>
-        l.FormKey.ID < 0x800 && l.Type == typeof(IPlacedObjectGetter)
+        IsSnapNumber(l.FormKey) && l.Type == typeof(IPlacedObjectGetter)
         && LinkFields.Of(from, l.Type, l.FormKey) is { Count: > 0 } fields && fields.All(f => f == SnapNumber);
 
     static void LinkPass(Options o, MasterSet game, string self, Dictionary<string, Style> styleOf, Dictionary<string, RawHeader?> headers, Result r, Action<string, string, string> add,
@@ -584,7 +587,7 @@ public static class Checker
                     var fields = LinkFields.Of(from, l.Type, l.FormKey);
                     foreach (var field in fields.Count > 0 ? fields : ["a field that can't be named"])
                     {
-                        if (field == SnapNumber && l.FormKey.ID < 0x800) continue;
+                        if (field == SnapNumber && IsSnapNumber(l.FormKey)) continue;
                         if (Judge(l.Type, field, t.Sig) is not { } severity) continue;
                         var used = SeenByField.Value.GetValueOrDefault((l.Type.Name, field));
                         var doubt = severity == "WARNING";

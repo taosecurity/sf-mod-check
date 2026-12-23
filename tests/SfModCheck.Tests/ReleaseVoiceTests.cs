@@ -135,6 +135,27 @@ public class ReleaseVoiceTests
         Assert.True(f.Count > 0 && f.All(x => x.Level == Level.Note && !x.Text.Contains("only in")), ReleaseNeedsTests.List(f));
     }
 
+    // 0.36.1 code review: a console voice archive is judged with the other archives of its own platform, not with the PC's
+    [Theory]
+    [InlineData("RvTest - Voices_en.ba2", "RvTest - Main_xbox.ba2", false)]
+    [InlineData("RvTest - Main.ba2", "RvTest - Main_xbox.ba2", false)]
+    [InlineData("RvTest - Main.ba2", "RvTest - Main_ps.ba2", true)]
+    [InlineData("RvTest - Main.ba2", null, true)]
+    public void A_console_voice_archive_counts_its_own_platforms_other_archives(string pc, string? console, bool missing)
+    {
+        using var s = new Sandbox();
+        var data = Data(s);
+        var pkg = s.Sub("RvTest");
+        WritePlugin(pkg, complete: true);
+        string[] all = ["sound\\voice\\rvtest.esm\\rvvoicea\\00000101.wem", "sound\\voice\\rvtest.esm\\rvvoicea\\00000101.ffxanim"];
+        foreach (var a in new[] { pc, console }.OfType<string>()) File.WriteAllBytes(Path.Combine(pkg, a), AssetsTests.Ba2("GNRL", all));
+        File.WriteAllBytes(Path.Combine(pkg, "RvTest - Voices_en_xbox.ba2"), AssetsTests.Ba2("GNRL", "sound\\voice\\rvtest.esm\\rvvoicea\\00000999.wem"));
+        var f = ReleaseVoice.Run(ReleaseNeedsTests.Context(s, pkg, data)).ToList();
+        var warn = f.Where(x => x.Level == Level.Warning).ToList();
+        Assert.True(warn.Count == (missing ? 1 : 0), ReleaseNeedsTests.List(f));
+        Assert.All(warn, x => Assert.Contains("in RvTest - Voices_en_xbox.ba2 (expected ", x.Text));
+    }
+
     [Fact]
     public void A_line_with_no_named_speaker_names_the_console_archive_too_unless_a_pc_archive_of_another_language_has_the_file()
     {

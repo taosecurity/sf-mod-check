@@ -102,7 +102,7 @@ public static class RecordFlagNames
 }
 
 /// <summary>What to read. Plugins: plugin files in load order. MasterHeader: finds a master's header by file name (null =
-/// not found). Type: count (and list as deleted or partial) only this record type. Key or EditorId: also list each plugin's
+/// not found; an error counts as not readable). Type: count (and list as deleted or partial) only this record type. Key or EditorId: also list each plugin's
 /// copies of one record, whatever its type.</summary>
 public sealed record RecordFlagsSettings(IReadOnlyList<string> Plugins, Func<string, RawHeader?> MasterHeader, string? Type = null,
                                          FormKey? Key = null, string? EditorId = null);
@@ -149,7 +149,7 @@ public sealed class PluginFlags
     public List<FlaggedRecord> Copies = new();
     /// <summary>Records whose EditorID couldn't be read while looking for one by EditorID.</summary>
     public int NamesUnread;
-    /// <summary>Masters whose header wasn't found: FormIDs are read as if they were full masters.</summary>
+    /// <summary>Masters whose header wasn't found or can't be read: FormIDs are read as if they were full masters.</summary>
     public List<string> UnknownMasters = new();
     /// <summary>Records whose FormID names a master index past the end of the master list, as "KYWD 03000800".</summary>
     public List<string> PastEnd = new();
@@ -205,7 +205,10 @@ public static class RecordFlags
         foreach (var m in h.Masters)
         {
             if (styles.ContainsKey(m)) continue;
-            var mh = BuildKit.GameData.IsPlainPluginName(m) ? s.MasterHeader(m) : null;
+            RawHeader? mh = null;
+            // a master that can't be opened (another program holds it, or no permission) isn't this plugin's fault
+            try { if (BuildKit.GameData.IsPlainPluginName(m)) mh = s.MasterHeader(m); }
+            catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"record flags: master {SafeText.OneLine(m)} can't be read: {e.GetType().Name}: {SafeText.OneLine(e.Message)}"); }
             styles[m] = mh?.Style ?? Style.Full;
             if (mh == null) p.UnknownMasters.Add(m);
         }
@@ -318,7 +321,7 @@ public static class RecordFlags
             if (p.Header is not { } h) continue;
             foreach (var l in HeaderLines(p, h)) yield return l;
             if (p.UnknownMasters.Count > 0)
-                yield return $"  masters not found: {string.Join(", ", p.UnknownMasters.Select(m => SafeText.OneLine(m)))}. They are taken as full masters, so a FormID below may name the wrong record.";
+                yield return $"  masters not found or not readable: {string.Join(", ", p.UnknownMasters.Select(m => SafeText.OneLine(m)))}. They are taken as full masters, so a FormID below may name the wrong record.";
             if (p.PastEnd.Count > 0) yield return "  WARNING: " + IdMap.PastEndText(p.PastEnd.Count, p.PastEnd);
             if (result.AskedForRecord)
             {

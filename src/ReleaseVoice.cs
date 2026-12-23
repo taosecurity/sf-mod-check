@@ -79,7 +79,7 @@ public static class ReleaseVoice
         var plugin = pluginName.ToLowerInvariant();
         Log.Write($"voice: {pluginName}: {lines.Count} voiced responses to check");
         if (lines.Count == 0) return o;
-        var (sets, common, console) = VoiceFiles(c, plugin);
+        var (sets, common, console, onConsole) = VoiceFiles(c, plugin);
         if (sets.Count == 0 && common.Count == 0 && console.Count == 0)
         {
             o.Add(new(Level.Note, "voice-missing",
@@ -100,9 +100,11 @@ public static class ReleaseVoice
             : AssetIndex.ConsoleOnly(console.Where(x => x.Value.Any(file)).Select(x => x.Key)) is { } only ? $"; {only}" : "";
         foreach (var (label, own) in sets)
         {
-            bool Has(string n) => own.Contains(n) || common.Contains(n);
+            // a console archive goes with the loose files and its own platform's other archives, not with the PC's
+            var beside = AssetIndex.ConsoleArchive(label) ? onConsole(label) : common;
+            bool Has(string n) => own.Contains(n) || beside.Contains(n);
             // the voice-type folders that hold each response number, for rule 2
-            var folders = own.Union(common).Where(n => n.EndsWith(".wem", StringComparison.Ordinal))
+            var folders = own.Union(beside).Where(n => n.EndsWith(".wem", StringComparison.Ordinal))
                 .Select(n => n.Split('\\')).Where(s => s.Length == 5)
                 .ToLookup(s => Path.GetFileNameWithoutExtension(s[4]), s => s[3]);
             var missing = new List<(string Text, string Subject)>();
@@ -161,12 +163,14 @@ public static class ReleaseVoice
     static string Num(int n, string one) => $"{n} {one}{(n == 1 ? "" : "s")}";
 
     /// <summary>The plugin's voice file names (Ba2Names.Normalize form) in the run's inputs: per voice archive
-    /// ("PluginName - Voices_en.ba2"), those that count for every language (loose files, other archives), and per console
-    /// archive of any kind the ones it holds, if any (0.36.1).</summary>
-    static (SortedDictionary<string, HashSet<string>> Sets, HashSet<string> Common, SortedDictionary<string, HashSet<string>> Console) VoiceFiles(ReleaseContext c, string plugin)
+    /// ("PluginName - Voices_en.ba2"), those that count for every language on PC (loose files, other archives), per console
+    /// archive of any kind the ones it holds, if any (0.36.1), and OnConsole: for a console voice archive, those that count
+    /// for every language on its platform.</summary>
+    static (SortedDictionary<string, HashSet<string>> Sets, HashSet<string> Common, SortedDictionary<string, HashSet<string>> Console, Func<string, HashSet<string>> OnConsole) VoiceFiles(ReleaseContext c, string plugin)
     {
         var sets = new SortedDictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         var common = new HashSet<string>(StringComparer.Ordinal);
+        var loose = new HashSet<string>(StringComparer.Ordinal);
         var console = new SortedDictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         var prefix = $"sound\\voice\\{plugin}\\";
         var stem = Path.GetFileNameWithoutExtension(plugin) + " - ";
@@ -175,7 +179,7 @@ public static class ReleaseVoice
             foreach (var f in p.Files)
             {
                 var g = f.StartsWith("data\\", StringComparison.Ordinal) ? f[5..] : f;   // a zip with a Data folder on top
-                if (g.StartsWith(prefix, StringComparison.Ordinal)) common.Add(g);
+                if (g.StartsWith(prefix, StringComparison.Ordinal)) loose.Add(g);
             }
             foreach (var a in p.Archives)
             {
@@ -203,7 +207,11 @@ public static class ReleaseVoice
                 else if (!AssetIndex.ConsoleArchive(file)) common.UnionWith(mine);
             }
         }
-        return (sets, common, console);
+        common.UnionWith(loose);
+        static string Platform(string archive) => Path.GetFileNameWithoutExtension(archive).Split('_')[^1];   // "xbox", "ps" or "ps5"
+        return (sets, common, console, label => console
+            .Where(x => !sets.ContainsKey(x.Key) && Platform(x.Key).Equals(Platform(label), StringComparison.OrdinalIgnoreCase))
+            .SelectMany(x => x.Value).Concat(loose).ToHashSet(StringComparer.Ordinal));
     }
 
     /// <summary>The voiced responses of the dialogue lines the plugin adds, with the voice types (EditorIDs, lower case)

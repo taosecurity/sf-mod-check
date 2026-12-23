@@ -964,7 +964,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
 
     Exit 0 = every plugin read, 1 = no plugin has the `--record` asked for, 2 = couldn't run or not everything read
     (RESULT then says `NOT FULLY CHECKED`). JSON: `complete`, `plugins` (`header`, `records`, `groups`,
-    `mastersNotFound`, `types`, `deleted`, `partialForms`, `partialBitElsewhere`, `copies`), `result`.
+    `mastersNotFound` (or not readable), `types`, `deleted`, `partialForms`, `partialBitElsewhere`, `copies`), `result`.
 42. Look for words that must not appear, such as an old mod name (0.36.1):
 
         sf-mod-check forbidden-text MyMod-1.0.zip --words old-names.txt --allow allow.txt --json
@@ -1250,7 +1250,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
    loose files, for each voice type its speaker conditions name, or in any voice-type folder when they name none.
    A plugin whose masters aren't all installed isn't voice-checked (one NOTE says so). A GetIsID speaker with no
    voice type of its own (a template voice) isn't checked either; one NOTE names the lines. Voice that only an Xbox or
-   PlayStation archive holds is missing on PC; the WARNING names that archive (0.36.1).
+   PlayStation archive holds is missing on PC; the WARNING names that archive (0.36.1). A console voice archive is
+   checked with the other archives of its own platform.
    `release` also looks for each new or changed NPC face's baked files (rule `face-missing`, a NOTE when none of
    the five is there, and since 0.15.0 a NOTE that the face is stale when an override changes it but every face
    file found is the master's), archives named so that the game never loads them (rule `archive-name`; since

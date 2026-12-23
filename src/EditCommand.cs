@@ -193,8 +193,8 @@ public static class EditProof
         // input and --out checks above keep the real path); the plugin's own folder is never mirrored
         var pluginDir = dataIsOwnFolder ? dataDir : DataFolder.Plugins(dataDir);
         var readFrom = dataIsOwnFolder ? inFull : DataFolder.CopyPath(inFull, dataDir);
-        // 0.36.1: a new file built from an older copy would lose the plugin's latest changes; the other commands only
-        // read, so they go on with the sync's warning
+        // 0.36.1: a new file built from an older copy would lose the plugin's latest changes; every other command
+        // goes on with the sync's warning (README, "A plugin that can't be copied")
         if (DataFolder.CopyIsOld(readFrom, out var lockHeld))
             throw new EditRefusedException($"The copy of {name} in the SFMODCHECK_MIRROR folder is out of date: " +
                 (lockHeld ? "another sf-mod-check run is still updating the copies." : "the plugin couldn't be copied again (see the warning above)."),

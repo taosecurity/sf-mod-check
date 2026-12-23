@@ -973,12 +973,9 @@ public static class TriagePlugins
             var gp = TriageFiles.GamePath(c, rel);
             if (gp.EndsWith(".pex", StringComparison.Ordinal)) have.TryAdd(gp, rel);
         }
-        var stems = facts.Select(p => RelPath.FileNameWithoutExtension(p.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var rel in c.Files.Where(x => x.EndsWith(".ba2", StringComparison.Ordinal)))
         {
-            var n = RelPath.FileNameWithoutExtension(rel);
-            var dash = n.IndexOf(" - ", StringComparison.Ordinal);
-            if (dash <= 0 || !stems.Contains(n[..dash])) continue;   // no plugin of the mod loads it (the Files section says so)
+            if (TriageFiles.OwnerIn(facts.Select(p => p.Name), RelPath.FileNameWithoutExtension(rel)) == null) continue;   // no plugin of the mod loads it (the Files section says so)
             try
             {
                 var full = c.Full(rel);

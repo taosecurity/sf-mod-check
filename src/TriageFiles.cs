@@ -18,6 +18,13 @@ namespace SfModCheck;
 
 public static class TriageFiles
 {
+    /// <summary>The plugin that loads an archive. A plugin's name may hold " - " itself ("Foo - Patch.esm" loads
+    /// "Foo - Patch - Main.ba2"), so an archive belongs to the plugin with the longest stem that its name starts with,
+    /// followed by " - "; null for none.</summary>
+    internal static string? OwnerIn(IEnumerable<string> pluginNames, string archiveStem) =>
+        pluginNames.Where(p => archiveStem.StartsWith(RelPath.FileNameWithoutExtension(p) + " - ", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(p => p.Length).FirstOrDefault();
+
     /// <summary>One entry of an archive: its normalized name, its unpacked size (null when the records couldn't be
     /// read) and whether it is stored compressed.</summary>
     public readonly record struct ArchiveEntry(string Name, long? Size, bool Compressed);
@@ -265,11 +272,6 @@ public static class TriageFiles
         var plugins = c.Files.Where(f => PluginExts.Contains(RelPath.Extension(f))).ToList();
         var iniText = IniTexts(c);
         var paired = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        // a plugin's name may hold " - " itself ("Foo - Patch.esm" loads "Foo - Patch - Main.ba2"), so an archive belongs to
-        // the plugin with the longest stem that its name starts with, followed by " - "
-        string? OwnerIn(IEnumerable<string> pluginNames, string archiveStem) =>
-            pluginNames.Where(p => archiveStem.StartsWith(RelPath.FileNameWithoutExtension(p) + " - ", StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(p => p.Length).FirstOrDefault();
         List<string>? gamePlugins = null;
         foreach (var rel in archives.Keys)
         {
