@@ -597,12 +597,19 @@ patch merged the field from several mods.
 Mutagen can't write some fields at all, such as a spell's MDOB or a load screen's NNAM, and it writes a reflection field
 (REFL) of more than 65,535 bytes empty. A patch without that data would undo the mod's value, so since 0.36.1 `patch`
 leaves such a record out and names the field and the plugin; before, it wrote the record without the data and said
-nothing. Two values that Mutagen writes differently still pass (Known limits). Both kinds of record get a line of their
-own on the screen, and the RESULT line then starts with `RESULT: INCOMPLETE`:
+nothing. Both kinds of record get a line of their own on the screen, and the RESULT line then starts with
+`RESULT: INCOMPLETE`:
 
     NOT KEPT: Spell B_Spell [000801:Base.esm]: field MDOB from Late.esm can't be written
 
 A mod's damaged copy, with a field that runs past the record's end, is refused the same way.
+
+Mutagen also changes two values when it writes them: it clears traversal flags 1 and 2 of a placed object or cell (XTV2),
+and it turns an object's light layer (XLLD) into 1 when it is anything but 0. Since 0.37.0 the patch holds the mod's own
+values. When two mods the record is made from differ only in such a value, `patch` can't tell which one to keep, so it
+leaves the record out and names both:
+
+    NOT KEPT: PlacedObject B_Ref [00080B:Base.esm]: XTV2 traversal flags: Early.esm and Late.esm have different values, and patch can't tell which one to keep
 
 The patch still holds every other record, and you can use it. Copy the listed records by hand in xEdit.
 
@@ -1006,7 +1013,8 @@ is known to lose (found on 0.54.4; 0.55.0 still loses the same fields: a hazard'
 fields the master leaves out, and overridden placed references of full masters missing from the ONAM list, whose
 edits the game ignores; since 0.30.0 a plugin with light or medium masters no longer gets a false ONAM ERROR for its
 own references) and `WARNING` lines for any other field the master's copy has and the plugin's lacks (it may
-be on purpose; at most 200 are shown). A count line follows, then `RESULT: OK (0 errors, n warnings)`,
+be on purpose; at most 200 are shown). Since 0.37.0 a placed object's light layer (XLLD) that is 1 where the master has a
+higher value is a `WARNING` too, because Mutagen writes any value but 0 as 1. A count line follows, then `RESULT: OK (0 errors, n warnings)`,
 `RESULT: FAIL (n errors, n warnings)` or `RESULT: CANNOT CHECK (...)`. Exit codes: 0 no errors (warnings allowed),
 1 errors, 2 can't check (a missing plugin, a master in none of the folders searched, a file that isn't a plugin, or
 a bad argument). It only reads the plugin and its masters.
@@ -3102,7 +3110,8 @@ Each finding names its check in brackets.
 - **itm**: an override identical to the master version it overrides ("identical to master", ITM), one WARNING each,
   and the count in the summary line. Fields are compared by value, so field order and unread padding don't count. A
   field Mutagen doesn't know, such as a spell's MDOB, or reads as empty (a REFL of more than 65,535 bytes) is compared
-  as the plugin files store it (0.36.1). A
+  as the plugin files store it (0.36.1), and so are traversal flags 1 and 2 (XTV2) and the light layer (XLLD), which
+  Mutagen reads in part (0.37.0). A
   parent kept only because it holds the plugin's child records (a cell with placed references, a quest with dialogue)
   isn't reported, the same as xEdit's "Remove ITM". Bethesda's own plugins get the count only.
 - **records**: deleted records, one WARNING per record type with the count and a few IDs. Bethesda's masters delete
@@ -3328,7 +3337,7 @@ Things found and left alone, because they need an unusual file or setup and no w
 - When a partial form holds only part of a field (a model's light layer without its mesh), `conflict`, `find --versions`, `find --where`, `find --fields` and `summary` read the missing parts as empty or 0. `patch` doesn't build such a record, and `find` names the parts. When the partial form holds a later part without the one that opens the field (a worldspace's parent flags without the parent), Mutagen doesn't read it, so every command takes the field as left out and nothing says so. A partial form that holds a list is read as holding the whole list, and each entry whole (a destruction stage without its model, for example). None of the 143 partial records in 172 plugins checked on 2026-12-22 holds part of a field.
 - When Mutagen can't read an exterior cell, or a worldspace's persistent cell, sf-mod-check leaves that cell out and names it, as it does an interior one (0.36.1). `check` then gives a WARNING and checks the rest of the plugin; until 0.36.0 it ended with `RESULT: FAILED`. `patch` compares everything else and ends with exit code 2 (0.35.1 and 0.36.0 left out the worldspace, cell and placed-object conflicts that plugin may touch and said nothing, or stopped with `RESULT: CANNOT BUILD`). The cell can't be left out when its FormID is stored twice in the plugin: the plugin's worldspaces, cells and placed objects are then not compared, and `patch` lists that under "Not fully compared". `clean` still refuses a plugin with such a cell. None of 172 plugins checked on 2026-12-22 has one.
 - `patch` refuses a record when a field would be missing from the patch, such as a spell's MDOB or a load screen's NNAM, or would be empty there (a REFL of more than 65,535 bytes), and names the field (0.36.1). Mutagen doesn't read such a field either. When it is the only thing a mod changes in a record, `patch` and `conflict` don't see that change, so they don't list it when a later mod undoes it. Since 0.36.1 the record no longer counts as an ITM, and `clean` keeps it. All of this was seen with made-up plugins. `patch` finds the links Mutagen doesn't know as links with BuildKit's list, which comes from xEdit's definitions; a link that neither has keeps its old number.
-- `patch` can still change two values on a placed object and say nothing, because Mutagen writes them differently: traversal flags 1 and 2 (XTV2) are cleared, and some bits of the light layer (XLLD) are (0F becomes 01). `gap` on the patch reports the traversal flags as an ERROR, but not the light layer. An override whose only change is one of these counts as an ITM, so `clean` removes it. Seen with made-up plugins.
+- Traversal flags 1 and 2 (XTV2) and the light layer bits (XLLD) of a placed object or cell are read by Mutagen as 0 and as 1. When one of them is the only thing a mod changes in a record, `patch` and `conflict` don't see that change, so they don't list it when a later mod undoes it. Since 0.37.0 `patch` writes both as the mod has them, such an override no longer counts as an ITM, and `clean` keeps it. `gap` calls a changed light layer a WARNING and not an ERROR, because the author may have meant it. All of this was seen with made-up plugins.
 - `check` passes some links of an odd type. In a field that takes a group of types, every type in Mutagen's list for the group passes: a static as a recipe's component, or a static, an activator or a container as a container's item. A type the official masters themselves use in a field passes there: a resource as a recipe's required perk, a placed reference as what a recipe makes, an NPC as the actor value of a property, or a static, door, misc item or NPC as a legendary filter's object mod. `data\link-types-seen.txt` lists these types for every field.
 - `check` does not test the type of these links, because Mutagen reads them back as links to any record: the faction, NPC and global of an owner, and the damage type of a magic effect that changes or blocks damage of one type. They count as links "with no type to test".
 - `release` and `triage` read a quest's scripts from the first of a plugin's own archives that holds them. It matters only when two archives of one plugin hold different copies of a script.

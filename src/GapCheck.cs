@@ -7,8 +7,10 @@
 //            references of full masters missing from the TES4 ONAM list (the game ignores those edits).
 //   WARNING  any other field type the master's copy has and the plugin's copy lacks (may be on purpose); not for
 //            partial forms (flag 0x4000: absent = keep the master's value), NAVI, or a worldspace's OFST/CLSZ/RNAM.
+//            0.37.0: a placed object's light layer (XLLD) that is 1 where the master has another value but 0.
 // Records either side deletes are skipped; new records can't be traced to a source and aren't checked. Read-only.
-// The lines are the Python's, word for word (tools\gap_parity.py compares the two on every test and passed zip).
+// The lines are the Python's, word for word (tools\gap_parity.py compares the two on every test and passed zip), but for
+// the XLLD warning, which the Python doesn't have.
 using System.Globalization;
 using System.Text;
 
@@ -528,6 +530,10 @@ public static class GapCheck
                 break;
             }
         }
+        if (sig == "REFR" && theirs.Find(f => f.Type == "XLLD").Data is [_, _, _, _] tl && mine.Find(f => f.Type == "XLLD").Data is [1, 0, 0, 0]
+            && BitConverter.ToUInt32(tl) > 1)
+            warnings.Add($"{where}: XLLD light layer changed from 0x{BitConverter.ToUInt32(tl):x} to 0x1 (official Mutagen, 0.54.4 and 0.55.0, " +
+                         "writes any value but 0 as 1; it may be on purpose)");
         if (sig == "SFTR")
         {
             var added = mc.Keys.Where(t => !tc.ContainsKey(t) && SftrFields.Contains(t)).ToList();

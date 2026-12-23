@@ -1171,7 +1171,9 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   Mutagen can't read (0.36.1: with the fields when only some of that copy can't be read), or a link that can't be
   renumbered for the patch (`it has a link in a field that can't be renumbered: <field>, <plugin>`; 0.36.1, and a patch
   made before 0.36.1 can hold wrong links, so tell the user to build it again), or a field that can't be written
-  (`field <field> from <plugin> can't be written`; 0.36.1). Those last two also get a line `NOT KEPT: <type> <EditorID>
+  (`field <field> from <plugin> can't be written`; 0.36.1), or a value that differs in two of the plugins where Mutagen
+  sees no difference (`XTV2 traversal flags: <plugin> and <plugin> have different values, and patch can't tell which one to
+  keep`, or `XLLD light layer: ...`; 0.37.0). Those last three also get a line `NOT KEPT: <type> <EditorID>
   [<FormKey>]: <reason>` on stdout, and the RESULT line then starts with `RESULT: INCOMPLETE, patch <path>: ...` or, when
   no record is left, `RESULT: INCOMPLETE, no patch written: ...`; a `--pick` on such a record
   gets a WARNING that names the plugin instead; a run that leaves out

@@ -16,9 +16,7 @@ public class DiffStoredTests
 {
     static byte[] Id(uint id) => BitConverter.GetBytes(id);
 
-    /// <summary>One traversal: ten floats, its flags, a link to a record of Base.esm, 8 bytes.</summary>
-    static byte[] Traversal(uint flags) =>
-        [.. new[] { 1f, 2, 3, 4, 5, 6, 7, 8, 9, 10 }.SelectMany(BitConverter.GetBytes), .. Id(flags), .. Id(0x801), .. new byte[8]];
+    static byte[] Traversal(uint flags) => Game.Traversal(flags, 0x801);
 
     static byte[] Field(string sig, int version) => (sig, version) switch
     {

@@ -2352,9 +2352,10 @@ public static class PatchCommand
     }
 
     /// <summary>Writes the patch in a folder of its own, reads it back, renumbers the links Mutagen doesn't list (0.36.1,
-    /// PatchLinks) and only then moves it into place, so a run that stops leaves the last patch as it was. A record with a
-    /// field that can't be written leaves the plan first (PatchFields). One with a link that can't be renumbered leaves it
-    /// too, and the rest is written again. Nothing is written for an empty plan.</summary>
+    /// PatchLinks), puts back the values Mutagen changes (0.37.0, PatchFields.PutBack) and only then moves it into place, so a
+    /// run that stops leaves the last patch as it was. A record with a field that can't be written leaves the plan first
+    /// (PatchFields). One with a link that can't be renumbered leaves it too, and the rest is written again. Nothing is
+    /// written for an empty plan.</summary>
     static (List<string> Masters, List<string> Mismatches) MakePatch(Plan plan, LoadOrderSetup lo, string dataDir, IReadOnlyList<string> overDirs, string outDir, string name)
     {
         var target = Path.Combine(outDir, name);
@@ -2363,7 +2364,8 @@ public static class PatchCommand
         try
         {
             Analyzer.Where = "looking for fields the patch can't hold";
-            foreach (var (key, why) in Quietly(() => PatchFields.Lost(plan, lo, dataDir, overDirs))) DropRefused(plan, key, why);
+            var (lost, kept) = Quietly(() => PatchFields.Look(plan, lo, dataDir, overDirs));
+            foreach (var (key, why) in lost) DropRefused(plan, key, why);
             while (plan.Records.Count > 0)
             {
                 Analyzer.Where = $"writing {target}";
@@ -2382,6 +2384,8 @@ public static class PatchCommand
                 }
                 Log.Write($"patch: {links.Renumbered} field(s) with links Mutagen doesn't list renumbered");
                 Analyzer.Where = $"writing {target}";
+                var back = Quietly(() => PatchFields.PutBack(file, kept.Where(k => plan.Records.Any(r => r.FormKey == k.FormKey)).ToList(), dataDir, overDirs, masters));
+                Log.Write($"patch: {back} field(s) that Mutagen changes written with the plugin's own values");
                 MoveOver(file, target);
                 return (masters, mismatches);
             }

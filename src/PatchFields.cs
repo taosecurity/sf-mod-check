@@ -4,6 +4,8 @@
 // Each plugin's copy that a patched record is made from is written here on its own, as the patch writes it, and its fields
 // are counted against the ones in the plugin file. That needs no list of fields. The copies are compared and not the
 // finished record, because a change the patch brings back can take a field away on purpose.
+// 0.37.0: two fields of a placed object or cell come back changed in part (ItmFields.ReadInPart): Mutagen clears flags 1 and 2
+// of a traversal (XTV2) and makes any light layer but 0 a 1 (XLLD). The patch gets the plugin's own values back (PutBack).
 using System.Reflection;
 using BuildKit;
 using Mutagen.Bethesda.Plugins;
@@ -22,9 +24,14 @@ static class PatchFields
     /// <summary>What a patch leaves out of a worldspace on purpose (PatchCommand.CopyOf).</summary>
     static readonly HashSet<string> NotCopied = ["RNAM", "OFST", "CLSZ"];
 
-    /// <summary>The planned records with a field that can't be written, and why, in the plan's order.</summary>
-    internal static List<(FormKey FormKey, string Why)> Lost(PatchCommand.Plan plan, LoadOrderSetup lo, string dataDir, IReadOnlyList<string> overDirs)
+    /// <summary>A field of the patch that Mutagen may write with other values than the plugin it comes from.</summary>
+    /// <param name="Data">the field as the plugin file has it</param>
+    internal sealed record Kept(FormKey FormKey, string Sig, byte[] Data, string Plugin);
+
+    /// <summary>The planned records with a field that can't be written, and why, in the plan's order; and the fields PutBack looks at.</summary>
+    internal static (List<(FormKey FormKey, string Why)> Lost, List<Kept> Kept) Look(PatchCommand.Plan plan, LoadOrderSetup lo, string dataDir, IReadOnlyList<string> overDirs)
     {
+        var inPart = new Dictionary<(IMajorRecordGetter Copy, string Sig), (string Plugin, byte[] Data)>();   // each copy is one object
         var why = new Dictionary<FormKey, List<string>>();
         using var game = new GameData(dataDir, overDirs.Count > 0 ? overDirs : null);
         foreach (var from in plan.Records.SelectMany(r => r.MadeFrom).GroupBy(m => m.Plugin.Index).OrderBy(g => g.Key))
@@ -33,13 +40,77 @@ static class PatchFields
             var source = new PatchLinks.Source(plugin, lo, game);
             source.Load(from.Select(m => m.Copy.FormKey).ToList());
             foreach (var (_, copy) in from)
-                if (Problem(copy, source) is { } text)
-                {
-                    if (!why.TryGetValue(copy.FormKey, out var list)) why[copy.FormKey] = list = new();
-                    list.Add(text);
-                }
+                if (Problem(copy, source) is { } text) Add(copy.FormKey, text);
+                else
+                    foreach (var sig in ItmFields.ReadInPart)
+                        if (ItmFields.Of(source.Records[copy.FormKey], sig) is [var data])
+                            inPart[(copy, sig)] = (source.Name, data);
         }
-        return plan.Records.Where(r => why.ContainsKey(r.FormKey)).Select(r => (r.FormKey, string.Join("; ", why[r.FormKey]))).ToList();
+        var kept = new List<Kept>();
+        foreach (var r in plan.Records.Where(r => !why.ContainsKey(r.FormKey)))
+            foreach (var sig in ItmFields.ReadInPart)
+            {
+                var name = sig == "XTV2" ? nameof(IPlacedObjectGetter.Traversals) : nameof(IPlacedObjectGetter.LightLayerData);
+                if (!r.Sources.TryGetValue(name, out var from) || !inPart.TryGetValue((from, sig), out var mine)) continue;
+                object? Read(IMajorRecordGetter copy) => copy.GetType().GetProperty(name)!.GetValue(copy);
+                // Mutagen sees no difference between these two copies, so nothing chose between them
+                var other = r.MadeFrom.FirstOrDefault(m => inPart.TryGetValue((m.Copy, sig), out var o) && ItmFields.PartDiffers(sig, o.Data, mine.Data)
+                    && FieldCompare.DeepEq(Read(m.Copy), Read(from), 0)).Plugin;
+                if (other is not null)
+                    Add(r.FormKey, $"{(sig == "XTV2" ? ItmFields.TraversalFlags : "XLLD light layer")}: {other.FileName} and {mine.Plugin} have different values, and patch can't tell which one to keep");
+                else kept.Add(new(r.FormKey, sig, mine.Data, mine.Plugin));
+            }
+        return (plan.Records.Where(r => why.ContainsKey(r.FormKey)).Select(r => (r.FormKey, string.Join("; ", why[r.FormKey]))).ToList(), kept);
+
+        void Add(FormKey key, string text)
+        {
+            if (!why.TryGetValue(key, out var list)) why[key] = list = new();
+            list.Add(text);
+        }
+    }
+
+    /// <summary>A field as the patch has it, with what Mutagen left out taken from the plugin's own.</summary>
+    static byte[] Whole(string sig, byte[] written, byte[] stored)
+    {
+        if (sig == "XLLD") return stored;
+        var whole = written.ToArray();
+        int at = 0;
+        foreach (var (now, own) in GapCheck.Xtv2Flags(written).Zip(GapCheck.Xtv2Flags(stored)))
+        {
+            BitConverter.TryWriteBytes(whole.AsSpan(at + 40), (now & 4) | (own & ~4u));
+            at += (now & 4) != 0 ? 52 : 56;   // as Xtv2Flags steps
+        }
+        return whole;
+    }
+
+    /// <summary>Gives the finished patch the plugins' own values of these fields back. Its links are right by then, and stay as they are.</summary>
+    /// <returns>how many fields were changed</returns>
+    internal static int PutBack(string path, IReadOnlyList<Kept> kept, string dataDir, IReadOnlyList<string> overDirs, IReadOnlyList<string> masters)
+    {
+        if (kept.Count == 0) return 0;
+        using var game = new GameData(dataDir, overDirs.Count > 0 ? overDirs : null);
+        foreach (var m in masters) game.Open(m);
+        var number = PatchLinks.Numbers(path, game);
+        var patch = RawPlugin.Read(path);
+        var stored = patch.ByFormId();
+        var replace = new Dictionary<uint, BuildKit.RawRecord>();
+        int changed = 0;
+        foreach (var k in kept)
+        {
+            var id = number(k.FormKey.ModKey.FileName, k.FormKey.ID)!.Value;
+            var record = replace.GetValueOrDefault(id, stored[id]);
+            var fields = record.Subrecords();
+            var at = fields.FindIndex(f => f.Sig == k.Sig);
+            if (!ItmFields.PartDiffers(k.Sig, fields[at].Data, k.Data)) continue;
+            fields[at] = (k.Sig, Whole(k.Sig, fields[at].Data, k.Data));
+            replace[id] = record.WithSubrecords(fields);
+            changed++;
+            Log.Write($"patch: {k.FormKey}: {k.Sig} written with {k.Plugin}'s own values");
+        }
+        if (changed == 0) return 0;
+        patch.Splice(replace);
+        patch.Write(path);
+        return changed;
     }
 
     static string? Problem(IMajorRecordGetter copy, PatchLinks.Source source)

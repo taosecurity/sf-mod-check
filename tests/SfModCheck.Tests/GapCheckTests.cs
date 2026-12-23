@@ -105,6 +105,25 @@ public class GapCheckTests
         Assert.Equal(1, r.Own);
     }
 
+    /// <summary>0.37.0: Mutagen writes a placed object's light layer 0F as 01. A change it can't have made isn't reported.</summary>
+    [Theory]
+    [InlineData(15, 1, true)]
+    [InlineData(15, 15, false)]
+    [InlineData(15, 3, false)]
+    [InlineData(1, 1, false)]
+    [InlineData(0, 1, false)]
+    public void A_light_layer_mutagen_changes_is_a_warning(uint master, uint mine, bool reported)
+    {
+        using var s = new Sandbox();
+        var dir = s.Sub("data");
+        byte[] Ref(uint value) => Top("CELL", Group(0, 2, Group(0, 3, CellRec, Group(0x803, 6, Group(0x803, 9,
+            Record("REFR", 0x804, 0, Field("EDID", Z("GAP_Ref")), Field("NAME", new byte[4]), Field("XLLD", BitConverter.GetBytes(value))))))));
+        Write(dir, "GapM.esm", Flags.Master, [], null, Ref(master));
+        var r = GapCheck.Check(Write(dir, "GapP.esm", Flags.Master, ["GapM.esm"], [0x804], Ref(mine)), [dir]);
+        Assert.Empty(r.Errors);
+        Assert.Equal(reported ? ["REFR 00000804 (GapM.esm GAP_Ref): XLLD light layer changed from 0xf to 0x1 (official Mutagen, 0.54.4 and 0.55.0, writes any value but 0 as 1; it may be on purpose)"] : [], r.Warnings);
+    }
+
     [Fact]
     public void Partial_form_missing_a_field_is_not_reported()
     {

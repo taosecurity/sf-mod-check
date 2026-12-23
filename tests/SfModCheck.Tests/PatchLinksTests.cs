@@ -91,6 +91,10 @@ public class PatchLinksTests
             return [.. "BETH"u8, .. Id(8), .. Id(4), .. Id(1), .. "OBJT"u8, .. Id((uint)size), .. data];
         }
 
+        /// <summary>One traversal: ten floats, its flags, a link, 8 bytes.</summary>
+        public static byte[] Traversal(uint flags, uint link) =>
+            [.. new[] { 1f, 2, 3, 4, 5, 6, 7, 8, 9, 10 }.SelectMany(BitConverter.GetBytes), .. Id(flags), .. Id(link), .. new byte[8]];
+
         /// <summary>Damages a mod's record: after its last field comes one Mutagen doesn't know, whose size runs past the record's end.</summary>
         public void Damage(string name, string record)
         {
@@ -136,6 +140,8 @@ public class PatchLinksTests
             var (file, local, _, _) = Map(PatchFile, "ConflictPatch.esm").DecodeAsRead(U32(data, at));
             return $"{file} {local:X6}";
         }
+
+        public byte[] Bytes(string record, string sig) => RawPlugin.Read(PatchFile).Records().Single(r => Edid(r) == record).Subrecords().Single(s => s.Sig == sig).Data;
 
         public bool Has(string record, string sig) => RawPlugin.Read(PatchFile).Records().Single(r => Edid(r) == record).Subrecords().Any(s => s.Sig == sig);
 
@@ -427,6 +433,52 @@ public class PatchLinksTests
         Assert.Contains("1 to do by hand", ExeTests.ResultLine(stdout));
         Assert.Matches($@"(?m)^NOT KEPT: \w+ {record} \[\w{{6}}:Base.esm\]: field {sig} from {holder} can't be written", stdout);
         Assert.Contains($"field {sig} from {holder} can't be written", game.Report);
+        Assert.Equal(["B_Misc"], game.Records);
+    }
+
+    /// <summary>0.37.0: Mutagen clears flags 1 and 2 of a traversal and makes a light layer 0F a 01, and the patch held those with
+    /// RESULT: OK. The values are the winner's, or those of the mod whose change is brought back; the cell is there as a parent.</summary>
+    [Theory]
+    [InlineData("Late.esm", PluginStyle.Full)]
+    [InlineData("Early.esm", PluginStyle.Full)]
+    [InlineData("Late.esm", PluginStyle.Light)]
+    [InlineData("Early.esm", PluginStyle.Light)]
+    public void A_value_mutagen_changes_is_written_as_the_plugin_has_it(string holder, PluginStyle style)
+    {
+        using var game = new Game();
+        (string, string, Func<uint, byte[]>)[] values =
+        [
+            ("B_Ref", "XTV2", own => [.. Game.Traversal(0, 0x801), .. Game.Traversal(2, own | 0x802), .. Game.Traversal(3, 0x801)]),
+            ("B_Ref", "XLLD", _ => Id(15)),
+        ];
+        (string, string, Func<uint, byte[]>) cell = ("B_Cell", "XTV2", own => Game.Traversal(1, own | 0x801));
+        game.Mod("Early.esm", style, Early, null, holder == "Early.esm" ? values : []);
+        game.Mod("Late.esm", style, b => { b.Fill(4); b.Ref().Position = new P3Float(1, 2, 3); }, null, holder == "Late.esm" ? [.. values, cell] : [cell]);
+        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
+        Assert.True(code == 0, stdout + stderr + game.Report);
+        var t = game.Bytes("B_Ref", "XTV2");
+        Assert.Equal([0u, 2, 3], GapCheck.Xtv2Flags(t));
+        Assert.Equal(3 * 56, t.Length);
+        Assert.Equal($"{holder} 000802", game.Link("B_Ref", "XTV2", 56 + 44));
+        Assert.Equal("0F000000", Convert.ToHexString(game.Bytes("B_Ref", "XLLD")));
+        Assert.Equal([1u], GapCheck.Xtv2Flags(game.Bytes("B_Cell", "XTV2")));
+        Assert.Equal("Late.esm 000801", game.Link("B_Cell", "XTV2", 44));
+    }
+
+    /// <summary>To Mutagen the two mods' values are equal, so nothing says which one the patch must hold.</summary>
+    [Theory]
+    [InlineData("XTV2", "XTV2 traversal flags")]
+    [InlineData("XLLD", "XLLD light layer")]
+    public void Two_values_that_mutagen_reads_as_one_are_refused_and_named(string sig, string shown)
+    {
+        using var game = new Game();
+        byte[] Value(uint v) => sig == "XTV2" ? Game.Traversal(v & 2, 0x801) : Id(v);
+        game.Mod("Early.esm", PluginStyle.Full, Early, null, ("B_Ref", sig, _ => Value(15)));
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Ref().Position = new P3Float(1, 2, 3); b.Top<MiscItem>("B_Misc").Value = 77; }, null, ("B_Ref", sig, _ => Value(1)));
+        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
+        Assert.True(code == 2, stdout + stderr);
+        Assert.StartsWith("RESULT: INCOMPLETE, patch ", ExeTests.ResultLine(stdout));
+        Assert.Matches($@"(?m)^NOT KEPT: PlacedObject B_Ref \[00080B:Base.esm\]: {shown}: Early.esm and Late.esm have different values, and patch can't tell which one to keep\r?$", stdout);
         Assert.Equal(["B_Misc"], game.Records);
     }
 

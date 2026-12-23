@@ -86,6 +86,34 @@ public class ItmFieldsTests
         Assert.Equal(["B_Weather2"], Itms(game, "Late.esm", "Base.esm", "Early.esm", "Late.esm"));
     }
 
+    /// <summary>0.37.0: Mutagen reads traversal flags 1 and 2 as 0 and a light layer 0F as 1. With the same value in both plugins the
+    /// override is still an ITM, and so it is when the link in it has another number.</summary>
+    [Theory]
+    [InlineData("XTV2")]
+    [InlineData("XLLD")]
+    public void A_change_in_a_value_mutagen_reads_in_part_is_no_itm(string sig)
+    {
+        using var game = new Game();
+        byte[] Value(uint v, uint link) => sig == "XTV2" ? Game.Traversal(v & 2, link) : Id(v);
+        static void Refs(PatchLinksTests.Builder b) { b.Fill(4); b.Ref(); b.Ref("B_FarRef"); }
+        game.Mod("Extra.esm", PluginStyle.Full, b => b.Fill(4));
+        game.Mod("Early.esm", PluginStyle.Full, Refs, null, ("B_Ref", sig, own => Value(1, own | 0x801)), ("B_FarRef", sig, own => Value(15, own | 0x801)));
+        game.Mod("Late.esm", PluginStyle.Full, b =>
+        {
+            Refs(b);
+            b.Top<MiscItem>("B_Misc").Keywords = [Early(0x800)];
+            // changed, so clean keeps them when the object in them goes
+            var world = b.Mod.Worldspaces.Single();
+            world.Name = "Late";
+            world.SubCells[0].Items[0].Items[0].Name = "Late";
+        }, ["Extra.esm", "Early.esm"],
+            ("B_Ref", sig, _ => Value(15, 0x02000801)), ("B_FarRef", sig, _ => Value(15, 0x02000801)));
+        Assert.Equal(["B_FarRef"], Itms(game, "Late.esm", "Base.esm", "Extra.esm", "Early.esm", "Late.esm"));
+        var (code, stdout, stderr) = ExeTests.RunSplit(["find", "B_Ref", "--versions", "--data", game.Data, "--plugins", Path.Combine(game.Dir, "Plugins.txt")]);
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains(sig == "XTV2" ? "XTV2 traversal flags: changed: 0x0 -> 0x2" : "XLLD: changed: 01000000 -> 0F000000", stdout);
+    }
+
     /// <summary>One link has two numbers in two plugins, and one number is two links: Early.esm is master 01 in its own file and
     /// 02 in Late.esm, where 01 is Extra.esm.</summary>
     [Theory]

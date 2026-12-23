@@ -153,7 +153,7 @@ static class PatchLinks
 
     /// <summary>The number a plugin file stores for a record, or null when the record's file is neither the plugin nor one of
     /// its masters. Mutagen's own mapping, which RecordCopy uses too.</summary>
-    static Func<string, uint, uint?> Numbers(string path, GameData game) => Numbers(PackageOf(path, game));
+    internal static Func<string, uint, uint?> Numbers(string path, GameData game) => Numbers(PackageOf(path, game));
 
     static IReadOnlySeparatedMasterPackage PackageOf(string path, GameData game) =>
         SeparatedMasterPackage.Factory(GameRelease.Starfield, new ModPath(path), game.MasterStyles);

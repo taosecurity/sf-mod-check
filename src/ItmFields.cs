@@ -2,7 +2,8 @@
 // hazard's OPDS), so an override that changes only such a field looked identical to its master version, and clean removed
 // it. The fields it doesn't know are found as `patch` finds the ones it can't write (PatchFields.NotWritten) and compared in
 // the plugin files. Only those: two plugins can store the same value of a known field in different bytes.
-// diff (Between) and find --versions (Find) use the same compare since 0.37.0.
+// diff (Between) and find --versions (Find) use the same compare since 0.37.0, and since then it covers the two fields Mutagen
+// reads in part (ReadInPart).
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Cache;
@@ -89,11 +90,15 @@ static class ItmFields
         {
             var a = Of(mine, sig);
             if (a.Count == 0 && IsPartial(mine)) continue;   // left to the earlier versions
-            var from = versions.FirstOrDefault(v => Of(v.Records[fk], sig).Count > 0) ?? versions[^1];
+            var from = Holder(sig);
             var b = Of(from.Records[fk], sig);
             if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, self, p.Second, from))) changed.Add(Values(sig, b, a));
         }
+        foreach (var sig in ReadInPart.Except(unknown))
+            if (InPart(sig, Of(Holder(sig).Records[fk], sig), Of(mine, sig)) is { } part) changed.Add(part);
         return changed;
+
+        PatchLinks.Source Holder(string sig) => versions.FirstOrDefault(v => Of(v.Records[fk], sig).Count > 0) ?? versions[^1];
     }
 
     /// <summary>What differs between two versions of one plugin's record in the plugin files and not in Mutagen's view (diff,
@@ -109,20 +114,23 @@ static class ItmFields
             if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, oldFile, p.Second, newFile, onePlugin: true))) changed.Add(Values(sig, a, b));
         }
         foreach (var sig in ReadInPart.Except(unknown))
-        {
-            var (a, b) = (Of(was, sig), Of(has, sig));
-            if (a.Count == b.Count && a.Zip(b).FirstOrDefault(p => PartDiffers(sig, p.First, p.Second)) is { First: not null } p)
-                changed.Add(sig == "XTV2" ? ("XTV2 traversal flags", FlagText(p.First), FlagText(p.Second)) : Values(sig, a, b));
-        }
+            if (InPart(sig, Of(was, sig), Of(has, sig)) is { } part) changed.Add(part);
         return changed;
     }
 
     /// <summary>The fields of which Mutagen knows less than the file has: of a traversal (XTV2) one flag, and of a light layer
     /// (XLLD) whether it is 0.</summary>
-    static readonly string[] ReadInPart = ["XTV2", "XLLD"];
+    internal static readonly string[] ReadInPart = ["XTV2", "XLLD"];
+
+    /// <summary>What differs between two versions of such a field in what Mutagen leaves out; null when nothing does.</summary>
+    static (string Sig, string From, string To)? InPart(string sig, List<byte[]> a, List<byte[]> b) =>
+        a.Count == b.Count && a.Zip(b).FirstOrDefault(p => PartDiffers(sig, p.First, p.Second)) is { First: not null } p
+            ? sig == "XTV2" ? (TraversalFlags, FlagText(p.First), FlagText(p.Second)) : Values(sig, a, b) : null;
+
+    internal const string TraversalFlags = "XTV2 traversal flags";
 
     /// <summary>Whether two such fields differ in what Mutagen leaves out. The rest of them is in its view.</summary>
-    static bool PartDiffers(string sig, byte[] a, byte[] b)
+    internal static bool PartDiffers(string sig, byte[] a, byte[] b)
     {
         if (sig == "XLLD") return !a.AsSpan().SequenceEqual(b) && a.Any(x => x != 0) && b.Any(x => x != 0);
         var (x, y) = (GapCheck.Xtv2Flags(a), GapCheck.Xtv2Flags(b));
@@ -156,7 +164,7 @@ static class ItmFields
 
     static string Hex(List<byte[]> fields) => fields.Count == 0 ? None : string.Join(" ", fields.Select(Convert.ToHexString));
 
-    static List<byte[]> Of(PatchLinks.Stored r, string sig) => r.Fields.Where(f => f.Sig == sig).Select(f => f.Data).ToList();
+    internal static List<byte[]> Of(PatchLinks.Stored r, string sig) => r.Fields.Where(f => f.Sig == sig).Select(f => f.Data).ToList();
 
     /// <summary>The fields Mutagen doesn't know; every field when it can't write the record.</summary>
     static List<string> Unknown(IMajorRecordGetter copy, PatchLinks.Source source)
