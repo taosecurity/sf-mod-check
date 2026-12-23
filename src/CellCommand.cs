@@ -3,6 +3,9 @@
 //   sf-mod-check cell <cell EditorID | FormKey | FormID> [load-order options] [--max <n>] [--json] [--quiet] [--verbose] [--log <file>]
 //   sf-mod-check cell --ref <reference EditorID | FormKey | FormID> [...]
 //   sf-mod-check cell --near <worldspace EditorID | FormKey | FormID> <x> <y> <radius> [...]
+//   sf-mod-check cell --near-ref <reference EditorID | FormKey | FormID> <radius> [--up <n>] [--down <n>] [--keyword <k>] [--script <s>] [...]
+//   sf-mod-check cell <cell> --at <x> <y> <z> <radius> [the same filters] [...]
+// --near-ref and --at (0.36.1) are NearRef.cs's: this file finds the cell and prints what NearRef gives back.
 // The walk (PatchCommand.AllCellsWithWorld) reads, in each plugin, the cells wanted and every placed reference in their
 // persistent and temporary lists; a second walk reads the other cells of the plugins that may override those references,
 // so a reference a later plugin moved shows in its new cell. Each reference's fields come from its winning copy.
@@ -31,6 +34,8 @@ public static class CellCommand
         "                         [--data <Data folder>] [--extra-data <folder or archive>] [--max <n>] [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "       sf-mod-check cell --ref <reference EditorID | FormKey | FormID> [...]\n" +
         "       sf-mod-check cell --near <worldspace EditorID | FormKey | FormID> <x> <y> <radius> [...]\n" +
+        "       sf-mod-check cell --near-ref <reference EditorID | FormKey | FormID> <radius> [--up <n>] [--down <n>] [--keyword <keyword>] [--script <name>] [...]\n" +
+        "       sf-mod-check cell <cell> --at <x> <y> <z> <radius> [--up <n>] [--down <n>] [--keyword <keyword>] [--script <name>] [...]\n" +
         "       (instead of --plugins or --mo2: --plugin <plugin file or archive> [--masters-dir <folder>]...)\n" +
         "  Lists what a cell holds: every placed reference (its base, position, persistent and initially disabled marks,\n" +
         "  enable parent and location reference types), the plugin that added it and the plugins that changed it, the\n" +
@@ -41,11 +46,23 @@ public static class CellCommand
         "  --near    list the references within <radius> of the point (<x>, <y>) in the worldspace, nearest first, from\n" +
         "            its persistent cell and every exterior cell. Distance is flat (X and Y; height is ignored) in the\n" +
         "            game's units, and a reference exactly at the radius counts\n" +
+        "  --near-ref  list what sits within <radius> of this placed reference, nearest first. In an interior cell the\n" +
+        "            distance is three-dimensional; in a worldspace it is flat (X and Y), and the report says which\n" +
+        "  --at      the same around the point (<x>, <y>, <z>) in the cell\n" +
+        "  --up, --down  with --near-ref or --at: leave out references more than this far above or below the center\n" +
+        "  --keyword  with --near-ref or --at: keep only references whose base, or the template or race it takes them\n" +
+        "            from, has this keyword (EditorID or FormKey)\n" +
+        "  --script  with --near-ref or --at: keep only references with this script, on the reference, its base or the\n" +
+        "            template the base takes scripts from (with --keyword too, both must hold)\n" +
         "  --plugin  read only this plugin (or the plugins of a .zip, .7z or .rar) and its masters, with no Plugins.txt;\n" +
         "            give the cell as an EditorID or FormKey there (a console FormID needs the whole load order)\n" +
         "  --max     list at most this many references, and at most this many anchors (default 100; 0 lists them all);\n" +
         "            the counts always cover every reference\n" +
         "Exit 0 = the cell (or point) was found and listed, 2 = could not run (bad arguments, not found, wrong type).";
+
+    // (properties, because the table below is a static field that reads them)
+    static string[] PlacedTypes => ["REFR", "ACHR", "PGRE", "PMIS", "PARW", "PBAR", "PBEA", "PCON", "PFLA", "PHZD"];
+    static string[] NearRefOptions => ["--near-ref", "--at"];
 
     public static readonly CommandSpec Spec = new("cell", "List what a cell holds, or what is near a point.")
     {
@@ -56,7 +73,7 @@ public static class CellCommand
         [
             new("--ref", "List the cell that holds this placed reference, with the reference marked.", Accepts.Record)
                 { What = "a placed reference (EditorID, FormKey or console FormID)", Example = "0001A2B3",
-                  RecordTypes = ["REFR", "ACHR", "PGRE", "PMIS", "PARW", "PBAR", "PBEA", "PCON", "PFLA", "PHZD"] },
+                  RecordTypes = PlacedTypes },
             new("--near", "List the references near a point in a worldspace, nearest first. Height is ignored.", Accepts.Group)
                 { What = "a worldspace, then x, y and a radius", Example = "SFBGS001DazraWorld -107.7 -184.2 500",
                   Parts =
@@ -66,6 +83,30 @@ public static class CellCommand
                       new("y", "The point's Y position, in the game's units.", Accepts.Number),
                       new("radius", "How far to look, in the game's units. It must be above 0.", Accepts.Number),
                   ] },
+            new("--near-ref", "List what sits within a radius of this placed reference, nearest first. Inside a building the distance is three-dimensional; in a worldspace height is ignored.", Accepts.Group)
+                { What = "a placed reference, then a radius", Example = "0001A2B3 5",
+                  Parts =
+                  [
+                      new("reference", "The placed reference at the center.", Accepts.Record) { RecordTypes = PlacedTypes },
+                      new("radius", "How far to look, in the game's units. It must be above 0.", Accepts.Number),
+                  ] },
+            new("--at", "List what sits within a radius of this point in the cell, nearest first. Inside a building the distance is three-dimensional; in a worldspace height is ignored.", Accepts.Group)
+                { What = "x, y, z and a radius", Example = "52.85 -21 0 2", Needs = ["cell"], Excludes = ["--ref", "--near", "--near-ref"],
+                  Parts =
+                  [
+                      new("x", "The point's X position, in the game's units.", Accepts.Number),
+                      new("y", "The point's Y position, in the game's units.", Accepts.Number),
+                      new("z", "The point's Z position (its height), in the game's units.", Accepts.Number),
+                      new("radius", "How far to look, in the game's units. It must be above 0.", Accepts.Number),
+                  ] },
+            new("--up", "Leave out references more than this far above the center.", Accepts.Number)
+                { What = "a height in the game's units", Example = "2", Minimum = 0, Needs = NearRefOptions },
+            new("--down", "Leave out references more than this far below the center.", Accepts.Number)
+                { What = "a height in the game's units", Example = "1", Minimum = 0, Needs = NearRefOptions },
+            new("--keyword", "Keep only references whose base, or the template or race it takes them from, has this keyword. Give its EditorID or FormKey.", Accepts.Record)
+                { What = "a keyword (EditorID or FormKey)", Example = "MyMod_Vendor", RecordTypes = ["KYWD"], Needs = NearRefOptions },
+            new("--script", "Keep only references with this script, on the reference, its base or the template the base takes scripts from.", Accepts.Text)
+                { What = "a script name", Example = "MyMod:VendorScript", ValueName = "script name", Needs = NearRefOptions },
             new("--max", "List at most this many references, and at most this many of the persistent ones. 0 lists them all. The counts are always complete.", Accepts.Integer)
                 { What = "a number of references (0 = all)", Example = "20", Minimum = 0, Default = $"{DefaultMax}" },
             ..LoadOrderInput.Options(allowPlugin: true, ArchiveInput.Use.PluginsOnly),
@@ -74,7 +115,7 @@ public static class CellCommand
             CommonOptions.Verbose,
             CommonOptions.Log,
         ],
-        OneOf = [["cell", "--ref", "--near"]],
+        OneOf = [["cell", "--ref", "--near", "--near-ref"]],
         Returns = [new(OutputKind.Text, "stdout"), new(OutputKind.Json, "stdout") { With = ["--json"], Records = "references" }],
         ExitCodes =
         [
@@ -168,7 +209,7 @@ public static class CellCommand
 
     static readonly Regex ConsoleId = new(@"^(0[xX])?[0-9A-Fa-f]{8}\z", RegexOptions.CultureInvariant);
 
-    /// <summary>A number for --near: invariant culture, finite.</summary>
+    /// <summary>A number on the command line: invariant culture, finite.</summary>
     static bool Number(string s, out double v) =>
         double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out v) && double.IsFinite(v);
 
@@ -176,8 +217,11 @@ public static class CellCommand
     {
         resultPrinted = false;
         cantWhy = "bad arguments; see the message above";
-        string? cellArg = null, refArg = null, nearArg = null, logFile = null;
+        string? cellArg = null, refArg = null, nearArg = null, nearRefArg = null, keyword = null, script = null, logFile = null;
         double nx = 0, ny = 0, radius = 0;
+        double? up = null, down = null;
+        P3Float? point = null;
+        string? filterGiven = null;   // the first of --up, --down, --keyword and --script given
         bool quiet = false, verbose = false, json = false;
         int max = DefaultMax;
         using var input = new LoadOrderInput(allowPlugin: true, ArchiveInput.Use.PluginsOnly, "cell");
@@ -200,6 +244,38 @@ public static class CellCommand
             tooFew: new("--near needs four values: the worldspace, x, y and the radius, for example --near SFBGS001DazraWorld -107.7 -184.2 500.",
                 "--near needs a worldspace, x, y and a radius", ShowUsage: true),
             before: () => nearArg != null ? new("--near is given twice: cell lists one point per run.") : null);
+        reader.Group("--near-ref", v =>
+        {
+            nearRefArg = v[0].Trim();
+            return Number(v[1], out radius) && radius > 0 ? null
+                : new($"--near-ref: the radius must be a number above 0 in the game's units (such as 5), not \"{SafeText.OneLine(v[1])}\".", "--near-ref needs a radius above 0");
+        },
+            tooFew: new("--near-ref needs two values: the placed reference and the radius, for example --near-ref 0001A2B3 5.",
+                "--near-ref needs a reference and a radius", ShowUsage: true),
+            before: () => nearRefArg != null ? new("--near-ref is given twice: cell lists one point per run.") : null);
+        reader.Group("--at", v =>
+        {
+            if (!Number(v[0], out var x) || !Number(v[1], out var y) || !Number(v[2], out var z))
+                return new($"--at: x, y and z must be numbers in the game's units (a dot for decimals, such as -107.7), not \"{SafeText.OneLine(string.Join(" ", v[..3]))}\".",
+                    "--at x, y and z must be numbers");
+            if (!Number(v[3], out radius) || radius <= 0)
+                return new($"--at: the radius must be a number above 0 in the game's units (such as 5), not \"{SafeText.OneLine(v[3])}\".", "--at needs a radius above 0");
+            point = new P3Float((float)x, (float)y, (float)z);
+            return null;
+        },
+            tooFew: new("--at needs four values: x, y, z and the radius, for example --at 52.85 -21 0 2.", "--at needs x, y, z and a radius", ShowUsage: true),
+            before: () => point != null ? new("--at is given twice: cell lists one point per run.") : null);
+        void Height(string name, Action<double> set) => reader.Value(name, v =>
+        {
+            filterGiven ??= name;
+            if (!Number(v, out var n) || n < 0) return new($"{name} needs a number, 0 or more, in the game's units, not \"{SafeText.OneLine(v)}\".", $"{name} needs a number, 0 or more");
+            set(n);
+            return null;
+        });
+        Height("--up", n => up = n);
+        Height("--down", n => down = n);
+        reader.Value("--keyword", v => { filterGiven ??= "--keyword"; keyword = v.Trim(); });
+        reader.Value("--script", v => { filterGiven ??= "--script"; script = v.Trim(); });
         reader.Value("--log", v => { logFile = v; });
         reader.Switch("--json", () => json = true);
         reader.Switch("--verbose", () => verbose = true);
@@ -217,18 +293,31 @@ public static class CellCommand
             return 2;
         }
         if (help) { Console.WriteLine(Usage); return 0; }
-        int given = (cellArg != null ? 1 : 0) + (refArg != null ? 1 : 0) + (nearArg != null ? 1 : 0);
+        int given = (cellArg != null ? 1 : 0) + (refArg != null ? 1 : 0) + (nearArg != null ? 1 : 0) + (nearRefArg != null ? 1 : 0);
+        if (point != null && cellArg == null)
+        {
+            Console.Error.WriteLine("--at is a point in a cell, so give the cell too: sf-mod-check cell <cell> --at <x> <y> <z> <radius>.");
+            cantWhy = "--at without a cell";
+            return 2;
+        }
         if (given != 1)
         {
             Console.Error.WriteLine(given == 0
-                ? "cell needs one of: a cell (EditorID, FormKey or console FormID), --ref <reference> or --near <worldspace> <x> <y> <radius>."
-                : "cell takes one of a cell, --ref or --near per run, not two of them.");
+                ? "cell needs one of: a cell (EditorID, FormKey or console FormID), --ref <reference>, --near <worldspace> <x> <y> <radius> or --near-ref <reference> <radius>."
+                : "cell takes one of a cell, --ref, --near or --near-ref per run, not two of them.");
             Console.Error.WriteLine(Usage);
-            cantWhy = given == 0 ? "no cell, --ref or --near given" : "more than one of a cell, --ref and --near";
+            cantWhy = given == 0 ? "no cell, --ref, --near or --near-ref given" : "more than one of a cell, --ref, --near and --near-ref";
             return 2;
         }
-        var mode = cellArg != null ? Mode.Cell : refArg != null ? Mode.Ref : Mode.Near;
-        var q = (cellArg ?? refArg ?? nearArg)!;
+        bool nearby = nearRefArg != null || point != null;
+        if (filterGiven != null && !nearby)
+        {
+            Console.Error.WriteLine($"{filterGiven} goes with --near-ref or --at only.");
+            cantWhy = $"{filterGiven} without --near-ref or --at";
+            return 2;
+        }
+        var mode = cellArg != null ? Mode.Cell : nearArg != null ? Mode.Near : Mode.Ref;
+        var q = (cellArg ?? refArg ?? nearArg ?? nearRefArg)!;
         if (FindCommand.EmptyForcedEditorId(q))
         {
             Console.Error.WriteLine($"{SafeText.OneLine(q)} {FindCommand.EmptyEditorIdText}");
@@ -313,7 +402,21 @@ public static class CellCommand
                 }
             }
             Walk? walk = null;
-            if (found is { } target && mode != Mode.Near)
+            if (nearby && found is { } around)
+            {
+                var res = NearRef.Run(new() { Cell = around, Ref = asked, Point = point, Radius = radius, Up = up, Down = down, Keyword = keyword, Script = script }, plugins);
+                res.Unread = unread.Concat(res.Unread).Distinct().ToList();
+                if (!res.NoCell)
+                {
+                    resultPrinted = true;
+                    PrintNearby(res, max, json, quiet, version, q, lo, input.LeftOut);
+                    int code = res.Problem == null ? 0 : 2;
+                    Log.Write($"near-ref: {res.Rows.Count} references{(res.Problem != null ? $", problem: {res.Problem}" : "")}, exit code {code}, {sw.Elapsed.TotalSeconds:F1} s");
+                    return code;
+                }
+                unread = res.Unread;
+            }
+            else if (found is { } target && mode != Mode.Near)
             {
                 walk = Collect(plugins, (c, w) => c.FormKey == target, unread);
                 if (walk.CellCopies.Count == 0) walk = null;
@@ -323,7 +426,7 @@ public static class CellCommand
             if (walk == null)
             {
                 foreach (var u in unread) Console.Error.WriteLine($"note: {u}");
-                return NotFound(mode, kind, q, key, asked, found, notFoundWhy, plugins, lo, input, json, version, sw, unread, out resultPrinted, out cantWhy);
+                return NotFound(mode, nearby, kind, q, key, asked, found, notFoundWhy, plugins, lo, input, json, version, sw, unread, out resultPrinted, out cantWhy);
             }
             foreach (var u in unread) Console.Error.WriteLine($"note: {u}");
 
@@ -436,6 +539,31 @@ public static class CellCommand
         finally { foreach (var p in lo.Plugins) p.Mod.Dispose(); }
     }
 
+    /// <summary>--near-ref and --at: the report NearRef made, with the load order's own lines before the RESULT line.</summary>
+    static void PrintNearby(NearRef.Result res, int max, bool json, bool quiet, string version, string q, LoadOrderSetup lo, List<LoadOrderInput.LeftOutInput> leftOut)
+    {
+        if (json)
+        {
+            var root = new JsonObject
+            {
+                ["tool"] = "sf-mod-check cell", ["version"] = version,
+                ["loadOrder"] = new JsonObject { ["source"] = lo.OrderSource, ["plugins"] = lo.Plugins.Count },
+            };
+            var o = NearRef.Json(res, max);
+            foreach (var (name, value) in o.ToList()) { o.Remove(name); root[name] = value; }
+            root["leftOut"] = LeftOutJson(leftOut);
+            root["unread"] = Arr(lo.ProblemLines.Concat(res.Unread));
+            Console.WriteLine(root.ToJsonString(Indented));
+            return;
+        }
+        if (!quiet) Console.WriteLine($"sf-mod-check {version} cell: {SafeText.OneLine(q)} in {lo.Plugins.Count} plugins ({SafeText.OneLine(lo.OrderSource)})");
+        var lines = NearRef.Text(res, max).ToList();
+        foreach (var l in lines[..^1]) Console.WriteLine(l);
+        foreach (var l in leftOut) Console.WriteLine($"left out: {l.Input}: {l.Why}");
+        foreach (var u in lo.ProblemLines) Console.WriteLine($"not read: {u}");
+        Console.WriteLine(lines[^1]);
+    }
+
     static string S(int n) => n == 1 ? "" : "s";
     static string F(double v) => v.ToString("0.0", CultureInfo.InvariantCulture);
     static string Pos(P3Float p) => $"({F(p.X)}, {F(p.Y)}, {F(p.Z)})";
@@ -470,13 +598,13 @@ public static class CellCommand
         (r.Position is { } p ? $" at {Pos(p)}" : "") +
         (r.LocationRefTypes.Count > 0 ? $"; location ref types: {string.Join(", ", r.LocationRefTypes)}" : "");
 
-    static string? EditorIdOf(IMajorRecordGetter r)
+    internal static string? EditorIdOf(IMajorRecordGetter r)
     {
         try { return r.EditorID; }
         catch (Exception e) when (Fatal.Recoverable(e)) { return null; }
     }
 
-    static string SigOf(Type t) => Checker.SigsOf(t)?.Order(StringComparer.Ordinal).FirstOrDefault() ?? Analyzer.TypeShort(t);
+    internal static string SigOf(Type t) => Checker.SigsOf(t)?.Order(StringComparer.Ordinal).FirstOrDefault() ?? Analyzer.TypeShort(t);
 
     /// <summary>The placed reference's base (what it places), or null for a type without one.</summary>
     internal static IFormLinkGetter? BaseOf(IPlacedGetter r) => r switch
@@ -494,7 +622,7 @@ public static class CellCommand
         _ => null,
     };
 
-    static IEnableParentGetter? EnableParentOf(IPlacedGetter r) => r switch
+    internal static IEnableParentGetter? EnableParentOf(IPlacedGetter r) => r switch
     {
         IPlacedObjectGetter o => o.EnableParent,
         IPlacedNpcGetter n => n.EnableParent,
@@ -791,7 +919,7 @@ public static class CellCommand
 
     /// <summary>Not found, or found but not a cell (a placed reference, a worldspace): the record's type is looked up
     /// through find's own lookup so the message names it.</summary>
-    static int NotFound(Mode mode, Kind kind, string q, FormKey key, FormKey? asked, FormKey? found, string? notFoundWhy,
+    static int NotFound(Mode mode, bool nearby, Kind kind, string q, FormKey key, FormKey? asked, FormKey? found, string? notFoundWhy,
                         List<PluginInfo> plugins, LoadOrderSetup lo, LoadOrderInput input, bool json, string version, Stopwatch sw,
                         List<string> unread, out bool resultPrinted, out string cantWhy)
     {
@@ -814,7 +942,8 @@ public static class CellCommand
         {
             var hint = mode switch
             {
-                Mode.Cell when placed => "; for a reference use --ref",
+                Mode.Cell when placed => nearby ? "; for what is near a reference use --near-ref" : "; for a reference use --ref",
+                Mode.Ref when isCell && nearby => "; for a point in a cell give the cell and --at",
                 Mode.Ref when isCell => "; for a cell leave out --ref",
                 _ => "",
             };
@@ -852,6 +981,8 @@ public static class CellCommand
     }
 
     static JsonArray Arr(IEnumerable<string> s) => new(s.Select(x => (JsonNode)x).ToArray());
+    static JsonArray LeftOutJson(List<LoadOrderInput.LeftOutInput> leftOut) =>
+        new(leftOut.Select(l => (JsonNode)new JsonObject { ["input"] = l.Input, ["why"] = l.Why }).ToArray());
     static JsonArray? Vec(P3Float? p) => p is { } v ? new JsonArray(v.X, v.Y, v.Z) : null;
 
     static string Json(string version, string source, int pluginCount, Info? info, (string World, double X, double Y, double Radius)? near,
@@ -904,7 +1035,7 @@ public static class CellCommand
             }).ToArray()),
             ["listed"] = shown.Count,
             ["total"] = rows.Count,
-            ["leftOut"] = new JsonArray(leftOut.Select(l => (JsonNode)new JsonObject { ["input"] = l.Input, ["why"] = l.Why }).ToArray()),
+            ["leftOut"] = LeftOutJson(leftOut),
             ["unread"] = Arr(unread),
             ["result"] = "found",
         };

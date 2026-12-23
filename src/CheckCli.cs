@@ -34,7 +34,7 @@ public static class CheckCli
         "       sf-mod-check overrides [--plugins <Plugins.txt> | --mo2 <MO2 folder> | --plugin <plugin or archive>...] [--type <SIG>,...] [--min <n>] [--records <file>] [--json] [...]   (sf-mod-check overrides --help)\n" +
         "       sf-mod-check summary <plugin or archive> [--data <Data folder>] [--masters-dir <folder>]... [--max <n>] [--json] [...]   (sf-mod-check summary --help)\n" +
         "       sf-mod-check text <plugin | archive> [--data <Data folder>] [--masters-dir <folder>]... [--type <SIG>,...] [--json] [--out <file>] [...]   (sf-mod-check text --help)\n" +
-        "       sf-mod-check cell <cell> | --ref <reference> | --near <worldspace> <x> <y> <radius> [--plugins <Plugins.txt> | --plugin <file>] [--max <n>] [--json] [...]   (sf-mod-check cell --help)\n" +
+        "       sf-mod-check cell <cell> | --ref <reference> | --near <worldspace> <x> <y> <radius> | --near-ref <reference> <radius> [--plugins <Plugins.txt> | --plugin <file>] [--max <n>] [--json] [...]   (sf-mod-check cell --help)\n" +
         "       sf-mod-check lines <NPC EditorID | FormKey | FormID> [--plugin <plugin file or archive>] [--type <name>] [--json] [...]   (sf-mod-check lines --help)\n" +
         "       sf-mod-check scenes <NPC | quest> [--plugin <plugin file or archive>] [--out <file.md>] [--json] [--max <n>] [...]   (sf-mod-check scenes --help)\n" +
         "       sf-mod-check voice-lines <plugin> [--out <file>] [--voice <voice type EditorID>]... [--utf8] [...]   (sf-mod-check voice-lines --help)\n" +

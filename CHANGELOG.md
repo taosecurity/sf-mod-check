@@ -2,6 +2,10 @@
 
 ## 0.36.1 (unreleased)
 
+### What's new
+
+- **What is near a reference or a point, inside buildings too.** `cell --near-ref <reference> <radius>` and `cell <cell> --at <x> <y> <z> <radius>` list what sits near a placed reference or a point, nearest first. Inside a building the distance is three-dimensional; in a worldspace it is flat, as with `--near`. `--up` and `--down` keep other floors out, and `--keyword` and `--script` keep only matching references.
+
 ### Fixes
 
 - **`edit` stops when it would read an out-of-date copy of its plugin.** With `SFMODCHECK_MIRROR` set, a plugin in the Data folder is read from a copy. When that copy was older than the plugin (another program held the plugin open, or another sf-mod-check run was still updating the copies), `edit` only warned and built the new file from the older version. It now writes nothing, names the plugin and ends with exit code 2. Every other command still reads the older copy with the warning, and a plugin outside the Data folder is never copied. If you used `edit` with `SFMODCHECK_MIRROR` in 0.33.0 to 0.36.0 and saw a "mirror" warning, run it again.
