@@ -12,7 +12,8 @@
 // 0.30.0: --stages lists a quest's stages, log entries and objectives (FindStages.cs).
 // 0.36.1: --stage-effects lists what a quest's stage fragments do (StageEffects.cs); --stage-checks lists the records
 // whose conditions check its stages (StageUsers.cs); --odds says what a leveled list can give (ListOdds.cs);
-// --template-chain and --npc-names follow the templates of an NPC or a ship (TemplateChain.cs).
+// --template-chain and --npc-names follow the templates of an NPC or a ship (TemplateChain.cs); --from looks up every
+// record a text file names in one run, and --editorid-match goes with --full (FindBatch.cs).
 // 0.31.0: --raw-diff compares a copy byte for byte with the copy it overrides (FindRawDiff.cs); --navmesh reads a
 // navmesh's NVNM or a navmesh info map's NVMI entries raw (FindNavmesh.cs).
 // Exit 0 = found, 1 = not found, 2 = could not run. The text output ends with one RESULT line; --json prints one object.
@@ -119,6 +120,11 @@ public static class FindCommand
         "       sf-mod-check find --type <SIG> --where \"<field> <op> [<value>]\" [--where ...] [--editorid-match <regex>]\n" +
         "                         [load-order options as above, or --plugin] [--max <n>] [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "       sf-mod-check find --editorid-match <regex> [--type <SIG>] [load-order options as above, or --plugin] [--max <n>] [...]\n" +
+        "       sf-mod-check find --from <file or -> [--type <SIG>] [load-order options as above, or --plugin] [--full] [--json] [...]\n" +
+        "  --from    look up every record a text file names (- reads standard input), in one load of the load order: an\n" +
+        "            EditorID, FormKey or console FormID per line; a blank line and a # comment are skipped. Each record prints\n" +
+        "            as a single find prints it, in the list's order; one named twice prints once. The names that weren't\n" +
+        "            found come last, and the exit code is then 1.\n" +
         "  --where   list every record of the --type whose winning copy matches (give no record to look up). <op> is\n" +
         "            =  the value equals (a link: its EditorID, FormKey or console FormID; a number as a number)\n" +
         "            != it doesn't (an empty field counts as not equal)   ~  the value contains the text\n" +
@@ -129,6 +135,7 @@ public static class FindCommand
         "            ignored. Several --where are all required. An unknown field is refused with the type's field list.\n" +
         "  --editorid-match  keep only records whose EditorID matches this .NET regular expression (letter case ignored);\n" +
         "            without --type it searches every record type. --max limits the list (default 100; 0 lists them all).\n" +
+        "            With --full (and no --where, --fields or --tsv) each record prints its whole tree.\n" +
         "            With --plugin, only the records that plugin holds (new or overridden) are listed.\n" +
         "       sf-mod-check find --type <SIG> --fields \"<field>,<field>,...\" [--where ...] [--editorid-match <regex>]\n" +
         "                         [load-order options as above, or --plugin] [--max <n>] [--tsv | --json] [--quiet] [...]\n" +
@@ -141,11 +148,11 @@ public static class FindCommand
         "            heading, notes and RESULT line on standard error, so \"> file.tsv\" keeps only the table. Tabs and\n" +
         "            line breaks in a value are written as \\t and \\n; text starting with = + - or @ that isn't a number\n" +
         "            gets a leading ' so a spreadsheet doesn't run it. Goes with --where, --editorid-match or --fields.\n" +
-        "Exit 0 = found, 1 = not found, 2 = could not run.";
+        "Exit 0 = found, 1 = not found (with --from: a name wasn't found), 2 = could not run, or a listed record couldn't be read.";
 
     /// <summary>What a list of records (--where, --editorid-match, --fields) doesn't go with: the options that look at one
     /// record or at one plugin's whole listing.</summary>
-    static string[] NotWithAList => ["record", "--full", "--versions", "--refs", "--layout", "--raw-diff", "--navmesh", "--stages", "--stage-effects", "--stage-checks", "--odds", "--template-chain", "--npc-names"];
+    static string[] NotWithAList => ["record", "--from", "--full", "--versions", "--refs", "--layout", "--raw-diff", "--navmesh", "--stages", "--stage-effects", "--stage-checks", "--odds", "--template-chain", "--npc-names"];
 
     /// <summary>What --npc-names doesn't go with: the other views of a plugin's listing, and the view of one NPC.</summary>
     static string[] NotWithNpcNames => ["--template-chain", "--full", "--layout", "--raw-diff", "--navmesh"];
@@ -158,13 +165,16 @@ public static class FindCommand
         Options =
         [
             new("--type", "Keep only records of this type.", Accepts.RecordType) { What = "a four-letter record type", Example = "LCTN" },
+            new("--from", "Look up every record a text file names, one per line, in one run. - reads standard input.", Accepts.File)
+                { What = "a text file with one record per line, or - for standard input", Example = "records.txt",
+                  Excludes = ["record", "--where", "--editorid-match", "--fields", "--max", .. NotWithAList.Except(["record", "--from", "--full"])] },
             new("--where", "List every record whose winning copy matches this filter, such as \"Flags has Unique\" or \"Value = 100\". Every filter given must match.", Accepts.Text)
                 { What = "a filter such as \"Flags has Unique\"", Repeatable = true, ValueName = "filter", Needs = ["--type"], Excludes = NotWithAList },
             new("--editorid-match", "List every record whose EditorID matches this .NET regular expression. Letter case is ignored.", Accepts.Text)
-                { What = "a regular expression", ValueName = "regular expression", Excludes = NotWithAList },
+                { What = "a regular expression", ValueName = "regular expression", Excludes = NotWithAList.Where(o => o != "--full").ToArray() },
             new("--fields", "Print these fields of every listed record. Without a filter it lists every record of the type.", Accepts.Text)
                 { What = "field names separated by commas, such as \"Name,Keywords\"", Repeatable = true, Separator = ',', ValueName = "field names", Needs = ["--type"], Excludes = NotWithAList },
-            new("--full", "Print every value of the winning copy as a tree. A field that a partial form leaves out comes from the earlier copy. For a dialogue topic it also lists the lines.", Accepts.Switch) { Needs = ["record", "--plugin"] },
+            new("--full", "Print every value of the winning copy as a tree. A field that a partial form leaves out comes from the earlier copy. For a dialogue topic it also lists the lines.", Accepts.Switch) { Needs = ["record", "--plugin", "--from", "--editorid-match"] },
             new("--versions", "List every copy of the record and what each one changes.", Accepts.Switch) { Needs = ["record"] },
             new("--refs", "List the records that point at this record. Over a whole load order this takes a while.", Accepts.Switch) { Needs = ["record"] },
             new("--layout", "List the winning copy's subrecords as the file stores them.", Accepts.Switch) { Needs = ["record", "--plugin"] },
@@ -184,7 +194,7 @@ public static class FindCommand
                 { What = "a number of records (0 = all)", Example = "20", Minimum = 0, Needs = ["--plugin", "--refs", "--stage-checks", "--odds", "--template-chain", "--npc-names", "--where", "--editorid-match", "--fields"] },
             ..LoadOrderInput.Options(allowPlugin: true, ArchiveInput.Use.PluginsOnly),
             new("--tsv", "Print the list as a tab-separated table, and everything else on standard error.", Accepts.Switch)
-                { Needs = ["--where", "--editorid-match", "--fields"], Excludes = ["--json"] },
+                { Needs = ["--where", "--editorid-match", "--fields"], Excludes = ["--json", "--full"] },
             new("--json", "Print one JSON object.", Accepts.Switch),
             CommonOptions.QuietHeading,
             CommonOptions.Verbose,
@@ -199,8 +209,8 @@ public static class FindCommand
         ExitCodes =
         [
             new(0, ExitResult.Ok, "At least one record was found."),
-            new(1, ExitResult.Attention, "No record was found, or with --odds, --template-chain or --npc-names the record is marked deleted, can't be read or isn't one the option can follow."),
-            new(2, ExitResult.Failed, "It could not run."),
+            new(1, ExitResult.Attention, "No record was found, a name in the --from list wasn't, or with --odds, --template-chain or --npc-names the record is marked deleted, can't be read or isn't one the option can follow."),
+            new(2, ExitResult.Failed, "It could not run, or a listed record couldn't be read."),
         ],
     };
 
@@ -292,6 +302,7 @@ public static class FindCommand
         string? eidMatch = null;
         var fieldArgs = new List<string>();   // 0.31.0: --fields, --tsv (FindWhere.cs)
         bool tsv = false;
+        string? from = null;   // 0.36.1: --from (FindBatch.cs)
         bool effects = false;   // 0.36.1: --stage-effects (StageEffects.cs); no ranges is all
         List<(int From, int To)>? effectRanges = null;
         bool checks = false;   // 0.36.1: --stage-checks (StageUsers.cs); no stage is all
@@ -309,6 +320,7 @@ public static class FindCommand
             return null;
         });
         reader.Value("--type", v => { type = v.ToUpperInvariant(); });
+        reader.Value("--from", v => { from = v; return null; }, () => from == null ? null : new("--from can be given once: put every record in one list.", "--from given twice"));
         reader.Value("--where", wheres.Add);
         reader.Value("--editorid-match", v => { eidMatch = v; });
         reader.Value("--fields", fieldArgs.Add);
@@ -370,6 +382,21 @@ public static class FindCommand
         if (questOption != null) kinds.Add((questOption, "quest", ["QUST"], "QUST"));
         if (odds != null) kinds.Add(("--odds", "leveled list", ["LVLI", "LVLN", "LVLB", "LVLP"], "LVLI, LVLN, LVLB or LVLP"));
         if (chain) kinds.Add(("--template-chain", "character or ship", ["NPC_", "GBFM"], "NPC_ or GBFM"));
+        // the first option given that looks at one record (0.36.1: named once, for the lists' refusals)
+        var oneRecord = versions ? "--versions" : refs ? "--refs" : layout ? "--layout" : rawDiff ? "--raw-diff" : navmesh ? "--navmesh" : questOption ?? (odds != null ? "--odds" : chain ? "--template-chain" : npcNames ? "--npc-names" : null);
+        if (from != null)
+        {
+            var with = !string.IsNullOrEmpty(q) ? $"a record ({SafeText.OneLine(q)})" : wheres.Count > 0 ? "--where" : eidMatch != null ? "--editorid-match" : fieldArgs.Count > 0 ? "--fields"
+                : max != null ? "--max" : oneRecord;
+            if (with != null)
+            {
+                Console.Error.WriteLine($"--from looks up every record in its list, so it doesn't go with {with}: leave one of them out.");
+                cantWhy = $"--from with {(string.IsNullOrEmpty(q) ? with : "a record")}";
+                return 2;
+            }
+            query = $"--from {FindBatch.ListName(from)}";
+            input.WholeArchive = true;
+        }
         // 0.27.0: --where and --editorid-match list every matching record (FindWhere.cs); all refusals come before any plugin is read
         bool search = wheres.Count > 0 || eidMatch != null || fieldArgs.Count > 0;
         FindWhere.Query? where = null;
@@ -398,7 +425,9 @@ public static class FindCommand
                 cantWhy = $"a record and {opt} together";
                 return 2;
             }
-            var other = full ? "--full" : versions ? "--versions" : refs ? "--refs" : layout ? "--layout" : rawDiff ? "--raw-diff" : navmesh ? "--navmesh" : questOption ?? (odds != null ? "--odds" : chain ? "--template-chain" : npcNames ? "--npc-names" : null);
+            bool fullList = full && wheres.Count == 0 && fieldArgs.Count == 0 && !tsv;   // --editorid-match --full (FindBatch.cs)
+            if (full && !fullList) opt = wheres.Count > 0 ? "--where" : fieldArgs.Count > 0 ? "--fields" : "--tsv";
+            var other = full && !fullList ? "--full" : oneRecord;
             if (other != null)
             {
                 Console.Error.WriteLine($"{other} doesn't go with {opt} in this version: list the records first, then look one up with find <EditorID> {other}.");
@@ -473,9 +502,9 @@ public static class FindCommand
                 { Fields = exportFields, Tsv = tsv };
             input.WholeArchive = true;   // --where with an archive lists what any of its plugins holds, not only the last
         }
-        bool listing = !search && string.IsNullOrEmpty(q) && input.Plugin != null;
+        bool listing = !search && from == null && string.IsNullOrEmpty(q) && input.Plugin != null;
         if (listing) input.WholeArchive = true;   // 0.29.0: the listing covers every plugin of an archive too
-        if (string.IsNullOrEmpty(q) && !listing && !search)
+        if (string.IsNullOrEmpty(q) && !listing && !search && from == null)
         {
             Console.Error.WriteLine("find needs the record to look up: an EditorID, a FormKey (01295A:Starfield.esm) or a console FormID (0001295A). " +
                                     "To list every record in one plugin, give --plugin \"<plugin file>\" instead.");
@@ -540,7 +569,7 @@ public static class FindCommand
         }
         var forcedEid = ForcedEditorId(q);
         if (forcedEid != null) q = forcedEid;
-        if (!search) query = listing ? $"--plugin {Path.GetFileName(input.Plugin)}" : q;
+        if (!search && from == null) query = listing ? $"--plugin {Path.GetFileName(input.Plugin)}" : q;
         if (type != null && (!Signature.IsMatch(type) || !KnownSigs.Value.Contains(type)))
         {
             Console.Error.WriteLine($"--type needs a Starfield record type of four letters, digits or underscores, such as LCTN, MISC, NPC_ or QUST, not \"{type}\".");
@@ -549,7 +578,7 @@ public static class FindCommand
         }
         if (!quiet && !json) Console.Error.WriteLine(byline);
         if (verbose) Log.ToStderr();
-        if (logFile != null && Log.ToFile(logFile) is { } logError) { Console.Error.WriteLine(logError); cantWhy = Log.FailWhy; return 2; }
+        if (logFile != null && Log.ToFile(logFile, from is null or "-" ? [] : [(from, "the --from list")]) is { } logError) { Console.Error.WriteLine(logError); cantWhy = Log.FailWhy; return 2; }
         Log.Write($"sf-mod-check {version} find on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}, .NET {Environment.Version}");
         Log.Write($"arguments: {string.Join(" ", a.Select(x => x.Contains(' ') ? $"\"{x}\"" : x))}");
         Log.Write($"working folder: {Environment.CurrentDirectory}");
@@ -571,6 +600,13 @@ public static class FindCommand
             cantWhy = "a console FormID with --plugin";
             return 2;
         }
+        List<BatchEntry>? entries = null;
+        if (from != null && (entries = FindBatch.Load(from, Console.OpenStandardInput, input.Plugin != null, out var listProblem, out var listWhy)) == null)
+        {
+            Console.Error.WriteLine(listProblem);
+            cantWhy = listWhy;
+            return 2;
+        }
         if (!input.Resolve(out var why)) { cantWhy = why; return 2; }
 
         var sw = Stopwatch.StartNew();
@@ -589,6 +625,9 @@ public static class FindCommand
             lo.LogProblems();
             if (!quiet && !json) Console.Error.WriteLine($"Loaded {lo.Plugins.Count} plugins ({lo.ProblemCounts}) in {sw.Elapsed.TotalSeconds:F0} s");
             if (input.Plugin != null && Unloaded(lo, input.Plugin) is { } unloadedWhy) { cantWhy = unloadedWhy; return 2; }
+            var pluginFile = input.Plugin != null ? Path.GetFileName(input.Plugin) : null;
+            if (entries != null)
+                return RunBatch(new(lo, type) { Entries = entries, ListName = FindBatch.ListName(from!) }, full, pluginFile, json, quiet, version, sw, out resultPrinted);
             if (where != null)
             {
                 // --plugin <archive>: every one of its plugins that loaded (code review 0.27.0 round 4), else the one plugin
@@ -596,6 +635,8 @@ public static class FindCommand
                     : input.ArchivePlugins.Count > 0
                         ? lo.Plugins.Select(p => p.FileName).Where(n => input.ArchivePlugins.Contains(n, StringComparer.OrdinalIgnoreCase)).ToList()
                         : [Path.GetFileName(input.Plugin)];
+                if (full)
+                    return RunBatch(new(lo, type) { Pattern = where.EditorId, PatternText = where.EditorIdText, Max = where.Max, HeldBy = held }, full, pluginFile, json, quiet, version, sw, out resultPrinted);
                 return FindWhere.Run(lo, held != null ? where with { PluginNames = held } : where, version, sw, out resultPrinted, out cantWhy);
             }
             if (listing)
@@ -763,6 +804,25 @@ public static class FindCommand
         finally { foreach (var p in lo.Plugins) p.Mod.Dispose(); }
     }
 
+    /// <summary>--from, and --editorid-match with --full (0.36.1, FindBatch.cs): many records, each filled and printed as a
+    /// single find's, one at a time.</summary>
+    static int RunBatch(FindBatchSettings s, bool full, string? pluginMode, bool json, bool quiet, string version, Stopwatch sw, out bool resultPrinted)
+    {
+        resultPrinted = false;
+        var r = FindBatch.Find(s);
+        var fill = Filler(s.Lo, full, pluginMode);
+        resultPrinted = true;
+        if (json) FindBatch.WriteJson(r, Console.Out, version, fill, m => MatchJson(m, null));
+        else
+        {
+            var what = s.ListName != null ? $"the records in {s.ListName}" : $"every {s.Type ?? "record"} with an EditorID matching {SafeText.OneLine(s.PatternText)}";
+            if (!quiet) Console.WriteLine($"sf-mod-check {version} find: {what}, in {s.Lo.Plugins.Count} plugins ({SafeText.OneLine(s.Lo.OrderSource)})");
+            FindBatch.WriteText(r, Console.Out, fill, m => Print(m), sw);
+        }
+        Log.Write($"result: {FindBatch.ResultLine(r)}, exit code {r.ExitCode}, {sw.Elapsed.TotalSeconds:F1} s");
+        return r.ExitCode;
+    }
+
     /// <summary>Why --refs (or --stage-checks) stopped past its memory limit (0.22.0, D: with --plugin the run already read
     /// only the plugin and its masters, so suggesting --plugin would be no help).</summary>
     internal static string MemoryStop(string? pluginMode, bool stageChecks = false)
@@ -810,9 +870,17 @@ public static class FindCommand
     static void FillFields(List<Match> matches, LoadOrderSetup lo, bool full, string? pluginMode, bool stages = false, bool effects = false,
         List<(int From, int To)>? effectRanges = null, Func<string, (PexFile? Pex, string? Problem)>? stageScripts = null)
     {
+        var fill = Filler(lo, full, pluginMode, stages, effects, effectRanges, stageScripts);
+        foreach (var m in matches) fill(m);
+    }
+
+    /// <summary>What FillFields does to one match, with the link names read once for all of them (0.36.1).</summary>
+    static Action<Match> Filler(LoadOrderSetup lo, bool full, string? pluginMode, bool stages = false, bool effects = false,
+        List<(int From, int To)>? effectRanges = null, Func<string, (PexFile? Pex, string? Problem)>? stageScripts = null)
+    {
         var idCache = lo.Plugins.Select(p => (IStarfieldModGetter)p.Mod).ToImmutableLinkCache<IStarfieldMod, IStarfieldModGetter>(LinkCachePreferences.OnlyIdentifiers());
         string Link(IFormLinkGetter link) => LinkText(link, idCache);
-        foreach (var m in matches)
+        return m =>
         {
             // 0.32.0 (partial-winner guard): a partial winning copy's left-out fields come from the earlier copies
             var from = new HashSet<int>();
@@ -840,7 +908,7 @@ public static class FindCommand
             foreach (var p in FieldCompare.Fields(m.Winner.Rec.GetType()))
                 try { if (FieldCompare.HeldInPart(recs, p, lastFull) is { } h) m.InPart.Add(h); }
                 catch (Exception e) when (Fatal.Recoverable(e)) { }   // an unreadable field: its own line says so
-            if (!full) continue;
+            if (!full) return;
             // 0.20.0: --full, every nested value as a tree (FindTree.cs)
             var sw = Stopwatch.StartNew();
             Analyzer.Where = $"building the --full tree of {m.Key} from {m.Winner.Plugin.FileName}";
@@ -855,7 +923,7 @@ public static class FindCommand
                 Analyzer.Where = $"listing the lines of {m.Key}";
                 m.Lines = TopicInfos.Collect(m.Copies, Link, pluginMode);
             }
-        }
+        };
         static int Count(List<TreeNode> ns) => ns.Sum(n => 1 + (n.Children != null ? Count(n.Children) : 0));
     }
 
@@ -1627,59 +1695,62 @@ public static class FindCommand
             ["query"] = q,
             ["type"] = type,
             ["loadOrder"] = new JsonObject { ["source"] = source, ["plugins"] = pluginCount },
-            ["matches"] = new JsonArray(matches.Select(m =>
-            {
-                var fields = new JsonObject();
-                foreach (var (f, v) in m.Fields) fields[f] = v;
-                var entries = new JsonObject();   // 0.16.1: a list field's entries (at most MaxEntries; its count is in fields)
-                foreach (var (f, es) in m.Entries) entries[f] = new JsonArray(es.List.Select(e => (JsonNode)e).ToArray());
-                var o = new JsonObject
-                {
-                    ["formKey"] = m.Key.ToString(),
-                    ["editorId"] = GameEditorId(m.Copies),   // 0.32.0: a partial winner keeps the earlier EditorID and name
-                    ["type"] = m.Type,
-                    ["name"] = GameName(m.Copies),
-                    ["definedIn"] = m.Key.ModKey.FileName.String,
-                    ["winner"] = m.Winner.Plugin.FileName,
-                    ["plugins"] = new JsonArray(m.Copies.Select(c => (JsonNode)c.Plugin.FileName).ToArray()),
-                    ["fields"] = fields,
-                    ["entries"] = entries,
-                };
-                if (FieldCompare.IsPartial(m.Winner.Rec))
-                {
-                    // 0.32.0 (partial-winner guard): only for a partial winner, so other JSON is unchanged
-                    o["winnerPartial"] = true;
-                    o["fieldsFrom"] = new JsonArray(m.FieldsFrom.Select(f => (JsonNode)f).ToArray());
-                    if (m.InPart.Count > 0)   // 0.36.0
-                        o["heldInPart"] = new JsonArray(m.InPart.Select(h => (JsonNode)new JsonObject
-                        {
-                            ["field"] = h.Field, ["plugin"] = m.Copies[h.At].Plugin.FileName, ["leavesOut"] = h.Text, ["heldBy"] = m.Copies[h.From].Plugin.FileName,
-                        }).ToArray());
-                }
-                if (m.Tree != null)
-                {
-                    // --full (0.20.0): only with the flag, so the JSON without it is unchanged
-                    o["tree"] = FindTree.Json(m.Tree);
-                    if (m.TreeNotShown > 0) o["treeNotShown"] = m.TreeNotShown;
-                }
-                if (m.Lines != null) o["infos"] = TopicInfos.Json(m.Lines);   // --full on a topic (0.22.0)
-                if (m.Stages != null) o["stages"] = FindStages.Json(m.Stages);   // --stages (0.30.0)
-                if (m.StageEffects != null) o["stageEffects"] = StageEffects.Json(m.StageEffects);   // --stage-effects (0.36.1)
-                if (m.StageChecks != null) o["stageChecks"] = StageUsers.Json(m.StageChecks, view?.MaxRefs ?? DefaultMax);   // --stage-checks (0.36.1)
-                if (m.Odds != null) o["odds"] = ListOdds.Json(m.Odds);   // --odds (0.36.1)
-                if (m.TemplateChain != null) o["templateChain"] = TemplateChain.Json(m.TemplateChain, view?.MaxRefs ?? DefaultMax);   // --template-chain (0.36.1)
-                if (m.NpcNames != null) o["npcNames"] = TemplateChain.Json(m.NpcNames, view?.MaxRefs ?? DefaultMax);   // --npc-names (0.36.1)
-                if (m.Layout != null) o["layout"] = RecordLayouts.Json(m.Layout);   // --layout (0.22.0)
-                if (m.RawDiff != null) o["rawDiff"] = RawDiffs.Json(m.RawDiff);   // --raw-diff (0.31.0)
-                if (m.Navmesh != null) o["navmesh"] = Navmeshes.Json(m.Navmesh);   // --navmesh (0.31.0)
-                if (m.Versions != null) o["versions"] = RecordVersions.Json(m.Versions, m.TypesDiffer);   // --versions (0.20.0)
-                if (m.Refs != null) o["refs"] = RecordRefs.Json(m.Refs, view?.MaxRefs ?? DefaultMax);   // --refs (0.20.0)
-                return (JsonNode)o;
-            }).ToArray()),
+            ["matches"] = new JsonArray(matches.Select(m => (JsonNode)MatchJson(m, view)).ToArray()),
             ["result"] = result,
         };
         extra?.Invoke(root);
         if (hint != null) root["hint"] = hint;
         return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    /// <summary>One record as an entry of "matches": a single find's, and a list's (0.36.1).</summary>
+    static JsonObject MatchJson(Match m, View? view)
+    {
+        var fields = new JsonObject();
+        foreach (var (f, v) in m.Fields) fields[f] = v;
+        var entries = new JsonObject();   // 0.16.1: a list field's entries (at most MaxEntries; its count is in fields)
+        foreach (var (f, es) in m.Entries) entries[f] = new JsonArray(es.List.Select(e => (JsonNode)e).ToArray());
+        var o = new JsonObject
+        {
+            ["formKey"] = m.Key.ToString(),
+            ["editorId"] = GameEditorId(m.Copies),   // 0.32.0: a partial winner keeps the earlier EditorID and name
+            ["type"] = m.Type,
+            ["name"] = GameName(m.Copies),
+            ["definedIn"] = m.Key.ModKey.FileName.String,
+            ["winner"] = m.Winner.Plugin.FileName,
+            ["plugins"] = new JsonArray(m.Copies.Select(c => (JsonNode)c.Plugin.FileName).ToArray()),
+            ["fields"] = fields,
+            ["entries"] = entries,
+        };
+        if (FieldCompare.IsPartial(m.Winner.Rec))
+        {
+            // 0.32.0 (partial-winner guard): only for a partial winner, so other JSON is unchanged
+            o["winnerPartial"] = true;
+            o["fieldsFrom"] = new JsonArray(m.FieldsFrom.Select(f => (JsonNode)f).ToArray());
+            if (m.InPart.Count > 0)   // 0.36.0
+                o["heldInPart"] = new JsonArray(m.InPart.Select(h => (JsonNode)new JsonObject
+                {
+                    ["field"] = h.Field, ["plugin"] = m.Copies[h.At].Plugin.FileName, ["leavesOut"] = h.Text, ["heldBy"] = m.Copies[h.From].Plugin.FileName,
+                }).ToArray());
+        }
+        if (m.Tree != null)
+        {
+            // --full (0.20.0): only with the flag, so the JSON without it is unchanged
+            o["tree"] = FindTree.Json(m.Tree);
+            if (m.TreeNotShown > 0) o["treeNotShown"] = m.TreeNotShown;
+        }
+        if (m.Lines != null) o["infos"] = TopicInfos.Json(m.Lines);   // --full on a topic (0.22.0)
+        if (m.Stages != null) o["stages"] = FindStages.Json(m.Stages);   // --stages (0.30.0)
+        if (m.StageEffects != null) o["stageEffects"] = StageEffects.Json(m.StageEffects);   // --stage-effects (0.36.1)
+        if (m.StageChecks != null) o["stageChecks"] = StageUsers.Json(m.StageChecks, view?.MaxRefs ?? DefaultMax);   // --stage-checks (0.36.1)
+        if (m.Odds != null) o["odds"] = ListOdds.Json(m.Odds);   // --odds (0.36.1)
+        if (m.TemplateChain != null) o["templateChain"] = TemplateChain.Json(m.TemplateChain, view?.MaxRefs ?? DefaultMax);   // --template-chain (0.36.1)
+        if (m.NpcNames != null) o["npcNames"] = TemplateChain.Json(m.NpcNames, view?.MaxRefs ?? DefaultMax);   // --npc-names (0.36.1)
+        if (m.Layout != null) o["layout"] = RecordLayouts.Json(m.Layout);   // --layout (0.22.0)
+        if (m.RawDiff != null) o["rawDiff"] = RawDiffs.Json(m.RawDiff);   // --raw-diff (0.31.0)
+        if (m.Navmesh != null) o["navmesh"] = Navmeshes.Json(m.Navmesh);   // --navmesh (0.31.0)
+        if (m.Versions != null) o["versions"] = RecordVersions.Json(m.Versions, m.TypesDiffer);   // --versions (0.20.0)
+        if (m.Refs != null) o["refs"] = RecordRefs.Json(m.Refs, view?.MaxRefs ?? DefaultMax);   // --refs (0.20.0)
+        return o;
     }
 }
