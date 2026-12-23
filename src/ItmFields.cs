@@ -2,6 +2,7 @@
 // hazard's OPDS), so an override that changes only such a field looked identical to its master version, and clean removed
 // it. The fields it doesn't know are found as `patch` finds the ones it can't write (PatchFields.NotWritten) and compared in
 // the plugin files. Only those: two plugins can store the same value of a known field in different bytes.
+// diff (Between) and find --versions (Find) use the same compare since 0.37.0.
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Cache;
@@ -28,7 +29,7 @@ static class ItmFields
     }
 
     /// <summary>Why a candidate is no ITM.</summary>
-    /// <param name="Fields">the fields that differ, with the master's and the plugin's bytes as hex</param>
+    /// <param name="Fields">the fields that differ, with the master's and the plugin's bytes (Values)</param>
     internal sealed record Change(Candidate Of, string Why, List<(string Sig, string From, string To)> Fields)
     {
         /// <summary>It couldn't be compared, so it isn't called an ITM.</summary>
@@ -90,12 +91,70 @@ static class ItmFields
             if (a.Count == 0 && IsPartial(mine)) continue;   // left to the earlier versions
             var from = versions.FirstOrDefault(v => Of(v.Records[fk], sig).Count > 0) ?? versions[^1];
             var b = Of(from.Records[fk], sig);
-            if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, self, p.Second, from))) changed.Add((sig, Hex(b), Hex(a)));
+            if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, self, p.Second, from))) changed.Add(Values(sig, b, a));
         }
         return changed;
     }
 
-    static string Hex(List<byte[]> fields) => fields.Count == 0 ? "null" : string.Join(" ", fields.Select(Convert.ToHexString));
+    /// <summary>What differs between two versions of one plugin's record in the plugin files and not in Mutagen's view (diff,
+    /// 0.37.0): the fields Mutagen doesn't know, and the two it reads in part.</summary>
+    internal static List<(string Sig, string From, string To)> Between(IMajorRecordGetter old, PatchLinks.Source oldFile, IMajorRecordGetter now, PatchLinks.Source newFile)
+    {
+        var (was, has) = (oldFile.Records[old.FormKey], newFile.Records[now.FormKey]);
+        var unknown = Unknown(old, oldFile).Union(Unknown(now, newFile)).ToList();
+        var changed = new List<(string Sig, string From, string To)>();
+        foreach (var sig in unknown)
+        {
+            var (a, b) = (Of(was, sig), Of(has, sig));
+            if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, oldFile, p.Second, newFile, onePlugin: true))) changed.Add(Values(sig, a, b));
+        }
+        foreach (var sig in ReadInPart.Except(unknown))
+        {
+            var (a, b) = (Of(was, sig), Of(has, sig));
+            if (a.Count == b.Count && a.Zip(b).FirstOrDefault(p => PartDiffers(sig, p.First, p.Second)) is { First: not null } p)
+                changed.Add(sig == "XTV2" ? ("XTV2 traversal flags", FlagText(p.First), FlagText(p.Second)) : Values(sig, a, b));
+        }
+        return changed;
+    }
+
+    /// <summary>The fields of which Mutagen knows less than the file has: of a traversal (XTV2) one flag, and of a light layer
+    /// (XLLD) whether it is 0.</summary>
+    static readonly string[] ReadInPart = ["XTV2", "XLLD"];
+
+    /// <summary>Whether two such fields differ in what Mutagen leaves out. The rest of them is in its view.</summary>
+    static bool PartDiffers(string sig, byte[] a, byte[] b)
+    {
+        if (sig == "XLLD") return !a.AsSpan().SequenceEqual(b) && a.Any(x => x != 0) && b.Any(x => x != 0);
+        var (x, y) = (GapCheck.Xtv2Flags(a), GapCheck.Xtv2Flags(b));
+        return x.Count == y.Count && x.Zip(y).Any(p => (p.First & ~4u) != (p.Second & ~4u));
+    }
+
+    static string FlagText(byte[] xtv2) => string.Join(" ", GapCheck.Xtv2Flags(xtv2).Select(f => $"0x{f:X}"));
+
+    /// <summary>The bytes of a field in two versions, as hex; of a long one its size and the bytes from the first that differs.</summary>
+    static (string Sig, string From, string To) Values(string sig, List<byte[]> from, List<byte[]> to)
+    {
+        const int Short = 64, Shown = 16;
+        if (from.Sum(f => f.Length) <= Short && to.Sum(f => f.Length) <= Short) return (sig, Hex(from), Hex(to));
+        var (a, b) = (from.SelectMany(f => f).ToArray(), to.SelectMany(f => f).ToArray());
+        var at = a.AsSpan().CommonPrefixLength(b);
+        string Text(List<byte[]> fields, byte[] all) => fields.Count == 0 ? None
+            : $"{all.Length} bytes{(at < all.Length ? $", from byte {at}: {Convert.ToHexString(all.AsSpan(at, Math.Min(Shown, all.Length - at)))}{(all.Length - at > Shown ? "..." : "")}" : "")}";
+        return (sig, Text(from, a), Text(to, b));
+    }
+
+    /// <summary>How a field that a version doesn't have is shown.</summary>
+    internal const string None = "null";
+
+    /// <summary>One changed field as a detail line.</summary>
+    internal static DetailLine Line((string Sig, string From, string To) f) =>
+        new(f.Sig, f.From == None ? TriageDetail.Added : f.To == None ? TriageDetail.Removed : TriageDetail.Changed, f.From, f.To);
+
+    /// <summary>Whether a detail line shows a large reflection field, which Mutagen reads as empty. The line made from the
+    /// plugin files (Line) replaces it.</summary>
+    internal static bool ShownEmpty(DetailLine l) => (l.Before == "[]" || l.After == "[]") && l.Path.Split('.')[^1] is "REFL" or "Reflection";
+
+    static string Hex(List<byte[]> fields) => fields.Count == 0 ? None : string.Join(" ", fields.Select(Convert.ToHexString));
 
     static List<byte[]> Of(PatchLinks.Stored r, string sig) => r.Fields.Where(f => f.Sig == sig).Select(f => f.Data).ToList();
 
@@ -112,7 +171,8 @@ static class ItmFields
 
     /// <summary>Whether two fields hold the same value. A link has the number its own plugin's master list gives it, so
     /// two numbers can be one record, and one number two.</summary>
-    static bool Same(byte[] a, PatchLinks.Source from, byte[] b, PatchLinks.Source other)
+    /// <param name="onePlugin">the two are versions of one plugin, so a link to a record of its own is the same one, whatever the files' names</param>
+    static bool Same(byte[] a, PatchLinks.Source from, byte[] b, PatchLinks.Source other, bool onePlugin = false)
     {
         if (a.Length != b.Length) return false;
         for (int i = 0; i < a.Length; i++)
@@ -121,7 +181,8 @@ static class ItmFields
             {
                 var (x, y) = (BitConverter.ToUInt32(a, i), BitConverter.ToUInt32(b, i));
                 var (p, q) = (from.Decode(x), other.Decode(y));
-                bool one = p.Local == q.Local && p.File.Equals(q.File, StringComparison.OrdinalIgnoreCase);
+                bool one = p.Local == q.Local && (onePlugin && (p.File == from.Name || q.File == other.Name) ? p.File == from.Name && q.File == other.Name
+                    : p.File.Equals(q.File, StringComparison.OrdinalIgnoreCase));
                 if (x != y && one && from.MayBeLink(x)) { i += 3; continue; }
                 if (x == y && !one && (from.MayBeLink(x) || other.MayBeLink(y))) return false;
             }

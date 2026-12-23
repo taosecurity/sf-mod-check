@@ -1061,7 +1061,8 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
   the text stops at 2,000 lines, that line also says to use `--json --full` for the whole record (up to 20,000
   values), or `--stages` when the record is a quest. It works in a load order and with `--plugin`, also in the
   `--plugin` listing.
-- `--versions` (0.20.0): after the fields, list every copy of the record in load order and what each copy changes,
+- `--versions` (0.20.0; since 0.37.0 also a change in a field Mutagen doesn't read, such as a spell's MDOB or a REFL of more than 65,535 bytes,
+  named by its field type): after the fields, list every copy of the record in load order and what each copy changes,
   field by field, against the copy it was built on (the latest earlier copy among the plugin's masters that has the
   field; a change against another plugin says `(against <plugin>)`). A copy that doesn't have an earlier copy's
   plugin as a master gets a note that it may undo that plugin's changes. The RESULT line adds `, n copies`. It needs
@@ -1823,7 +1824,7 @@ archive) and its masters and changes nothing.
   - the **changed fields**: for the overrides that differ from the master's version, each top-level field and how many
     overrides change it, with examples written as `<FormKey> <EditorID>: <master value> -> <plugin value>` (a value is cut
     to 120 characters). A partial form's empty fields aren't counted. A field Mutagen doesn't know, such as a spell's
-    MDOB, is listed by its four letters with its bytes as hex, and only when nothing else in the record changed (0.36.1);
+    MDOB, is listed by its four letters with its bytes as hex (since 0.37.0 the size and the first bytes that differ when it is longer than 64 bytes), and only when nothing else in the record changed (0.36.1);
   - the **cells touched**: each worldspace, and the interiors, with the cells the plugin has a record in or a record
     under, and how many records are in each; and the **placed references** there (new, overrides, deleted overrides), counted
     by the record type of their base (`STAT 700, NPC_ 20`). A base that is found in no plugin counts as `(base not
@@ -2701,7 +2702,10 @@ Example, made-up mod `MvMod.esm` in two versions, where `diff` lists a reference
 
 A record whose bytes differ but whose fields are all equal (padding bytes, a condition's among them, field order, -0
 and +0, as a resave in the Creation Kit or xEdit leaves them) is counted as noise. Noise is no difference: it is shown, but it never makes the
-result DIFFERENCES. A change that Mutagen can't read counts as noise too (Known limits).
+result DIFFERENCES. Since 0.37.0 a change in something Mutagen doesn't read is a difference too, compared in the plugin files and
+named by its field type: a field it doesn't know (a spell's MDOB), a REFL of more than 65,535 bytes, a placed object's traversal
+flags 1 and 2 (XTV2) and its light layer bits (XLLD). Version 0.36.1 and older count such a change as noise. The values are shown as hex; of a field of more than
+64 bytes the report gives the size and the bytes from the first one that differs.
 
 **Field detail (0.22.0).** Under each changed record the text report names what changed field by field, as `triage`
 does and in the format of `find --versions`: `Path: kind: before -> after` (values cut at 300 characters). A list that
@@ -3325,7 +3329,6 @@ Things found and left alone, because they need an unusual file or setup and no w
 - When Mutagen can't read an exterior cell, or a worldspace's persistent cell, sf-mod-check leaves that cell out and names it, as it does an interior one (0.36.1). `check` then gives a WARNING and checks the rest of the plugin; until 0.36.0 it ended with `RESULT: FAILED`. `patch` compares everything else and ends with exit code 2 (0.35.1 and 0.36.0 left out the worldspace, cell and placed-object conflicts that plugin may touch and said nothing, or stopped with `RESULT: CANNOT BUILD`). The cell can't be left out when its FormID is stored twice in the plugin: the plugin's worldspaces, cells and placed objects are then not compared, and `patch` lists that under "Not fully compared". `clean` still refuses a plugin with such a cell. None of 172 plugins checked on 2026-12-22 has one.
 - `patch` refuses a record when a field would be missing from the patch, such as a spell's MDOB or a load screen's NNAM, or would be empty there (a REFL of more than 65,535 bytes), and names the field (0.36.1). Mutagen doesn't read such a field either. When it is the only thing a mod changes in a record, `patch` and `conflict` don't see that change, so they don't list it when a later mod undoes it. Since 0.36.1 the record no longer counts as an ITM, and `clean` keeps it. All of this was seen with made-up plugins. `patch` finds the links Mutagen doesn't know as links with BuildKit's list, which comes from xEdit's definitions; a link that neither has keeps its old number.
 - `patch` can still change two values on a placed object and say nothing, because Mutagen writes them differently: traversal flags 1 and 2 (XTV2) are cleared, and some bits of the light layer (XLLD) are (0F becomes 01). `gap` on the patch reports the traversal flags as an ERROR, but not the light layer. An override whose only change is one of these counts as an ITM, so `clean` removes it. Seen with made-up plugins.
-- `diff` says `NO DIFFERENCES` when two versions of a record differ only in something Mutagen doesn't read: a field it doesn't know (a spell's MDOB), traversal flags 1 and 2, those light layer bits, or a REFL of more than 65,535 bytes. The record is counted as noise.
 - `check` passes some links of an odd type. In a field that takes a group of types, every type in Mutagen's list for the group passes: a static as a recipe's component, or a static, an activator or a container as a container's item. A type the official masters themselves use in a field passes there: a resource as a recipe's required perk, a placed reference as what a recipe makes, an NPC as the actor value of a property, or a static, door, misc item or NPC as a legendary filter's object mod. `data\link-types-seen.txt` lists these types for every field.
 - `check` does not test the type of these links, because Mutagen reads them back as links to any record: the faction, NPC and global of an owner, and the damage type of a magic effect that changes or blocks damage of one type. They count as links "with no type to test".
 - `release` and `triage` read a quest's scripts from the first of a plugin's own archives that holds them. It matters only when two archives of one plugin hold different copies of a script.

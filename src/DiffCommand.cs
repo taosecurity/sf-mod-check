@@ -619,14 +619,14 @@ public static class DiffCommand
                     SfModCheck.Log.Write($"{pp.Name}: renumbered {orec.Sig} {orec.EditorId}: {ok.Show(pp.Name)} -> {nk.Show(pp.Name)} (same type and EditorID)");
                 var byBytes = d.Changed.Count;
                 SfModCheck.Log.Write($"{pp.Name}: {byBytes} records changed by bytes; reading them with Mutagen to compare their fields ({sw.Elapsed.TotalSeconds:F1} s)");
-                DiffFields.Apply(d, pp.Name);
+                var newPaths = MasterPaths(newIn, pluginData); var oldPaths = MasterPaths(oldIn, pluginData);
+                DiffFields.Apply(d, pp.Name, newMaster: newPaths, oldMaster: oldPaths);
                 foreach (var c in d.Changed)
                     SfModCheck.Log.Write($"{pp.Name}: changed {c.Old.Sig} {c.Key.Show(pp.Name)} {c.New.EditorId ?? "(no EditorID)"}: " +
                                          (c.NotCompared ?? string.Join(", ", c.Fields)));
                 foreach (var c in d.Noise)
                     SfModCheck.Log.Write($"{pp.Name}: noise {c.Old.Sig} {c.Key.Show(pp.Name)} {c.New.EditorId ?? "(no EditorID)"}: the bytes differ, every field is equal");
                 d.Details = DiffDetails.Build(d);
-                var newPaths = MasterPaths(newIn, pluginData); var oldPaths = MasterPaths(oldIn, pluginData);
                 var oldHeaders = MasterLookup(oldIn, pluginData, "old"); var newHeaders = MasterLookup(newIn, pluginData, "new");
                 d.Details.Names = DiffNames.Resolve(d, d.Details.Keys(), m => newPaths(m) ?? oldPaths(m), m => newHeaders(m) ?? oldHeaders(m));
                 SfModCheck.Log.Write($"{pp.Name}: details: {d.Details.Cells.Count} cells with changes, {d.Details.LeveledLists.Count} leveled lists with changed entries, " +

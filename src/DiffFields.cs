@@ -2,10 +2,12 @@
 // with Mutagen and compared field by field with conflict's rule set, leaving out the members Mutagen names as padding
 // (DeepCompare.DiffIgnoringPadding). The top-level fields that differ are named; a record whose bytes differ but whose
 // fields are all equal is resave noise (padding, field order, -0 and +0) and is counted as noise, not as a change. NOTES.md "0.11.0 diff relay" has the design.
+// 0.37.0: what Mutagen doesn't read of a record is compared in the plugin files (ItmFields.Between) and named by its field type.
 using System.Reflection;
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Binary.Parameters;
+using Mutagen.Bethesda.Plugins.Masters;
 using Mutagen.Bethesda.Plugins.Order;
 using Mutagen.Bethesda.Plugins.Records;
 using Mutagen.Bethesda.Starfield;
@@ -257,6 +259,18 @@ public static class DiffFields
                   (translations is null ? "" : $"; one version is localized and the other isn't, so equal fields were walked for translations"));
     }
 
+    /// <summary>One version's plugin file with these records as it stores them. A master that isn't found or isn't a plugin was
+    /// taken as full by the index, so it is here too.</summary>
+    static PatchLinks.Source Stored(RecordIndex ix, Dictionary<RecKey, IMajorRecordGetter> read, IEnumerable<(RecKey Key, RecInfo At)> records, Func<string, string?>? master)
+    {
+        var path = new ModPath(ModKey.FromFileName(Path.GetFileName(ix.Path)), ix.Path);
+        var source = new PatchLinks.Source(path.ModKey.FileName, () => new RawFile(ix.Path), ix.Header.Style, [.. ix.Header.Masters],
+            SeparatedMasterPackage.Factory(GameRelease.Starfield, path, Styles(ix)),
+            m => BuildKit.GameData.IsPlainPluginName(m) && master?.Invoke(m) is { } p && RawHeader.Read(p) != null ? p : null, ix.MasterStyles);
+        source.Load(records.Where(r => read.ContainsKey(r.Key)).Select(r => (read[r.Key].FormKey, r.At)));
+        return source;
+    }
+
     /// <summary>Compares the fields of every record in d.Changed. A record whose fields are all equal moves to d.Noise
     /// (its type's Changed count goes down and Noise up); the rest keep the fields that differ. When a plugin can't be
     /// read with Mutagen, or a record isn't found there, the record stays changed with NotCompared saying why.</summary>
@@ -265,7 +279,10 @@ public static class DiffFields
     /// hidden from both reads (Clean.MutagenView), and one of them that changed stays changed, never compared.</param>
     /// <param name="maskedOld">(clean, B11) The old version's own set, when it differs from the new one's; null: masked
     /// for both.</param>
-    public static void Apply(PluginDiff d, string? name = null, IReadOnlySet<(string Sig, uint FormId)>? masked = null, IReadOnlySet<(string Sig, uint FormId)>? maskedOld = null)
+    /// <param name="newMaster">The path of a master of the new version by its name, or null when it isn't found.</param>
+    /// <param name="oldMaster">The same for the old version; null: newMaster for both.</param>
+    public static void Apply(PluginDiff d, string? name = null, IReadOnlySet<(string Sig, uint FormId)>? masked = null, IReadOnlySet<(string Sig, uint FormId)>? maskedOld = null,
+                             Func<string, string?>? newMaster = null, Func<string, string?>? oldMaster = null)
     {
         name ??= Path.GetFileName(d.New.Path);
         if (d.Changed.Count == 0) return;
@@ -296,6 +313,8 @@ public static class DiffFields
             }
             var translations = TriageDetail.TranslationKind((d.Old.Header.Flags & Flags.Localized) != 0, (d.New.Header.Flags & Flags.Localized) != 0);
             var keep = new List<ChangedRecord>();
+            var oldFile = Stored(d.Old, olds!, d.Changed.Select(c => (c.Key, c.Old)), oldMaster ?? newMaster);
+            var newFile = Stored(d.New, news!, d.Changed.Select(c => (c.Key, c.New)), newMaster);
             foreach (var c in d.Changed)
             {
                 if (c.SameBytes || hidden.Contains(c)) { keep.Add(c); continue; }
@@ -306,10 +325,26 @@ public static class DiffFields
                     continue;
                 }
                 c.Fields.AddRange(Differ(a, b));
+                List<(string Sig, string From, string To)> stored = [];
+                try { stored = ItmFields.Between(a, oldFile, b, newFile); }
+                catch (Exception e) when (Fatal.Recoverable(e))
+                {
+                    var problem = $"its stored fields can't be read ({e.GetType().Name}: {SafeText.OneLine(e.Message)})";
+                    Log.Write($"diff: {c.Old.Sig} {c.Key.Show(name)}: {problem}");
+                    if (c.Fields.Count == 0 && !c.Moved) { c.NotCompared = $"fields not compared: {problem}"; keep.Add(c); continue; }
+                }
+                foreach (var f in stored.Select(s => SafeText.OneLine(s.Sig)).Where(f => !c.Fields.Contains(f))) c.Fields.Add(f);
                 if (c.Moved) c.Fields.Add(ParentCell);
                 if (c.Fields.Contains("Entries")) Entries(c, a, b, d.Old.Path, d.New.Path, name);
                 if (c.Fields.Contains("Base")) BaseSwap(c, a, b, d.Old.Path, d.New.Path, name);
-                if (c.Fields.Count > 0) { FieldDetail(c, a, b, translations, name); keep.Add(c); continue; }
+                if (c.Fields.Count > 0)
+                {
+                    FieldDetail(c, a, b, translations, name);
+                    if (stored.Any(s => s.Sig == "REFL")) c.Detail.RemoveAll(l => ItmFields.ShownEmpty(l.Line));
+                    c.Detail.AddRange(stored.Select(s => (SafeText.OneLine(s.Sig), ItmFields.Line(s))));
+                    keep.Add(c);
+                    continue;
+                }
                 var counts = d.CountsOf(c.Old.Sig, c.Key.Own);
                 counts.Changed--; counts.Noise++;
                 d.Noise.Add(c);

@@ -181,7 +181,7 @@ static class PatchLinks
         readonly Dictionary<string, Style> styles = new(StringComparer.OrdinalIgnoreCase);
         readonly IdMap ids;
         readonly Func<RawFile> open;
-        readonly Func<string, string> pathOf;
+        readonly Func<string, string?> pathOf;
         readonly Func<string, uint, uint?> numbers;
         readonly Dictionary<string, HashSet<uint>> newRecords = new(StringComparer.OrdinalIgnoreCase);
 
@@ -191,8 +191,12 @@ static class PatchLinks
         public Source(string name, string path, IReadOnlySeparatedMasterPackage package, Func<string, string> pathOf)
             : this(name, () => new RawFile(path), RawHeader.Read(path)!.Style, GameData.HeaderMasters(path), package, pathOf) => FilePath = path;
 
-        public Source(string name, Func<RawFile> open, Style style, List<string> masters, IReadOnlySeparatedMasterPackage package, Func<string, string> pathOf)
+        /// <param name="pathOf">the file of a master, or null when it isn't found</param>
+        /// <param name="masterStyles">the masters' styles, when they are known already (diff goes on without a master)</param>
+        public Source(string name, Func<RawFile> open, Style style, List<string> masters, IReadOnlySeparatedMasterPackage package, Func<string, string?> pathOf,
+            IReadOnlyDictionary<string, Style>? masterStyles = null)
         {
+            foreach (var (m, s) in masterStyles ?? new Dictionary<string, Style>()) styles[m] = s;
             Name = name;
             Masters = masters;
             this.open = open;
@@ -226,7 +230,7 @@ static class PatchLinks
 
         IdMap Map(string file, List<string> masters) => new(file, StyleOf(file), masters.Select(m => (m, StyleOf(m))));
 
-        Style StyleOf(string file) => styles.TryGetValue(file, out var s) ? s : styles[file] = RawHeader.Read(pathOf(file))!.Style;
+        Style StyleOf(string file) => styles.TryGetValue(file, out var s) ? s : styles[file] = pathOf(file) is { } path ? RawHeader.Read(path)!.Style : Style.Full;
 
         static void Walk(Func<RawFile> open, Action<RawFile, RawRecord> each)
         {
@@ -251,15 +255,17 @@ static class PatchLinks
             return (file, IdMap.Mask(local, StyleOf(file)));
         }
 
-        /// <summary>Whether the file a stored number points into has a record of its own there.</summary>
+        /// <summary>Whether the file a stored number points into has a record of its own there. A file that isn't found may have it.</summary>
         public bool Exists(string file, uint local)
         {
             if (!newRecords.TryGetValue(file, out var set))
             {
-                newRecords[file] = set = new();
                 bool self = file == ids.Self;
-                var map = self ? ids : Map(file, GameData.HeaderMasters(pathOf(file)));
-                Walk(self ? open : () => new RawFile(pathOf(file)), (_, r) => { var d = map.DecodeAsRead(r.FormId); if (d.File == map.Self) set.Add(IdMap.Mask(d.Local, map.SelfStyle)); });
+                var path = self ? null : pathOf(file);
+                if (!self && path is null) return true;
+                newRecords[file] = set = new();
+                var map = self ? ids : Map(file, GameData.HeaderMasters(path!));
+                Walk(self ? open : () => new RawFile(path!), (_, r) => { var d = map.DecodeAsRead(r.FormId); if (d.File == map.Self) set.Add(IdMap.Mask(d.Local, map.SelfStyle)); });
             }
             return set.Contains(local);
         }
@@ -283,6 +289,14 @@ static class PatchLinks
                 if (k.IsNull) return;
                 Records[k] = new(new(r.Sig, r.FormId, r.Flags, f.Span(r.Offset, 24 + (int)r.Size).ToArray()));
             });
+        }
+
+        /// <summary>Loads records whose places in the file are known.</summary>
+        public void Load(IEnumerable<(FormKey Key, RecInfo At)> records)
+        {
+            using var f = open();
+            foreach (var (k, r) in records)
+                Records[k] = new(new(r.Sig, r.FormId, r.Flags, f.Span(r.Offset, 24 + (int)BitConverter.ToUInt32(f.Span(r.Offset + 4, 4))).ToArray()));
         }
 
         /// <summary>The file and first number the stand-in records take: a full master, so they count as changed copies of its records.</summary>

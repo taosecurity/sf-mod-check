@@ -478,7 +478,7 @@ public static class GapCheck
 
     /// <summary>Flag value of each XTV2 traversal entry: 40 bytes, int32 flags at 0x28, a 4-byte FormID unless bit 0x4
     /// is set, then 8 bytes (56 or 52 bytes per entry); trailing zero bytes end the list.</summary>
-    static List<uint> Xtv2Flags(byte[] v)
+    internal static List<uint> Xtv2Flags(byte[] v)
     {
         var o = new List<uint>();
         int i = 0;

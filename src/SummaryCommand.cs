@@ -305,7 +305,7 @@ public static class SummaryCommand
     static string StyleName(Style s) => s switch { Style.Light => "light", Style.Medium => "medium", _ => "full" };
 
     /// <summary>The master names of p and of their masters, from the load order.</summary>
-    static HashSet<string> MasterClosure(PluginInfo p, LoadOrderSetup lo)
+    internal static HashSet<string> MasterClosure(PluginInfo p, LoadOrderSetup lo)
     {
         var byName = lo.Plugins.ToDictionary(x => x.FileName, StringComparer.OrdinalIgnoreCase);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

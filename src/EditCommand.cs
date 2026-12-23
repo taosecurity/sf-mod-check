@@ -274,7 +274,7 @@ public static class EditProof
         var newIx = RecordIndex.Build(tmp, Header, out var e2);
         if (newIx == null) return new("diff", false, $"the new file can't be read back: {e2}");
         var d = PluginDiff.Compare(oldIx, newIx);
-        DiffFields.Apply(d, self, allow.Masked, allow.MaskedOld);
+        DiffFields.Apply(d, self, allow.Masked, allow.MaskedOld, find);
         var word = allow.Word;
 
         foreach (var h in d.Header)

@@ -38,12 +38,34 @@ public static class RecordVersions
     /// <summary>Each value in a text change line is cut at this many characters (JSON keeps TriageDetail's 2000).</summary>
     public const int MaxTextValue = 300;
 
+    /// <summary>(0.37.0) What the copies of these records change in fields Mutagen doesn't know or reads as empty, compared in the
+    /// plugin files with the copy each is built on. All records at once: every plugin is read through once.</summary>
+    internal static Dictionary<IMajorRecordGetter, ItmFields.Change> Stored(IEnumerable<List<(PluginInfo Plugin, IMajorRecordGetter Rec)>> records, LoadOrderSetup lo)
+    {
+        var candidates = new List<ItmFields.Candidate>();
+        var holders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // by name: Mutagen compares two plugins by what they hold
+        foreach (var copies in records.Where(c => c.Select(v => v.Rec.GetType()).Distinct().Count() == 1))
+            foreach (var (plugin, rec) in copies)
+            {
+                var masters = SummaryCommand.MasterClosure(plugin, lo).Select(m => ModKey.FromFileName(m)).ToHashSet();
+                if (copies.LastOrDefault(v => !ReferenceEquals(v.Plugin, plugin) && masters.Contains(v.Plugin.Mod.ModKey)) is not { Rec: { } master }) continue;
+                candidates.Add(new(plugin.FileName, rec, master, masters));
+                holders.UnionWith(copies.Select(v => v.Plugin.FileName));
+            }
+        var found = new Dictionary<IMajorRecordGetter, ItmFields.Change>(ReferenceEqualityComparer.Instance);
+        if (candidates.Count > 0)
+            foreach (var c in ItmFields.Find(candidates, ItmFields.Sources(lo.Plugins, p => holders.Contains(p.FileName)))) found[c.Of.Copy] = c;
+        return found;
+    }
+
     static bool Localized(PluginInfo p) => (Convert.ToInt64(p.Mod.ModHeader.Flags) & 0x80) != 0;
 
     /// <summary>The copies' versions. plugins: the whole load order read (for the masters at any depth).
     /// typesDiffer: the copies have different record types, so nothing is compared.</summary>
-    public static List<VersionInfo> Compare(FormKey formKey, List<(PluginInfo Plugin, IMajorRecordGetter Rec)> versions,
-                                            IReadOnlyList<PluginInfo> plugins, out bool typesDiffer)
+    /// <param name="stored">what differs only in the plugin files, by copy (Stored)</param>
+    internal static List<VersionInfo> Compare(FormKey formKey, List<(PluginInfo Plugin, IMajorRecordGetter Rec)> versions,
+                                            IReadOnlyList<PluginInfo> plugins, out bool typesDiffer,
+                                            IReadOnlyDictionary<IMajorRecordGetter, ItmFields.Change>? stored = null)
     {
         var byName = new Dictionary<string, PluginInfo>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in plugins) byName.TryAdd(p.FileName, p);
@@ -137,6 +159,14 @@ public static class RecordVersions
                 foreach (var l in lines) infos[i].Changes.Add(new(fields[f].Name, l.Path, l.Kind, l.Before, l.After, basePlugin));
             }
             infos[i].NotShown = detail.NotShown;
+            if (stored?.GetValueOrDefault(versions[i].Rec) is { } st)
+            {
+                changed[i] |= !st.NotCompared;
+                if (st.NotCompared) infos[i].Unreadable.Add(st.Why);
+                if (st.Fields.Any(f => f.Sig == "REFL")) infos[i].Changes.RemoveAll(c => ItmFields.ShownEmpty(new(c.Path, c.Kind, c.Before, c.After)));
+                infos[i].Changes.AddRange(st.Fields.Select(f => (f.Sig, Line: ItmFields.Line(f)))
+                    .Select(f => new VersionChange(f.Sig, f.Line.Path, f.Line.Kind, f.Line.Before, f.Line.After, infos[i].BuiltOn ?? "")));
+            }
             if (infos[i].Changes.Count + infos[i].NotShown == 0 && infos[i].Unreadable.Count == 0)
             {
                 var r = versions[i].Rec;

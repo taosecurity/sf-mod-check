@@ -1090,11 +1090,15 @@ public static class FindCommand
     /// <summary>--versions (0.20.0): every copy of each match and what it changes (FindVersions.cs).</summary>
     static void FillVersions(List<Match> matches, LoadOrderSetup lo)
     {
+        var all = Stopwatch.StartNew();
+        Analyzer.Where = "comparing the copies in the plugin files";
+        var stored = RecordVersions.Stored(matches.Select(m => m.Copies), lo);
+        Log.Write($"versions: {stored.Count} copies differ in fields Mutagen doesn't read, {all.Elapsed.TotalSeconds:F1} s");
         foreach (var m in matches)
         {
             var sw = Stopwatch.StartNew();
             Analyzer.Where = $"comparing the copies of {m.Key}";
-            m.Versions = RecordVersions.Compare(m.Key, m.Copies, lo.Plugins, out m.TypesDiffer);
+            m.Versions = RecordVersions.Compare(m.Key, m.Copies, lo.Plugins, out m.TypesDiffer, stored);
             Log.Write($"versions: {m.Key}: {m.Copies.Count} copies, {m.Versions.Sum(v => v.Changes.Count + v.NotShown)} changes" +
                       $"{(m.TypesDiffer ? ", record types differ" : "")}, {sw.Elapsed.TotalSeconds:F1} s");
         }
