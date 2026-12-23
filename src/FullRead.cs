@@ -63,9 +63,7 @@ public static class FullRead
 
     static PartlyRead Describe(IMajorRecordGetter rec, Exception e)
     {
-        var fields = new List<string>();
-        foreach (var p in Readable(rec.GetType()))
-            if (Fails(() => p.GetValue(rec), 0)) fields.Add(p.Name);
+        var fields = UnreadFields(rec);
         while (e.InnerException is { } inner) e = inner;
         string? eid;
         try { eid = rec.EditorID; }
@@ -76,6 +74,10 @@ public static class FullRead
 
     static IEnumerable<PropertyInfo> Readable(Type t) => t.GetProperties(BindingFlags.Public | BindingFlags.Instance)
         .Where(p => p.CanRead && p.GetIndexParameters().Length == 0 && !Overrides.HoldsRecords(p.PropertyType));
+
+    /// <summary>The names of a record's fields that throw when they are read.</summary>
+    internal static List<string> UnreadFields(IMajorRecordGetter rec) =>
+        Readable(rec.GetType()).Where(p => Fails(() => p.GetValue(rec), 0)).Select(p => p.Name).ToList();
 
     /// <summary>Whether a field's value, or anything inside it, throws when it is read (0.36.1).</summary>
     internal static bool CannotRead(object? value) => Fails(() => value, 0);

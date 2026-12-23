@@ -586,14 +586,15 @@ A run that couldn't compare a plugin in full says so too (0.36.1). That happens 
 another plugin may change as well, or when a plugin can't be opened or lacks a master. A lost change may then be missing
 from the patch. The RESULT line says `1 plugin not fully compared`, the report names each such plugin and what wasn't
 compared under "Not fully compared", and the run ends with exit code 2. An unreadable record that only its own mod
-holds doesn't count, and neither does a line in `Plugins.txt` for a plugin that isn't in the Data folder.
+holds doesn't count, and neither does a line in `Plugins.txt` for a plugin that isn't in the Data folder. A mod's
+unreadable copy of another plugin's cell, worldspace, topic or quest counts even when no other mod changes it.
 
 A changed object or dialogue line isn't built when Mutagen can't read the copy of its cell, worldspace, topic or quest
 that the game uses (0.36.0). The patch would need that parent record too, and would undo the plugin's copy of it. The
-report lists the object or line under "Not built" and names the plugin. When only one field of that copy can't be read
-(it is cut short, for example), the row gives Mutagen's error text and not the plugin. For an unreadable
-exterior cell, look under "Not fully compared" (Known limits). Copy the change by hand in xEdit. A field `--pick` on any
-record with a copy Mutagen can't read isn't used either, and its WARNING names the plugin.
+report lists the object or line under "Not built" and names the plugin. When only some fields of a copy can't be read
+(one is cut short, for example), the row names the plugin and the fields too (0.36.1), as Mutagen spells them. Copy the
+change by hand in xEdit. A `--pick` on any record with a copy Mutagen can't read isn't used either, and its WARNING
+names the plugin (0.36.1 for a pick of the whole record).
 
 A record whose change is lost to an official `BlueprintShips-*.esm` file isn't built (0.12.0): the game loads those
 files after every plugin, the patch too, so their version would still win. The report lists it under "Not built"
@@ -2905,7 +2906,7 @@ Things found and left alone, because they need an unusual file or setup and no w
 - `ba2 extract` was checked on textures from PC archives. A console archive's textures (`_xbox.ba2`, `_ps.ba2`) may be stored in the console's own layout, which `extract` doesn't convert, so such a `.dds` can look scrambled.
 - `conflict`, `patch` and `find --versions` take a 0, a false or an empty list that a partial copy sets as left out, so `patch` keeps the earlier copy's value there. So do `find` (its fields, `--full`, `--where` and `--fields`) and `summary`, except for a 0 or false in an optional field, which they read as set. None of 172 real plugins checked on 2026-12-22 sets an optional field to 0 or false in a partial copy.
 - When a partial form holds only part of a field (a model's light layer without its mesh), `conflict`, `find --versions`, `find --where`, `find --fields` and `summary` read the missing parts as empty or 0. `patch` doesn't build such a record, and `find` names the parts. When the partial form holds a later part without the one that opens the field (a worldspace's parent flags without the parent), Mutagen doesn't read it, so every command takes the field as left out and nothing says so. A partial form that holds a list is read as holding the whole list. None of the 143 partial records in 172 plugins checked on 2026-12-22 holds part of a field.
-- When a plugin has an exterior cell (or a worldspace's persistent cell) Mutagen can't read, `patch` doesn't compare the worldspace, cell and placed-object conflicts that plugin may touch. Since 0.36.1 its report names the plugin and counts those records under "Not fully compared", and the run ends with exit code 2. It doesn't say which cell can't be read. Some load orders stop with `RESULT: CANNOT BUILD` instead. 0.35.1 and 0.36.0 left the conflicts out and said nothing. None of 172 plugins checked on 2026-12-22 has such a cell.
+- When Mutagen can't read an exterior cell, or a worldspace's persistent cell, sf-mod-check leaves that cell out and names it, as it does an interior one (0.36.1). `check` then gives a WARNING and checks the rest of the plugin; until 0.36.0 it ended with `RESULT: FAILED`. `patch` compares everything else and ends with exit code 2 (0.35.1 and 0.36.0 left out the worldspace, cell and placed-object conflicts that plugin may touch and said nothing, or stopped with `RESULT: CANNOT BUILD`). The cell can't be left out when its FormID is stored twice in the plugin: the plugin's worldspaces, cells and placed objects are then not compared, and `patch` lists that under "Not fully compared". `clean` still refuses a plugin with such a cell. None of 172 plugins checked on 2026-12-22 has one.
 - `patch` drops a weather's list of disabled cloud layers (NAM1) and says nothing when the earlier copy disables all 32 layers and a partial form holds the other four cloud subrecords but no NAM1. 0.35.1 does the same. This was seen only with a made-up plugin.
 - `check` passes some links of an odd type. In a field that takes a group of types, every type in Mutagen's list for the group passes: a static as a recipe's component, or a static, an activator or a container as a container's item. A type the official masters themselves use in a field passes there: a resource as a recipe's required perk, a placed reference as what a recipe makes, an NPC as the actor value of a property, or a static, door, misc item or NPC as a legendary filter's object mod. `data\link-types-seen.txt` lists these types for every field.
 - `check` does not test the type of these links, because Mutagen reads them back as links to any record: the faction, NPC and global of an owner, and the damage type of a magic effect that changes or blocks damage of one type. They count as links "with no type to test".

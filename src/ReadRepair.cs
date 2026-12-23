@@ -228,7 +228,7 @@ public static class ReadRepair
     }
 
     /// <summary>The records of bytes Mutagen can't read (Clean.FindUnreadable), or null when they can't be found
-    /// safely (Mutagen doesn't name one, a FormID is stored twice, too many). The masters' styles come from
+    /// safely (Mutagen doesn't name one and it isn't a cell, a FormID is stored twice, too many). The masters' styles come from
     /// param's MasterFlagsLookup (a master it doesn't hold counts as full, as Mutagen reads it).</summary>
     static ItmPasses? Unreadable(byte[] bytes, string selfName, BinaryReadParameters param)
     {
@@ -247,7 +247,7 @@ public static class ReadRepair
             var byKey = Clean.RawByKey(selfName, style, masterNames, records, StyleOf);
             var found = new ItmPasses { Output = bytes };
             Clean.FindUnreadable(bytes, selfName, new BinaryReadParameters { MasterFlagsLookup = lookup },
-                fk => byKey.TryGetValue((fk.ModKey.FileName.String.ToLowerInvariant(), fk.ID), out var l) ? l : null, found, "read repair");
+                fk => byKey.TryGetValue((fk.ModKey.FileName.String.ToLowerInvariant(), fk.ID), out var l) ? l : null, found, "read repair", findCells: true);
             Log.Write($"read repair: {selfName}: {found.Unreadable.Count} record(s) Mutagen can't read, found in {sw.Elapsed.TotalSeconds:F1} s");
             return found;
         }

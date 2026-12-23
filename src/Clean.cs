@@ -364,8 +364,10 @@ public static class Clean
     /// Refuses the plugin (EditRefusedException) when Mutagen doesn't name the record, the name doesn't match exactly
     /// one raw record, hiding it doesn't help, or more than MaxUnreadable are found: then it can't be cleaned safely.
     /// The reads are from memory, without the string tables, even for a localized plugin: listing the records never
-    /// reads text (C1, code review round 3: a temporary copy per try cost a whole-plugin write per unreadable record).</summary>
-    public static void FindUnreadable(byte[] bytes, string selfName, BinaryReadParameters read, Func<FormKey, List<RawRecord>?> rawOf, ItmPasses result, string logAs = "clean")
+    /// reads text (C1, code review round 3: a temporary copy per try cost a whole-plugin write per unreadable record).
+    /// With findCells (0.36.1, read repair only), a cell inside a worldspace is found although Mutagen doesn't name it
+    /// (CellThatStops); clean still refuses such a plugin.</summary>
+    public static void FindUnreadable(byte[] bytes, string selfName, BinaryReadParameters read, Func<FormKey, List<RawRecord>?> rawOf, ItmPasses result, string logAs = "clean", bool findCells = false)
     {
         var self = ModKey.FromFileName(selfName);
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -381,7 +383,9 @@ public static class Clean
             catch (Exception e) when (Fatal.Recoverable(e) && e is not EditRefusedException)
             {
                 var (fk, eid, field) = Named(e);
-                var why = $"{(field != null ? field + ": " : "")}{SafeText.OneLine(e.Message)}";
+                var message = e.Message;
+                if (fk is null && findCells && CellThatStops(bytes, selfName, read, rawOf, result.Masked, e) is { } cell) (fk, eid, field, message) = cell;
+                var why = $"{(field != null ? field + ": " : "")}{SafeText.OneLine(message)}";
                 var at = fk is { } k ? $"{(string.IsNullOrEmpty(eid) ? "" : SafeText.OneLine(eid) + " ")}[{k}]" : "a record";
                 const string Fix = "Open the plugin in the Creation Kit or xEdit and save it again, or ask its author; a plugin that can't be read isn't cleaned.";
                 var hits = fk is { } key ? rawOf(key) : null;
@@ -397,6 +401,43 @@ public static class Clean
         }
         if (result.Unreadable.Count > before)
             Log.Write($"{logAs}: unreadable: {result.Unreadable.Count - before} record(s) Mutagen can't read, found in {sw.Elapsed.TotalSeconds:F1} s ({string.Join(", ", result.Unreadable.Skip(before).GroupBy(u => u.Sig).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {g.Key}"))}); they are left as they are and never removed");
+    }
+
+    /// <summary>0.36.1: the cell that stops the read when Mutagen doesn't name the record, as for an exterior cell or a
+    /// worldspace's persistent cell (check CR19, N1): its FormKey, EditorID, field and Mutagen's message. Null when no
+    /// single cell is the cause. Hiding more cells never brings the error back, so the smallest number of cells that must
+    /// be hidden, from the first in the file, is found by halving: the last of them is the cell.</summary>
+    static (FormKey?, string?, string?, string)? CellThatStops(byte[] bytes, string selfName, BinaryReadParameters read, Func<FormKey, List<RawRecord>?> rawOf, IReadOnlySet<(string Sig, uint FormId)> masked, Exception first)
+    {
+        var cells = PluginEdit.Layout(bytes).Records.Where(r => r.Sig == "CELL" && !masked.Contains((r.Sig, r.FormId))).ToList();
+        BytesView View(int hide) => new(MutagenView(bytes, masked.Concat(cells.Take(hide).Select(c => (c.Sig, c.FormId))).ToHashSet()), selfName, read, stringsFrom: null);
+        // the error no record is named in, or null when the read ends or stops at a record Mutagen names
+        Exception? Unnamed(int hide)
+        {
+            try
+            {
+                using var view = View(hide);
+                foreach (var _ in view.Mod.EnumerateMajorRecords()) { }
+                return null;
+            }
+            catch (Exception e) when (Fatal.Recoverable(e)) { return Named(e).FormKey is null ? e : null; }
+        }
+        if (cells.Count == 0 || Unnamed(cells.Count) is not null) return null;   // something else than a cell
+        int stops = 0, reads = cells.Count;
+        while (reads - stops > 1)
+        {
+            int mid = (stops + reads) / 2;
+            if (Unnamed(mid) is { } e) (stops, first) = (mid, e);
+            else reads = mid;
+        }
+        string? field = null;
+        for (var x = first; x is not null; x = x.InnerException)
+            if (x is Mutagen.Bethesda.Plugins.Exceptions.SubrecordException se) field = se.Subrecord.ToString();
+        using var found = View(reads);
+        foreach (var r in found.Mod.EnumerateMajorRecords())
+            if (r is ICellGetter && rawOf(r.FormKey) is { Count: 1 } hit && hit[0].Offset == cells[stops].Offset)
+                return (r.FormKey, r.EditorID, field, first.Message);
+        return null;
     }
 
     // The record Mutagen names in a read error (the innermost record exception with a FormKey), its EditorID and the

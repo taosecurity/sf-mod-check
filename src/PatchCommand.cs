@@ -814,7 +814,7 @@ public static class PatchCommand
             try { BuildRecord(g.Key, g.ToList(), vs, picks, plan, MastersOf, Name, g.First().RecordType, g.First().EditorID); }
             catch (Exception e) when (Fatal.Recoverable(e) && e is not MeshPickConflict)
             {
-                plan.NotBuilt.Add(new(g.Key, g.First().RecordType, g.First().EditorID, $"it could not be built ({WhyText(e)})", fwd));
+                plan.NotBuilt.Add(new(g.Key, g.First().RecordType, g.First().EditorID, $"it could not be built ({WhyText(e, vs)})", fwd));
                 Log.Write($"patch: {g.Key} not built: {e}");
             }
         }
@@ -823,8 +823,7 @@ public static class PatchCommand
         {
             string? whyNot = null;
             // code review round 7 of 0.36.0: most records Mutagen can't read aren't among the versions at all
-            if (lo.Plugins.LastOrDefault(p => SfModCheck.ReadRepair.LeftOutOf(p.Mod).Contains(fk)) is { } unread)
-                whyNot = $"Mutagen can't read {unread.FileName}'s copy of it, so a patch could undo that copy";
+            if (UnreadCopy(lo, fk) is { } unread) whyNot = unread;
             else if (!versions.TryGetValue(fk, out var vs) || vs.Count == 0) whyNot = "its versions could not be read again";
             else if (LoadOrderSetup.IsBlueprint(vs[^1].Plugin.FileName))
                 whyNot = $"{LoadOrderSetup.Display(vs[^1].Plugin.FileName)} has its last copy and loads after every plugin, this patch too";
@@ -835,7 +834,7 @@ public static class PatchCommand
                 try { BuildRecord(fk, new(), vs, picks, plan, MastersOf, Name, targets[fk].ClassName, SafeText.OneLine(vs[^1].Rec.EditorID)); }
                 catch (Exception e) when (Fatal.Recoverable(e) && e is not MeshPickConflict)
                 {
-                    whyNot = $"the record could not be built ({WhyText(e)})";
+                    whyNot = $"the record could not be built ({WhyText(e, vs)})";
                     Log.Write($"patch: {fk} (named by --pick) not built: {e}");
                 }
             if (whyNot is null) continue;
@@ -880,7 +879,7 @@ public static class PatchCommand
                     try { (rec, source, _) = Compose(vs!, new Copies(vs!)); }
                     catch (Exception e) when (Fatal.Recoverable(e))
                     {
-                        whyNot = $"its cell {c} could not be built ({WhyText(e)})";
+                        whyNot = $"its cell {c} could not be built ({WhyText(e, vs!)})";
                         Log.Write($"patch: parent cell {c} could not be built: {e}");
                     }
                 if (whyNot is not null)
@@ -943,7 +942,7 @@ public static class PatchCommand
                 catch (Exception e) when (Fatal.Recoverable(e))
                 {
                     Log.Write($"patch: parent worldspace {w} could not be built: {e}");
-                    DropCellsOfLostWorld(plan, w, cells, $"could not be built ({WhyText(e)})");
+                    DropCellsOfLostWorld(plan, w, cells, $"could not be built ({WhyText(e, vs)})");
                     continue;
                 }
                 var edid = vs[^1].Rec.EditorID;
@@ -982,8 +981,15 @@ public static class PatchCommand
         foreach (var pk in picks.Where(pk => !pk.Used && pk.Why is null))
             if (plan.NotBuilt.FirstOrDefault(r => r.FormKey == pk.FormKey) is { } nb)
                 pk.Why = $"that record isn't built: {nb.Why}";
+            else pk.Why = UnreadCopy(lo, pk.FormKey);   // 0.36.1 (check CR19, N4): a whole-record pick too
         return plan;
     }
+
+    /// <summary>Why a pick on a record can't be used when Mutagen can't read a plugin's copy of it (the last such plugin
+    /// is named), or null when every copy was read.</summary>
+    static string? UnreadCopy(LoadOrderSetup lo, FormKey fk) =>
+        lo.Plugins.LastOrDefault(p => SfModCheck.ReadRepair.LeftOutOf(p.Mod).Contains(fk)) is { } unread
+            ? $"Mutagen can't read {unread.FileName}'s copy of it, so a patch could undo that copy" : null;
 
     /// <summary>A cell (or worldspace) whose own build failed (a "Not built" row) can still be needed as the parent of
     /// patched placed objects or navmeshes (or of patched cells). It then goes in as the game uses it today, and its row
@@ -1171,7 +1177,7 @@ public static class PatchCommand
                 }
                 catch (Exception e) when (Fatal.Recoverable(e))
                 {
-                    whyNot = $"its {parentWord} {k} could not be built ({WhyText(e)})";
+                    whyNot = $"its {parentWord} {k} could not be built ({WhyText(e, vs!)})";
                     Log.Write($"patch: parent {parentWord} {k} could not be built: {e}");
                 }
             if (whyNot is not null) { DropDialogChildren(plan, kids, whyNot); continue; }
@@ -1292,7 +1298,15 @@ public static class PatchCommand
     /// The same goes for a copy Mutagen can't read (RefuseUnread). The message is the whole reason.</summary>
     sealed class RefusedException(string message) : Exception(message);
 
-    static string WhyText(Exception e) => e is RefusedException ? SafeText.OneLine(e.Message) : $"{e.GetType().Name}: {SafeText.OneLine(e.Message)}";
+    /// <summary>Why a record of these versions couldn't be built. 0.36.1 (check CR19, N2): Mutagen's error on a field it
+    /// can't read names neither the plugin nor the field, so every such copy is named before the error.</summary>
+    static string WhyText(Exception e, List<(PluginInfo Plugin, IMajorRecordGetter Rec)> vs)
+    {
+        if (e is RefusedException) return SafeText.OneLine(e.Message);
+        var unread = vs.Select(v => (v.Plugin.FileName, Fields: FullRead.UnreadFields(v.Rec))).Where(v => v.Fields.Count > 0)
+            .Select(v => $"{string.Join(", ", v.Fields)} in {v.FileName}'s copy of it").ToList();
+        return $"{(unread.Count > 0 ? $"Mutagen can't read {string.Join(" and ", unread)}: " : "")}{e.GetType().Name}: {SafeText.OneLine(e.Message)}";
+    }
 
     static void RefuseHeldInPart(List<(PluginInfo Plugin, IMajorRecordGetter Rec)> vs, PropertyInfo[] fields, int after, bool olderToo = false)
     {

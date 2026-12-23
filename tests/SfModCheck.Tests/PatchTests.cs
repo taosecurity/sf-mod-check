@@ -243,6 +243,54 @@ public class PatchTests
         Assert.Contains("Mutagen can't read ModC.esm's copy", stdout + stderr);
     }
 
+    // 0.36.1 (check CR19, N4): a pick of the whole record got the general text ("no planned change of the patch ...") in
+    // place of the reason. With a copy that can be read, the pick is used.
+    [Theory]
+    [InlineData("")]
+    [InlineData(":Value")]
+    public void A_pick_that_an_unreadable_copy_stops_says_so(string field)
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
+        game.Mod("ModB.esm", (m, b) => Misc(m, b).Value = 20);
+        var pick = $"000800:Base.esm{field}=ModA.esm";
+        var (code, stdout, stderr) = game.Patch(["Base.esm", "ModA.esm", "ModB.esm"], "--pick", pick);
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("1 picks used", ExeTests.ResultLine(stdout));
+        game.Mod("ModC.esm", (m, b) => Misc(m, b).Weight = 7);
+        PatchCellsTests.MakeUnreadable(Path.Combine(game.Data, "ModC.esm"), "MISC");
+        (_, _, stderr) = game.Patch(["Base.esm", "ModA.esm", "ModB.esm", "ModC.esm"], "--pick", pick);
+        Assert.Contains($"WARNING: --pick {pick} was not used: Mutagen can't read ModC.esm's copy of it, so a patch could undo that copy", stderr);
+        Assert.False(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")));
+    }
+
+    // 0.36.1 (check CR19, N2): the last copy of the item is cut short in one field (XALG), so the record can't be built.
+    // The "Not built" row gave Mutagen's error alone, which names neither the plugin nor the field.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_record_with_an_unreadable_field_names_the_plugin_and_the_field(bool unreadable)
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
+        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
+        if (unreadable) CutXalg(Path.Combine(game.Data, "ModB.esm"));
+        var (code, stdout, stderr) = game.Patch(["Base.esm", "ModA.esm", "ModB.esm"]);
+        var report = File.ReadAllText(Path.Combine(game.Out, "patch-report.md"));
+        if (unreadable) Assert.Contains("it could not be built (Mutagen can't read XALG in ModB.esm's copy of it: ", report);
+        else Assert.DoesNotContain("Mutagen can't read", report);
+        Assert.Equal(!unreadable, File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")));
+        Assert.True(code == (unreadable ? 2 : 0), stdout + stderr);
+    }
+
+    /// <summary>Gives the plugin's misc item an XALG field one byte long, which Mutagen lists but can't read.</summary>
+    static void CutXalg(string path)
+    {
+        var bytes = File.ReadAllBytes(path);
+        File.WriteAllBytes(path, PluginEdit.Rewrite(bytes, bytes[..(24 + (int)Bytes.U32(bytes, 4))], (rec, stored) => rec.Sig != "MISC" ? null
+            : new PluginEdit.RecordChange(rec.FormId, body => PluginEdit.PackFields(Subrecords.Parse(body, out _).Where(f => f.Type != "XALG").Append(("XALG", new byte[] { 1 }))))));
+    }
+
     // 0.36.0, code review round 9: ModM's full copy sits between the master and the two mods, and one of its fields
     // (XALG, a byte long here) can't be read. No partial form is involved, and nothing is taken from ModM, so the item is
     // built as 0.35.1 built it.
@@ -254,10 +302,7 @@ public class PatchTests
         game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
         game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
         var path = Path.Combine(game.Data, "ModM.esm");
-        var bytes = File.ReadAllBytes(path);
-        bytes = PluginEdit.Rewrite(bytes, bytes[..(24 + (int)Bytes.U32(bytes, 4))], (rec, stored) => rec.Sig != "MISC" ? null
-            : new PluginEdit.RecordChange(rec.FormId, body => PluginEdit.PackFields(Subrecords.Parse(body, out _).Where(f => f.Type != "XALG").Append(("XALG", new byte[] { 1 })))));
-        File.WriteAllBytes(path, bytes);
+        CutXalg(path);
         Assert.ThrowsAny<Exception>(() => Assert.Single(game.Open(path).MiscItems).XALG);
 
         Compared(game, game.Patch(["Base.esm", "ModM.esm"]));   // nobody else changes the item: no conflict can be missing

@@ -993,14 +993,16 @@ public class PatchCellsTests
 
     /// <summary>Adds an empty component name (BFCB) to the plugin's one record of this type, a real fault that Mutagen can't
     /// read, so every command reads the plugin without that record's fields.</summary>
-    internal static void MakeUnreadable(string path, string sig)
+    internal static void MakeUnreadable(string path, string sig, params string[] editorIds)
     {
         var bytes = File.ReadAllBytes(path);
         int hit = 0;
-        bytes = PluginEdit.Rewrite(bytes, bytes[..(24 + (int)Bytes.U32(bytes, 4))], (rec, stored) => rec.Sig != sig || hit++ > 0 ? null
+        bool Wanted(RawRecord rec) => editorIds.Length == 0 ? hit == 0
+            : Subrecords.Parse(PluginEdit.Body(bytes, rec), out _).Any(f => f.Type == "EDID" && editorIds.Contains(System.Text.Encoding.UTF8.GetString(f.Data).TrimEnd('\0')));
+        bytes = PluginEdit.Rewrite(bytes, bytes[..(24 + (int)Bytes.U32(bytes, 4))], (rec, stored) => rec.Sig != sig || !Wanted(rec) || hit++ < 0 ? null
             : new PluginEdit.RecordChange(rec.FormId, body => PluginEdit.PackFields(Subrecords.Parse(body, out _).SelectMany(f =>
                 f.Type == "EDID" ? new[] { f, ("BFCB", new byte[] { 0 }), ("BFCE", Array.Empty<byte>()) } : [f]))));
-        Assert.True(hit > 0, $"{path} has no {sig}");
+        Assert.True(hit == Math.Max(1, editorIds.Length), $"{path}: {hit} {sig}");
         File.WriteAllBytes(path, bytes);
     }
 
@@ -1044,33 +1046,138 @@ public class PatchCellsTests
     /// <summary>0.36.1 (check CR19, N1): ModC holds only an exterior cell Mutagen can't read, so the object that ModA and
     /// ModB change in an interior cell isn't compared. 0.36.0 ended "OK, nothing to patch" with exit code 0 and its report
     /// didn't name ModC. When the cell can be read, the object is patched and the run ends with 0.</summary>
+    /// <remarks>Read repair now finds such a cell, and a worldspace's persistent cell (CR19, N1), so the object is patched
+    /// and only the cell isn't compared. With the cell's FormID stored twice (twice) it can't be left out safely, and the
+    /// worldspace records still can't be read.</remarks>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void An_unreadable_exterior_cell_is_named_when_it_stops_the_comparison(bool unreadable)
+    [InlineData("exterior", false)]
+    [InlineData("persistent", false)]
+    [InlineData("exterior", true)]
+    [InlineData("none", false)]
+    public void An_unreadable_exterior_cell_is_named_and_the_rest_is_compared(string bad, bool twice)
     {
         using var game = new Game();
         game.Mod("ModA.esm", (m, b, c) => Move(Game.RefIn(m, c, game.RefInterior)));
         game.Mod("ModB.esm", (m, b, c) => Game.RefIn(m, c, game.RefInterior).Scale = 2);
-        game.Mod("ModC.esm", (m, b, c) => Game.CellIn(m, c, game.Exterior).WaterHeight = 7);
-        if (unreadable) MakeUnreadable(Path.Combine(game.Data, "ModC.esm"), "CELL");
+        game.Mod("ModC.esm", (m, b, c) => Game.CellIn(m, c, bad == "persistent" ? game.Persistent : game.Exterior).WaterHeight = 7);
+        var modC = Path.Combine(game.Data, "ModC.esm");
+        if (bad != "none") MakeUnreadable(modC, "CELL");
+        if (twice)
+        {
+            // a keyword with the cell's FormID, in a group of its own at the end
+            var bytes = File.ReadAllBytes(modC);
+            var rec = PluginEdit.Layout(bytes).Records.Single(r => r.Sig == "CELL");
+            var keyword = bytes.AsSpan((int)rec.Offset, 24).ToArray();
+            "KYWD"u8.CopyTo(keyword);
+            BitConverter.TryWriteBytes(keyword.AsSpan(4), 0u);
+            BitConverter.TryWriteBytes(keyword.AsSpan(8), 0u);
+            var group = new byte[24];
+            "GRUP"u8.CopyTo(group);
+            BitConverter.TryWriteBytes(group.AsSpan(4), 48u);
+            "KYWD"u8.CopyTo(group.AsSpan(8));
+            File.WriteAllBytes(modC, [.. bytes, .. group, .. keyword]);
+        }
         var (code, stdout, stderr) = game.Patch("Base.esm", "ModA.esm", "ModB.esm", "ModC.esm");
         var (result, report) = (ExeTests.ResultLine(stdout), File.ReadAllText(Path.Combine(game.Out, "patch-report.md")));
         Assert.StartsWith("RESULT: OK, ", result);
-        if (unreadable)
+        if (twice)
         {
             Assert.Contains(" records not built, 1 plugin not fully compared (report: ", result);
             Assert.Contains("## Not fully compared (1 plugin)", report);
             Assert.Contains("- ModC.esm: could not read its world records", report);
             Assert.Contains("- ModC.esm: 1 other placed object record was not compared", report);
             Assert.Equal(2, code);
+            return;
         }
+        var placed = Assert.Single(game.OpenPatch().EnumerateMajorRecords<IPlacedObjectGetter>());
+        Assert.Equal((game.RefInterior, 2f, new P3Float(10, 20, 30)), (placed.FormKey, placed.Scale, placed.Position));
+        if (bad == "none") Assert.DoesNotContain("ully compared", result + report);
         else
         {
-            Assert.DoesNotContain("ully compared", result + report);
-            Assert.True(code == 0, stdout + stderr);
-            Assert.Contains(game.OpenPatch().EnumerateMajorRecords<IPlacedObjectGetter>(), r => r.FormKey == game.RefInterior && r.Scale == 2);
+            Assert.Contains(", 1 plugin not fully compared, ", result);
+            Assert.Contains("- ModC.esm: 1 other cell record was not compared", report);
+            Assert.DoesNotContain("could not read its world records", report);
         }
+        Assert.True(code == (bad == "none" ? 0 : 2), stdout + stderr);
+    }
+
+    // 0.36.1 (check CR19, N1): an object in an exterior cell whose copy in ModC can't be read is to do by hand, with the
+    // plugin named, as for an interior cell. 0.36.0 stopped with "CANNOT BUILD" or said nothing.
+    [Fact]
+    public void An_object_in_an_unreadable_exterior_cell_is_not_built_and_the_plugin_is_named()
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b, c) => Move(Game.RefIn(m, c, game.RefExterior)));
+        game.Mod("ModB.esm", (m, b, c) => Game.RefIn(m, c, game.RefExterior).Scale = 2);
+        game.Mod("ModC.esm", (m, b, c) => Game.CellIn(m, c, game.Exterior).WaterHeight = 7);
+        MakeUnreadable(Path.Combine(game.Data, "ModC.esm"), "CELL");
+        var (code, stdout, stderr) = game.Patch("Base.esm", "ModA.esm", "ModB.esm", "ModC.esm");
+        Assert.Contains($"its cell {game.Exterior} could not be built (Mutagen can't read ModC.esm's copy of it", File.ReadAllText(Path.Combine(game.Out, "patch-report.md")));
+        Assert.True(code == 2, stdout + stderr);
+        Assert.False(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")), stdout);
+    }
+
+    /// <summary>A mod with its own worldspace: a persistent cell W_Top and twelve exterior cells W_0 to W_11, each with one
+    /// object (R_0 to R_11), and an interior cell W_In.</summary>
+    static string ManyCells(Game game)
+    {
+        game.Mod("ModW.esm", (m, b, c) =>
+        {
+            var world = m.Worldspaces.AddNew("W_World");
+            world.TopCell = new Cell(m) { EditorID = "W_Top" };
+            var cells = new ExtendedList<Cell>();
+            for (int i = 0; i < 12; i++)
+            {
+                var cell = new Cell(m) { EditorID = $"W_{i}", Grid = new CellGrid { Point = new P2Int(i, 0) } };
+                cell.Temporary.Add(new PlacedObject(m) { EditorID = $"R_{i}", Base = b.MiscItems.Single().ToLink<IPlaceableObjectGetter>() });
+                cells.Add(cell);
+            }
+            world.SubCells.Add(new WorldspaceBlock
+            {
+                GroupType = GroupTypeEnum.ExteriorCellBlock,
+                Items = new ExtendedList<WorldspaceSubBlock> { new WorldspaceSubBlock { GroupType = GroupTypeEnum.ExteriorCellSubBlock, Items = cells } },
+            });
+            var inside = new Cell(m) { EditorID = "W_In", Flags = Cell.Flag.IsInteriorCell };
+            m.Cells.Add(new CellBlock { GroupType = GroupTypeEnum.InteriorCellBlock, SubBlocks = new ExtendedList<CellSubBlock> { new CellSubBlock { GroupType = GroupTypeEnum.InteriorCellSubBlock, Cells = new ExtendedList<Cell> { inside } } } });
+        });
+        return Path.Combine(game.Data, "ModW.esm");
+    }
+
+    // 0.36.1 (check CR19, N1): Mutagen names no record when it stops at a cell inside a worldspace. Exactly the bad ones are
+    // left out, beside records it does name (an object and an interior cell), and every other record is still read.
+    [Fact]
+    public void Read_repair_leaves_out_exactly_the_unreadable_cells_of_a_worldspace()
+    {
+        using var game = new Game();
+        var path = ManyCells(game);
+        int all;
+        using (var g = new GameData(game.Data)) all = g.Open("ModW.esm").EnumerateMajorRecords().Count();
+        MakeUnreadable(path, "CELL", "W_Top", "W_3", "W_4", "W_11", "W_In");
+        MakeUnreadable(path, "REFR", "R_7", "R_3");
+        using var set = DataFolder.MastersFor(game.Data);
+        set.Open("Base.esm");
+        using var mod = ReadRepair.Open(path, set.ReadParams(), out _, out var skipped);
+        Assert.NotNull(skipped);
+        Assert.StartsWith("Mutagen can't read 7 records of this plugin (5 CELL, 2 REFR)", skipped);
+        foreach (var id in new[] { "W_Top", "W_3", "W_4", "W_11", "W_In", "R_7", "R_3" }) Assert.Contains($" {id} (BFCB: ", skipped);
+        Assert.Equal(7, ReadRepair.LeftOutOf(mod).Count);
+        var read = mod.EnumerateMajorRecords().ToList();
+        Assert.Equal(all - 2, read.Count);   // a cell stays with its EditorID, for its objects; an object goes
+        Assert.Equal(["W_11", "W_3", "W_4", "W_In", "W_Top"], read.Where(r => ReadRepair.LeftOutOf(mod).Contains(r.FormKey)).Select(r => r.EditorID).Order(StringComparer.Ordinal));
+        Assert.Contains(read, r => r.EditorID == "R_4");
+    }
+
+    // clean never changes such a plugin: it still refuses it, and Mutagen's words for a cell it doesn't name stay
+    [Fact]
+    public void Clean_still_refuses_a_plugin_with_an_unreadable_exterior_cell()
+    {
+        using var game = new Game();
+        var path = ManyCells(game);
+        MakeUnreadable(path, "CELL", "W_3");
+        using var set = DataFolder.MastersFor(game.Data);
+        set.Open("Base.esm");
+        var e = Assert.Throws<EditRefusedException>(() => Clean.RemoveItms(File.ReadAllBytes(path), "ModW.esm", set));
+        Assert.Contains("it doesn't say which record that is", e.Message);
     }
 
     // 0.36.0, code review round 7: a parent whose last partial copy holds a field whole was refused because an older
