@@ -11,7 +11,8 @@
 // 0.22.0: --layout lists the winning copy's raw subrecords in file order (FindLayout.cs).
 // 0.30.0: --stages lists a quest's stages, log entries and objectives (FindStages.cs).
 // 0.36.1: --stage-effects lists what a quest's stage fragments do (StageEffects.cs); --stage-checks lists the records
-// whose conditions check its stages (StageUsers.cs); --odds says what a leveled list can give (ListOdds.cs).
+// whose conditions check its stages (StageUsers.cs); --odds says what a leveled list can give (ListOdds.cs);
+// --template-chain and --npc-names follow the templates of an NPC or a ship (TemplateChain.cs).
 // 0.31.0: --raw-diff compares a copy byte for byte with the copy it overrides (FindRawDiff.cs); --navmesh reads a
 // navmesh's NVNM or a navmesh info map's NVMI entries raw (FindNavmesh.cs).
 // Exit 0 = found, 1 = not found, 2 = could not run. The text output ends with one RESULT line; --json prints one object.
@@ -39,11 +40,12 @@ public static class FindCommand
         "usage: sf-mod-check find <EditorID | FormKey | FormID> [--type <SIG>] [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]]\n" +
         "                         [--data <Data folder>] [--extra-data <folder or archive>] [--full] [--versions] [--refs [--max <n>]]\n" +
         "                         [--layout] [--raw-diff] [--navmesh] [--stages] [--stage-effects <all | stages>]\n" +
-        "                         [--stage-checks <stage | all> [--max <n>]] [--odds <level> [--max <n>]] [--json] [--quiet] [--verbose] [--log <file>]\n" +
+        "                         [--stage-checks <stage | all> [--max <n>]] [--odds <level> [--max <n>]] [--template-chain [--max <n>]]\n" +
+        "                         [--npc-names [--max <n>]] [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "       sf-mod-check find [<record>] --plugin <plugin file or archive> [--masters-dir <folder>]... [--max <n>] [--type <SIG>]\n" +
         "                         [--data <Data folder>] [--full] [--versions] [--refs] [--layout] [--raw-diff] [--navmesh]\n" +
         "                         [--stages] [--stage-effects <all | stages>] [--stage-checks <stage | all>] [--odds <level>]\n" +
-        "                         [--json] [--quiet] [--verbose] [--log <file>]\n" +
+        "                         [--template-chain] [--npc-names] [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "  EditorID  exact, letter case ignored: CityNewAtlantisLocation\n" +
         "  FormKey   <6 hex digits>:<plugin>: 01295A:Starfield.esm\n" +
         "  FormID    8 hex digits as the console shows them: 0001295A (the first digits pick the plugin by load order)\n" +
@@ -54,7 +56,8 @@ public static class FindCommand
         "            Give the record as an EditorID or FormKey: a console FormID needs the whole load order.\n" +
         "  --masters-dir  another folder that holds the plugin's masters (can be given more than once)\n" +
         "  --max     with --plugin and no record: list at most this many records (default 100; 0 lists them all);\n" +
-        "            with --refs or --stage-checks: list at most this many records (default 100; 0 lists them all);\n" +
+        "            with --refs, --stage-checks, --template-chain or --npc-names: list at most this many records\n" +
+        "            (default 100; 0 lists them all);\n" +
         "            with --odds: print at most this many lines of each part (default 20; 0 prints them all)\n" +
         "  --full    print every nested value of the winning copy as an indented tree (zeros included) instead of the\n" +
         "            main fields; a field that a partial form leaves out comes from the newest earlier copy that holds\n" +
@@ -106,6 +109,13 @@ public static class FindCommand
         "            result's chance, the chance of nothing, the plugin that added each entry, and the entries that can never\n" +
         "            appear. Nested lists are followed. Conditions are taken as true, and the entries that have one are named.\n" +
         "            It replaces the fields block; --json adds \"odds\", with chances from 0 to 1\n" +
+        "  --template-chain  for an NPC (NPC_) or a ship (GBFM): the record that supplies each part it takes from a template,\n" +
+        "            with the chain to it, and its name. A leveled list on the way counts as every record it can give. For a\n" +
+        "            ship it prints the name at each level and the one the record says to use. It replaces the fields\n" +
+        "            block; --json adds \"templateChain\"\n" +
+        "  --npc-names  the name of every NPC, with the template it comes from: in a plugin (--plugin with no record), or in a\n" +
+        "            form list or leveled NPC list (FLST or LVLN, given as the record). It replaces the listing or the\n" +
+        "            fields block; --json adds \"npcNames\"\n" +
         "       sf-mod-check find --type <SIG> --where \"<field> <op> [<value>]\" [--where ...] [--editorid-match <regex>]\n" +
         "                         [load-order options as above, or --plugin] [--max <n>] [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "       sf-mod-check find --editorid-match <regex> [--type <SIG>] [load-order options as above, or --plugin] [--max <n>] [...]\n" +
@@ -135,7 +145,10 @@ public static class FindCommand
 
     /// <summary>What a list of records (--where, --editorid-match, --fields) doesn't go with: the options that look at one
     /// record or at one plugin's whole listing.</summary>
-    static string[] NotWithAList => ["record", "--full", "--versions", "--refs", "--layout", "--raw-diff", "--navmesh", "--stages", "--stage-effects", "--stage-checks", "--odds"];
+    static string[] NotWithAList => ["record", "--full", "--versions", "--refs", "--layout", "--raw-diff", "--navmesh", "--stages", "--stage-effects", "--stage-checks", "--odds", "--template-chain", "--npc-names"];
+
+    /// <summary>What --npc-names doesn't go with: the other views of a plugin's listing, and the view of one NPC.</summary>
+    static string[] NotWithNpcNames => ["--template-chain", "--full", "--layout", "--raw-diff", "--navmesh"];
 
     public static readonly CommandSpec Spec = new("find", "Look up a record, or list the records that match.")
     {
@@ -164,8 +177,11 @@ public static class FindCommand
                 { What = "a stage number, or all", Example = "20", ValueName = "stage", Needs = ["record"] },
             new("--odds", "For a leveled list: what it can give at this player level, with each result's chance, and the entries that can never appear.", Accepts.Integer)
                 { What = "a player level", Example = "40", ValueName = "level", Minimum = 1, Needs = ["record"] },
+            new("--template-chain", "For an NPC or a ship: show the record that supplies each part it takes from a template, the chain to it, and its name.", Accepts.Switch) { Needs = ["record"] },
+            new("--npc-names", "List the name of every NPC in a plugin, or in a form list or leveled NPC list given as the record, with the template it comes from.", Accepts.Switch)
+                { Needs = ["record", "--plugin"], Excludes = NotWithNpcNames },
             new("--max", "List at most this many records. 0 lists them all. Without it the limit is 100, and there is none with --fields or --tsv. With --odds it limits the lines of each part, and without it that limit is 20.", Accepts.Integer)
-                { What = "a number of records (0 = all)", Example = "20", Minimum = 0, Needs = ["--plugin", "--refs", "--stage-checks", "--odds", "--where", "--editorid-match", "--fields"] },
+                { What = "a number of records (0 = all)", Example = "20", Minimum = 0, Needs = ["--plugin", "--refs", "--stage-checks", "--odds", "--template-chain", "--npc-names", "--where", "--editorid-match", "--fields"] },
             ..LoadOrderInput.Options(allowPlugin: true, ArchiveInput.Use.PluginsOnly),
             new("--tsv", "Print the list as a tab-separated table, and everything else on standard error.", Accepts.Switch)
                 { Needs = ["--where", "--editorid-match", "--fields"], Excludes = ["--json"] },
@@ -183,7 +199,7 @@ public static class FindCommand
         ExitCodes =
         [
             new(0, ExitResult.Ok, "At least one record was found."),
-            new(1, ExitResult.Attention, "No record was found, or with --odds the list is marked deleted or can't be read."),
+            new(1, ExitResult.Attention, "No record was found, or with --odds, --template-chain or --npc-names the record is marked deleted, can't be read or isn't one the option can follow."),
             new(2, ExitResult.Failed, "It could not run."),
         ],
     };
@@ -281,6 +297,7 @@ public static class FindCommand
         bool checks = false;   // 0.36.1: --stage-checks (StageUsers.cs); no stage is all
         int? checkStage = null;
         int? odds = null;   // 0.36.1: --odds, the player level (ListOdds.cs)
+        bool chain = false, npcNames = false;   // 0.36.1: --template-chain, --npc-names (TemplateChain.cs)
         using var input = new LoadOrderInput(allowPlugin: true, ArchiveInput.Use.PluginsOnly, "find");
         var reader = new OptionReader(Spec);
         input.Register(reader);
@@ -303,6 +320,8 @@ public static class FindCommand
         reader.Switch("--raw-diff", () => rawDiff = true);
         reader.Switch("--navmesh", () => navmesh = true);
         reader.Switch("--stages", () => stages = true);
+        reader.Switch("--template-chain", () => chain = true);
+        reader.Switch("--npc-names", () => npcNames = true);
         reader.Value("--stage-effects", v =>
         {
             effects = true;
@@ -350,6 +369,7 @@ public static class FindCommand
         var kinds = new List<(string Option, string What, string[] Sigs, string Give)>();
         if (questOption != null) kinds.Add((questOption, "quest", ["QUST"], "QUST"));
         if (odds != null) kinds.Add(("--odds", "leveled list", ["LVLI", "LVLN", "LVLB", "LVLP"], "LVLI, LVLN, LVLB or LVLP"));
+        if (chain) kinds.Add(("--template-chain", "character or ship", ["NPC_", "GBFM"], "NPC_ or GBFM"));
         // 0.27.0: --where and --editorid-match list every matching record (FindWhere.cs); all refusals come before any plugin is read
         bool search = wheres.Count > 0 || eidMatch != null || fieldArgs.Count > 0;
         FindWhere.Query? where = null;
@@ -378,7 +398,7 @@ public static class FindCommand
                 cantWhy = $"a record and {opt} together";
                 return 2;
             }
-            var other = full ? "--full" : versions ? "--versions" : refs ? "--refs" : layout ? "--layout" : rawDiff ? "--raw-diff" : navmesh ? "--navmesh" : questOption ?? (odds != null ? "--odds" : null);
+            var other = full ? "--full" : versions ? "--versions" : refs ? "--refs" : layout ? "--layout" : rawDiff ? "--raw-diff" : navmesh ? "--navmesh" : questOption ?? (odds != null ? "--odds" : chain ? "--template-chain" : npcNames ? "--npc-names" : null);
             if (other != null)
             {
                 Console.Error.WriteLine($"{other} doesn't go with {opt} in this version: list the records first, then look one up with find <EditorID> {other}.");
@@ -477,9 +497,20 @@ public static class FindCommand
             cantWhy = "--refs needs a record to look up";
             return 2;
         }
+        if (npcNames)
+        {
+            var with = chain ? "--template-chain" : full ? "--full" : layout ? "--layout" : rawDiff ? "--raw-diff" : navmesh ? "--navmesh" : null;
+            if (with != null)
+            {
+                Console.Error.WriteLine($"--npc-names lists names only, so it doesn't go with {with}: run find once with each.");
+                cantWhy = $"--npc-names with {with}";
+                return 2;
+            }
+            kinds.Add(listing ? ("--npc-names", "plugin's NPCs", ["NPC_"], "NPC_") : ("--npc-names", "form list or leveled NPC list", ["FLST", "LVLN"], "FLST or LVLN"));
+        }
         foreach (var (option, what, sigs, give) in kinds)
         {
-            if (listing)
+            if (listing && option != "--npc-names")
             {
                 // 0.30.0: --stages looks at one quest, and so do --stage-effects and --stage-checks; --odds looks at one list
                 Console.Error.WriteLine($"{option} looks at one {what}: give its EditorID or FormKey with --plugin \"<plugin file>\", or leave out --plugin.");
@@ -493,11 +524,11 @@ public static class FindCommand
                 return 2;
             }
         }
-        if (max != null && !listing && !refs && !checks && odds == null && !search)
+        if (max != null && !listing && !refs && !checks && odds == null && !chain && !npcNames && !search)
         {
             Console.Error.WriteLine("--max limits the whole-plugin listing (--plugin \"<plugin file>\" and no record to look up) " +
-                                    "or the referring records --refs lists, or the records --stage-checks lists, or the lines --odds prints, so it goes with one of those.");
-            cantWhy = "--max without a plugin listing, --refs, --stage-checks or --odds";
+                                    "or the referring records --refs lists, or the records --stage-checks lists, or the lines --odds prints, or the records --template-chain and --npc-names print, so it goes with one of those.");
+            cantWhy = "--max without a plugin listing, --refs, --stage-checks, --odds, --template-chain or --npc-names";
             return 2;
         }
         q ??= "";
@@ -572,6 +603,7 @@ public static class FindCommand
                 var listTargets = input.ArchivePlugins.Count > 0
                     ? lo.Plugins.Where(p => input.ArchivePlugins.Contains(p.FileName, StringComparer.OrdinalIgnoreCase)).ToList()
                     : lo.Plugins.Where(p => p.FileName.Equals(Path.GetFileName(input.Plugin!), StringComparison.OrdinalIgnoreCase)).Take(1).ToList();
+                if (npcNames) return ListNpcNames(lo, listTargets, type, max ?? DefaultMax, json, quiet, version, sw, out resultPrinted, out cantWhy);
                 return ListPlugin(lo, listTargets, type, max ?? DefaultMax, json, quiet, full, layout, rawDiff, navmesh, version, sw, out resultPrinted, out cantWhy);
             }
 
@@ -695,10 +727,19 @@ public static class FindCommand
                 var ids = lo.Plugins.Select(p => (IStarfieldModGetter)p.Mod).ToImmutableLinkCache<IStarfieldMod, IStarfieldModGetter>(LinkCachePreferences.OnlyIdentifiers());
                 foreach (var m in matches) m.Odds = ListOdds.Run(new(m.Key, level, lo.Plugins, ids));
             }
+            if (chain || npcNames)
+            {
+                // --template-chain and --npc-names (0.36.1)
+                var settings = new TemplateChainSettings(lo.Plugins, quiet || json ? null : Console.Error.WriteLine);
+                foreach (var m in matches)
+                    if (chain) m.TemplateChain = TemplateChain.Run(settings, m.Key);
+                    else m.NpcNames = TemplateChain.NamesOfList(settings, m.Key);
+            }
             var view = new View(input.Plugin != null ? Path.GetFileName(input.Plugin) : null,
                 lo.Plugins.Select(p => p.FileName).ToHashSet(StringComparer.OrdinalIgnoreCase), max ?? DefaultMax, max ?? ListOdds.DefaultMax);
             resultPrinted = true;
-            var code = matches.Any(m => m.Odds?.Problem != null) ? 1 : 0;   // --odds on a list that is deleted or can't be read
+            // --odds on a list that is deleted or can't be read, and the same for --template-chain and --npc-names
+            var code = matches.Any(m => (m.Odds?.Problem ?? m.TemplateChain?.Problem ?? m.NpcNames?.Problem) != null) ? 1 : 0;
             if (json) Console.WriteLine(Json(version, q, type, source, lo.Plugins.Count, matches, "found", null, view: view));
             else
             {
@@ -712,6 +753,8 @@ public static class FindCommand
                                   (matches.Sum(m => m.StageEffects?.NotRead ?? 0) is > 0 and var notRead ? $", {notRead} fragment{(notRead == 1 ? "" : "s")} not read" : "") +
                                   string.Concat(matches.Where(m => m.StageChecks != null).Select(m => $"; {StageUsers.Summary(m.StageChecks!)}")) +
                                   string.Concat(matches.Where(m => m.Odds != null).Select(m => $"; {SafeText.OneLine(ListOdds.Summary(m.Odds!))}")) +
+                                  string.Concat(matches.Where(m => m.TemplateChain != null).Select(m => $"; {TemplateChain.Summary(m.TemplateChain!)}")) +
+                                  string.Concat(matches.Where(m => m.NpcNames != null).Select(m => $"; {TemplateChain.Summary(m.NpcNames!)}")) +
                                   $" ({sw.Elapsed.TotalSeconds:F0} s)");
             }
             Log.Write($"result: found {matches.Count}, exit code {code}, {sw.Elapsed.TotalSeconds:F1} s");
@@ -1115,6 +1158,38 @@ public static class FindCommand
         return 0;
     }
 
+    /// <summary>find --plugin with --npc-names and no record (0.36.1): the name of every NPC each listed plugin holds.</summary>
+    static int ListNpcNames(LoadOrderSetup lo, List<PluginInfo> targets, string? type, int max, bool json, bool quiet, string version, Stopwatch sw,
+                            out bool resultPrinted, out string cantWhy)
+    {
+        cantWhy = "";
+        var name = string.Join(", ", targets.Select(t => t.FileName));
+        var settings = new TemplateChainSettings(lo.Plugins, quiet || json ? null : Console.Error.WriteLine);
+        var lists = targets.Select(t => TemplateChain.NamesOfPlugin(settings, t.FileName)).ToList();
+        var found = lists.Any(l => l.Rows.Count > 0);
+        resultPrinted = true;
+        if (json) Console.WriteLine(Json(version, null, type, lo.OrderSource, lo.Plugins.Count, [], found ? "found" : "not found", null, root =>
+        {
+            root["plugin"] = name;
+            root["plugins"] = new JsonArray(targets.Select(t => (JsonNode)t.FileName).ToArray());
+            root["npcNames"] = new JsonArray(lists.Select(l => (JsonNode)TemplateChain.Json(l, max)).ToArray());
+        }));
+        else
+        {
+            if (!quiet) Console.WriteLine($"sf-mod-check {version} find: the name of every NPC in {SafeText.OneLine(name)} (load order: {lo.OrderSource})");
+            foreach (var l in lists)
+            {
+                Console.WriteLine();
+                foreach (var line in TemplateChain.Lines(l, max)) Console.WriteLine(line);
+            }
+            Console.WriteLine();
+            var text = string.Join("; ", lists.Select(l => $"{l.Of}: {TemplateChain.Summary(l)}"));
+            Console.WriteLine(found ? $"RESULT: FOUND ({text}) ({sw.Elapsed.TotalSeconds:F0} s)" : $"RESULT: NOT FOUND (no NPC in {text})");
+        }
+        Log.Write($"result: {lists.Sum(l => l.Rows.Count)} NPC name(s) in {name}, exit code {(found ? 0 : 1)}, {sw.Elapsed.TotalSeconds:F1} s");
+        return found ? 0 : 1;
+    }
+
     static void ListJson(JsonObject root, string plugin, List<PluginInfo> targets, int total, List<(string Type, int Count)> byType)
     {
         root["plugin"] = plugin;
@@ -1160,6 +1235,10 @@ public static class FindCommand
         public StageUsersResult? StageChecks;
         /// <summary>--odds (0.36.1): what the leveled list can give, or null without it.</summary>
         public ListOddsResult? Odds;
+        /// <summary>--template-chain (0.36.1): where the NPC's or ship's parts come from, or null without it.</summary>
+        public TemplateChainResult? TemplateChain;
+        /// <summary>--npc-names (0.36.1): the names of the NPCs in the list, or null without it.</summary>
+        public TemplateNamesResult? NpcNames;
         /// <summary>0.32.0: the earlier plugins whose copies gave the fields a partial winning copy leaves out (empty when
         /// the winner is a full copy).</summary>
         public List<string> FieldsFrom = new();
@@ -1475,6 +1554,10 @@ public static class FindCommand
             Console.WriteLine("  stage checks: " + string.Join(Environment.NewLine + "  ", StageUsers.Lines(m.StageChecks, view.MaxRefs)));
         if (m.Odds != null && view != null)   // --odds (0.36.1)
             Console.WriteLine("  odds: " + string.Join(Environment.NewLine + "  ", ListOdds.Lines(m.Odds, view.MaxOdds)));
+        if (m.TemplateChain != null && view != null)   // --template-chain (0.36.1)
+            Console.WriteLine("  template chain: " + string.Join(Environment.NewLine + "  ", TemplateChain.Lines(m.TemplateChain, view.MaxRefs)));
+        if (m.NpcNames != null && view != null)   // --npc-names (0.36.1)
+            Console.WriteLine("  " + string.Join(Environment.NewLine + "  ", TemplateChain.Lines(m.NpcNames, view.MaxRefs)));
         if (m.Layout != null) foreach (var l in RecordLayouts.Lines(m.Layout)) Console.WriteLine(l);   // --layout (0.22.0)
         if (m.RawDiff != null) foreach (var l in RawDiffs.Lines(m.RawDiff)) Console.WriteLine(l);   // --raw-diff (0.31.0)
         if (m.Navmesh != null) foreach (var l in Navmeshes.Lines(m.Navmesh)) Console.WriteLine(l);   // --navmesh (0.31.0)
@@ -1521,7 +1604,8 @@ public static class FindCommand
             foreach (var l in FindTree.Lines(m.Tree, m.TreeNotShown, "    ", m.Winner.Rec is IQuestGetter && m.Stages == null)) Console.WriteLine(l);
             return;
         }
-        if (m.Fields.Count == 0 || m.Stages != null || m.StageEffects != null || m.StageChecks != null || m.Odds != null) return;   // --stages (0.30.0), --stage-effects, --stage-checks and --odds replace the fields block
+        if (m.Fields.Count == 0 || m.Stages != null || m.StageEffects != null || m.StageChecks != null || m.Odds != null ||
+            m.TemplateChain != null || m.NpcNames != null) return;   // --stages (0.30.0) and the 0.36.1 views of one record replace the fields block
         Console.WriteLine("  fields:");
         foreach (var (f, v) in m.Fields.Take(MaxFieldLines))
         {
@@ -1583,6 +1667,8 @@ public static class FindCommand
                 if (m.StageEffects != null) o["stageEffects"] = StageEffects.Json(m.StageEffects);   // --stage-effects (0.36.1)
                 if (m.StageChecks != null) o["stageChecks"] = StageUsers.Json(m.StageChecks, view?.MaxRefs ?? DefaultMax);   // --stage-checks (0.36.1)
                 if (m.Odds != null) o["odds"] = ListOdds.Json(m.Odds);   // --odds (0.36.1)
+                if (m.TemplateChain != null) o["templateChain"] = TemplateChain.Json(m.TemplateChain, view?.MaxRefs ?? DefaultMax);   // --template-chain (0.36.1)
+                if (m.NpcNames != null) o["npcNames"] = TemplateChain.Json(m.NpcNames, view?.MaxRefs ?? DefaultMax);   // --npc-names (0.36.1)
                 if (m.Layout != null) o["layout"] = RecordLayouts.Json(m.Layout);   // --layout (0.22.0)
                 if (m.RawDiff != null) o["rawDiff"] = RawDiffs.Json(m.RawDiff);   // --raw-diff (0.31.0)
                 if (m.Navmesh != null) o["navmesh"] = Navmeshes.Json(m.Navmesh);   // --navmesh (0.31.0)
