@@ -47,6 +47,30 @@ public class FatalTests
         Assert.Equal("RESULT: CANNOT CHECK (an error that could not be described)", Fatal.ResultLine(new IOException(), () => throw new FormatException()));
     }
 
+    // A run that ran out of memory while Mutagen looked for text in an archive said "BSA failed to parse for string file",
+    // which blames a sound archive. Run in this process, so the test can put such an error in the check's way.
+    [Theory]
+    [InlineData(true, "it ran out of memory; close other programs and try again")]
+    [InlineData(false, "InsufficientExecutionStackException: made-up deep record")]
+    public void Check_says_when_it_ran_out_of_memory_whatever_error_wraps_it(bool memory, string why)
+    {
+        using var w = new World();
+        var path = w.Build("memory");
+        var (oldOut, oldErr, output) = (Console.Out, Console.Error, new StringWriter());
+        object? code;
+        try
+        {
+            Console.SetOut(output); Console.SetError(new StringWriter());
+            Assets.AfterIndex = () => throw (memory
+                ? new IOException("BSA failed to parse for string file", new OutOfMemoryException())
+                : new InsufficientExecutionStackException("made-up deep record"));
+            code = typeof(Checker).Assembly.EntryPoint!.Invoke(null, [new[] { "check", path, "--data", w.Dir, "--no-hints" }]);
+        }
+        finally { Assets.AfterIndex = null; Console.SetOut(oldOut); Console.SetError(oldErr); }
+        Assert.Equal(2, code);
+        Assert.Contains($"RESULT: CANNOT CHECK {Path.GetFileName(path)} ({why})", output.ToString());
+    }
+
     // Code review 0.5.2: after the RESULT line nothing may escape (a closed stderr pipe would print a second RESULT).
     [Fact]
     public void Nothing_escapes_the_writes_after_the_result_line()

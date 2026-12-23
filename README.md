@@ -298,7 +298,7 @@ For every command, `--help`, `-h` and `<command> --help` print the help on stdou
 A record Mutagen can't read is listed as a finding and the check carries on. Since 0.36.0 `check` also reads every
 field of every record once and names each record with a field that stops Mutagen (a `[read]` WARNING). A field Mutagen
 drops without an error isn't found that way. Running out of memory is
-different: the check stops with `CANNOT CHECK` and exit code 2, so a result is never shown for a check that didn't
+different: the check stops with `CANNOT CHECK (it ran out of memory ...)` and exit code 2, so a result is never shown for a check that didn't
 finish.
 
 Scripts should read the exit code and the lines that start with `ERROR `, `WARNING ` and `RESULT: `. Other lines

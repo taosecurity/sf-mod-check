@@ -16,17 +16,25 @@ public static class Fatal
     /// folder), so no part of a run goes on without the game's plugins. Wrapped errors count: the inner exceptions are followed (reflection wraps an error
     /// from a property getter in TargetInvocationException), and so is every inner exception of an AggregateException,
     /// not only the first.</summary>
-    public static bool IsFatal(Exception? e) => IsFatal(e, 0);
+    public static bool IsFatal(Exception? e) =>
+        Holds(e, x => x is MemoryLimitException or OutOfMemoryException or InsufficientExecutionStackException or MirrorException, 0);
 
-    static bool IsFatal(Exception? e, int depth)
+    /// <summary>Why a run stopped, for its RESULT line. Running out of memory is named also when another error wraps it:
+    /// Mutagen's "BSA failed to parse for string file" was the reason given on a sound archive (0.36.1).</summary>
+    public static string Why(Exception e) =>
+        Holds(e, x => x is OutOfMemoryException, 0)
+            ? "it ran out of memory; close other programs and try again"
+            : $"{e.GetType().Name}: {SafeText.OneLine(e.Message)}";
+
+    static bool Holds(Exception? e, Func<Exception, bool> wanted, int depth)
     {
         // depth: a guard against an exception chain that loops back on itself; real chains are a few levels deep
         for (var x = e; x is not null && depth < 64; x = x.InnerException, depth++)
         {
-            if (x is MemoryLimitException or OutOfMemoryException or InsufficientExecutionStackException or MirrorException) return true;
+            if (wanted(x)) return true;
             if (x is AggregateException ag)
                 foreach (var inner in ag.InnerExceptions)
-                    if (IsFatal(inner, depth + 1)) return true;
+                    if (Holds(inner, wanted, depth + 1)) return true;
         }
         return false;
     }
