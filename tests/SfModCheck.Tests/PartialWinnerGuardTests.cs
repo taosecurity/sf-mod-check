@@ -29,7 +29,9 @@ namespace SfModCheck.Tests;
 /// 1 triangle); navmesh info map PG_Navi (one entry for PG_Navm); misc item PG_Gem "Made-up base gem" (value 7).
 /// PgPartial.esm (light) overrides PG_Misc, PG_List, PG_Quest, PG_Navm and PG_Navi with partial forms that hold only
 /// their EditorID (PG_Quest also its script data with a second fragment, for stage 20; PG_Navm no geometry; PG_Navi no
-/// entries), and PG_Gem with a partial form that holds not even its EditorID.</summary>
+/// entries), and PG_Gem with a partial form that holds not even its EditorID. The same for the 0.36.1 options: package
+/// PG_Pack (a condition on stage 20 of PG_Quest), leveled item list PG_Drops (one entry, PG_Gem), and NPC PG_Guard,
+/// which takes its name from PG_Boss "Made-up base boss".</summary>
 public sealed class PartialGame : Sandbox
 {
     static readonly WriteOptions NoGap = new() { GapCheck = false, FixEffects = false };
@@ -90,6 +92,19 @@ public sealed class PartialGame : Sandbox
         gem.Name = "Made-up base gem";
         gem.Value = 7;
         Gem = gem.FormKey;
+        var done = new GetStageDoneConditionData { SecondParameter = 20 };
+        done.FirstParameter.Link.SetTo(Quest);
+        var pack = b.Packages.AddNew("PG_Pack");
+        pack.Conditions.Add(new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = done });
+        var drops = b.LeveledItems.AddNew("PG_Drops");
+        var drop = new LeveledItemEntry { Level = 1, Count = 1 };
+        drop.Reference.SetTo(Gem);
+        drops.Entries = [drop];
+        var boss = b.Npcs.AddNew("PG_Boss");
+        boss.Name = "Made-up base boss";
+        var guard = b.Npcs.AddNew("PG_Guard");
+        guard.UseTemplateActors = Npc.TemplateActorType.BaseData;
+        guard.DefaultTemplate.SetTo(boss);
         using (var g = new GameData(Data)) PluginWriter.Write(b, Data, g, NoGap);
 
         using (var g = new GameData(Data))
@@ -113,6 +128,16 @@ public sealed class PartialGame : Sandbox
             nm.NavmeshGeometry = null;
             nm.MajorRecordFlagsRaw |= Partial;
             p.NavigationMeshInfoMaps.Add(new NavigationMeshInfoMap(Navi, StarfieldRelease.Starfield) { EditorID = "PG_Navi", MajorRecordFlagsRaw = Partial });
+            var pk = p.Packages.GetOrAddAsOverride(bm.Packages.First());
+            pk.Conditions.Clear();
+            pk.MajorRecordFlagsRaw |= Partial;
+            var dr = p.LeveledItems.GetOrAddAsOverride(bm.LeveledItems.First());
+            dr.Entries!.Clear();
+            dr.MajorRecordFlagsRaw |= Partial;
+            var gu = p.Npcs.GetOrAddAsOverride(bm.Npcs.First(x => x.EditorID == "PG_Guard"));
+            gu.UseTemplateActors = 0;
+            gu.DefaultTemplate.Clear();
+            gu.MajorRecordFlagsRaw |= Partial;
             PluginWriter.Write(p, Data, g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName("PgBase.esm")] });
         }
         PartialPath = Path.Combine(Data, "PgPartial.esm");
@@ -149,7 +174,8 @@ public class PartialWinnerGuardTests(PartialGame game) : IClassFixture<PartialGa
         ["--full"] = "full", ["--versions"] = "versions", ["--refs"] = "refs", ["--layout"] = "layout",
         ["--raw-diff"] = "raw-diff", ["--navmesh"] = "navmesh", ["--stages"] = "stages", ["--where"] = "where",
         ["--editorid-match"] = "editorid-match", ["--fields"] = "fields", ["--tsv"] = "tsv", ["--json"] = "json",
-        ["--plugin"] = "plugin",
+        ["--plugin"] = "plugin", ["--from"] = "from", ["--stage-effects"] = "stage-effects", ["--stage-checks"] = "stage-checks",
+        ["--odds"] = "odds", ["--template-chain"] = "template-chain", ["--npc-names"] = "npc-names",
         // options that read no record fields (they pick the load order, the records or the output's form)
         ["--type"] = "-", ["--plugins"] = "-", ["--mo2"] = "-", ["--profile"] = "-", ["--data"] = "-", ["--extra-data"] = "-",
         ["--masters-dir"] = "-", ["--max"] = "-", ["--quiet"] = "-", ["--verbose"] = "-", ["--log"] = "-",
@@ -224,7 +250,8 @@ public class PartialWinnerGuardTests(PartialGame game) : IClassFixture<PartialGa
     }
 
     public static IEnumerable<object[]> Cases() =>
-        new[] { "fields-block", "full", "versions", "refs", "layout", "raw-diff", "navmesh", "stages", "where", "editorid-match", "fields", "tsv", "json", "plugin" }
+        new[] { "fields-block", "full", "versions", "refs", "layout", "raw-diff", "navmesh", "stages", "where", "editorid-match", "fields", "tsv", "json", "plugin",
+                "from", "stage-effects", "stage-checks", "odds", "template-chain", "npc-names" }
             .Select(c => new object[] { c });
 
     [Theory]
@@ -276,6 +303,68 @@ public class PartialWinnerGuardTests(PartialGame game) : IClassFixture<PartialGa
                 t = Norm(o);
                 Assert.Contains($"PG_Misc {misc} MISC \"Made-up base misc\"\n", t);
                 Assert.Contains("    Value: 25\n", t);
+                break;
+            }
+            case "from":
+            {
+                var list = Path.Combine(game.Dir, "records.txt");
+                File.WriteAllLines(list, ["PG_Misc", game.Gem.ToString()]);
+                var (code, o, e) = game.Find("--from", list);
+                Assert.True(code == 0, o + e);
+                var t = Norm(o);
+                Assert.Contains($"PG_Misc {misc} MISC \"Made-up base misc\"\n", t);
+                Assert.Contains("    Value: 25\n", t);
+                Assert.Contains("    Value: 7\n", t);
+                (code, o, e) = game.Find("--from", list, "--full", "--json");
+                Assert.True(code == 0, o + e);
+                var m = JsonDocument.Parse(o).RootElement.GetProperty("matches")[0];
+                Assert.Equal("PgBase.esm", Assert.Single(m.GetProperty("fieldsFrom").EnumerateArray()).GetString());
+                Assert.Contains("\"25\"", m.GetProperty("tree").GetRawText());
+                break;
+            }
+            case "stage-effects":
+            {
+                // the base copy's stage 10 and the partial copy's own fragment for stage 20
+                var (code, o, e) = game.Find("PG_Quest", "--stage-effects", "10-20");
+                Assert.True(code == 0, o + e);
+                var t = Norm(o);
+                Assert.Contains("PG:QF_Quest.Fragment_Stage_0010_Item_00", t);
+                Assert.Contains("PG:QF_Quest.Fragment_Stage_0020_Item_00", t);
+                Assert.DoesNotContain("the quest has no stage", t);
+                break;
+            }
+            case "stage-checks":
+            {
+                var (code, o, e) = game.Find("PG_Quest", "--stage-checks", "20");
+                Assert.True(code == 0, o + e);
+                var t = Norm(o);
+                Assert.Contains("PG_Pack [", t);
+                Assert.DoesNotContain("the quest has no stage", t);
+                break;
+            }
+            case "odds":
+            {
+                // how the game merges a partial leveled list isn't known, so the base copy counts and the report says so
+                var (code, o, e) = game.Find("PG_Drops", "--odds", "1");
+                Assert.True(code == 0, o + e);
+                var t = Norm(o);
+                Assert.Contains($"1. 100%  [{game.Gem}]", t);   // a link to a partial winner that holds no EditorID prints without one, everywhere in find
+                Assert.Contains("in PgPartial.esm is a partial form; its changes aren't counted", t);
+                break;
+            }
+            case "template-chain":
+            {
+                var (code, o, e) = game.Find("PG_Guard", "--template-chain");
+                Assert.True(code == 0, o + e);
+                Assert.Contains("Made-up base boss", o);
+                break;
+            }
+            case "npc-names":
+            {
+                var (code, o, e) = game.FindPlugin("--npc-names");
+                Assert.True(code == 0, o + e);
+                Assert.Contains("PG_Guard", o);
+                Assert.Contains("Made-up base boss", o);
                 break;
             }
             case "full":
