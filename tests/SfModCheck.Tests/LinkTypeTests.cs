@@ -249,6 +249,35 @@ public class LinkTypeTests
         Assert.EndsWith($", a REFR, where it expects PlacedNpc (ACHR; field {field})", f.Text);
     }
 
+    // The field holds a small number, which Mutagen reads as a link to the first master: 12 (0C) was a link to nothing and
+    // 20 (14) a link to the player. The same ID in another field, and a real ID in this one, are still tested.
+    [Theory]
+    [InlineData(0x0C, false, 0)]
+    [InlineData(0x14, false, 0)]
+    [InlineData(0x0C, true, 2)]    // the door's link and the snap link's are one and the same in Mutagen's list
+    [InlineData(0x14, true, 1)]
+    [InlineData(0x900, false, 1)]
+    public void A_snap_links_number_is_no_link(int number, bool alsoDoor, int errors)
+    {
+        using var w = new World();
+        var noGap = new WriteOptions { GapCheck = false, FixEffects = false };
+        using (var g = new GameData(w.Dir)) PluginWriter.Write(Plugin.New("Starfield.esm", PluginStyle.Full, "test", "made-up base game"), w.Dir, g, noGap);
+        w.Game.Open("Starfield.esm");
+        var target = new FormKey(ModKey.FromFileName("Starfield.esm"), (uint)number);
+        var links = Links(w.Check(w.Build("snapnumber", m =>
+        {
+            Add(m, "placed", default);
+            var r = (PlacedObject)m.Cells.Records[0].SubBlocks[0].Cells[0].Temporary[0];
+            var snap = new SnapLink();
+            snap.LinkedReference.SetTo(target);
+            r.SnapLinks = [snap];
+            if (alsoDoor) r.TeleportDestination = new TeleportDestination { Door = target.ToLink<IPlacedObjectGetter>() };
+        })));
+        Assert.Equal(errors, links.Count);
+        Assert.All(links, f => Assert.Equal("ERROR", f.Severity));
+        Assert.DoesNotContain(links, f => f.Text.Contains("SnapLink"));
+    }
+
     /// <summary>Every field of Mutagen's records, with every record type: where the declared type is one plain type, nothing
     /// leaves a doubt.</summary>
     [Fact]

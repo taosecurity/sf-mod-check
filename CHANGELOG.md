@@ -19,6 +19,7 @@
 
 - **`triage` reads a game archive again once it can be read.** When one of the game's archives couldn't be read (another program had it locked, or a permission was missing), the saved list of the game's files kept that answer after the cause was gone. Such a list is now built again.
 - **`text` names a string it can't read.** Such a string was only in the log. It is now a `not read:` line of the plugin, and in `unread` in the JSON.
+- **`check` no longer takes a snap link's number for a link.** A placed object's snap link holds a small number (up to 11 in the official masters). `check` read it as a link to one of the game's records, so a snap link with a higher number, such as 12, 14 or 20, was a false ERROR in the links check. No mod checked for this goes above 10.
 - **`edit` stops when it would read an out-of-date copy of its plugin.** With `SFMODCHECK_MIRROR` set, a plugin in the Data folder is read from a copy. When that copy was older than the plugin (another program held the plugin open, or another sf-mod-check run was still updating the copies), `edit` only warned and built the new file from the older version. It now writes nothing, names the plugin and ends with exit code 2. Every other command still reads the older copy with the warning, and a plugin outside the Data folder is never copied. If you used `edit` with `SFMODCHECK_MIRROR` in 0.33.0 to 0.36.0 and saw a "mirror" warning, run it again.
 
 ## 0.36.0 (2026-12-22)
