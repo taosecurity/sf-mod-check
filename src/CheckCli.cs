@@ -33,6 +33,7 @@ public static class CheckCli
         "       sf-mod-check find --type <SIG> --where \"<field> <op> [<value>]\"... [--editorid-match <regex>] [--plugins <Plugins.txt> | --plugin <file>] [--max <n>] [--json] [...]   (sf-mod-check find --help)\n" +
         "       sf-mod-check overrides [--plugins <Plugins.txt> | --mo2 <MO2 folder> | --plugin <plugin or archive>...] [--type <SIG>,...] [--min <n>] [--records <file>] [--json] [...]   (sf-mod-check overrides --help)\n" +
         "       sf-mod-check summary <plugin or archive> [--data <Data folder>] [--masters-dir <folder>]... [--max <n>] [--json] [...]   (sf-mod-check summary --help)\n" +
+        "       sf-mod-check flags <plugin or archive>... [--record <EditorID or FormKey>] [--type <SIG>] [--max <n>] [--json] [...]   (sf-mod-check flags --help)\n" +
         "       sf-mod-check text <plugin | archive> [--data <Data folder>] [--masters-dir <folder>]... [--type <SIG>,...] [--json] [--out <file>] [...]   (sf-mod-check text --help)\n" +
         "       sf-mod-check cell <cell> | --ref <reference> | --near <worldspace> <x> <y> <radius> | --near-ref <reference> <radius> [--plugins <Plugins.txt> | --plugin <file>] [--max <n>] [--json] [...]   (sf-mod-check cell --help)\n" +
         "       sf-mod-check lines <NPC EditorID | FormKey | FormID> [--plugin <plugin file or archive>] [--type <name>] [--json] [...]   (sf-mod-check lines --help)\n" +

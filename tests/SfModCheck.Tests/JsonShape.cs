@@ -14,6 +14,7 @@ static class JsonShape
         "string" => kind == JsonValueKind.String,
         "string?" => kind is JsonValueKind.String or JsonValueKind.Null,
         "number" => kind == JsonValueKind.Number,
+        "number?" => kind is JsonValueKind.Number or JsonValueKind.Null,
         "bool" => kind is JsonValueKind.True or JsonValueKind.False,
         "array" => kind == JsonValueKind.Array,
         "array?" => kind is JsonValueKind.Array or JsonValueKind.Null,

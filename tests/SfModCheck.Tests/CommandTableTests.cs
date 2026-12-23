@@ -278,6 +278,7 @@ public class CommandTableTests
         Assert.Equal($"{LinesCommand.DefaultMax}", LinesCommand.Spec.Option("--max")!.Default);
         Assert.Equal($"{ScenesCommand.DefaultMax}", ScenesCommand.Spec.Option("--max")!.Default);
         Assert.Equal($"{SummaryCommand.DefaultMax}", SummaryCommand.Spec.Option("--max")!.Default);
+        Assert.Equal($"{FlagsCommand.DefaultMax}", FlagsCommand.Spec.Option("--max")!.Default);
         Assert.Equal($"{OverridesCommand.DefaultMax}", OverridesCommand.Spec.Option("--max")!.Default);
         Assert.Contains($"the limit is {FindCommand.DefaultMax}", FindCommand.Spec.Option("--max")!.Help);
         Assert.Equal(PatchCommand.DefaultName, PatchCommand.Spec.Option("--name")!.Default);
