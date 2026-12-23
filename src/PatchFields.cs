@@ -1,5 +1,6 @@
 // The fields a conflict patch would lose (0.36.1). Mutagen doesn't know every field of every record: it reads past one it
 // doesn't know (a spell's MDOB, a load screen's NNAM) and never writes it, so the patch, which loads last, would undo it.
+// It also reads a reflection field (REFL) over 65,535 bytes as empty, and writes it empty.
 // Each plugin's copy that a patched record is made from is written here on its own, as the patch writes it, and its fields
 // are counted against the ones in the plugin file. That needs no list of fields. The copies are compared and not the
 // finished record, because a change the patch brings back can take a field away on purpose.
@@ -52,13 +53,15 @@ static class PatchFields
         return lost.Count == 0 ? null : $"field{(lost.Count == 1 ? "" : "s")} {string.Join(", ", lost.Select(f => SafeText.OneLine(f)))} from {source.Name} can't be written";
     }
 
-    /// <summary>The fields in the plugin file's copy of a record (loaded into source) that Mutagen doesn't know: it writes
-    /// fewer of them than the file has. The patch would lose them, and Mutagen's view of the record lacks them (ItmFields).</summary>
+    /// <summary>The fields in the plugin file's copy of a record (loaded into source) that Mutagen doesn't know, or reads as
+    /// empty: it writes fewer of them than the file has, or fewer that hold data. The patch would lose them, and Mutagen's
+    /// view of the record lacks them (ItmFields).</summary>
     internal static List<string> NotWritten(IMajorRecordGetter copy, PatchLinks.Source source)
     {
-        var written = Written(copy, source.Package).CountBy(f => f.Sig).ToDictionary();
-        return source.Records[copy.FormKey].Fields.CountBy(f => f.Sig)
-            .Where(f => written.GetValueOrDefault(f.Key) < f.Value && !(copy is IWorldspaceGetter && NotCopied.Contains(f.Key)))
+        var written = Written(copy, source.Package).ToLookup(f => f.Sig, f => f.Data.Length > 0);
+        return source.Records[copy.FormKey].Fields.GroupBy(f => f.Sig, f => f.Data.Length > 0)
+            .Where(f => (written[f.Key].Count() < f.Count() || written[f.Key].Count(full => full) < f.Count(full => full))
+                && !(copy is IWorldspaceGetter && NotCopied.Contains(f.Key)))
             .Select(f => f.Key).ToList();
     }
 

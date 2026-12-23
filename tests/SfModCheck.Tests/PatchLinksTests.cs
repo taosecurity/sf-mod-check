@@ -36,6 +36,7 @@ public class PatchLinksTests
             var spell = b.Spells.AddNew("B_Spell"); spell.Name = "Spell"; spell.Description = "Words";
             var ench = b.ObjectEffects.AddNew("B_Ench"); ench.Name = "Ench";
             b.Hazards.AddNew("B_Hazard").Name = "Hazard";
+            b.WeatherSettings.AddNew("B_Weather"); b.WeatherSettings.AddNew("B_Weather2");
             var msg = b.Messages.AddNew("B_Msg"); msg.Name = "Title"; msg.Description = "Text";
             var screen = b.LoadScreens.AddNew("B_Screen"); screen.Description = "Words";
             var recipe = b.ConstructibleObjects.AddNew("B_Recipe"); recipe.Description = "Words";
@@ -80,6 +81,14 @@ public class PatchLinksTests
             }
             raw.Splice(replace);
             raw.Write(path);
+        }
+
+        /// <summary>A reflection field with this many bytes of data.</summary>
+        public static byte[] Refl(int size, byte value)
+        {
+            var data = new byte[size];
+            Array.Fill(data, value);
+            return [.. "BETH"u8, .. Id(8), .. Id(4), .. Id(1), .. "OBJT"u8, .. Id((uint)size), .. data];
         }
 
         /// <summary>Damages a mod's record: after its last field comes one Mutagen doesn't know, whose size runs past the record's end.</summary>
@@ -419,6 +428,27 @@ public class PatchLinksTests
         Assert.Matches($@"(?m)^NOT KEPT: \w+ {record} \[\w{{6}}:Base.esm\]: field {sig} from {holder} can't be written", stdout);
         Assert.Contains($"field {sig} from {holder} can't be written", game.Report);
         Assert.Equal(["B_Misc"], game.Records);
+    }
+
+    /// <summary>Mutagen reads a reflection field over 65,535 bytes as empty, and the patch held it empty with RESULT: OK. A
+    /// smaller one beside it is written whole.</summary>
+    [Fact]
+    public void A_field_that_would_be_written_empty_is_refused_and_named()
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(4);
+            foreach (var record in new[] { "B_Weather", "B_Weather2" }) b.Top<WeatherSetting>(record).ReflectionParent.SetTo(FormKey.Factory("000801:Base.esm"));
+        });
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<WeatherSetting>("B_Weather"); b.Top<WeatherSetting>("B_Weather2"); },
+            null, ("B_Weather", "REFL", _ => Game.Refl(76000, 9)), ("B_Weather2", "REFL", _ => Game.Refl(4000, 9)));
+        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
+        Assert.True(code == 2, stdout + stderr);
+        Assert.StartsWith("RESULT: INCOMPLETE, patch ", ExeTests.ResultLine(stdout));
+        Assert.Matches(@"(?m)^NOT KEPT: \w+ B_Weather \[\w{6}:Base.esm\]: field REFL from Late.esm can't be written", stdout);
+        Assert.Equal(["B_Weather2"], game.Records);
+        Assert.Equal(Game.Refl(4000, 9), RawPlugin.Read(game.PatchFile).Records().Single(r => Edid(r) == "B_Weather2").Subrecords().Single(s => s.Sig == "REFL").Data);
     }
 
     /// <summary>Such a field in a cell that is in the patch only as the parent of a patched object: the object goes with it.</summary>

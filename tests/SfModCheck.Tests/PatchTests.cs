@@ -243,7 +243,7 @@ public class PatchTests
         Assert.Contains("Mutagen can't read ModC.esm's copy", stdout + stderr);
     }
 
-    // 0.36.1 (check CR19, N4): a pick of the whole record got the general text ("no planned change of the patch ...") in
+    // 0.36.1: a pick of the whole record got the general text ("no planned change of the patch ...") in
     // place of the reason. With a copy that can be read, the pick is used.
     [Theory]
     [InlineData("")]
@@ -264,7 +264,7 @@ public class PatchTests
         Assert.False(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")));
     }
 
-    // 0.36.1 (check CR19, N2): the last copy of the item is cut short in one field (XALG), so the record can't be built.
+    // 0.36.1: the last copy of the item is cut short in one field (XALG), so the record can't be built.
     // The "Not built" row gave Mutagen's error alone, which names neither the plugin nor the field.
     [Theory]
     [InlineData(true)]
@@ -333,7 +333,7 @@ public class PatchTests
         Assert.DoesNotContain("ully compared", run.Stdout + File.ReadAllText(Path.Combine(game.Out, "patch-report.md")));
     }
 
-    // 0.36.1 (check CR19, N3): an ordinary conflict on an item whose copy in ModC can't be read was left out, and with --quiet
+    // 0.36.1: an ordinary conflict on an item whose copy in ModC can't be read was left out, and with --quiet
     // nothing said so. A run that this copy can't touch still ends with exit code 0.
     [Fact]
     public void A_conflict_left_out_because_of_an_unreadable_copy_is_named()

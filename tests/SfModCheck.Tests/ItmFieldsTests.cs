@@ -72,6 +72,20 @@ public class ItmFieldsTests
         Assert.Equal("01080001", Hex(Path.Combine(game.Dir, "clean-Early.esm", "Early.esm"), record, sig));
     }
 
+    /// <summary>Mutagen reads a reflection field over 65,535 bytes as empty, so a change in one looked like none. With the same
+    /// bytes in both plugins the override is still an ITM.</summary>
+    [Fact]
+    public void A_change_in_a_field_mutagen_reads_as_empty_is_no_itm()
+    {
+        using var game = new Game();
+        static void Weathers(PatchLinksTests.Builder b) { b.Fill(4); b.Top<WeatherSetting>("B_Weather"); b.Top<WeatherSetting>("B_Weather2"); }
+        game.Mod("Early.esm", PluginStyle.Full, Weathers, null, ("B_Weather", "REFL", _ => Game.Refl(76000, 7)), ("B_Weather2", "REFL", _ => Game.Refl(76000, 7)));
+        // the misc item's link keeps Early.esm a master
+        game.Mod("Late.esm", PluginStyle.Full, b => { Weathers(b); b.Top<MiscItem>("B_Misc").Keywords = [Early(0x800)]; }, ["Early.esm"],
+            ("B_Weather", "REFL", _ => Game.Refl(76000, 9)), ("B_Weather2", "REFL", _ => Game.Refl(76000, 7)));
+        Assert.Equal(["B_Weather2"], Itms(game, "Late.esm", "Base.esm", "Early.esm", "Late.esm"));
+    }
+
     /// <summary>One link has two numbers in two plugins, and one number is two links: Early.esm is master 01 in its own file and
     /// 02 in Late.esm, where 01 is Extra.esm.</summary>
     [Theory]

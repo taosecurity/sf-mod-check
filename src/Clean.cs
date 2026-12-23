@@ -408,7 +408,7 @@ public static class Clean
     }
 
     /// <summary>0.36.1: the cell that stops the read when Mutagen doesn't name the record, as for an exterior cell or a
-    /// worldspace's persistent cell (check CR19, N1): its FormKey, EditorID, field and Mutagen's message. Null when no
+    /// worldspace's persistent cell: its FormKey, EditorID, field and Mutagen's message. Null when no
     /// single cell is the cause. Hiding more cells never brings the error back, so the smallest number of cells that must
     /// be hidden, from the first in the file, is found by halving: the last of them is the cell.</summary>
     static (FormKey?, string?, string?, string)? CellThatStops(byte[] bytes, string selfName, BinaryReadParameters read, Func<FormKey, List<RawRecord>?> rawOf, IReadOnlySet<(string Sig, uint FormId)> masked, Exception first)

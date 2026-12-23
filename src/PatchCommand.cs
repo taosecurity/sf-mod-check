@@ -984,7 +984,7 @@ public static class PatchCommand
         foreach (var pk in picks.Where(pk => !pk.Used && pk.Why is null))
             if (plan.NotBuilt.FirstOrDefault(r => r.FormKey == pk.FormKey) is { } nb)
                 pk.Why = $"that record isn't built: {nb.Why}";
-            else pk.Why = UnreadCopy(lo, pk.FormKey);   // 0.36.1 (check CR19, N4): a whole-record pick too
+            else pk.Why = UnreadCopy(lo, pk.FormKey);   // 0.36.1: a whole-record pick too, when a copy can't be read
         return plan;
     }
 
@@ -1366,7 +1366,7 @@ public static class PatchCommand
     /// The same goes for a copy Mutagen can't read (RefuseUnread). The message is the whole reason.</summary>
     sealed class RefusedException(string message) : Exception(message);
 
-    /// <summary>Why a record of these versions couldn't be built. 0.36.1 (check CR19, N2): Mutagen's error on a field it
+    /// <summary>Why a record of these versions couldn't be built. 0.36.1: Mutagen's error on a field it
     /// can't read names neither the plugin nor the field, so every such copy is named before the error.</summary>
     static string WhyText(Exception e, List<(PluginInfo Plugin, IMajorRecordGetter Rec)> vs)
     {

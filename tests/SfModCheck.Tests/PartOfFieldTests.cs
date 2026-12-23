@@ -145,7 +145,7 @@ public class PartOfFieldTests
         return w;
     }
 
-    /// <summary>0.36.1 (check CR11, case w1): every cloud layer is disabled (NAM1), and the partial copy holds the other four
+    /// <summary>0.36.1: every cloud layer is disabled (NAM1), and the partial copy holds the other four
     /// cloud subrecords. A left-out "disabled" counted as nothing, so the patch turned the layers on and said RESULT: OK.</summary>
     [Fact]
     public void A_partial_weather_that_leaves_out_the_disabled_cloud_layers_is_named_and_not_built()

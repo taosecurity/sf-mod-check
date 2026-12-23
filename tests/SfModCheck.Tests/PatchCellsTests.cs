@@ -1066,10 +1066,10 @@ public class PatchCellsTests
         Assert.Single(cell.Temporary);
     }
 
-    /// <summary>0.36.1 (check CR19, N1): ModC holds only an exterior cell Mutagen can't read, so the object that ModA and
+    /// <summary>0.36.1: ModC holds only an exterior cell Mutagen can't read, so the object that ModA and
     /// ModB change in an interior cell isn't compared. 0.36.0 ended "OK, nothing to patch" with exit code 0 and its report
     /// didn't name ModC. When the cell can be read, the object is patched and the run ends with 0.</summary>
-    /// <remarks>Read repair now finds such a cell, and a worldspace's persistent cell (CR19, N1), so the object is patched
+    /// <remarks>Read repair now finds such a cell, and a worldspace's persistent cell, so the object is patched
     /// and only the cell isn't compared. With the cell's FormID stored twice (twice) it can't be left out safely, and the
     /// worldspace records still can't be read.</remarks>
     [Theory]
@@ -1124,7 +1124,7 @@ public class PatchCellsTests
         Assert.True(code == (bad == "none" ? 0 : 2), stdout + stderr);
     }
 
-    // 0.36.1 (check CR19, N1): an object in an exterior cell whose copy in ModC can't be read is to do by hand, with the
+    // 0.36.1: an object in an exterior cell whose copy in ModC can't be read is to do by hand, with the
     // plugin named, as for an interior cell. 0.36.0 stopped with "CANNOT BUILD" or said nothing.
     [Fact]
     public void An_object_in_an_unreadable_exterior_cell_is_not_built_and_the_plugin_is_named()
@@ -1166,7 +1166,7 @@ public class PatchCellsTests
         return Path.Combine(game.Data, "ModW.esm");
     }
 
-    // 0.36.1 (check CR19, N1): Mutagen names no record when it stops at a cell inside a worldspace. Exactly the bad ones are
+    // 0.36.1: Mutagen names no record when it stops at a cell inside a worldspace. Exactly the bad ones are
     // left out, beside records it does name (an object and an interior cell), and every other record is still read.
     [Fact]
     public void Read_repair_leaves_out_exactly_the_unreadable_cells_of_a_worldspace()
