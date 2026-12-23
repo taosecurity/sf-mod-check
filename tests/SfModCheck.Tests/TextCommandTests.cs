@@ -563,4 +563,117 @@ public class TextCommandTests
         Assert.Contains("RESULT: text: 0 strings in 0 records (0 new, 0 changed) in Mod.esm", stdout);
         Assert.DoesNotContain("WARNING", stdout);
     }
+
+    // ---- --lint (0.36.1, TextLint.cs) ----
+
+    static Set Slips() => new(m =>
+    {
+        m.Books.First().Text = "They took thier maps to the the cove.";
+        m.Messages.First().Description = "Beacon On/Off";
+        m.Ingestibles.First(x => x.EditorID == "S_Drink").Name = "Clean Watter Bottel";   // no slip the list knows
+    });
+
+    [Fact]
+    public void Lint_reports_the_slips_as_warnings_and_lint_fail_makes_them_a_failure()
+    {
+        using var s = Slips();
+        var (code, stdout, stderr) = s.Text(s.Mod, "--lint");
+        Assert.True(code == 0, stdout + stderr);
+        var l = Lines(stdout);
+        Assert.Contains("misspelling (1):", l);
+        Assert.Contains(l, x => x.StartsWith("  Mod.esm: BOOK M_Book [", StringComparison.Ordinal) && x.EndsWith("Text: \"thier\": did you mean \"their\"?; text: \"They took thier maps to the the cove.\"", StringComparison.Ordinal));
+        Assert.Contains("RESULT: WARNINGS (2 findings in 9 strings)", l);
+        Assert.DoesNotContain("Lucky Rock", stdout);   // the listing isn't printed
+        (code, stdout, _) = s.Text(s.Mod, "--lint", "--lint-fail");
+        Assert.Equal(1, code);
+        Assert.Contains("RESULT: FAIL (2 findings in 9 strings)", stdout);
+        (code, stdout, _) = s.Text(s.Mod, "--lint", "--lint-fail", "--type", "MISC");
+        Assert.Equal(0, code);
+        Assert.Contains("RESULT: OK (no finding in 1 string)", stdout);
+        (code, stdout, _) = s.Text(s.Mod, "--lint", "--lint-only", "doubled-word", "--lint-fail", "--json");
+        Assert.Equal(1, code);
+        var o = JsonNode.Parse(stdout)!;
+        Assert.Equal("failed", (string)o["result"]!);
+        Assert.Equal("the the", (string)Assert.Single(o["findings"]!.AsArray())!["found"]!);
+        Assert.Equal("Mod.esm", (string)Assert.Single(o["plugins"]!.AsArray())!);
+    }
+
+    [Fact]
+    public void Lint_takes_a_rules_file_that_no_output_goes_over()
+    {
+        using var s = Slips();
+        var rules = Path.Combine(s.Dir, "words.txt");
+        File.WriteAllLines(rules, ["# our wording", "word: On/Off | say Enable or Disable", "allow: thier"]);
+        var (code, stdout, stderr) = s.Text(s.Mod, "--lint", "--lint-rules", rules, "--max", "1");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("\"On/Off\": say Enable or Disable; text: \"Beacon On/Off\"", stdout);
+        Assert.DoesNotContain("thier\":", stdout);
+        var report = Path.Combine(s.Dir, "report.txt");
+        (code, stdout, _) = s.Text(s.Mod, "--lint", "--lint-rules", rules, "--out", report);
+        Assert.Equal(0, code);
+        Assert.Contains("RESULT: WARNINGS (2 findings in 9 strings)", stdout);
+        Assert.Contains("rules-file (1):", File.ReadAllText(report));
+        var before = File.ReadAllText(rules);
+        foreach (var option in new[] { "--out", "--log" })
+        {
+            (code, stdout, stderr) = s.Text(s.Mod, "--lint", "--lint-rules", rules, option, rules);
+            Assert.True(code == 2, stdout + stderr);
+            Assert.Contains("the --lint-rules file", stderr);
+        }
+        Assert.Equal(before, File.ReadAllText(rules));
+        File.WriteAllText(rules, "On/Off\n");
+        (code, stdout, _) = s.Text(s.Mod, "--lint", "--lint-rules", rules);
+        Assert.Equal(2, code);
+        Assert.Contains("RESULT: CANNOT CHECK (words.txt, line 1: this isn't a rule.", stdout);
+    }
+
+    [Fact]
+    public void The_lint_options_need_lint_and_a_known_rule_name()
+    {
+        using var s = Slips();
+        foreach (var extra in new string[][] { ["--lint-fail"], ["--lint-only", "brackets"], ["--lint-rules", "words.txt"], ["--max", "5"] })
+        {
+            var (code, stdout, stderr) = s.Text(s.Mod, extra);
+            Assert.True(code == 2, stdout + stderr);
+            Assert.Contains($"RESULT: CANNOT CHECK ({extra[0]} without --lint)", stdout);
+        }
+        var r = s.Text(s.Mod, "--lint", "--lint-only", "spelling");
+        Assert.Equal(2, r.Code);
+        Assert.Contains("\"spelling\" isn't a text rule", r.Stdout);
+    }
+
+    /// <summary>Two armors Mutagen can't read are left out when the plugin is opened: the lint never calls that clean.</summary>
+    [Fact]
+    public void Lint_says_a_record_it_couldnt_read_wasnt_checked()
+    {
+        using var w = new World();
+        var (path, _) = CleanUnreadableTests.Build(w, "stray", stray: true);
+        var (code, stdout, stderr) = ExeTests.RunSplit("text", path, "--data", w.Dir, "--lint");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("  stray.esm: Mutagen can't read 2 records of this plugin (2 ARMO)", stdout);
+        Assert.Contains("RESULT: NOT ALL CHECKED (", stdout);
+        Assert.Equal(2, ExeTests.RunSplit("text", path, "--data", w.Dir, "--lint", "--lint-fail").Code);
+    }
+
+    /// <summary>A text field Mutagen can't read is a "not read" line, not only a line in the log; a field that holds no
+    /// text (FullReadTests' planet link) isn't.</summary>
+    [Fact]
+    public void A_field_that_cant_be_read_is_named_when_it_can_hold_text()
+    {
+        // marked localized, the button's text "No" has 3 bytes where a string number needs 4
+        using var s = new Set();
+        var bytes = File.ReadAllBytes(s.Mod);
+        bytes[8] |= 0x80;
+        File.WriteAllBytes(s.Mod, bytes);
+        var (code, stdout, stderr) = s.Text(s.Mod);
+        Assert.True(code == 0, stdout + stderr);
+        Assert.True(Lines(stdout).Any(x => x.StartsWith("  not read: [", StringComparison.Ordinal) && x.Contains("MenuButtons[1].Text can't be read (")), stdout + stderr);
+        Assert.Contains("RESULT: NOT ALL CHECKED (", s.Text(s.Mod, "--lint").Stdout);
+
+        using var box = new Sandbox();
+        var planet = FullReadTests.Build(box, "FR_Bad");
+        (code, stdout, stderr) = ExeTests.RunSplit("text", planet, "--data", Path.GetDirectoryName(planet)!);
+        Assert.True(code == 0, stdout + stderr);
+        Assert.DoesNotContain("not read", stdout);
+    }
 }

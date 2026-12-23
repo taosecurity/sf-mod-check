@@ -8,9 +8,11 @@
 // differs from the winning master version's (the master-closure link cache summary builds), with that text as "was";
 // a master string the override lacks is listed with no text (0.28.0 step 5).
 // NOTES.md "0.28.0 (Followups)", part (a), has the design.
-// Exit 0 = listed (also when nothing is found), 2 = could not run. Text ends with one RESULT line; --json prints one object.
+// 0.36.1: --lint judges those strings instead of listing them (TextLint.cs).
+// Exit 0 = listed (also when nothing is found), 1 = --lint-fail and a finding, 2 = could not run. Text ends with one RESULT line; --json prints one object.
 using System.Collections;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -28,6 +30,7 @@ public static class TextCommand
 {
     public const string Usage =
         "usage: sf-mod-check text <plugin | archive> [--data <Data folder>] [--masters-dir <folder>]... [--type <SIG>,...]\n" +
+        "                         [--lint [--lint-rules <file>] [--lint-only <rule>,...] [--lint-fail] [--max <n>]]\n" +
         "                         [--json] [--out <file>] [--quiet] [--verbose] [--log <file>]\n" +
         "  Lists every string a player can see that a plugin adds or changes: item, book, message and terminal text, quest\n" +
         "  names and objectives, dialogue, and every other text the game translates. A new record lists all its strings;\n" +
@@ -38,15 +41,26 @@ public static class TextCommand
         "               looked up in the plugin's own folder, then each --masters-dir, then the game's Data folder. A\n" +
         "               localized plugin's text is read from its Strings folder or its BA2 (English).\n" +
         "  --type       only these record types, comma-separated (--type BOOK,MESG)\n" +
+        "  --lint       report typos and wording slips in the text instead of listing it: common misspellings, doubled\n" +
+        "               words, a space before punctuation, brackets that don't match, and straight and curly quotes mixed.\n" +
+        "               The built-in rules know English only. An override is judged on the strings it changes\n" +
+        "  --lint-rules  your own words and patterns to refuse, each with a message, from a text file with one rule per\n" +
+        "               line: \"word: <word> | <message>\", \"pattern: <regular expression> | <message>\" or \"allow: <word>\"\n" +
+        "  --lint-only  only these built-in rules, comma-separated: misspelling, doubled-word, space-before-punctuation,\n" +
+        "               brackets, mixed-quotes, title-case (capitals inside quest objectives that are no\n" +
+        "               name in the plugin or its masters; it runs only when named here)\n" +
+        "  --lint-fail  a finding fails the check (exit 1), for a release script; exit 2 when there is none but\n" +
+        "               something couldn't be checked\n" +
+        "  --max        with --lint: the most rows of each list (default 100; 0 lists them all); --json is never cut\n" +
         "  --json       print one JSON object instead of the text\n" +
         "  --out        write the text (or the JSON) to this file, replacing it, and print only the counts\n" +
         "               (a mod file, a program, an .ini, a loose asset, a link to one, the --log file or a folder is refused)\n" +
-        "Exit 0 = listed (also when nothing is found), 2 = could not run.";
+        "Exit 0 = listed (also when nothing is found), 1 = with --lint-fail, a finding, 2 = could not run (or, with --lint-fail, not all checked).";
 
     public static readonly CommandSpec Spec = new("text", "List every string a player can see that a plugin adds or changes.")
     {
         Help = "A new record lists all its strings. An override lists only the strings it changes, each with the master's text. " +
-               "An archive with several plugins gets one section for each. It changes nothing.",
+               "An archive with several plugins gets one section for each. With --lint it reports typos and wording slips in that text instead. It changes nothing.",
         Arguments = [new("plugin", "The plugin or mod archive to read. Its masters are found in its folder, then each --masters-dir, then the Data folder.", Accepts.Plugin, Accepts.Archive)
             { Required = true, Extensions = [".esm", ".esp", ".esl", ".zip", ".7z", ".rar"] }],
         Options =
@@ -55,6 +69,14 @@ public static class TextCommand
             CommonOptions.MastersDirOfPlugin,
             new("--type", "Only these record types, with commas between them (BOOK,MESG).", Accepts.RecordType)
                 { What = "record types, comma-separated (BOOK,MESG)", Example = "LCTN", Separator = ',', ValueName = "record types" },
+            new("--lint", "Report typos and wording slips in the text instead of listing it. The built-in rules know English only.", Accepts.Switch),
+            new("--lint-rules", "Your own words and patterns to refuse, each with a message: a text file with one rule per line.", Accepts.File)
+                { What = "a text file with one rule per line", Example = "words.txt", Needs = ["--lint"] },
+            new("--lint-only", $"Only these built-in rules, with commas between them: {string.Join(", ", TextLint.AllRules)}. The rule title-case runs only when it is named here.", Accepts.Text)
+                { What = "rule names, comma-separated", Example = "misspelling", Separator = ',', ValueName = "rules", Needs = ["--lint"] },
+            new("--lint-fail", "A finding fails the check, for a release script.", Accepts.Switch) { Needs = ["--lint"] },
+            new("--max", "With --lint, print at most this many rows of each list. 0 prints them all. The JSON is never cut.", Accepts.Integer)
+                { What = "a number of rows (0 = all)", Example = "20", Minimum = 0, Default = $"{DefaultMax}", Needs = ["--lint"] },
             new("--json", "Print one JSON object instead of the text.", Accepts.Switch),
             new("--out", "Write the text (or the JSON) to this file, replacing it, and print only the counts. A mod file, a program, an .ini, " +
                          "a loose asset, a link to one, the --log file or a folder is refused.", Accepts.File)
@@ -72,10 +94,14 @@ public static class TextCommand
         ],
         ExitCodes =
         [
-            new(0, ExitResult.Ok, "The strings were listed. There can be none."),
-            new(2, ExitResult.Failed, "It could not run."),
+            new(0, ExitResult.Ok, "The strings were listed. There can be none. With --lint: the text was checked, and a finding is a warning."),
+            new(1, ExitResult.Attention, "With --lint-fail: there is a finding."),
+            new(2, ExitResult.Failed, "It could not run, or with --lint-fail there is no finding but something couldn't be checked."),
         ],
     };
+
+    /// <summary>The rows of each list that --lint prints by default (--max changes it).</summary>
+    public const int DefaultMax = 100;
 
     /// <summary>One string of a record: its path (Name, MenuButtons[2].Text), its text, and for a changed override the
     /// master's text (null when the master has no string there).</summary>
@@ -144,6 +170,9 @@ public static class TextCommand
         cantWhy = "bad arguments; see the message above";
         string? target = null, logFile = null, typeArg = null, outFile = null;
         bool quiet = false, verbose = false, json = false;
+        bool lint = false, lintFail = false;   // 0.36.1: --lint (TextLint.cs)
+        string? lintRules = null, lintOnly = null;
+        int? max = null;
         using var input = new LoadOrderInput(allowPlugin: true, ArchiveInput.Use.PluginsOnly, "text", positionalPlugin: true);
         var reader = new OptionReader(Spec);
         input.Register(reader, "--data", "--masters-dir");
@@ -151,6 +180,17 @@ public static class TextCommand
                                "(sf-mod-check text MyMod.esm), and say where its masters are with --masters-dir or --data.", $"text doesn't take {o}"),
             "--plugin", "--plugins", "--mo2", "--profile", "--extra-data");
         reader.Value("--type", v => { typeArg = v; });
+        reader.Switch("--lint", () => lint = true);
+        reader.Switch("--lint-fail", () => lintFail = true);
+        reader.Value("--lint-rules", v => { lintRules = v; });
+        reader.Value("--lint-only", v => { lintOnly = v; });
+        reader.Value("--max", v =>
+        {
+            if (!int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out var n))
+                return new($"--max needs a whole number of rows, 0 or more (0 lists them all), not \"{SafeText.OneLine(v)}\".", "--max needs a whole number");
+            max = n;
+            return null;
+        });
         reader.Value("--out", v => { outFile = v; });
         reader.Value("--log", v => { logFile = v; });
         reader.Switch("--json", () => json = true);
@@ -176,6 +216,12 @@ public static class TextCommand
             cantWhy = "no plugin or archive given";
             return 2;
         }
+        if (!lint && (lintRules != null ? "--lint-rules" : lintOnly != null ? "--lint-only" : lintFail ? "--lint-fail" : max != null ? "--max" : null) is { } needsLint)
+        {
+            Console.Error.WriteLine($"{needsLint} goes with --lint, which checks the text instead of listing it: add --lint, or leave out {needsLint}.");
+            cantWhy = $"{needsLint} without --lint";
+            return 2;
+        }
         HashSet<string>? types = null;
         if (typeArg != null)
         {
@@ -199,7 +245,8 @@ public static class TextCommand
             }
         }
         if (outFile != null && (OutGuard.Problem(outFile, "--out", "a text or JSON file", json ? "text.json" : "text.txt")
-                                ?? (logFile != null ? OutGuard.Same(outFile, "--out", logFile, "the --log file", json ? "text.json" : "text.txt") : null)) is { } og)
+                                ?? (logFile != null ? OutGuard.Same(outFile, "--out", logFile, "the --log file", json ? "text.json" : "text.txt") : null)
+                                ?? (lintRules != null ? OutGuard.Same(outFile, "--out", lintRules, "the --lint-rules file", json ? "text.json" : "text.txt") : null)) is { } og)
         {
             Console.Error.WriteLine(og.Message);
             cantWhy = og.Why;
@@ -211,7 +258,7 @@ public static class TextCommand
 
         if (!quiet && !json) Console.Error.WriteLine(byline);
         if (verbose) Log.ToStderr();
-        if (logFile != null && Log.ToFile(logFile) is { } logError) { Console.Error.WriteLine(logError); cantWhy = Log.FailWhy; return 2; }
+        if (logFile != null && Log.ToFile(logFile, lintRules == null ? [] : [(lintRules, "the --lint-rules file")]) is { } logError) { Console.Error.WriteLine(logError); cantWhy = Log.FailWhy; return 2; }
         Log.Write($"sf-mod-check {version} text on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}, .NET {Environment.Version}");
         Log.Write($"arguments: {string.Join(" ", a.Select(x => x.Contains(' ') ? $"\"{x}\"" : x))}");
         Log.Write($"working folder: {Environment.CurrentDirectory}");
@@ -255,7 +302,24 @@ public static class TextCommand
             }
             foreach (var l in lo.ProblemLines) if (!quiet && !json) Console.Error.WriteLine($"note: {l}");
             var result = ResultText(all);
-            string body = json ? Json(version, all, lo) : TextBody(version, lo.OrderSource, all, quiet && outFile == null);
+            int code = 0;
+            string body;
+            if (lint)
+            {
+                Analyzer.Where = "checking the wording of the text";
+                var r = TextLint.Run(all, lo, new TextLintSettings { RulesFile = lintRules, Fail = lintFail,
+                    Rules = lintOnly?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(x => x.ToLowerInvariant()).ToList() });
+                if (r.Verdict == TextLintVerdict.CannotRun) { cantWhy = TextLint.Summary(r); Log.Write($"stopped: {cantWhy}"); return 2; }
+                foreach (var w in wanted.Where(w => !targets.Any(t => t.FileName.Equals(w, StringComparison.OrdinalIgnoreCase)))) r.NotChecked.Add($"{w}: the plugin can't be opened");
+                (var word, code) = r.Verdict switch
+                {
+                    TextLintVerdict.Clean => ("OK", 0), TextLintVerdict.Warnings => ("WARNINGS", 0), TextLintVerdict.Failed => ("FAIL", 1),
+                    _ => ("NOT ALL CHECKED", lintFail ? 2 : 0),
+                };
+                result = $"{word} ({TextLint.Summary(r)})";
+                body = json ? LintJson(version, all, r) : LintBody(version, lo.OrderSource, r, max ?? DefaultMax, quiet && outFile == null);
+            }
+            else body = json ? Json(version, all, lo) : TextBody(version, lo.OrderSource, all, quiet && outFile == null);
             if (outFile != null)
             {
                 try { File.WriteAllText(outFile, body, new UTF8Encoding(false)); }
@@ -266,7 +330,8 @@ public static class TextCommand
                     return 2;
                 }
                 resultPrinted = true;
-                Console.WriteLine($"Wrote {SafeText.OneLine(Path.GetFullPath(outFile))}: {Plural(all.Sum(p => p.Strings), "string", "strings")} in {Plural(all.Sum(p => p.Records.Count), "record", "records")}.");
+                Console.WriteLine(lint ? $"Wrote {SafeText.OneLine(Path.GetFullPath(outFile))}."
+                    : $"Wrote {SafeText.OneLine(Path.GetFullPath(outFile))}: {Plural(all.Sum(p => p.Strings), "string", "strings")} in {Plural(all.Sum(p => p.Records.Count), "record", "records")}.");
                 Console.WriteLine("RESULT: " + result);
             }
             else
@@ -279,8 +344,8 @@ public static class TextCommand
                     Console.WriteLine("RESULT: " + result);
                 }
             }
-            Log.Write($"result: {result}, exit code 0, {sw.Elapsed.TotalSeconds:F1} s");
-            return 0;
+            Log.Write($"result: {result}, exit code {code}, {sw.Elapsed.TotalSeconds:F1} s");
+            return code;
         }
         finally { foreach (var p in lo.Plugins) p.Mod.Dispose(); }
     }
@@ -298,7 +363,7 @@ public static class TextCommand
         return r;
     }
 
-    static bool IsLocalized(PluginInfo p) => (Convert.ToInt64(p.Mod.ModHeader.Flags) & Flags.Localized) != 0;
+    internal static bool IsLocalized(PluginInfo p) => (Convert.ToInt64(p.Mod.ModHeader.Flags) & Flags.Localized) != 0;
 
     static string SigOf(IMajorRecordGetter r) =>
         Checker.SigsOf(r.GetType())?.Order(StringComparer.Ordinal).FirstOrDefault() ?? Analyzer.TypeShort(r.GetType());
@@ -335,10 +400,12 @@ public static class TextCommand
 
         // the strings seen, empty ones too: a localized plugin whose every string reads as empty lacks its string files
         int seenStrings = 0, nonEmpty = 0;
+        // a string of the plugin's own that can't be read (0.36.1: named in the report, not only in the log)
+        void NotRead(string what) { if (reported.Add(what)) pt.Unread.Add(what); }
         var listed = new Dictionary<FormKey, Rec>();
         foreach (var r in news)
         {
-            var strs = Strings(r, ref seenStrings, ref nonEmpty);
+            var strs = Strings(r, ref seenStrings, ref nonEmpty, NotRead);
             if (strs.Count > 0) listed[r.FormKey] = new Rec(SigOf(r), r.FormKey.ToString(), EditorIdOf(r), KindNew, strs);
         }
 
@@ -401,7 +468,7 @@ public static class TextCommand
             // that can't be looked up reads as empty too (0.28.0 code review round 1).
             bool partial = IsPartialForm(ov);
             if (partial) Log.Write($"text: {ov.FormKey}: a partial form, so the master strings it leaves out are not listed as cleared");
-            var changed = Changes(was, Strings(ov, ref seenStrings, ref nonEmpty), cleared: !partial && !pt.Localized);
+            var changed = Changes(was, Strings(ov, ref seenStrings, ref nonEmpty, NotRead), cleared: !partial && !pt.Localized);
             if (changed.Count > 0) listed[ov.FormKey] = new Rec(SigOf(ov), ov.FormKey.ToString(), EditorIdOf(ov) ?? EditorIdOf(master), KindChanged, changed);
         }
         try
@@ -419,7 +486,7 @@ public static class TextCommand
         foreach (var ov in overrides)
         {
             if (paired.Contains(ov.FormKey)) continue;
-            var strs = Strings(ov, ref seenStrings, ref nonEmpty);
+            var strs = Strings(ov, ref seenStrings, ref nonEmpty, NotRead);
             if (strs.Count > 0) listed[ov.FormKey] = new Rec(SigOf(ov), ov.FormKey.ToString(), EditorIdOf(ov), KindNoMaster, strs);
         }
         // in signature order, each type's records in the plugin's own order
@@ -508,26 +575,36 @@ public static class TextCommand
 
     /// <summary>A record's non-empty translated strings by path, in field order. Child records are left out (each is
     /// a record of its own), as are padding members; the walk stops at FindTree's depth cap. seen counts every string
-    /// value met (empty ones too), nonEmpty the ones with text.</summary>
-    internal static List<Str> Strings(IMajorRecordGetter rec, ref int seen, ref int nonEmpty)
+    /// value met (empty ones too), nonEmpty the ones with text; notRead gets each value that can't be read and could hold text.</summary>
+    internal static List<Str> Strings(IMajorRecordGetter rec, ref int seen, ref int nonEmpty, Action<string>? notRead = null)
     {
         var l = new List<Str>();
         var t = rec.GetType();
         int s = 0, n = 0;
+        void Skip(string path, Type type, Exception e)
+        {
+            var what = $"[{rec.FormKey}] {path} can't be read ({e.GetType().Name})";
+            Log.Write($"text: {what}");
+            if (!HoldsNoText(type)) notRead?.Invoke(what);
+        }
         foreach (var p in FieldCompare.Fields(t))
         {
             if (DeepCompare.IsPadding(t, p.Name)) continue;
             object? v;
             try { v = FieldCompare.Get(p, rec); }
-            catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"text: {rec.FormKey}: {p.Name} can't be read ({e.GetType().Name})"); continue; }
-            Walk(p.Name, v, 0, l, ref s, ref n, rec.FormKey);
+            catch (Exception e) when (Fatal.Recoverable(e)) { Skip(p.Name, p.PropertyType, e); continue; }
+            Walk(p.Name, v, 0, l, ref s, ref n, Skip);
         }
         seen += s;
         nonEmpty += n;
         return l;
     }
 
-    static void Walk(string path, object? v, int depth, List<Str> into, ref int seen, ref int nonEmpty, FormKey owner)
+    /// <summary>Whether a field of this type holds no translated string: a number, a link, or a list of those.</summary>
+    static bool HoldsNoText(Type t) => t.IsValueType || t == typeof(string) || typeof(IFormLinkGetter).IsAssignableFrom(t) || typeof(IAssetLinkGetter).IsAssignableFrom(t)
+                                  || t.IsGenericType && t.GetGenericArguments().All(HoldsNoText);
+
+    static void Walk(string path, object? v, int depth, List<Str> into, ref int seen, ref int nonEmpty, Action<string, Type, Exception> skip)
     {
         switch (v)
         {
@@ -537,7 +614,7 @@ public static class TextCommand
                 seen++;
                 string? text;
                 try { text = ts.String; }
-                catch (Exception x) when (Fatal.Recoverable(x)) { Log.Write($"text: {owner}: {path} can't be read ({x.GetType().Name})"); return; }
+                catch (Exception x) when (Fatal.Recoverable(x)) { skip(path, typeof(ITranslatedStringGetter), x); return; }
                 if (string.IsNullOrEmpty(text)) return;
                 nonEmpty++;
                 into.Add(new Str(path, text, null));
@@ -553,8 +630,8 @@ public static class TextCommand
             if (v is IEnumerable<byte>) return;
             List<object?> items;
             try { items = e.Cast<object?>().ToList(); }
-            catch (Exception x) when (Fatal.Recoverable(x)) { Log.Write($"text: {owner}: {path} can't be read ({x.GetType().Name})"); return; }
-            for (int i = 0; i < items.Count; i++) Walk($"{path}[{i}]", items[i], depth + 1, into, ref seen, ref nonEmpty, owner);
+            catch (Exception x) when (Fatal.Recoverable(x)) { skip(path, t, x); return; }
+            for (int i = 0; i < items.Count; i++) Walk($"{path}[{i}]", items[i], depth + 1, into, ref seen, ref nonEmpty, skip);
             return;
         }
         foreach (var p in FieldCompare.NestedProperties(t))
@@ -562,8 +639,8 @@ public static class TextCommand
             if (DeepCompare.IsPadding(t, p.Name)) continue;
             object? pv;
             try { pv = p.GetValue(v); }
-            catch (Exception x) when (Fatal.Recoverable(x)) { Log.Write($"text: {owner}: {path}.{p.Name} can't be read ({x.GetType().Name})"); continue; }
-            Walk($"{path}.{p.Name}", pv, depth + 1, into, ref seen, ref nonEmpty, owner);
+            catch (Exception x) when (Fatal.Recoverable(x)) { skip($"{path}.{p.Name}", p.PropertyType, x); continue; }
+            Walk($"{path}.{p.Name}", pv, depth + 1, into, ref seen, ref nonEmpty, skip);
         }
     }
 
@@ -605,6 +682,26 @@ public static class TextCommand
             foreach (var u in p.Unread) sb.Append($"  not read: {SafeText.OneLine(u)}\n");
         }
         return sb.ToString();
+    }
+
+    /// <summary>--lint's report without its RESULT line (0.36.1).</summary>
+    static string LintBody(string version, string orderSource, TextLintResult r, int max, bool quiet)
+    {
+        var sb = new StringBuilder();
+        if (!quiet) sb.Append($"sf-mod-check {version} text --lint of {SafeText.OneLine(orderSource)}\n\n");
+        foreach (var l in TextLint.Lines(r, max)) sb.Append(l).Append('\n');
+        return sb.ToString();
+    }
+
+    static string LintJson(string version, List<PluginText> all, TextLintResult r)
+    {
+        var root = new JsonObject
+        {
+            ["tool"] = "sf-mod-check text", ["version"] = version,
+            ["plugins"] = new JsonArray(all.Select(p => (JsonNode)p.Name).ToArray()),
+        };
+        foreach (var (name, value) in TextLint.Json(r).ToList()) if (name != "error") root[name] = value?.DeepClone();   // a run with an error ends in CannotRun
+        return root.ToJsonString(Indented);
     }
 
     internal static string Json(string version, List<PluginText> all, LoadOrderSetup lo)

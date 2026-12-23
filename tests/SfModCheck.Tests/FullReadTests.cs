@@ -20,7 +20,7 @@ public class FullReadTests
     /// <summary>Base.esm with the keyword FB_Kw, and FrMod.esm on it: the locations FR_Bad and FR_Good (both hold
     /// FB_Kw), the cell FR_Cell with the placed object FR_Ref, and the quest FR_Quest with the topic FR_Topic. bad
     /// names the records that get a field one byte long.</summary>
-    static string Build(Sandbox s, params string[] bad)
+    internal static string Build(Sandbox s, params string[] bad)
     {
         var data = s.Sub("Data");
         var b = Plugin.New("Base.esm", PluginStyle.Full, "test", "made-up base game");
