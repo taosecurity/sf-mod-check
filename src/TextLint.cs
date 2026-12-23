@@ -279,15 +279,23 @@ public static class TextLint
         if (on.Contains(SpaceBefore))
             foreach (Match m in SpacePunct.Matches(t)) Add(SpaceBefore, m.Value, "a space before the punctuation", m.Index);
         if (on.Contains(Brackets)) Unbalanced(text, t, Add);
+        // a console whose code page has no curly marks prints them straight, so the message says which one and where
+        string Curly(int at) => $"straight and curly quotes in one text; the first curly one (U+{(int)text[at]:X4}) is in {WordAt(text, at)}";
         if (on.Contains(MixedQuotes))
         {
-            if (t.Contains('"') && t.IndexOfAny(['“', '”']) is var a and >= 0) Add(MixedQuotes, "\" and " + t[a], "straight and curly quotes in one text", a);
-            if (t.Contains('\'') && t.IndexOfAny(['‘', '’']) is var b and >= 0) Add(MixedQuotes, "' and " + t[b], "straight and curly quotes in one text", b);
+            if (t.Contains('"') && t.IndexOfAny(['“', '”']) is var a and >= 0) Add(MixedQuotes, "\" and " + t[a], Curly(a), a);
+            if (t.Contains('\'') && t.IndexOfAny(['‘', '’']) is var b and >= 0) Add(MixedQuotes, "' and " + t[b], Curly(b), b);
         }
         if (on.Contains(TitleCase) && field.StartsWith("Objectives[", StringComparison.Ordinal) && field.EndsWith("].DisplayText", StringComparison.Ordinal)
             && Capitals(t, null, rules).Count > 0)
             foreach (var c in Capitals(t, names(), rules)) Add(TitleCase, c.Value, "a capital inside an objective, and no name in the plugin or its masters explains it", c.Index);
         return hits;
+    }
+
+    static string WordAt(string text, int at)
+    {
+        while (at < text.Length && !char.IsWhiteSpace(text[at])) at++;
+        return WordBefore(text, at);
     }
 
     static string WordBefore(string text, int at)

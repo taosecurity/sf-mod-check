@@ -77,6 +77,12 @@ public class TextLintTests
     [InlineData("<font face=\"x\">“Go”</font>", 0)]
     public void Mixed_quotes(string text, int n) => Assert.Equal(n, Found(Lint("Text", text), TextLint.MixedQuotes).Count);
 
+    [Theory]   // a console without curly marks prints them straight, so words say which mark is curly and where
+    [InlineData("don't and won’t.", "(U+2019) is in won’t.")]
+    [InlineData("a \"b\" and “see that”", "(U+201C) is in “see")]
+    public void Mixed_quotes_say_where_the_curly_mark_is(string text, string where) =>
+        Assert.EndsWith(where, Lint("Text", text).Findings.Single(f => f.Rule == TextLint.MixedQuotes).Message);
+
     [Fact]
     public void Title_case_is_judged_in_objectives_only_and_keeps_names()
     {
