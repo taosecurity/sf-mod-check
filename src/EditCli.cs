@@ -1,7 +1,7 @@
 // `sf-mod-check edit` (0.25.0), plan step 5: the command line, the text report and --json around EditProof.Run
 // (EditCommand.cs). Design: NOTES.md, "## 0.25.0 (SmcDialogue)", "Step 1 design".
 //   sf-mod-check edit <plugin> --out <new.esm> [--drop-master <name>] [--set-light]
-//                     [--set-text <record> --text "<text>" [--response N]]... [--data <dir>] [--masters-dir <dir>]...
+//                     [--set-text <record> --text "<text>" [--response N]]... [--rename-editorids <old>=<new>] [--data <dir>] [--masters-dir <dir>]...
 //                     [--json] [--quiet] [--verbose|--log <file>]
 // Exit 0 = kept, 1 = a proof failed (the new file deleted), 2 = refused or couldn't run.
 using System.Globalization;
@@ -28,7 +28,7 @@ public static class EditCommand
 {
     public const string Usage =
         "usage: sf-mod-check edit <plugin> --out <new plugin> [--drop-master <master>] [--set-light]\n" +
-        "                         [--set-text <INFO or MESG> --text \"<new text>\" [--response <n>]]...\n" +
+        "                         [--set-text <INFO or MESG> --text \"<new text>\" [--response <n>]]... [--rename-editorids <old>=<new>]\n" +
         "                         [--data <Data folder>] [--masters-dir <folder>]... [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "  Makes a few safe changes to a finished plugin and writes them to a NEW file. The plugin itself is never changed.\n" +
         "  The new file is kept only when three proofs pass on it: diff (only the intended changes), gap (no new loss) and\n" +
@@ -47,6 +47,12 @@ public static class EditCommand
         "                 and --response <n> for an INFO's other responses (numbered from 1, as `find --full` shows them).\n" +
         "                 Repeat --set-text for more records (one line per record in a run). A localized plugin is\n" +
         "                 refused (its text is in .STRINGS files).\n" +
+        "  --rename-editorids  rename the plugin's own records: Old_=New_ replaces Old_ with New_ wherever an EditorID has it,\n" +
+        "                 and =New_ puts New_ in front of every one. Capitals count. A name that has the new text already is left\n" +
+        "                 alone. Overrides and game settings keep their names. Refused when a new name is taken in the plugin or\n" +
+        "                 a master. Scripts, FormIDs and other plugins' links don't change, but a WARNING names each record that\n" +
+        "                 something finds by its EditorID: a voice type, a worldspace, an AVMD record.\n" +
+        "                 Console commands and batch files that use an old name need the new one.\n" +
         "  --data         the game's Data folder, for the masters (default: Steam's usual folder)\n" +
         "  --masters-dir  look for masters here first (default: the plugin's own folder), then in the Data folder\n" +
         "  --json         print one JSON object: the edits, each proof's result, the warnings and whether the new file was kept\n" +
@@ -62,8 +68,8 @@ public static class EditCommand
 
     public static readonly CommandSpec Spec = new("edit", "Make a few safe changes to a finished plugin, in a new file.")
     {
-        Help = "Removes an unused master, sets the light flag or replaces the text of dialogue lines and messages. Give at least one of " +
-               "--drop-master, --set-light and --set-text. The new file is kept only when three proofs pass on it, and the plugin itself is never changed.",
+        Help = "Removes an unused master, sets the light flag, replaces the text of dialogue lines and messages, or renames the plugin's own records. " +
+               "Give at least one of --drop-master, --set-light, --set-text and --rename-editorids. The new file is kept only when three proofs pass on it, and the plugin itself is never changed.",
         Arguments = [new("plugin", "The plugin to read. It is never changed.", Accepts.Plugin) { Required = true }],
         Options =
         [
@@ -81,6 +87,9 @@ public static class EditCommand
                 { What = "the new text in quotes", Example = "\"The new line.\"", BelongsTo = "--set-text", Required = true },
             new("--response", "Which response of an INFO to change, counted from 1. A message has only one text.", Accepts.Integer)
                 { What = "a response number (from 1)", Example = "2", BelongsTo = "--set-text", Minimum = 1, Default = "1" },
+            new(EditorIdRename.Option, "Rename the plugin's own records. Old_=New_ replaces Old_ with New_ wherever an EditorID has it, and =New_ puts New_ in front of every EditorID. " +
+                "Overrides and game settings keep their names. It is refused when a new name is taken in the plugin or a master.", Accepts.Text)
+                { What = "<old>=<new>, or =<prefix>", Example = "Old_=New_", ValueName = "old=new" },
             CommonOptions.Data with { Help = "The game's Data folder, for the masters. Without it, Steam's usual folder is used, or the plugin's own folder when Steam's has no Starfield.esm." },
             CommonOptions.MastersDir with { Help = "A folder to look for masters in before the Data folder. Without it, the plugin's own folder is searched first." },
             new("--json", "Print one JSON object: the edits, each proof's result, the warnings and whether the new file was kept.", Accepts.Switch),
@@ -156,6 +165,13 @@ public static class EditCommand
             open = null;
             return null;
         }, before: () => open == null ? new($"--text belongs to a --set-text: give the record first, for example: {TextExample}") : null);
+        reader.Value(EditorIdRename.Option, v =>
+        {
+            if (o.Plan.Rename != null)
+                return new($"give {EditorIdRename.Option} once per run (got {SafeText.OneLine(o.Plan.Rename.ToString())} and {SafeText.OneLine(v)}). Run edit again on the new file for the next one.");
+            o.Plan.Rename = EditorIdRename.Parse(v, out var wrong);
+            return o.Plan.Rename == null ? new(wrong) : null;
+        });
         reader.Value("--data", v => { o.DataDir = v; o.DataGiven = true; });
         reader.Value("--masters-dir", o.MastersDirs.Add);
         reader.Value("--log", v => { o.Log = v; });
@@ -324,7 +340,7 @@ public static class EditCommand
                 $"can't use --data {SafeFullPath(o.DataDir)}: that folder doesn't exist. Give the game's Data folder, the one that holds Starfield.esm (a path with spaces needs quotes around it).");
         var (dataDir, dataWhy) = DataFor(o.Input, o.DataDir, o.DataGiven);
         Log.Write($"Data folder: {SafeFullPath(dataDir)}: {dataWhy}");
-        Log.Write($"edits asked for: {(o.Plan.DropMaster != null ? $"drop-master {o.Plan.DropMaster}; " : "")}{(o.Plan.SetLight ? "set-light; " : "")}{o.Plan.Texts.Count} set-text");
+        Log.Write($"edits asked for: {(o.Plan.DropMaster != null ? $"drop-master {o.Plan.DropMaster}; " : "")}{(o.Plan.SetLight ? "set-light; " : "")}{o.Plan.Texts.Count} set-text{(o.Plan.Rename != null ? $"; rename-editorids {o.Plan.Rename}" : "")}");
 
         var sw = System.Diagnostics.Stopwatch.StartNew();
         EditOutcome outcome;
@@ -348,12 +364,18 @@ public static class EditCommand
     {
         var sb = new StringBuilder();
         sb.AppendLine($"sf-mod-check {version} edit: {SafeText.OneLine(Path.GetFileName(o.Input))} -> {SafeText.OneLine(Path.GetFileName(o.Out))}");
-        foreach (var c in o.Edit.Changes)
+        foreach (var c in o.Edit.Changes.Where(c => c.Renamed == null))
             sb.AppendLine($"edit {c.Edit}{(c.Record != null ? " " + SafeText.OneLine(c.Record) : "")}: {SafeText.OneLine(c.What)}");
+        var renamed = o.Edit.Changes.Where(c => c.Renamed != null).ToList();
+        LongList.Write(sb, "edit", renamed, c => $"renamed {SafeText.OneLine(c.What)} [{SafeText.OneLine(c.Record)}]", c => c.Renamed!.Value.Type,
+            (type, some) => $"renamed {some.Count} {type}", c => SafeText.OneLine($"{c.Renamed!.Value.Old} -> {c.Renamed.Value.New}"));
         foreach (var p in o.Proof)
             sb.AppendLine($"proof {p.Name}: {(p.Passed ? "passed" : "FAILED")}: {SafeText.OneLine(p.Reason)}");
         foreach (var w in o.Warnings) sb.AppendLine($"WARNING: {SafeText.OneLine(w)}");
-        var warned = o.Warnings.Count == 0 ? "" : $"{o.Warnings.Count} warning{(o.Warnings.Count == 1 ? "" : "s")} about the new name; ";
+        LongList.Write(sb, "edit", o.Edit.Links, l => $"WARNING: {l}", l => l.Sig, (type, some) => $"WARNING: {some.Count} {type}, for each: {some[0].Why}", l => SafeText.OneLine(l.Name));
+        static string Warned(int n, string about) => n == 0 ? "" : $"{n} warning{(n == 1 ? "" : "s")} about {about}; ";
+        var warned = (renamed.Count == 0 ? "" : $"{renamed.Count} record{(renamed.Count == 1 ? "" : "s")} renamed; ")
+            + Warned(o.Warnings.Count, "the new name") + Warned(o.Edit.Links.Count, "records found by their EditorID");
         if (o.Kept)
         {
             sb.AppendLine($"kept {SafeText.OneLine(o.Out)}");
@@ -371,7 +393,7 @@ public static class EditCommand
     static string FailedText(ProofResult? f) => f == null ? "a proof didn't run" : $"the {f.Name} proof failed: {SafeText.OneLine(f.Reason)}";
 
     /// <summary>The --json report: tool, version, input, out, edits (each with what it changed), proof (diff, gap and
-    /// check, each with passed and reason), warnings (0.29.0: what the new name loses), kept, and result ("kept" or "not kept", with error naming the failed proof).</summary>
+    /// check, each with passed and reason), warnings (0.29.0: what the new name loses; 0.37.0: records found by their EditorID), kept, and result ("kept" or "not kept", with error naming the failed proof).</summary>
     public static string Json(string version, EditOutcome o)
     {
         var proof = new JsonObject();
@@ -382,12 +404,14 @@ public static class EditCommand
             ["version"] = version,
             ["input"] = o.Input,
             ["out"] = o.Out,
-            ["edits"] = new JsonArray(o.Edit.Changes.Select(c => (JsonNode)new JsonObject
+            ["edits"] = new JsonArray(o.Edit.Changes.Select(c =>
             {
-                ["edit"] = c.Edit, ["record"] = c.Record, ["changed"] = c.What,
+                var edit = new JsonObject { ["edit"] = c.Edit, ["record"] = c.Record, ["changed"] = c.What };
+                if (c.Renamed is { } r) (edit["type"], edit["oldEditorId"], edit["newEditorId"]) = (r.Type, r.Old, r.New);
+                return (JsonNode)edit;
             }).ToArray()),
             ["proof"] = proof,
-            ["warnings"] = new JsonArray(o.Warnings.Select(w => (JsonNode?)JsonValue.Create(w)).ToArray()),
+            ["warnings"] = new JsonArray(o.Warnings.Concat(o.Edit.Links.Select(l => l.ToString())).Select(w => (JsonNode?)JsonValue.Create(w)).ToArray()),
             ["kept"] = o.Kept,
             ["result"] = o.Kept ? "kept" : "not kept",
         };

@@ -38,23 +38,33 @@ public sealed class EditPlan
     public bool StopAtFirstUse;
     public bool SetLight;
     public List<TextEdit> Texts = new();
+    /// <summary>`--rename-editorids` (0.37.0; EditorIdRename.cs), or null.</summary>
+    public EditorIdRename? Rename;
 }
 
 /// <summary>What one edit changed, for the report: the edit ("set-light", "set-text"), the record it touched (a
 /// FormKey, or null for the header) and a short description.</summary>
-public sealed record EditChange(string Edit, string? Record, string What);
+public sealed record EditChange(string Edit, string? Record, string What)
+{
+    /// <summary>--rename-editorids: the record's type and its two names.</summary>
+    public (string Type, string Old, string New)? Renamed { get; init; }
+}
 
-/// <summary>One --set-text as made, for the proof: the record's stored FormID in the output, its type, the field
-/// (NAM1 or DESC) and which of them (from 0), and the bytes written there.</summary>
+/// <summary>One --set-text or new EditorID as made, for the proof: the record's stored FormID in the output, its type, the
+/// field (NAM1, DESC or EDID) and which of them (from 0), and the bytes written there.</summary>
 public sealed record TextTarget(uint OutFormId, string Sig, string Field, int Index, byte[] Bytes);
 
 public sealed record EditResult(byte[] Output, List<EditChange> Changes)
 {
-    /// <summary>The --set-text edits as made (empty without --set-text).</summary>
+    /// <summary>The --set-text and --rename-editorids edits as made (empty without them).</summary>
     public List<TextTarget> Texts { get; init; } = [];
     /// <summary>--drop-master: a stored FormID of the input as the output stores it (null without --drop-master). The
     /// proof uses it to match the input's gap and check messages, which name stored FormIDs, to the output's.</summary>
     public Func<uint, uint>? Remap { get; init; }
+    /// <summary>--rename-editorids: the records among them that something finds by EditorID, each a WARNING.</summary>
+    public List<NameLink> Links { get; init; } = [];
+    /// <summary>--rename-editorids: a gap or check message of the input with the new names in it (null without it).</summary>
+    public Func<string, string>? NewNames { get; init; }
 }
 
 public static class PluginEdit
@@ -88,8 +98,8 @@ public static class PluginEdit
     public static EditResult Apply(byte[] input, string selfName, Func<string, Style?> masterStyle, EditPlan plan,
         string? inputPath = null, Func<string, string?>? masterPath = null)
     {
-        if (!plan.SetLight && plan.Texts.Count == 0 && plan.DropMaster == null)
-            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --set-light or --set-text.");
+        if (!plan.SetLight && plan.Texts.Count == 0 && plan.DropMaster == null && plan.Rename == null)
+            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --set-light, --set-text or --rename-editorids.");
         var h = ReadHeader(input);
         var ids = new IdMap(selfName, h.Style, h.Masters.Select(m => (m, masterStyle(m) ?? Style.Full)));
         var records = Index(input, h.Size);
@@ -151,6 +161,17 @@ public static class PluginEdit
             }
         }
 
+        var (renamed, nameLinks) = plan.Rename == null ? ([], [])
+            : EditorIdRenamer.Plan(input, selfName, records, ids, plan.Rename, AllMasters(h.Masters.Where(m => !m.Equals(plan.DropMaster, StringComparison.OrdinalIgnoreCase)), masterPath));
+        foreach (var r in renamed)
+        {
+            var before = recordEdits.TryGetValue(r.Rec.Offset, out var c) ? c.Body : null;
+            recordEdits[r.Rec.Offset] = new(r.Rec.FormId, b => ReplaceField(before == null ? b : before(b), "EDID", 0, r.Bytes));
+            texts.Add(new(drop?.Remap(r.Rec.FormId) ?? r.Rec.FormId, r.Rec.Sig, "EDID", 0, r.Bytes));
+            changes.Add(new(EditorIdRename.Option[2..], r.Key, $"{r.Rec.Sig} {r.Old} -> {r.New}") { Renamed = (r.Rec.Sig, r.Old, r.New) });
+        }
+        if (plan.Rename != null) Log.Write($"edit: rename-editorids {plan.Rename}: {renamed.Count} records");
+
         byte[] outHeader;
         if (drop == null) outHeader = input.AsSpan(0, 24 + (int)h.Size).ToArray();
         else
@@ -191,7 +212,7 @@ public static class PluginEdit
             ? (rec, _) => recordEdits.TryGetValue(rec.Offset, out var c) ? c : null
             : (rec, _) =>
             {
-                // every record: its ID renumbered, then its payload (link windows), then a --set-text on top
+                // every record: its ID renumbered, then its payload (link windows), then a --set-text and a new name on top
                 var text = recordEdits.TryGetValue(rec.Offset, out var c) ? c.Body : null;
                 var nf = drop.Remap(rec.FormId);
                 if (nf != rec.FormId) drop.RecordIds++;
@@ -211,7 +232,23 @@ public static class PluginEdit
                 (drop.LookAlikes > 0 ? $"; left {drop.LookAlikes} look-alike value{(drop.LookAlikes == 1 ? "" : "s")} alone" : "")));
             Log.Write($"edit: drop-master {drop.Name}: {changes[0].What}");
         }
-        return new(output, changes) { Texts = texts, Remap = drop == null ? null : drop.Remap };
+        return new(output, changes) { Texts = texts, Remap = drop == null ? null : drop.Remap, Links = nameLinks, NewNames = EditorIdRenamer.InMessages(renamed) };
+    }
+
+    /// <summary>The files of these masters and of their masters, to any depth, each once. One that isn't found is left out: the
+    /// gap proof refuses a missing master with its own message.</summary>
+    static List<string> AllMasters(IEnumerable<string> masters, Func<string, string?>? masterPath)
+    {
+        var paths = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var next = new Queue<string>(masters);
+        while (next.TryDequeue(out var name))
+        {
+            if (!seen.Add(name) || masterPath?.Invoke(name) is not { } path) continue;
+            paths.Add(path);
+            foreach (var m in RawHeader.Read(path)?.Masters ?? []) next.Enqueue(m);
+        }
+        return paths;
     }
 
     /// <summary>A test hook (0.28.0): the number of probes one probe pass may use, in place of the dropped master's
@@ -929,7 +966,7 @@ public static class PluginEdit
     }
 
     /// <summary>The FormKey (as text) of a stored FormID.</summary>
-    static string KeyOf(IdMap ids, uint fid)
+    internal static string KeyOf(IdMap ids, uint fid)
     {
         var (file, local, _, _) = ids.DecodeAsRead(fid);
         return $"{local & 0xFFFFFF:X6}:{file}";

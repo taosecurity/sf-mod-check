@@ -49,7 +49,7 @@ public sealed class DiffAllowance
     /// <summary>(copy --into) Records the new file holds besides the input's: exactly these. The header's count of interior
     /// cells may change with them (the copies proof checks it).</summary>
     public HashSet<RecKey> Added { get; } = [];
-    /// <summary>edit --set-text: the records whose one text field changes, as written.</summary>
+    /// <summary>edit --set-text and --rename-editorids: the records whose text field or EditorID changes, as written.</summary>
     public IReadOnlyList<TextTarget> Texts { get; init; } = [];
     /// <summary>Records removed, each with why (clean: "ITM"). The records the new file lacks must be exactly these.</summary>
     public Dictionary<RecKey, string> Removed { get; } = [];
@@ -78,7 +78,7 @@ public sealed class DiffAllowance
     /// <summary>What the messages call a change ("edit" or "fix"), as in "no edit touches it".</summary>
     public string Word { get; init; } = "edit";
 
-    /// <summary>edit's rules: --set-light, --drop-master and the --set-text targets, nothing removed.</summary>
+    /// <summary>edit's rules: --set-light, --drop-master, the --set-text targets and the new EditorIDs, nothing removed.</summary>
     public static DiffAllowance ForEdit(EditPlan plan, EditResult result)
     {
         var a = new DiffAllowance { SetLight = plan.SetLight, Texts = result.Texts };
@@ -221,7 +221,7 @@ public static class EditProof
 
         var written = CorruptForTest?.Invoke((byte[])result.Output.Clone()) ?? result.Output;
         var outcome = new EditOutcome { Input = inFull, Out = outFull, Edit = result, Warnings = NameWarnings(readFrom, outName) };
-        foreach (var nw in outcome.Warnings) Log.Write($"edit: WARNING: {nw}");
+        foreach (var nw in outcome.Warnings.Concat(result.Links.Select(l => l.ToString()))) Log.Write($"edit: WARNING: {nw}");
         // 0.28.0: the temporary file has --out's name, so gap and check prove the file under the name it is kept as
         var tmp = PluginEdit.WriteTemp(outFull, outName, written);
         try
@@ -236,8 +236,8 @@ public static class EditProof
                 try { return DiffProof(readFrom, asInput, allow, find); }
                 finally { PluginEdit.DeleteTemp(asInput); }
             }));
-            outcome.Proof.Add(Guard("gap", () => GapProof(gapIn, tmp, dirs, name, outName, result.Remap)));
-            outcome.Proof.Add(Guard("check", () => CheckProof(checkIn, tmp, dataDir, dataIsOwnFolder, masterOnly, name, outName, result.Remap)));
+            outcome.Proof.Add(Guard("gap", () => GapProof(gapIn, tmp, dirs, name, outName, result.Remap, newNames: result.NewNames)));
+            outcome.Proof.Add(Guard("check", () => CheckProof(checkIn, tmp, dataDir, dataIsOwnFolder, masterOnly, name, outName, result.Remap, newNames: result.NewNames)));
             foreach (var p in outcome.Proof) Log.Write($"edit: proof {p.Name}: {(p.Passed ? "passed" : "FAILED")}: {p.Reason}");
             if (outcome.Failed == null)
             {
@@ -267,7 +267,7 @@ public static class EditProof
 
     /// <summary>diff: the header changes only as the allowance says, no record is added or renumbered, the records
     /// removed are exactly the allowance's (each re-proved from the input's bytes), and the only records whose fields
-    /// change are the --set-text targets, in their one field. Records whose bytes change but whose fields are all equal
+    /// change are the --set-text targets and the renamed ones, in that one field. Records whose bytes change but whose fields are all equal
     /// (noise) are allowed only with a removed master (its renumbering), and for a --set-text target.</summary>
     internal static ProofResult DiffProof(string inFull, string tmp, DiffAllowance allow, Func<string, string?> find)
     {
@@ -308,7 +308,7 @@ public static class EditProof
         if (d.FieldsNote != null) return new("diff", false, $"the fields couldn't be compared: {d.FieldsNote}");
         if (allow.Removed.Count > 0 && allow.Reprove?.Invoke(allow.Removed) is { } rp) return new("diff", false, rp);
 
-        var targets = allow.Texts.ToDictionary(t => newIx.KeyOf(t.OutFormId, out _));
+        var targets = allow.Texts.GroupBy(t => newIx.KeyOf(t.OutFormId, out _)).ToDictionary(g => g.Key, g => g.ToList());
         var oldBytes = File.ReadAllBytes(inFull);
         var newBytes = File.ReadAllBytes(tmp);
         if (HeaderFieldProblem(oldBytes, oldIx, newBytes, newIx, allow) is { } hp) return new("diff", false, hp);
@@ -322,9 +322,9 @@ public static class EditProof
             {
                 seen.Add(c.Key);
                 if (c.NotCompared != null) return new("diff", false, $"{Shown(c.Key, c.New, self)}: {c.NotCompared}");
-                var allowed = t.Sig == "INFO" ? "Responses" : "Description";
-                if (c.Fields.FirstOrDefault(f => f != allowed) is { } other)
-                    return new("diff", false, $"{Shown(c.Key, c.New, self)} changed in {other}, not only its text");
+                var allowed = t.Select(x => x.Field switch { "EDID" => "EditorID", "NAM1" => "Responses", _ => "Description" }).ToList();
+                if (c.Fields.FirstOrDefault(f => !allowed.Contains(f)) is { } other)
+                    return new("diff", false, $"{Shown(c.Key, c.New, self)} changed in {other}, not only its {(allowed is ["EditorID"] ? "EditorID" : "text")}");
                 if (RawTextProblem(oldBytes, c.Old, newBytes, c.New, t, allow.Renumbering) is { } why)
                     return new("diff", false, $"{Shown(c.Key, c.New, self)}: {why}");
                 continue;
@@ -335,12 +335,12 @@ public static class EditProof
                 ? $"{Shown(c.Key, c.New, self)} changed by bytes (its fields read the same), and no {word} touches it"
                 : $"{Shown(c.Key, c.New, self)} changed in {string.Join(", ", c.Fields)}, and no {word} touches it");
         }
-        // code review round 3: a --set-text target the diff saw no change in must already hold the new text
+        // code review round 3: a --set-text target the diff saw no change in must already hold the new text (a new EditorID the same)
         foreach (var (key, t) in targets)
         {
             if (seen.Contains(key)) continue;
             if (!newIx.Records.TryGetValue(key, out var n) || !oldIx.Records.TryGetValue(key, out var o))
-                return new("diff", false, $"the --set-text target {t.Sig} {t.OutFormId:X8} isn't in the new file");
+                return new("diff", false, $"the {(t[0].Field == "EDID" ? "renamed record" : "--set-text target")} {t[0].Sig} {t[0].OutFormId:X8} isn't in the new file");
             if (RawTextProblem(oldBytes, o, newBytes, n, t, allow.Renumbering) is { } why)
                 return new("diff", false, $"{Shown(key, n, self)}: {why}");
         }
@@ -362,10 +362,10 @@ public static class EditProof
                                  $"{counts.Same + ovr.Same} the same");
     }
 
-    /// <summary>The raw check of a --set-text target (the new text is never compared through Mutagen as a string,
-    /// which reads it as Windows-1252): the field holds exactly the bytes asked for, and every other field is the same
+    /// <summary>The raw check of a --set-text target or a renamed record (the new text is never compared through Mutagen as a
+    /// string, which reads it as Windows-1252): each named field holds exactly the bytes asked for, and every other field is the same
     /// (byte for byte, or with --drop-master the same type and size, the renumbering's change).</summary>
-    static string? RawTextProblem(byte[] oldFile, RecInfo o, byte[] newFile, RecInfo n, TextTarget t, bool dropped)
+    static string? RawTextProblem(byte[] oldFile, RecInfo o, byte[] newFile, RecInfo n, List<TextTarget> targets, bool dropped)
     {
         static List<(string Type, byte[] Data)>? Fields(byte[] file, long off)
         {
@@ -380,11 +380,11 @@ public static class EditProof
         var b = Fields(newFile, n.Offset);
         if (a == null || b == null) return "its fields can't be read";
         if (a.Count != b.Count) return $"it has {b.Count} fields, the input {a.Count}";
-        int seen = 0;
+        var seen = targets.ToDictionary(t => t.Field, _ => 0);
         for (int i = 0; i < a.Count; i++)
         {
             if (a[i].Type != b[i].Type) return $"field {i + 1} is {b[i].Type}, the input's {a[i].Type}";
-            if (b[i].Type == t.Field && seen++ == t.Index)
+            if (targets.Find(x => x.Field == b[i].Type) is { } t && seen[t.Field]++ == t.Index)
             {
                 if (!b[i].Data.AsSpan().SequenceEqual(t.Bytes)) return $"its {t.Field} doesn't hold the new text as written";
                 continue;
@@ -512,9 +512,11 @@ public static class EditProof
 
     /// <summary>Whether a proof message of the output (the file under outName) is one the input (under name) had
     /// already, as Normal writes them (public for the tests).</summary>
-    public static Func<string, bool> KnownIn(IReadOnlyList<string> before, string name, string outName, Func<uint, uint>? remap)
+    /// <param name="newNames">(edit --rename-editorids) a message with the new EditorIDs in it</param>
+    public static Func<string, bool> KnownIn(IReadOnlyList<string> before, string name, string outName, Func<uint, uint>? remap, Func<string, string>? newNames = null)
     {
         string[] names = [name, outName];
+        if (newNames != null) before = [.. before, .. before.Select(newNames)];
         var known = before.Select(e => Normal(e, names, null)).Concat(before.Select(e => Normal(e, names, remap))).ToHashSet(StringComparer.Ordinal);
         return after => known.Contains(Normal(after, names, null));
     }
@@ -578,10 +580,10 @@ public static class EditProof
 
     /// <summary>gap: no gap error or warning the input doesn't have. allowedWarning (clean, fix 2) names a new warning
     /// that is an intended loss, and alsoKnown (copy --into) the messages of a second input.</summary>
-    internal static ProofResult GapProof(GapCheck.Result before, string tmp, IReadOnlyList<string> dirs, string name, string outName, Func<uint, uint>? remap, Func<string, bool>? allowedWarning = null, Func<string, bool>? alsoKnown = null)
+    internal static ProofResult GapProof(GapCheck.Result before, string tmp, IReadOnlyList<string> dirs, string name, string outName, Func<uint, uint>? remap, Func<string, bool>? allowedWarning = null, Func<string, bool>? alsoKnown = null, Func<string, string>? newNames = null)
     {
         var after = GapCheck.Check(tmp, dirs);
-        var known = KnownIn(before.Errors.Select(e => "E " + e).Concat(before.Warnings.Select(w => "W " + w)).ToList(), name, outName, remap);
+        var known = KnownIn(before.Errors.Select(e => "E " + e).Concat(before.Warnings.Select(w => "W " + w)).ToList(), name, outName, remap, newNames);
         int intended = 0;
         foreach (var (sev, m) in after.Errors.Select(e => ("E", e)).Concat(after.Warnings.Select(w => ("W", w))))
         {
@@ -597,10 +599,10 @@ public static class EditProof
         Checker.Run(new Options { Plugin = plugin, DataDir = dataDir, DataIsOwnFolder = own, MastersDirs = mastersDirs, NoAssets = true, MaxPerCheck = int.MaxValue })
             .Findings.Where(f => f.Severity == "ERROR").Select(f => f.Check + ": " + f.Text).ToList();
 
-    internal static ProofResult CheckProof(List<string> before, string tmp, string dataDir, bool own, List<string> mastersDirs, string name, string outName, Func<uint, uint>? remap, Func<string, bool>? alsoKnown = null)
+    internal static ProofResult CheckProof(List<string> before, string tmp, string dataDir, bool own, List<string> mastersDirs, string name, string outName, Func<uint, uint>? remap, Func<string, bool>? alsoKnown = null, Func<string, string>? newNames = null)
     {
         var after = CheckErrors(tmp, dataDir, mastersDirs, own);
-        var known = KnownIn(before, name, outName, remap);
+        var known = KnownIn(before, name, outName, remap, newNames);
         foreach (var e in after)
             if (!known(e) && alsoKnown?.Invoke(e) != true)
                 return new("check", false, $"a new check ERROR: {SafeText.OneLine(e)}");

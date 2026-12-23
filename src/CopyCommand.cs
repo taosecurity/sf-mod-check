@@ -12,8 +12,6 @@ static class CopyCommand
 {
     public const string Example = "sf-mod-check copy MyMod.esm --record MyMod_Sword --out MyPatch.esm";
 
-    /// <summary>How many copied, left-out or held records the text report names one by one; more are counted by type or reason.</summary>
-    const int Listed = 20;
 
     const string Tool = "sf-mod-check copy";
     static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
@@ -54,7 +52,7 @@ static class CopyCommand
         "  --verbose      also print the log (each step and proof in detail) to stderr\n" +
         "  --log <file>   write that log to a file, for a bug report\n" +
         "A record that can't be copied whole is left out and named, the others are copied, and the result is INCOMPLETE.\n" +
-        $"The report names each record up to {Listed} of a kind (copied, left out). Above that it counts them; --json and --log name all.\n" +
+        $"The report names each record up to {LongList.Listed} of a kind (copied, left out). Above that it counts them; --json and --log name all.\n" +
         "Exit 0 = every record was copied, 1 = a proof failed (nothing kept), 2 = refused, could not run, or a record was left out.";
 
     public static readonly CommandSpec Spec = new("copy", "Copy records from a plugin into a new plugin.")
@@ -301,22 +299,8 @@ static class CopyCommand
 
         static string Count(int n) => $"{n} record{(n == 1 ? "" : "s")}";
 
-        /// <summary>One line for each record, or, for more than Listed of them, one for each group with a few names, the largest first. The log
-        /// then gets the full lines.</summary>
-        static void List(StringBuilder sb, IReadOnlyList<CopiedRecord> records, Func<CopiedRecord, string> line, Func<CopiedRecord, string> group, Func<string, List<CopiedRecord>, string> summary)
-        {
-            if (records.Count <= Listed)
-            {
-                foreach (var r in records) sb.AppendLine(line(r));
-                return;
-            }
-            foreach (var r in records) Log.Write($"copy: {line(r)}");
-            var groups = records.GroupBy(group).Select(g => (g.Key, Records: g.ToList())).OrderByDescending(g => g.Records.Count).ToList();
-            foreach (var (key, some) in groups.Take(Listed))
-                sb.AppendLine($"{summary(key, some)}: {string.Join(", ", some.Take(3).Select(r => r.Shown))}{(some.Count > 3 ? $" and {some.Count - 3} more" : "")}");
-            if (groups.Skip(Listed).Sum(g => g.Records.Count) is > 0 and var rest) sb.AppendLine($"  and {rest} more of other kinds");
-            sb.AppendLine("  (--json or --log names every one)");
-        }
+        static void List(StringBuilder sb, IReadOnlyList<CopiedRecord> records, Func<CopiedRecord, string> line, Func<CopiedRecord, string> group, Func<string, List<CopiedRecord>, string> summary) =>
+            LongList.Write(sb, "copy", records, line, group, summary, r => r.Shown);
 
         /// <summary>The text report, which ends in one RESULT line.</summary>
         string Text(CopyOutcome o, double seconds)

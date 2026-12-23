@@ -95,7 +95,7 @@ static class CopyRecords
             "NAVM" => "a new navmesh needs its own entries in the game's navmesh map, which the Creation Kit makes",
             "WRLD" => "a new worldspace needs cells of its own, and copy can't make new exterior cells",
             "CELL" when r.Parent != null => "it is an exterior cell, and its place in the worldspace is taken by the cell itself",
-            "GMST" => "the game finds a game setting by its EditorID, so one with another EditorID does nothing",
+            "GMST" => EditorIdRenamer.GameSetting,
             _ => null,
         };
 
