@@ -2359,10 +2359,14 @@ public static class PatchCommand
     static (List<string> Masters, List<string> Mismatches) MakePatch(Plan plan, LoadOrderSetup lo, string dataDir, IReadOnlyList<string> overDirs, string outDir, string name)
     {
         var target = Path.Combine(outDir, name);
-        var work = Path.Combine(outDir, $"patch-tmp-{Guid.NewGuid():N}"[..18]);
+        ClearLeftovers(outDir);
+        var work = Path.Combine(outDir, $"{WorkPrefix}{Guid.NewGuid():N}"[..18]);
         var more = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        FileStream? inUse = null;
         try
         {
+            Directory.CreateDirectory(work);
+            inUse = new FileStream(Path.Combine(work, InUseName), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
             Analyzer.Where = "looking for fields the patch can't hold";
             var (lost, kept) = Quietly(() => PatchFields.Look(plan, lo, dataDir, overDirs));
             foreach (var (key, why) in lost) DropRefused(plan, key, why);
@@ -2393,10 +2397,40 @@ public static class PatchCommand
         }
         finally
         {
+            inUse?.Dispose();
             try { if (Directory.Exists(work)) Directory.Delete(work, true); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 Console.Error.WriteLine($"note: the temporary folder {work} couldn't be deleted ({SafeText.OneLine(e.Message)}); delete it yourself");
+            }
+        }
+    }
+
+    /// <summary>MakePatch's folder is this and 8 hex digits, and holds InUseName, which the run keeps open.</summary>
+    internal const string WorkPrefix = "patch-tmp-", InUseName = "in-use";
+
+    /// <summary>Deletes the work folders that stopped runs left in outDir (0.37.0). A folder whose InUseName file is open
+    /// belongs to a run that is still going and stays. A folder without that file is an older version's leftover, or, when
+    /// it is empty, one that another run is just making, so an empty one stays.</summary>
+    internal static void ClearLeftovers(string outDir)
+    {
+        foreach (var dir in Directory.EnumerateDirectories(outDir, WorkPrefix + "*").ToList())
+        {
+            var id = Path.GetFileName(dir)[WorkPrefix.Length..];
+            if (id.Length != 8 || !id.All(char.IsAsciiHexDigitLower)) continue;
+            try
+            {
+                var mark = Path.Combine(dir, InUseName);
+                if (File.Exists(mark))
+                    try { new FileStream(mark, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose(); }
+                    catch (IOException) { Log.Write($"patch: {dir} belongs to a patch run that is still going; left alone"); continue; }
+                else if (!Directory.EnumerateFileSystemEntries(dir).Any()) continue;
+                Directory.Delete(dir, true);
+                Log.Write($"patch: deleted {dir}, left by a run that was stopped");
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine($"note: the temporary folder {dir}, left by a patch run that was stopped, couldn't be deleted ({SafeText.OneLine(e.Message)}); delete it yourself");
             }
         }
     }

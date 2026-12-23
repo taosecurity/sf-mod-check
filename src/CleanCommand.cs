@@ -363,6 +363,8 @@ public static class CleanCommand
         /// refused (it couldn't be cleaned) or skipped (an official plugin in a folder or archive).</summary>
         public string Result = "";
         public string? Reason, Fix;
+        /// <summary>Refused because the mirror's copy of it is older than the plugin (DataFolder.RefuseOldCopy).</summary>
+        public bool OldCopy;
         public string? KeptAt;
         public UdrFix? Udr;
         public RestoreFix? Restore;
@@ -447,6 +449,8 @@ public static class CleanCommand
             foreach (var (path, folder) in plugins)
             {
                 var run = One(o, path, folder, input.Kind == CleanInputKind.Plugin);
+                // nothing is written, reports included, so the same command works once the plugin is free
+                if (run.OldCopy && input.Kind == CleanInputKind.Plugin) return stop(run.Reason!, run.Fix);
                 if (lo != null) GiveBack(lo, run);
                 run.DropBytes();
                 runs.Add(run);
@@ -517,6 +521,8 @@ public static class CleanCommand
             string readFrom;
             try { readFrom = own ? path : DataFolder.CopyPath(path, dataDir); }
             catch (FileNotFoundException e) { return Refuse(SafeText.OneLine(e.Message)); }
+            try { DataFolder.RefuseOldCopy(readFrom, "clean"); }
+            catch (EditRefusedException e) { run.OldCopy = true; return Refuse(e.Reason, e.Fix); }
             var bytes = File.ReadAllBytes(readFrom);
             List<string> masterNames;
             try { masterNames = PluginEdit.Layout(bytes).Masters; }

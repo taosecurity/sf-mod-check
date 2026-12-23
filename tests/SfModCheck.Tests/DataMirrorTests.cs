@@ -520,8 +520,8 @@ public class DataMirrorTests
         }
     }
 
-    // 0.36.1: edit wrote its new file from an older copy of its input, with only a warning. It stops now; every other
-    // command still reads the older copy with the warning.
+    // 0.36.1: edit wrote its new file from an older copy of its input, with only a warning. It stops now, and since
+    // 0.37.0 clean does too; every other command still reads the older copy with the warning.
 
     /// <summary>A made-up Data folder with a base game and a Mod.esm holding one item of the given name.</summary>
     static string PutMod(string data, string itemName, DateTime time)
@@ -567,6 +567,7 @@ public class DataMirrorTests
             Assert.True(code == 2, $"exit {code}\n{stdout}{stderr}");
             Assert.Contains("RESULT: REFUSED (The copy of Mod.esm in the SFMODCHECK_MIRROR folder", stdout);
             Assert.Contains("is out of date", stdout);
+            Assert.Contains("Close any program that has Mod.esm open", stderr);
             Assert.Contains("Run edit again when the mod manager has finished", stderr);
             Assert.False(File.Exists(newFile), "a new file was made from the older copy");
             Assert.Contains("warning: mirror: can't copy Mod.esm", err.ToString());
@@ -642,6 +643,109 @@ public class DataMirrorTests
         Assert.Contains("RESULT: REFUSED (The copy of Mod.esm in the SFMODCHECK_MIRROR folder", stdout);
         Assert.Contains("Run edit again when the mod manager has finished", stderr);
         Assert.False(File.Exists(newFile), "a new file was made from the older copy");
+    }
+
+    /// <summary>PutMod's Mod.esm with a copy of a base item that changes nothing, so clean has something to remove.</summary>
+    static string PutDirtyMod(string data, string itemName, DateTime time, string file = "Mod.esm")
+    {
+        if (!File.Exists(Path.Combine(data, "Starfield.esm")))
+        {
+            var b = BuildKit.Plugin.New("Starfield.esm", PluginStyle.Full, "test", "made-up base game");
+            b.MiscItems.AddNew("B_Rock").Value = 5;
+            using var bg = new GameData(data);
+            PluginWriter.Write(b, data, bg, NoGap);
+        }
+        var m = BuildKit.Plugin.New(file, PluginStyle.Full, "test", "made-up mod");
+        m.MiscItems.AddNew("L_Rock").Name = Localized.Text(itemName);
+        var path = Path.Combine(data, file);
+        File.Delete(path);
+        using (var g = new GameData(data))
+        {
+            m.MiscItems.GetOrAddAsOverride(g.Open("Starfield.esm").MiscItems.Single());
+            PluginWriter.Write(m, data, g, NoGap);
+        }
+        File.SetLastWriteTimeUtc(path, time);
+        return path;
+    }
+
+    static (int Code, string Stdout, string Stderr) Clean(params string[] args)
+    {
+        var o = new StringWriter(); var e = new StringWriter();
+        return (CleanCommand.Run(args, "9.9.9", "byline", o, e), o.ToString(), e.ToString());
+    }
+
+    [Fact]
+    public void The_exe_stops_clean_when_another_program_holds_the_plugin_open_and_the_copy_is_older()
+    {
+        using var s = new Sandbox();
+        var (data, mirror) = Folders(s);
+        var plugin = PutDirtyMod(data, "Old Rock", T0);
+        DataMirror.Sync(data, mirror, true, Fast(new StringWriter()));
+        PutDirtyMod(data, "Newer Rock", T0.AddMinutes(5));
+        var outDir = Path.Combine(s.Dir, "cleaned");
+        string[] args = ["clean", plugin, "--out", outDir, "--data", data, "--quiet"];
+        using (new FileStream(plugin, FileMode.Open, FileAccess.Read, FileShare.None))   // this test is the other program
+        {
+            var (code, stdout, stderr) = Run(mirror, args);
+            Assert.True(code == 2, $"exit {code}\n{stdout}{stderr}");
+            Assert.StartsWith("RESULT: CANNOT CLEAN (The copy of Mod.esm in the SFMODCHECK_MIRROR folder is out of date", ExeTests.ResultLine(stdout));
+            Assert.Contains("Close any program that has Mod.esm open", stderr);
+            Assert.Contains("Run clean again", stderr);
+            Assert.Contains("warning: mirror: can't copy Mod.esm", stderr);
+            Assert.False(Directory.Exists(outDir), "something was written");
+        }
+        // the other program is closed: the same command cleans the new version
+        var (code2, stdout2, stderr2) = Run(mirror, args);
+        Assert.True(code2 == 0, $"exit {code2}\n{stdout2}{stderr2}");
+        Assert.StartsWith("RESULT: CLEANED", ExeTests.ResultLine(stdout2));
+        Assert.True(File.ReadAllBytes(Path.Combine(outDir, "Mod.esm")).AsSpan().IndexOf("Newer Rock"u8) > 0, "the cleaned plugin isn't made from the newer version");
+    }
+
+    [Fact]
+    public void Clean_refuses_only_the_plugins_whose_copy_is_older()
+    {
+        using var s = new Sandbox();
+        var (data, mirror) = Folders(s);
+        var stale = PutDirtyMod(data, "Old Rock", T0);
+        PutDirtyMod(data, "Other Rock", T0, "Other.esm");
+        var before = DataMirror.Settings;
+        DataMirror.Settings = Fast(new StringWriter());
+        try
+        {
+            DataMirror.Sync(data, mirror, true, DataMirror.Settings);
+            PutDirtyMod(data, "Newer Rock", T0.AddMinutes(5));
+            // another sf-mod-check run is still updating the copies: only Mod.esm's differs from its plugin
+            DataFolder.Reset(mirror, quiet: true);
+            using (HoldLock(mirror, data))
+            {
+                var outDir = Path.Combine(s.Dir, "all");
+                var (code, stdout, stderr) = Clean(data, "--out", outDir, "--data", data);
+                Assert.True(code == 2, $"exit {code}\n{stdout}{stderr}");
+                Assert.StartsWith("RESULT: NOT ALL CLEANED (1 cleaned, 1 refused, 1 skipped", ExeTests.ResultLine(stdout));
+                Assert.Contains("another sf-mod-check run is still updating the copies", stdout);
+                Assert.Contains("Run clean again when the mod manager has finished and the other sf-mod-check run has ended", stdout);
+                Assert.False(File.Exists(Path.Combine(outDir, "Mod.esm")));
+                Assert.Contains("The copy of Mod.esm", File.ReadAllText(Path.Combine(outDir, CleanReport.MdName)));
+                Assert.True(File.Exists(Path.Combine(outDir, "Other.esm")));
+
+                // a preview would list the older version's changes, so it is refused too
+                var (pcode, pout, _) = Clean(stale, "--preview", "--out", Path.Combine(s.Dir, "preview"), "--data", data);
+                Assert.Equal(2, pcode);
+                Assert.StartsWith("RESULT: CANNOT CLEAN (The copy of Mod.esm", ExeTests.ResultLine(pout));
+                Assert.False(Directory.Exists(Path.Combine(s.Dir, "preview")));
+
+                // a plugin outside the Data folder is never copied: clean reads it live, whatever its namesake's copy is
+                var build = PutDirtyMod(s.Sub("build"), "Built Rock", T0);
+                var (bcode, bout, berr) = Clean(build, "--out", Path.Combine(s.Dir, "built"), "--data", data);
+                Assert.True(bcode == 0, $"exit {bcode}\n{bout}{berr}");
+                Assert.True(File.ReadAllBytes(Path.Combine(s.Dir, "built", "Mod.esm")).AsSpan().IndexOf("Built Rock"u8) > 0);
+            }
+        }
+        finally
+        {
+            DataFolder.Reset();
+            DataMirror.Settings = before;
+        }
     }
 
     /// <summary>The built program with SFMODCHECK_MIRROR set to mirror (null = not set; ExeTests.RunSplit always clears it).</summary>

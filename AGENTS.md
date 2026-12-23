@@ -1162,7 +1162,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   [{`name`, `position`, `size`, `modified` (UTC), `sha256`}] and `records` [{`formKey`, `type`, `editorId`, `editors`
   [{`plugin`, `hash`}]}]; `hash` is 16 hex digits of the editor's copy of the record, or null when it couldn't be
   read; a plugin saved again without changes keeps its hashes; `type` is the record type's class
-  name, such as `MiscItem`. With nothing to patch, no plugin is written and an
+  name, such as `MiscItem`. A `patch-tmp-` folder in `--out` is the run's work folder; one left by a stopped run is
+  removed by the next run that gets as far as writing (0.37.0). With nothing to patch, no plugin is written and an
   old one there is removed, with its `Plugins-with-patch.txt` and `patch-sources.json`. On stdout: `ERROR [patch]`
   lines for read-back differences, then always one last line `RESULT: OK, patch <path>: <n> records, <n> fields
   forwarded, <n> picks used, <n> shared lists merged, <n> choices kept the winner's value, <n> records not built, <n> masters (report: <path>;
@@ -1221,9 +1222,11 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   over about 5 s, then the older copy is read with a warning naming the plugin (always shown, even with `--quiet`),
   or, with no older copy, left out with a warning. A lock file keeps two runs from copying at once: a second run
   waits 10 s, then reads the copy as it is (warning) if every plugin has a copy, else waits up to 15 min. A plugin
-  path given inside the Data folder is read from its copy (no copy made: the run stops and says why). Since 0.36.1
-  `edit` refuses (exit 2, `RESULT: REFUSED`) when its input's copy is older than the plugin: run it again when the mod
-  manager has finished. Every other command reads the older copy with the warning. A value that
+  path given inside the Data folder is read from its copy (no copy made: the run stops and says why). `edit` (since
+  0.36.1; `RESULT: REFUSED`) and `clean` (since 0.37.0; `RESULT: CANNOT CLEAN`) end with exit 2 and write nothing when
+  the plugin's copy is older than the plugin: close the program that has it open and run again when the mod manager has
+  finished. Given a folder or a load order, `clean` refuses only those plugins and goes on with the others (still exit
+  2). Every other command reads the older copy with the warning. A value that
   isn't a usable folder path, a folder inside the Data folder or one that holds it, or a folder that can't be created
   or written, stops every command: exit 2, `RESULT: CANNOT CHECK (SFMODCHECK_MIRROR is not a usable folder path)` for
   the first. Not mirrored: with no `--data` and no game in Steam's usual folder, a plugin's own folder that holds

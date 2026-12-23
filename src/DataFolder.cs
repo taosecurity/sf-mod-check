@@ -137,6 +137,19 @@ public static class DataFolder
         return !live.Exists || !mine.Exists || live.Length != mine.Length || live.LastWriteTimeUtc != mine.LastWriteTimeUtc;
     }
 
+    /// <summary>Refuses to write a plugin made from an out-of-date copy, which would lose the plugin's latest changes
+    /// (edit since 0.36.1, clean since 0.37.0). The commands that only read go on with the sync's warning.</summary>
+    /// <param name="readFrom">the path CopyPath gave</param>
+    public static void RefuseOldCopy(string readFrom, string command)
+    {
+        if (!CopyIsOld(readFrom, out var lockHeld)) return;
+        var name = SafeText.OneLine(Path.GetFileName(readFrom));
+        throw new EditRefusedException($"The copy of {name} in the SFMODCHECK_MIRROR folder is out of date: " +
+            (lockHeld ? "another sf-mod-check run is still updating the copies." : "the plugin couldn't be copied again (see the warning above)."),
+            lockHeld ? $"Run {command} again when the mod manager has finished and the other sf-mod-check run has ended."
+                : $"Close any program that has {name} open (xEdit, the Creation Kit or the game). Run {command} again when the mod manager has finished.");
+    }
+
     /// <summary>The Data folder a copy's folder was made from; null for any other folder.</summary>
     public static string? RealOfFolder(string? dir)
     {

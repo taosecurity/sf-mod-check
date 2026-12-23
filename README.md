@@ -684,8 +684,9 @@ list both plugins changed is listed under Choices too, as "merged entry by entry
 patch was built from (the load order by file name, each master's size, date and SHA-256, and for each patched record
 the plugins whose copies it used, each with a short hash of that copy, so a later check can tell whether a mod update
 really changed a patched record; saving a plugin again without changes keeps its hashes). When there is nothing to
-patch, an old patch, its `Plugins-with-patch.txt` and its `patch-sources.json` are removed. To check the patch before
-installing it:
+patch, an old patch, its `Plugins-with-patch.txt` and its `patch-sources.json` are removed. While it writes, `patch`
+keeps its files in a `patch-tmp-` folder there. A run that was stopped leaves that folder behind, and the next run with
+the same `--out` that gets as far as writing removes it (since 0.37.0). To check the patch before installing it:
 
     sf-mod-check conflict --plugins sf-mod-check-patch\Plugins-with-patch.txt --extra-data sf-mod-check-patch
     sf-mod-check check sf-mod-check-patch\ConflictPatch.esm
@@ -3243,10 +3244,10 @@ What the run prints on stderr (unless `--quiet`), and writes to the log:
 - **What stays live:** archives (`.ba2`), loose files, INIs and the text strings of localized plugins are still read from the Data folder, so a mod manager can change those while a run works.
 - **The first run:** the base game and its DLC come to about 3.5 GB (161 plugins in one install), so the first run takes longer and prints progress when more than 200 MB is to be copied. Later runs copy only what changed.
 - **The lock:** the copy has a lock file, so two runs don't copy at once. A second run waits up to 10 seconds, then reads the copy as it is, with a warning, if every plugin has a copy. If a plugin has none yet, it waits (a line every 30 seconds) for the first run, up to 15 minutes.
-- **A plugin that can't be copied** (another program holds it open): sf-mod-check tries 3 times over about 5 seconds, then reads the older copy and warns, naming the plugin and the copy's date. With no older copy, it warns and goes on without that plugin. `--quiet` hides progress and the summary, not these warnings.
+- **A plugin that can't be copied** (another program holds it open): sf-mod-check tries 3 times over about 5 seconds, then reads the older copy and warns, naming the plugin and the copy's date (`edit` and `clean` stop instead, see below). With no older copy, it warns and goes on without that plugin. `--quiet` hides progress and the summary, not these warnings.
 - **The folder:** it must not be inside the Data folder, and must not hold it (`D:\Modding\DataMirror` is fine for a Data folder on C:, `C:\Games` is not for `C:\Games\Starfield\Data`). A folder that overlaps it, or one sf-mod-check can't create or write, stops the run with exit 2. A value that isn't a usable folder path stops the run with exit 2 and `RESULT: CANNOT CHECK (SFMODCHECK_MIRROR is not a usable folder path)`.
 - **A plugin you name by hand** inside the Data folder, such as `sf-mod-check check C:\Games\Starfield\Data\MyMod.esm`, is read from its copy. If the copy couldn't be made (see the warning), the run stops and says so.
-- **`edit` needs an up-to-date copy** (since 0.36.1): when the copy of the plugin you edit is older than the plugin, `edit` stops with exit 2 and `RESULT: REFUSED`, names the plugin, and writes nothing. Run it again when the mod manager has finished. Every other command reads the older copy with the warning. A plugin outside the Data folder, such as one in your build folder, is never copied, so this doesn't affect it.
+- **`edit` and `clean` need an up-to-date copy** (`edit` since 0.36.1, `clean` since 0.37.0): when the copy of the plugin is older than the plugin, they name the plugin, write nothing and end with exit 2: `RESULT: REFUSED` from `edit`, `RESULT: CANNOT CLEAN` from `clean`. When `clean` is given a folder or a load order, it refuses only the plugins with an older copy, lists them in its reports and goes on with the others. Close the program that has the plugin open and run the command again when the mod manager has finished. Every other command reads the older copy with the warning. A plugin outside the Data folder, such as one in your build folder, is never copied, so this doesn't affect it.
 - **Not mirrored:** when you give no `--data` and Steam's usual folder has no game, sf-mod-check uses the plugin's own folder as the Data folder if it holds `Starfield.esm` (a Game Pass install, for example). That folder is read live. Give `--data` with the game's Data folder to read from the copy.
 - **Turn it off:** `setx SFMODCHECK_MIRROR ""` in a new window (or clear the variable in the system settings), and `$env:SFMODCHECK_MIRROR = $null` for one PowerShell window. You can delete the mirror folder at any time; the next run copies again.
 

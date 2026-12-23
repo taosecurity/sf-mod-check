@@ -826,4 +826,63 @@ public class PatchTests
         Assert.Contains("navmesh info map", why);
         Assert.NotNull(PatchCommand.WhyNotBuilt(typeof(NavigationMeshInfoMap)));
     }
+
+    // 0.37.0: a patch run that is stopped leaves its patch-tmp-* folder in --out; the next run there removes it
+
+    static string Leftover(Game game, string name, params string[] files)
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(game.Out, name)).FullName;
+        foreach (var f in files) File.WriteAllText(Path.Combine(dir, f), "left over");
+        return dir;
+    }
+
+    [Fact]
+    public void A_patch_run_removes_the_work_folders_of_stopped_runs_and_no_other_folder()
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
+        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
+        Leftover(game, "patch-tmp-0a1b2c3d", PatchCommand.InUseName, "ConflictPatch.esm");
+        Leftover(game, "patch-tmp-11111111", "ConflictPatch.esm");   // 0.36.1 and older made no in-use file
+        var running = Leftover(game, "patch-tmp-22222222", PatchCommand.InUseName, "ConflictPatch.esm");
+        var starting = Leftover(game, "patch-tmp-33333333");          // made a moment ago by a run that is starting
+        string[] others = [Leftover(game, "patch-tmp-mine", "a.txt"), Leftover(game, "patch-tmp-0a1b2c3d4", "a.txt"), Leftover(game, "my patch-tmp-0a1b2c3d", "a.txt")];
+        using (new FileStream(Path.Combine(running, PatchCommand.InUseName), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var (code, stdout, stderr) = game.Patch(["Base.esm", "ModA.esm", "ModB.esm"]);
+            Assert.True(code == 0, stdout + stderr);
+            Assert.StartsWith("RESULT: OK, patch ", ExeTests.ResultLine(stdout));
+        }
+        Assert.Equal(others.Append(running).Append(starting).Order(StringComparer.Ordinal), Directory.GetDirectories(game.Out).Order(StringComparer.Ordinal));
+        Assert.True(File.Exists(Path.Combine(running, "ConflictPatch.esm")), "the running patch's file is gone");
+    }
+
+    [WindowsFact("elsewhere an open file can be replaced, so the run doesn't wait at the old patch")]
+    public void A_running_patch_keeps_its_work_folder_until_it_is_killed()
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
+        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
+        var txt = game.Txt("Base.esm", "ModA.esm", "ModB.esm");
+        Directory.CreateDirectory(game.Out);
+        var target = Path.Combine(game.Out, "ConflictPatch.esm");
+        File.WriteAllText(target, "the old patch");
+        using var held = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read);   // the run waits 2 s for it at its last step
+        var psi = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "sf-mod-check.exe")) { UseShellExecute = false };
+        foreach (var a in new[] { "patch", "--data", game.Data, "--plugins", txt, "--out", game.Out, "--quiet" }) psi.ArgumentList.Add(a);
+        psi.Environment["SFMODCHECK_CACHE_DIR"] = Path.Combine(TestSetup.RunDir, "exe-cache");
+        psi.Environment.Remove("SFMODCHECK_MIRROR");
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        string? Work() => Directory.GetDirectories(game.Out, "patch-tmp-*").FirstOrDefault(d => File.Exists(Path.Combine(d, "ConflictPatch.esm")));
+        try
+        {
+            Assert.True(SpinWait.SpinUntil(() => p.HasExited || Work() != null, 60_000) && !p.HasExited, "the run ended before its work folder was seen");
+            PatchCommand.ClearLeftovers(game.Out);
+            Assert.NotNull(Work());
+        }
+        finally { p.Kill(); p.WaitForExit(); }
+        Assert.NotNull(Work());   // what a killed run leaves
+        PatchCommand.ClearLeftovers(game.Out);
+        Assert.Empty(Directory.GetDirectories(game.Out));
+    }
 }
