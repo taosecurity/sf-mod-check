@@ -11,7 +11,7 @@
 // 0.22.0: --layout lists the winning copy's raw subrecords in file order (FindLayout.cs).
 // 0.30.0: --stages lists a quest's stages, log entries and objectives (FindStages.cs).
 // 0.36.1: --stage-effects lists what a quest's stage fragments do (StageEffects.cs); --stage-checks lists the records
-// whose conditions check its stages (StageUsers.cs).
+// whose conditions check its stages (StageUsers.cs); --odds says what a leveled list can give (ListOdds.cs).
 // 0.31.0: --raw-diff compares a copy byte for byte with the copy it overrides (FindRawDiff.cs); --navmesh reads a
 // navmesh's NVNM or a navmesh info map's NVMI entries raw (FindNavmesh.cs).
 // Exit 0 = found, 1 = not found, 2 = could not run. The text output ends with one RESULT line; --json prints one object.
@@ -39,10 +39,10 @@ public static class FindCommand
         "usage: sf-mod-check find <EditorID | FormKey | FormID> [--type <SIG>] [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]]\n" +
         "                         [--data <Data folder>] [--extra-data <folder or archive>] [--full] [--versions] [--refs [--max <n>]]\n" +
         "                         [--layout] [--raw-diff] [--navmesh] [--stages] [--stage-effects <all | stages>]\n" +
-        "                         [--stage-checks <stage | all> [--max <n>]] [--json] [--quiet] [--verbose] [--log <file>]\n" +
+        "                         [--stage-checks <stage | all> [--max <n>]] [--odds <level> [--max <n>]] [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "       sf-mod-check find [<record>] --plugin <plugin file or archive> [--masters-dir <folder>]... [--max <n>] [--type <SIG>]\n" +
         "                         [--data <Data folder>] [--full] [--versions] [--refs] [--layout] [--raw-diff] [--navmesh]\n" +
-        "                         [--stages] [--stage-effects <all | stages>] [--stage-checks <stage | all>]\n" +
+        "                         [--stages] [--stage-effects <all | stages>] [--stage-checks <stage | all>] [--odds <level>]\n" +
         "                         [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "  EditorID  exact, letter case ignored: CityNewAtlantisLocation\n" +
         "  FormKey   <6 hex digits>:<plugin>: 01295A:Starfield.esm\n" +
@@ -54,7 +54,8 @@ public static class FindCommand
         "            Give the record as an EditorID or FormKey: a console FormID needs the whole load order.\n" +
         "  --masters-dir  another folder that holds the plugin's masters (can be given more than once)\n" +
         "  --max     with --plugin and no record: list at most this many records (default 100; 0 lists them all);\n" +
-        "            with --refs or --stage-checks: list at most this many records (default 100; 0 lists them all)\n" +
+        "            with --refs or --stage-checks: list at most this many records (default 100; 0 lists them all);\n" +
+        "            with --odds: print at most this many lines of each part (default 20; 0 prints them all)\n" +
         "  --full    print every nested value of the winning copy as an indented tree (zeros included) instead of the\n" +
         "            main fields; a field that a partial form leaves out comes from the newest earlier copy that holds\n" +
         "            it. --json adds it as \"tree\". On a dialogue topic (DIAL) it also lists the topic's lines\n" +
@@ -101,6 +102,10 @@ public static class FindCommand
         "            every checked stage with its counts. It reads conditions, not scripts, and follows a condition form\n" +
         "            one level. In a whole load order this takes a while. It replaces the fields block; --json adds\n" +
         "            \"stageChecks\"\n" +
+        "  --odds <level>  for a leveled list (LVLI, LVLN, LVLB or LVLP): what it can give at this player level, with each\n" +
+        "            result's chance, the chance of nothing, the plugin that added each entry, and the entries that can never\n" +
+        "            appear. Nested lists are followed. Conditions are taken as true, and the entries that have one are named.\n" +
+        "            It replaces the fields block; --json adds \"odds\", with chances from 0 to 1\n" +
         "       sf-mod-check find --type <SIG> --where \"<field> <op> [<value>]\" [--where ...] [--editorid-match <regex>]\n" +
         "                         [load-order options as above, or --plugin] [--max <n>] [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "       sf-mod-check find --editorid-match <regex> [--type <SIG>] [load-order options as above, or --plugin] [--max <n>] [...]\n" +
@@ -130,7 +135,7 @@ public static class FindCommand
 
     /// <summary>What a list of records (--where, --editorid-match, --fields) doesn't go with: the options that look at one
     /// record or at one plugin's whole listing.</summary>
-    static string[] NotWithAList => ["record", "--full", "--versions", "--refs", "--layout", "--raw-diff", "--navmesh", "--stages", "--stage-effects", "--stage-checks"];
+    static string[] NotWithAList => ["record", "--full", "--versions", "--refs", "--layout", "--raw-diff", "--navmesh", "--stages", "--stage-effects", "--stage-checks", "--odds"];
 
     public static readonly CommandSpec Spec = new("find", "Look up a record, or list the records that match.")
     {
@@ -157,8 +162,10 @@ public static class FindCommand
                 { What = "all, or the stages", Example = "10-200", Separator = ',', ValueName = "stages", Needs = ["record"] },
             new("--stage-checks", "For a quest: list the records whose conditions check this stage, or give all for every checked stage with its counts. Over a whole load order this takes a while.", Accepts.Text)
                 { What = "a stage number, or all", Example = "20", ValueName = "stage", Needs = ["record"] },
-            new("--max", "List at most this many records. 0 lists them all. Without it the limit is 100, and there is none with --fields or --tsv.", Accepts.Integer)
-                { What = "a number of records (0 = all)", Example = "20", Minimum = 0, Needs = ["--plugin", "--refs", "--stage-checks", "--where", "--editorid-match", "--fields"] },
+            new("--odds", "For a leveled list: what it can give at this player level, with each result's chance, and the entries that can never appear.", Accepts.Integer)
+                { What = "a player level", Example = "40", ValueName = "level", Minimum = 1, Needs = ["record"] },
+            new("--max", "List at most this many records. 0 lists them all. Without it the limit is 100, and there is none with --fields or --tsv. With --odds it limits the lines of each part, and without it that limit is 20.", Accepts.Integer)
+                { What = "a number of records (0 = all)", Example = "20", Minimum = 0, Needs = ["--plugin", "--refs", "--stage-checks", "--odds", "--where", "--editorid-match", "--fields"] },
             ..LoadOrderInput.Options(allowPlugin: true, ArchiveInput.Use.PluginsOnly),
             new("--tsv", "Print the list as a tab-separated table, and everything else on standard error.", Accepts.Switch)
                 { Needs = ["--where", "--editorid-match", "--fields"], Excludes = ["--json"] },
@@ -176,7 +183,7 @@ public static class FindCommand
         ExitCodes =
         [
             new(0, ExitResult.Ok, "At least one record was found."),
-            new(1, ExitResult.Attention, "No record was found."),
+            new(1, ExitResult.Attention, "No record was found, or with --odds the list is marked deleted or can't be read."),
             new(2, ExitResult.Failed, "It could not run."),
         ],
     };
@@ -273,6 +280,7 @@ public static class FindCommand
         List<(int From, int To)>? effectRanges = null;
         bool checks = false;   // 0.36.1: --stage-checks (StageUsers.cs); no stage is all
         int? checkStage = null;
+        int? odds = null;   // 0.36.1: --odds, the player level (ListOdds.cs)
         using var input = new LoadOrderInput(allowPlugin: true, ArchiveInput.Use.PluginsOnly, "find");
         var reader = new OptionReader(Spec);
         input.Register(reader);
@@ -313,6 +321,13 @@ public static class FindCommand
             checkStage = n;
             return null;
         });
+        reader.Value("--odds", v =>
+        {
+            if (!int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n < 1)
+                return new($"--odds needs a player level, a whole number of 1 or more, not \"{SafeText.OneLine(v)}\".", "--odds needs a player level");
+            odds = n;
+            return null;
+        });
         reader.Value("--log", v => { logFile = v; });
         reader.Switch("--json", () => json = true);
         reader.Switch("--verbose", () => verbose = true);
@@ -331,6 +346,10 @@ public static class FindCommand
         }
         if (help) { Console.WriteLine(Usage); return 0; }
         var questOption = stages ? "--stages" : effects ? "--stage-effects" : checks ? "--stage-checks" : null;
+        // the options that read one kind of record, with the kind's name and types
+        var kinds = new List<(string Option, string What, string[] Sigs, string Give)>();
+        if (questOption != null) kinds.Add((questOption, "quest", ["QUST"], "QUST"));
+        if (odds != null) kinds.Add(("--odds", "leveled list", ["LVLI", "LVLN", "LVLB", "LVLP"], "LVLI, LVLN, LVLB or LVLP"));
         // 0.27.0: --where and --editorid-match list every matching record (FindWhere.cs); all refusals come before any plugin is read
         bool search = wheres.Count > 0 || eidMatch != null || fieldArgs.Count > 0;
         FindWhere.Query? where = null;
@@ -359,7 +378,7 @@ public static class FindCommand
                 cantWhy = $"a record and {opt} together";
                 return 2;
             }
-            var other = full ? "--full" : versions ? "--versions" : refs ? "--refs" : layout ? "--layout" : rawDiff ? "--raw-diff" : navmesh ? "--navmesh" : questOption;
+            var other = full ? "--full" : versions ? "--versions" : refs ? "--refs" : layout ? "--layout" : rawDiff ? "--raw-diff" : navmesh ? "--navmesh" : questOption ?? (odds != null ? "--odds" : null);
             if (other != null)
             {
                 Console.Error.WriteLine($"{other} doesn't go with {opt} in this version: list the records first, then look one up with find <EditorID> {other}.");
@@ -458,24 +477,27 @@ public static class FindCommand
             cantWhy = "--refs needs a record to look up";
             return 2;
         }
-        if (questOption != null && listing)
+        foreach (var (option, what, sigs, give) in kinds)
         {
-            // 0.30.0: --stages looks at one quest, and so do --stage-effects and --stage-checks
-            Console.Error.WriteLine($"{questOption} looks at one quest: give its EditorID or FormKey with --plugin \"<plugin file>\", or leave out --plugin.");
-            cantWhy = $"{questOption} needs a quest to look up";
-            return 2;
+            if (listing)
+            {
+                // 0.30.0: --stages looks at one quest, and so do --stage-effects and --stage-checks; --odds looks at one list
+                Console.Error.WriteLine($"{option} looks at one {what}: give its EditorID or FormKey with --plugin \"<plugin file>\", or leave out --plugin.");
+                cantWhy = $"{option} needs a {what} to look up";
+                return 2;
+            }
+            if (type != null && !sigs.Contains(type))
+            {
+                Console.Error.WriteLine($"{option} reads a {what} ({give}), so it doesn't go with --type {SafeText.OneLine(type)}: leave out --type, or give --type {give}.");
+                cantWhy = $"{option} with --type {SafeText.OneLine(type)}";
+                return 2;
+            }
         }
-        if (questOption != null && type != null && type != "QUST")
-        {
-            Console.Error.WriteLine($"{questOption} reads a quest (QUST), so it doesn't go with --type {SafeText.OneLine(type)}: leave out --type, or give --type QUST.");
-            cantWhy = $"{questOption} with --type {SafeText.OneLine(type)}";
-            return 2;
-        }
-        if (max != null && !listing && !refs && !checks && !search)
+        if (max != null && !listing && !refs && !checks && odds == null && !search)
         {
             Console.Error.WriteLine("--max limits the whole-plugin listing (--plugin \"<plugin file>\" and no record to look up) " +
-                                    "or the referring records --refs lists, or the records --stage-checks lists, so it goes with one of those.");
-            cantWhy = "--max without a plugin listing, --refs or --stage-checks";
+                                    "or the referring records --refs lists, or the records --stage-checks lists, or the lines --odds prints, so it goes with one of those.");
+            cantWhy = "--max without a plugin listing, --refs, --stage-checks or --odds";
             return 2;
         }
         q ??= "";
@@ -601,22 +623,22 @@ public static class FindCommand
                 return 1;
             }
 
-            if (questOption != null)
+            foreach (var (option, what, sigs, give) in kinds)
             {
-                // 0.30.0: --stages, --stage-effects and --stage-checks read quests only; a record of another type sharing the EditorID is left out, and a
-                // lookup that found no quest at all is refused (exit 2), not answered with an empty view
-                var quests = matches.Where(m => m.Winner.Rec is IQuestGetter).ToList();
-                if (quests.Count == 0)
+                // 0.30.0: --stages, --stage-effects and --stage-checks read quests only, and --odds leveled lists only; a record of another type
+                // sharing the EditorID is left out, and a lookup that found none of the kind is refused (exit 2), not answered with an empty view
+                var ofKind = matches.Where(m => sigs.Contains(m.Type)).ToList();
+                if (ofKind.Count == 0)
                 {
                     var types = string.Join(", ", matches.Select(m => m.Type).Distinct());
-                    Console.Error.WriteLine($"{SafeText.OneLine(q)} is a {types} record, and {questOption} reads only a quest (QUST). " +
-                                            $"Leave out {questOption} (or use --full) to see this record.");
-                    cantWhy = $"{questOption} needs a quest, and {SafeText.OneLine(q)} is a {types} record";
-                    Log.Write($"stopped: {questOption} on a {types} record");
+                    Console.Error.WriteLine($"{SafeText.OneLine(q)} is a {types} record, and {option} reads only a {what} ({give}). " +
+                                            $"Leave out {option} (or use --full) to see this record.");
+                    cantWhy = $"{option} needs a {what}, and {SafeText.OneLine(q)} is a {types} record";
+                    Log.Write($"stopped: {option} on a {types} record");
                     return 2;
                 }
-                if (quests.Count < matches.Count) Log.Write($"{questOption}: {matches.Count - quests.Count} record(s) that aren't quests left out");
-                matches = quests;
+                if (ofKind.Count < matches.Count) Log.Write($"{option}: {matches.Count - ofKind.Count} record(s) that aren't a {what} left out");
+                matches = ofKind;
             }
             FillFields(matches, lo, full, input.Plugin != null ? Path.GetFileName(input.Plugin) : null, stages, effects, effectRanges, stages || effects ? FragmentScripts(lo, input) : null);
             if (effectRanges != null && matches.All(m => m.StageEffects!.Stages.Count == 0))
@@ -668,9 +690,15 @@ public static class FindCommand
                     return 2;
                 }
             }
+            if (odds is { } level)
+            {
+                var ids = lo.Plugins.Select(p => (IStarfieldModGetter)p.Mod).ToImmutableLinkCache<IStarfieldMod, IStarfieldModGetter>(LinkCachePreferences.OnlyIdentifiers());
+                foreach (var m in matches) m.Odds = ListOdds.Run(new(m.Key, level, lo.Plugins, ids));
+            }
             var view = new View(input.Plugin != null ? Path.GetFileName(input.Plugin) : null,
-                lo.Plugins.Select(p => p.FileName).ToHashSet(StringComparer.OrdinalIgnoreCase), max ?? DefaultMax);
+                lo.Plugins.Select(p => p.FileName).ToHashSet(StringComparer.OrdinalIgnoreCase), max ?? DefaultMax, max ?? ListOdds.DefaultMax);
             resultPrinted = true;
+            var code = matches.Any(m => m.Odds?.Problem != null) ? 1 : 0;   // --odds on a list that is deleted or can't be read
             if (json) Console.WriteLine(Json(version, q, type, source, lo.Plugins.Count, matches, "found", null, view: view));
             else
             {
@@ -683,10 +711,11 @@ public static class FindCommand
                                   (refs ? $"; {pointing} record{(pointing == 1 ? "" : "s")} point{(pointing == 1 ? "s" : "")} at {(matches.Count == 1 ? "it" : "them")}" : "") +
                                   (matches.Sum(m => m.StageEffects?.NotRead ?? 0) is > 0 and var notRead ? $", {notRead} fragment{(notRead == 1 ? "" : "s")} not read" : "") +
                                   string.Concat(matches.Where(m => m.StageChecks != null).Select(m => $"; {StageUsers.Summary(m.StageChecks!)}")) +
+                                  string.Concat(matches.Where(m => m.Odds != null).Select(m => $"; {SafeText.OneLine(ListOdds.Summary(m.Odds!))}")) +
                                   $" ({sw.Elapsed.TotalSeconds:F0} s)");
             }
-            Log.Write($"result: found {matches.Count}, exit code 0, {sw.Elapsed.TotalSeconds:F1} s");
-            return 0;
+            Log.Write($"result: found {matches.Count}, exit code {code}, {sw.Elapsed.TotalSeconds:F1} s");
+            return code;
         }
         finally { foreach (var p in lo.Plugins) p.Mod.Dispose(); }
     }
@@ -961,7 +990,7 @@ public static class FindCommand
     }
 
     /// <summary>What the views print beside a match: the --plugin file (null in a load order) and the loaded plugins.</summary>
-    sealed record View(string? PluginMode, HashSet<string> Loaded, int MaxRefs);
+    sealed record View(string? PluginMode, HashSet<string> Loaded, int MaxRefs, int MaxOdds);
 
     /// <summary>With --plugin, why the plugin itself didn't load (its load-order problems go to stderr), or null when it
     /// loaded. Both the listing and a record lookup stop with exit 2 then, so a lookup never answers from a master's copy
@@ -1129,6 +1158,8 @@ public static class FindCommand
         public StageEffectsResult? StageEffects;
         /// <summary>--stage-checks (0.36.1): the records whose conditions check the quest's stages, or null without it.</summary>
         public StageUsersResult? StageChecks;
+        /// <summary>--odds (0.36.1): what the leveled list can give, or null without it.</summary>
+        public ListOddsResult? Odds;
         /// <summary>0.32.0: the earlier plugins whose copies gave the fields a partial winning copy leaves out (empty when
         /// the winner is a full copy).</summary>
         public List<string> FieldsFrom = new();
@@ -1442,6 +1473,8 @@ public static class FindCommand
         if (m.StageEffects != null) foreach (var l in StageEffects.Lines(m.StageEffects)) Console.WriteLine(l);   // --stage-effects (0.36.1)
         if (m.StageChecks != null && view != null)   // --stage-checks (0.36.1)
             Console.WriteLine("  stage checks: " + string.Join(Environment.NewLine + "  ", StageUsers.Lines(m.StageChecks, view.MaxRefs)));
+        if (m.Odds != null && view != null)   // --odds (0.36.1)
+            Console.WriteLine("  odds: " + string.Join(Environment.NewLine + "  ", ListOdds.Lines(m.Odds, view.MaxOdds)));
         if (m.Layout != null) foreach (var l in RecordLayouts.Lines(m.Layout)) Console.WriteLine(l);   // --layout (0.22.0)
         if (m.RawDiff != null) foreach (var l in RawDiffs.Lines(m.RawDiff)) Console.WriteLine(l);   // --raw-diff (0.31.0)
         if (m.Navmesh != null) foreach (var l in Navmeshes.Lines(m.Navmesh)) Console.WriteLine(l);   // --navmesh (0.31.0)
@@ -1488,7 +1521,7 @@ public static class FindCommand
             foreach (var l in FindTree.Lines(m.Tree, m.TreeNotShown, "    ", m.Winner.Rec is IQuestGetter && m.Stages == null)) Console.WriteLine(l);
             return;
         }
-        if (m.Fields.Count == 0 || m.Stages != null || m.StageEffects != null || m.StageChecks != null) return;   // --stages (0.30.0), --stage-effects and --stage-checks replace the fields block
+        if (m.Fields.Count == 0 || m.Stages != null || m.StageEffects != null || m.StageChecks != null || m.Odds != null) return;   // --stages (0.30.0), --stage-effects, --stage-checks and --odds replace the fields block
         Console.WriteLine("  fields:");
         foreach (var (f, v) in m.Fields.Take(MaxFieldLines))
         {
@@ -1549,6 +1582,7 @@ public static class FindCommand
                 if (m.Stages != null) o["stages"] = FindStages.Json(m.Stages);   // --stages (0.30.0)
                 if (m.StageEffects != null) o["stageEffects"] = StageEffects.Json(m.StageEffects);   // --stage-effects (0.36.1)
                 if (m.StageChecks != null) o["stageChecks"] = StageUsers.Json(m.StageChecks, view?.MaxRefs ?? DefaultMax);   // --stage-checks (0.36.1)
+                if (m.Odds != null) o["odds"] = ListOdds.Json(m.Odds);   // --odds (0.36.1)
                 if (m.Layout != null) o["layout"] = RecordLayouts.Json(m.Layout);   // --layout (0.22.0)
                 if (m.RawDiff != null) o["rawDiff"] = RawDiffs.Json(m.RawDiff);   // --raw-diff (0.31.0)
                 if (m.Navmesh != null) o["navmesh"] = Navmeshes.Json(m.Navmesh);   // --navmesh (0.31.0)
