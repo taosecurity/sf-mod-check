@@ -337,6 +337,47 @@ public class PatchLinksTests
         Assert.Equal(["B_Misc"], game.Records);   // the object's cell was there only for it
     }
 
+    /// <summary>Code review round 3: a refused record added the plugin its other link points into to the patch's masters.</summary>
+    [Fact]
+    public void A_refused_record_leaves_no_master_behind()
+    {
+        static byte[] Snap(uint link) => [.. Id(1), .. Id(link), .. Id(0)];
+        using var game = new Game();
+        game.Mod("Extra.esm", PluginStyle.Full, b => b.Fill(4));
+        game.Mod("Early.esm", PluginStyle.Full, Early, null, ("B_Ref", "XSL1", own => Snap(own | 0x802)));
+        // 01000801 and 01000802 are Extra.esm's here; Early.esm stores the second one for a record of its own
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 77; b.Ref().Position = new P3Float(1, 2, 3); }, ["Extra.esm"],
+            ("B_Ref", "XSAD", _ => Id(0x01000801, 17)), ("B_Ref", "XSL1", _ => Snap(0x01000802)));
+        var (code, stdout, stderr) = game.Patch("Base.esm", "Extra.esm", "Early.esm", "Late.esm");
+        Assert.True(code == 2, stdout + stderr);
+        Assert.Contains("it has a link in a field that can't be renumbered: XSL1, Late.esm", game.Report);
+        Assert.Equal(["B_Misc"], game.Records);
+        Assert.Equal(["Base.esm", "Early.esm", "Late.esm"], GameData.HeaderMasters(game.PatchFile));
+    }
+
+    /// <summary>Code review round 3: the report still named a BlueprintShips master after the one record that needed it was refused.</summary>
+    [Fact]
+    public void A_refused_record_leaves_no_note_about_a_master()
+    {
+        using var game = new Game();
+        const string ships = "BlueprintShips-sfta09.esm";   // an official BlueprintShips name: it loads last
+        game.Mod(ships, PluginStyle.Full, b => b.Fill(4));
+        game.Mod("Early.esm", PluginStyle.Full, Early, null, ("B_Ref", "XSAD", own => Id(own | 0x802, 17)));
+        game.Mod("Late.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(4);
+            b.Top<MiscItem>("B_Misc").Value = 77;
+            var r = b.Ref();
+            r.Position = new P3Float(1, 2, 3);
+            r.Emittance.SetTo(FormKey.Factory($"000801:{ships}"));
+        }, [ships], ("B_Ref", "XSAD", _ => Id(0x01000802, 17)));
+        var (code, stdout, stderr) = game.Patch("Base.esm", ships, "Early.esm", "Late.esm");
+        Assert.True(code == 2, stdout + stderr);
+        Assert.Equal(["B_Misc"], game.Records);
+        Assert.DoesNotContain(ships, GameData.HeaderMasters(game.PatchFile));
+        Assert.DoesNotContain("the patch has the master", game.Report);
+    }
+
     /// <summary>A field Mutagen can't write (a spell's MDOB, a load screen's NNAM) was left out of the patch with
     /// RESULT: OK, so the patch undid it. The field is in the winner, or in the mod whose change is brought back.</summary>
     [Theory]

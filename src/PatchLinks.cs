@@ -84,6 +84,7 @@ static class PatchLinks
             var id = inPatch(r.FormKey.ModKey.FileName, r.FormKey.ID)!.Value;
             var fields = stored[id].Subrecords();
             int changed = 0;
+            var into = new List<string>();   // the plugins its renumbered links point into; they count only if the record stays
             for (int i = 0; i < fields.Count; i++)
             {
                 var (sig, data) = fields[i];
@@ -102,12 +103,13 @@ static class PatchLinks
                     break;
                 }
                 if (from.Count == 0 || from[0].Right.AsSpan().SequenceEqual(data)) continue;
-                outcome.MoreMasters.UnionWith(from.SelectMany(f => f.Moved).Select(m => m.File).OfType<string>().Where(f => !masters.Contains(f, StringComparer.OrdinalIgnoreCase)));
+                into.AddRange(from.SelectMany(f => f.Moved).Select(m => m.File).OfType<string>().Where(f => !masters.Contains(f, StringComparer.OrdinalIgnoreCase)));
                 fields[i] = (sig, from[0].Right!);
                 changed++;
                 Log.Write($"patch: {r.RecordType} {r.FormKey}: {SafeText.OneLine(sig)} from {from[^1].Plugin}: {from.Max(f => f.Moved.Count)} link(s) renumbered for the patch's masters");
             }
             if (changed == 0) continue;
+            outcome.MoreMasters.UnionWith(into);
             replace[id] = stored[id].WithSubrecords(fields);
             renumbered += changed;
         }

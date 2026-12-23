@@ -931,9 +931,10 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
         sf-mod-check find --plugin MyMod.esm --npc-names --json
 
     `templateChain`: `record`, `name` (`sources`, each with its `chain`), `parts`, `levels`, `notes`, `notChecked`. The
-    name follows Base Data, not Traits. `--npc-names` puts `npcNames` (one entry per plugin or list) in the JSON and
-    leaves `matches` empty; it is exit 1 for a plugin with no NPC, and doesn't go with `--template-chain`, `--full`,
-    `--layout`, `--raw-diff` or `--navmesh`.
+    name follows Base Data, not Traits. `--npc-names` with `--plugin` and no record puts a list `npcNames` (one
+    entry per plugin) at the top of the JSON and leaves `matches` empty; for a form list or a leveled NPC list,
+    `npcNames` is one object inside its entry in `matches`. It is exit 1 for a plugin with no NPC, and doesn't go
+    with `--template-chain`, `--full`, `--layout`, `--raw-diff` or `--navmesh`.
 38. Look up many records in one run (0.36.1):
 
         sf-mod-check find --from records.txt --json

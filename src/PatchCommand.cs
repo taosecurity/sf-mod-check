@@ -2375,7 +2375,11 @@ public static class PatchCommand
                 var links = Quietly(() => PatchLinks.Fix(file, plan.Records, lo, dataDir, overDirs, masters, work));
                 foreach (var (key, why) in links.Refused) DropRefused(plan, key, why);
                 more.UnionWith(links.MoreMasters);
-                if (links.Refused.Count > 0 || links.MoreMasters.Count > 0) continue;
+                if (links.Refused.Count > 0 || links.MoreMasters.Count > 0)
+                {
+                    plan.Notes.RemoveAll(n => n.StartsWith("the patch has the master "));   // the next write adds the ones that still hold
+                    continue;
+                }
                 Log.Write($"patch: {links.Renumbered} field(s) with links Mutagen doesn't list renumbered");
                 Analyzer.Where = $"writing {target}";
                 MoveOver(file, target);
@@ -2493,7 +2497,6 @@ public static class PatchCommand
                 why.Add("it has a version of a patched record");
             if (more.Contains(m) || patch.EnumerateFormLinks().Any(l => !l.IsNull && l.FormKey.ModKey.FileName.String.Equals(m, StringComparison.OrdinalIgnoreCase)))
                 why.Add("a value the patch copies points at a record that file defines");
-            plan.Notes.RemoveAll(n => n.StartsWith($"the patch has the master {m}, because "));
             plan.Notes.Add($"the patch has the master {m}, because {string.Join(" and ", why)}; " +
                            "the game loads BlueprintShips files after every plugin, so the patch loads before this master, " +
                            "as a mod with such a master does");

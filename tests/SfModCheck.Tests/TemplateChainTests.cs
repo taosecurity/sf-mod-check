@@ -484,6 +484,12 @@ public class TemplateChainTests
         Assert.Contains("  NPC names in TC_Guards [", stdout);
         Assert.Contains("RESULT: FOUND 1 record; 2 NPCs, 0 with a name from a template, 0 with no name (", stdout);
         Assert.DoesNotContain("  fields:", stdout);
+        // a list is a record of its own, so its names are in its entry of matches (AGENTS.md, task 37)
+        (code, stdout, stderr) = game.Find("TC_Guards", "--npc-names", "--json");
+        Assert.True(code == 0, stdout + stderr);
+        var root = JsonDocument.Parse(stdout).RootElement;
+        Assert.False(root.TryGetProperty("npcNames", out _));
+        Assert.Equal(2, Assert.Single(root.GetProperty("matches").EnumerateArray()).GetProperty("npcNames").GetProperty("npcCount").GetInt32());
     }
 
     [Fact]

@@ -577,7 +577,8 @@ How it builds each record:
      game's empty value back, use `--pick 0012AB:Starfield.esm:Water=Starfield.esm`. A whole-record pick still covers
      only Choice fields.
 4. A record that would end up the same as today's is left out (no "identical to master" records).
-5. It writes the patch, then reads it back and compares every field with the plugin it was copied from.
+5. It writes the patch, then reads it back and compares every field with the plugin it was copied from. The links that
+   Mutagen doesn't know (below) are renumbered after that check.
 
 A record isn't built either when a partial form holds only part of a field that several subrecords make up (0.36.0): a
 model's light layer without its mesh, a map marker's flags without its name, a worldspace's parent without the parent
