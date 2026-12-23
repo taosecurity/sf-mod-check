@@ -102,7 +102,7 @@ internal static class DialogueLines
 
 /// <summary>The voice and lip files of the plugins a load order holds (0.21.0, `lines`): for a plugin, every name under
 /// sound\voice\&lt;plugin&gt;\ in its "&lt;plugin base&gt; - *.ba2" archives (which covers "Voices_en" and Starfield's
-/// "Voices01") and loose under each folder, read once per plugin, names only. Any language counts.</summary>
+/// "Voices01") and loose under each folder, read once per plugin, names only. Any language counts, but not a console archive.</summary>
 internal sealed class VoiceFileIndex
 {
     readonly IReadOnlyList<string> dirs;
@@ -131,7 +131,7 @@ internal sealed class VoiceFileIndex
         {
             if (!Directory.Exists(d)) continue;
             IEnumerable<string> ba2s;
-            try { ba2s = Directory.EnumerateFiles(d, "*.ba2").Where(f => Path.GetFileName(f).StartsWith(stem, StringComparison.OrdinalIgnoreCase)).ToList(); }
+            try { ba2s = Directory.EnumerateFiles(d, "*.ba2").Where(f => Path.GetFileName(f).StartsWith(stem, StringComparison.OrdinalIgnoreCase) && !AssetIndex.ConsoleArchive(f)).ToList(); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"lines: voice files: {d} not listed ({e.Message})"); ba2s = []; }
             foreach (var a in ba2s)
             {

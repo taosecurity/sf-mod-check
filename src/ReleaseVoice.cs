@@ -92,7 +92,8 @@ public static class ReleaseVoice
             o.Add(new(Level.Note, "voice-missing",
                 $"{pluginName}: {Num(unknownLines.Count, "dialogue line")} with a GetIsID speaker that has no voice type of its own (first: {unknownLines[0]}), " +
                 "for example an NPC that takes its voice from a template, so the voice files weren't checked for that speaker. Check those lines by hand"));
-        if (sets.Count == 0) sets["its loose files and archives"] = [];
+        // 0.36.1: a console voice archive is checked on its own, and doesn't stand in for the PC's voice files
+        if (sets.Keys.All(AssetIndex.ConsoleArchive)) sets["its loose files and archives"] = [];
         foreach (var (label, own) in sets)
         {
             bool Has(string n) => own.Contains(n) || common.Contains(n);
@@ -188,7 +189,7 @@ public static class ReleaseVoice
                     if (!sets.TryGetValue(file, out var set)) sets[file] = set = new(StringComparer.Ordinal);
                     set.UnionWith(mine);
                 }
-                else common.UnionWith(mine);
+                else if (!AssetIndex.ConsoleArchive(file)) common.UnionWith(mine);
             }
         }
         return (sets, common);

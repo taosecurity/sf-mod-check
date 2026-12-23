@@ -376,7 +376,7 @@ public static class ReleaseNeeds
         void Archives(string dir, string stem)
         {
             foreach (var ba2 in Directory.EnumerateFiles(dir, stem + " - *.ba2", new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive }))
-                Read(ba2);
+                if (!AssetIndex.ConsoleArchive(ba2)) Read(ba2);
         }
 
         readonly List<string> iniPaths = new(), order = new();
@@ -755,6 +755,8 @@ public static class ReleaseNeeds
         }
         foreach (var ba2 in pkg.Archives)
         {
+            // 0.36.1: a file that only a console archive holds is missing on PC, so DMMDeps must not see it as shipped
+            if (AssetIndex.ConsoleArchive(ba2)) { Log.Write($"dmmdeps: {pkg.Name}: {Path.GetFileName(ba2)} is an Xbox or PlayStation archive: not given to DMMDeps"); continue; }
             int n = 0, skipped = 0;
             string type;
             try { type = Ba2Names.Type(ba2); }

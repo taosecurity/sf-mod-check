@@ -417,7 +417,7 @@ Then open `sf-mod-check-conflict\report.html` in a browser.
     shows with `--quiet` too.
 - **The archive limit (0.6.0):** `conflict` also counts the archives the game would load for the load order.
   - **What it counts:** the same list (every active plugin's `<plugin> - *.ba2` and the INIs' lists, other
-    languages' voice archives left out), separately for general archives (GNRL: scripts, meshes, materials, sounds)
+    languages' voice archives and console archives left out), separately for general archives (GNRL: scripts, meshes, materials, sounds)
     and texture archives (DX10). Each archive is counted by its header type, as the game does, not by its name: a
     GNRL archive named `- Textures.ba2` counts as general.
   - **Why it matters:** the game has 256 slots for each kind. A 257th general archive damages the game's memory, and
@@ -1854,7 +1854,7 @@ the load order and the INI archive lists and changes nothing.
   file name in every folder, in archives and loose folders (since 0.36.0): `quest.pex` finds `scripts\mymod\quest.pex`
   but not `scripts\mymod\myquest.pex`.
 - It lists, per file name, every archive that holds it (every active plugin's `<plugin> - *.ba2` and the archives the
-  INIs list) and every loose folder, in game order, and marks the copy the game uses with `<- wins`: **a loose file
+  INIs list, but no Xbox or PlayStation archive) and every loose folder, in game order, and marks the copy the game uses with `<- wins`: **a loose file
   beats every archive, and a later archive beats an earlier one.** A texture (DX10) archive serves only `.dds` files.
 - A loose file replaces an archived copy only when an INI sets `bInvalidateOlderFiles=1` and `sResourceDataDirsFinal=`
   under `[Archive]` (the usual StarfieldCustom.ini setup for loose-file mods). When a name is both loose and in a
@@ -2715,7 +2715,7 @@ Each finding names its check in brackets.
     own NPCs have no baked face files either.
   - **Where a file can be:** a file counts when it is loose in the plugin's own folder, a `--masters-dir` folder or
     the Data folder, or inside an archive the game loads: `<plugin> - *.ba2` for the plugin and each of its masters (other languages' voice
-    archives left out), plus the archives `Starfield.ini` and `StarfieldCustom.ini` list. The plugin's own archives
+    archives and Xbox and PlayStation archives left out), plus the archives `Starfield.ini` and `StarfieldCustom.ini` list. The plugin's own archives
     are looked for in its own folder first; a master's archives and the INIs' archives where the masters are
     (`--masters-dir`, then Data; with no `--masters-dir`, the plugin's own folder, then Data).
   - **How it reports:** each missing file is listed once, with up to 3 records that use it. An override isn't blamed
@@ -2873,8 +2873,11 @@ What the run prints on stderr (unless `--quiet`), and writes to the log:
   on 0.55.0) whatever the value was, so a Mutagen-built plugin that overrides a quest with dialogue has 0 there, and the rule doesn't
   report it. No effect in the game has been seen. `patch` writes no child group for a quest, so it doesn't carry the
   value either.
-- A plugin's archives are every `<plugin> - *.ba2` (Mutagen's rule). That also takes archives with any suffix
-  (`- Main_xbox.ba2`, `- Main01.ba2`) and a longer plugin's archives (`Foo - Patch - Main.ba2` counts for `Foo.esm`
+- An Xbox or PlayStation archive (a name that ends in `_xbox`, `_ps` or `_ps5`, such as `- Main_xbox.ba2`) doesn't count as
+  loaded unless an INI lists it (since 0.36.1). This comes from the names the game's archives and the Creation Kit use;
+  it is not proven by a run of the game.
+- Apart from those, a plugin's archives are every `<plugin> - *.ba2` (Mutagen's rule). That also takes archives with any
+  suffix (`- Sounds.ba2`, which `release` warns about) and a longer plugin's archives (`Foo - Patch - Main.ba2` counts for `Foo.esm`
   when `Foo - Patch.esm` isn't active), so the archive count and the archives searched for assets can be a little
   wider than what the game opens.
 

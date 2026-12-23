@@ -106,6 +106,24 @@ public class ReleaseVoiceTests
         Assert.Contains(f, x => x.Level == Level.Note && x.Text.Contains("no .ffxanim") && x.Text.Contains("rvvoiceb\\00000105.ffxanim"));
     }
 
+    // 0.36.1: the PC game doesn't load a console archive, so its voice files don't count for PC
+    [Theory]
+    [InlineData("RvTest - Main_xbox.ba2", "RvTest - Voices_en.ba2")]
+    [InlineData("RvTest - Voices_en_xbox.ba2", "its loose files and archives")]
+    public void A_voice_file_that_only_a_console_archive_holds_is_missing_on_pc(string console, string label)
+    {
+        using var s = new Sandbox();
+        var data = Data(s);
+        var pkg = s.Sub("RvTest");
+        WritePlugin(pkg, complete: true);
+        string[] all = ["sound\\voice\\rvtest.esm\\rvvoicea\\00000101.wem", "sound\\voice\\rvtest.esm\\rvvoicea\\00000101.ffxanim"];
+        File.WriteAllBytes(Path.Combine(pkg, console), AssetsTests.Ba2("GNRL", all));
+        if (label.EndsWith(".ba2")) File.WriteAllBytes(Path.Combine(pkg, label), AssetsTests.Ba2("GNRL", "sound\\voice\\rvtest.esm\\rvvoicea\\00000999.wem"));
+        var f = ReleaseVoice.Run(ReleaseNeedsTests.Context(s, pkg, data)).ToList();
+        var warn = Assert.Single(f, x => x.Level == Level.Warning);
+        Assert.True(warn.Text.Contains("RV_Complete") && warn.Text.Contains(label), ReleaseNeedsTests.List(f));
+    }
+
     // 0.18.0 code review round 2: a GetIsID speaker with no voice type of its own (a template voice) isn't dropped
     // without a word: one NOTE names the line
     [Fact]

@@ -17,6 +17,9 @@
 
 ### Fixes
 
+- **An Xbox or PlayStation archive no longer counts as one the PC game loads.** `check`, `release` and `ba2 find` took `MyMod - Main_xbox.ba2`, `- Textures_xbox.ba2` and the `_ps` and `_ps5` names as loaded on PC. A model, texture or script that was only in such an archive counted as there: `release` ended `RESULT: OK (0 problems, 0 to review, 0 warnings)`, `check` gave no missing-file finding, and `ba2 find` marked the Xbox archive with `<- wins`. Such a file is now missing (`release` and `check` name it, and `ba2 find` lists the archive under `skipped` in its JSON). The same goes for `release`'s voice files and the copy it gives DMMDeps, `lines`' voice files and `conflict`'s archive count. An archive that an INI lists still counts as loaded.
+  - **Who has the fault:** `check` in 0.6.0 to 0.36.0, `release` in 0.7.0 to 0.36.0, and `ba2 find` in 0.27.0 to 0.36.0. Run with a made-up mod: 0.6.0, 0.7.0, 0.10.0, 0.15.0, 0.27.0, 0.30.0, 0.35.1 and 0.36.0. **If your mod ships console archives, check it again with 0.36.1.**
+  - **How this is known:** from the names the game's archives and the Creation Kit use. It is not proven by a run of the game.
 - **`triage` reads a game archive again once it can be read.** When one of the game's archives couldn't be read (another program had it locked, or a permission was missing), the saved list of the game's files kept that answer after the cause was gone. Such a list is now built again.
 - **`text` names a string it can't read.** Such a string was only in the log. It is now a `not read:` line of the plugin, and in `unread` in the JSON.
 - **`check` no longer takes a snap link's number for a link.** A placed object's snap link holds a small number (up to 11 in the official masters). `check` read it as a link to one of the game's records, so a snap link with a higher number, such as 12, 14 or 20, was a false ERROR in the links check. No mod checked for this goes above 10.

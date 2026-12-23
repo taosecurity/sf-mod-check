@@ -225,6 +225,17 @@ public class LinesTests
         Assert.Equal("FOUND 8 lines of LnNpc (1 shared, 4 types)", j.GetProperty("result").GetString());
     }
 
+    // 0.36.1: the PC game doesn't load a console archive, so a voice file that only one holds is missing
+    [Fact]
+    public void A_console_archives_voice_files_dont_count()
+    {
+        using var s = new Game();
+        var index = new VoiceFileIndex([s.Data]);
+        Assert.True(index.Has("LnAddon.esm", "LnVoice", 0x200, ".wem"));
+        File.Move(Path.Combine(s.Data, "LnAddon - Main.ba2"), Path.Combine(s.Data, "LnAddon - Main_xbox.ba2"));
+        Assert.False(new VoiceFileIndex([s.Data]).Has("LnAddon.esm", "LnVoice", 0x200, ".wem"));
+    }
+
     static string Npc(Game s) => s.Npc.ToString();
 
     [Fact]

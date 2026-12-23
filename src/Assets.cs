@@ -50,7 +50,7 @@ public sealed class AssetIndex
     /// <summary>plugins: the file names whose "&lt;name&gt; - *.ba2" archives load (check: the plugin and its masters;
     /// conflict: every active plugin). dirs: folders searched in order for loose files and archives (the Data folder
     /// last). inis: INI files read in order, a later one overriding an earlier one's keys. language: voice archives
-    /// of other languages ("Voices_de") are skipped. names: false reads only each archive's type, for the archive
+    /// of other languages ("Voices_de") and console archives (ConsoleArchive) are skipped. names: false reads only each archive's type, for the archive
     /// counts (conflict --no-assets); the index then finds nothing in archives. own (check, 0.16.2): the checked
     /// plugin and its folder, searched first for that plugin's own archives and for loose files; the other plugins'
     /// archives and the INIs' archives are looked for in dirs only, in order.</summary>
@@ -85,6 +85,7 @@ public sealed class AssetIndex
                              .Order(StringComparer.OrdinalIgnoreCase).ThenBy(x => x, StringComparer.Ordinal))
                 {
                     var suffix = Path.GetFileNameWithoutExtension(ba2)[(stem.Length + 3)..];
+                    if (ConsoleArchive(ba2)) { index.Skipped.Add((Path.GetFileName(ba2), "an Xbox or PlayStation archive, which the PC game doesn't load")); continue; }
                     if (OtherLanguageVoices(suffix, language)) { index.Skipped.Add((Path.GetFileName(ba2), $"voices for another language (--language {language})")); continue; }
                     if (Take(ba2, $"named after {plugin}"))
                     {
@@ -162,6 +163,12 @@ public sealed class AssetIndex
                   $"{ArchiveSlots} slots each{(names ? "" : " (types only: --no-assets)")}");
         return index;
     }
+
+    /// <summary>0.36.1: an Xbox or PlayStation archive by its name ("MyMod - Main_xbox.ba2", "_ps", "_ps5"), which the PC
+    /// game doesn't load by itself. A file that only such an archive holds is missing on PC. One that an INI lists still
+    /// counts as loaded.</summary>
+    public static bool ConsoleArchive(string archive) =>
+        ReleaseCreations.IsConsole(archive) || Path.GetFileNameWithoutExtension(archive).EndsWith("_ps5", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>"Voices_de" when the language is "en", and the like. A suffix that isn't a voice archive is kept.</summary>
     static bool OtherLanguageVoices(string suffix, string language) =>

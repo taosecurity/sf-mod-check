@@ -4,7 +4,7 @@
 //                         [--extra-data <folder>] [--ini <file>]... [--language <xx>] [--archives <folder>] [--max <n>]
 //                         [--json] [--quiet] [--verbose] [--log <file>]
 // The archives are found exactly as check and conflict find them (AssetIndex.Build: the INIs' archives, then each
-// plugin's "<plugin> - *.ba2" in plugin order, other-language voices skipped), and each one's name table is read once.
+// plugin's "<plugin> - *.ba2" in plugin order, other-language voices and console archives skipped), and each one's name table is read once.
 // The winner of a name: a loose file in the first folder that has it beats every archive; else the last archive in
 // load order that holds it. A texture (DX10) archive serves only .dds names. --archives adds the .ba2 files of a
 // folder that the load order didn't load, listed as "not loaded"; they never win.
@@ -34,7 +34,8 @@ public static class Ba2Find
         "  --plugins     the load order (default: the game's own Plugins.txt); --mo2 reads an MO2 profile instead\n" +
         "  --extra-data  a folder searched before Data for archives and loose files\n" +
         "  --ini         another INI whose [Archive] lists and loose-file keys count (after Starfield.ini and StarfieldCustom.ini)\n" +
-        "  --language    the voice language whose archives load (default en); other languages' voice archives are skipped\n" +
+        "  --language    the voice language whose archives load (default en); other languages' voice archives are skipped,\n" +
+        "                and so are Xbox and PlayStation archives\n" +
         "  --archives    also search every .ba2 in this folder that the load order doesn't load (shown as not loaded;\n" +
         "                they never win). Use it to search a mod's archives before it is installed.\n" +
         "  --max         list at most this many file names (default 100; 0 lists them all). The counts stay complete.\n" +
