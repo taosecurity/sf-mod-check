@@ -595,6 +595,29 @@ public class PatchCellsTests
         Assert.Empty(plan.Notes);
     }
 
+    // 0.36.1, code review round 2: a cell whose own build failed is in only as a parent, and a link of it then can't be
+    // renumbered: its row no longer says that it is in the patch
+    [Fact]
+    public void A_parent_cell_refused_for_a_link_keeps_one_corrected_row()
+    {
+        var plan = new PatchCommand.Plan();
+        PatchCommand.PatchRecord Rec(IMajorRecord r, string type, bool parent) =>
+            new(r.FormKey, type, r.EditorID, r, new(), new() { "Base.esm" }, new(), new()) { Parent = parent };
+        var cell = new Cell(FormKey.Factory("000801:Base.esm"), StarfieldRelease.Starfield) { EditorID = "B_Cell" };
+        var obj = new PlacedObject(FormKey.Factory("000811:Base.esm"), StarfieldRelease.Starfield);
+        plan.Records.AddRange([Rec(cell, "Cell", true), Rec(obj, "PlacedObject", false)]);
+        plan.RefPlaces[obj.FormKey] = new(cell.FormKey, false);
+        plan.NotBuilt.Add(new(cell.FormKey, "Cell", "B_Cell", "it could not be built (X: y)", new()));
+        PatchCommand.NoteNotBuiltParent(plan, cell.FormKey, "1 patched placed object");
+
+        PatchCommand.DropRefused(plan, cell.FormKey, "it has a link");
+
+        Assert.Empty(plan.Records);
+        Assert.Equal("it could not be built (X: y)", Assert.Single(plan.NotBuilt, r => r.FormKey == cell.FormKey).Why);
+        Assert.Contains(plan.NotBuilt, r => r.FormKey == obj.FormKey);
+        Assert.Contains("was needed only as the parent of patched records", Assert.Single(plan.Notes));
+    }
+
     // code review 0.13.0, round 3: the worldspace-failure branch itself. A cell there only as a parent gets a note (it has
     // no changes to redo), a cell with changes of its own gets one row, a cell whose own build failed keeps its one
     // corrected row, and every object in them gets its own row

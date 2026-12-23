@@ -782,6 +782,8 @@ What it reports (each line names the plugin and what to do):
   mod, or an update to one that didn't touch it before): rebuild to include it.
 - REVIEW `[duplicate]`: another spelling of the patch's name (differing only in spaces or letter case, another build of
   it) is active too: keep only one.
+- REVIEW `[old-version]` (since 0.36.1): the patch was made with a version before 0.36.1, which can write links that
+  point at the wrong mod's record: rebuild.
 - REVIEW `[patch-changed]`: the patch file in the load order isn't the build the manifest describes, so the other
   findings judge the manifest's build: make the patch again with `patch`.
 - NOTE `[patch-off]`: the patch isn't in the load order, so nothing else is checked.
@@ -2905,7 +2907,7 @@ scripts, and the files inside BA2s and archives. A hit fails the check, so it ca
 |---|---|---|
 | `OK` | 0 | none of the words was found |
 | `FAIL` | 1 | a word was found |
-| `NOT ALL SEARCHED` | 2 | no word was found, but something that could hold one wasn't searched |
+| `NOT ALL SEARCHED` | 2 | no word was found, but something couldn't be searched (a damaged file, a PDF or a link, for example) |
 | `CANNOT CHECK` | 2 | it couldn't run |
 
     sf-mod-check forbidden-text NewCove-1.0.zip --words old-names.txt --allow allow.txt
@@ -2919,7 +2921,10 @@ From a made-up zip:
 
 What it can't do:
 
-- Sounds, meshes, textures and programs are searched by name only.
+- A file that holds no plain text and is none of the kinds above is searched by name only: sounds, meshes, textures and
+  programs, and also a menu (`.swf`) or a material database (`.cdb`), which can hold words. The result can still be `OK`,
+  and the RESULT line then gives their number.
+- The name of the folder you give isn't searched, only what is in it. A zip's own name is.
 - PDFs, office documents, and archives or plugins under another name aren't opened. They make the result "not all
   searched", and the allow list can't quiet that.
 - A very short word can match random bytes in a plugin's binary fields. Use a longer word, or `--whole-word`.

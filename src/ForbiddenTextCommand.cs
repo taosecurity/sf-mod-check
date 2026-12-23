@@ -19,7 +19,8 @@ public static class ForbiddenTextCommand
         "                                   [--whole-word] [--match-case] [--max <n>] [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "  Looks for words that must not appear in a release or a project folder, such as a mod's old name after a rename: in\n" +
         "  file and folder names, text files, every field of every plugin record, string files, compiled scripts, and the\n" +
-        "  files inside .ba2 files and archives. Sounds, meshes, textures and programs are searched by name only.\n" +
+        "  files inside .ba2 files and archives. Files with no plain text (sounds, meshes, textures, programs,\n" +
+        "  .swf menus, .cdb databases) are searched by name only.\n" +
         "  A plugin given alone brings its \"<name> - *.ba2\" files and string files beside it, not loose scripts.\n" +
         "  --words      the words to look for, one per line (# starts a comment)\n" +
         "  --allow      known hits to keep quiet: a phrase per line, or <file pattern> | <phrase>\n" +
@@ -27,7 +28,7 @@ public static class ForbiddenTextCommand
         "  --match-case upper and lower case must match\n" +
         "  --max        the most rows of each list (default 100; 0 lists them all). --json is never cut.\n" +
         "Exit 0 = none of the words was found, 1 = a word was found, 2 = could not run, or no word was found but something\n" +
-        "that could hold one wasn't searched.";
+        "couldn't be searched.";
 
     public static readonly CommandSpec Spec = new("forbidden-text", "Look for words that must not appear in a release or a project folder.")
     {

@@ -93,6 +93,27 @@ public class PatchCheckTests
         Assert.Equal("RESULT: UP TO DATE", ExeTests.ResultLine(stdout));
     }
 
+    /// <summary>0.36.1 (code review round 2): a patch of 0.36.0 or older can hold links that point at the wrong mod's record.</summary>
+    [Theory]
+    [InlineData("sf-mod-check 0.36.0", true)]
+    [InlineData("sf-mod-check 0.9.0", true)]
+    [InlineData("sf-mod-check 0.36.1", false)]
+    [InlineData("sf-mod-check 1.0.0", false)]
+    public void A_patch_made_before_0361_means_rebuild(string tool, bool rebuild)
+    {
+        using var game = Ready();
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(game.Manifest))!;
+        var key = json.AsObject().Select(p => p.Key).Single(k => k.Equals("tool", StringComparison.OrdinalIgnoreCase));
+        json[key] = tool;
+        File.WriteAllText(game.Manifest, json.ToJsonString());
+        var (code, stdout, stderr) = game.Check(WithPatch);
+        Assert.True(code == (rebuild ? 1 : 0), stdout + stderr);
+        if (!rebuild) { Assert.Equal("RESULT: UP TO DATE", ExeTests.ResultLine(stdout)); return; }
+        Assert.Equal($"REVIEW [old-version] ConflictPatch.esm was made with {tool}. A patch made before 0.36.1 can hold links that point at the wrong mod's record: rebuild ConflictPatch.esm.",
+            Assert.Single(Lines(stdout, "old-version")));
+        Assert.Equal("RESULT: REBUILD (1 reason)", ExeTests.ResultLine(stdout));
+    }
+
     [Fact]
     public void A_master_that_changed_a_patched_record_means_rebuild()
     {

@@ -467,8 +467,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     exit 1 and `RESULT: REBUILD (n reasons)` (run the same `patch` command again, or follow the `[moved]` or
     `[duplicate]` advice), exit 2 and `RESULT: CANNOT CHECK (...)` (the message above it names the file and the fix;
     no `patch-sources.json` beside the patch means it was made before 0.15.0, so make it again). The lines before
-    it are `LEVEL [rule] text`: PROBLEM `[removed]`, REVIEW `[moved]`, `[updated]`, `[new-editor]`, `[duplicate]`
-    and `[patch-changed]`, NOTE `[updated]` and `[patch-off]` (section 6 says what each means).
+    it are `LEVEL [rule] text`: PROBLEM `[removed]`, REVIEW `[moved]`, `[updated]`, `[new-editor]`, `[duplicate]`,
+    `[old-version]` and `[patch-changed]`, NOTE `[updated]` and `[patch-off]` (section 6 says what each means).
 
 18. Look up one record (0.16.0): its FormKey, type, the plugin that defines it, the plugin that wins it in the load
     order, and its main fields. Use it instead of writing a program to read a plugin. Read only:
@@ -971,7 +971,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
 
     RESULT `OK` (0), `FAIL` (1), `NOT ALL SEARCHED` (2), `CANNOT CHECK` (2). Treat 2 as not passed. JSON: `result`,
     `words`, `hits` (`file`, `place`, `word`, `text`), `allowed`, `unusedAllow`, `notSearched`, `namesOnly`,
-    `leftOut`, `searched`. Sounds, meshes, textures and programs are searched by name only.
+    `leftOut`, `searched`. Files that hold no plain text (sounds, meshes, textures, programs, `.swf` menus, `.cdb`
+    databases) are searched by name only and listed in `namesOnly`; the result can still be `OK`.
 
 ## 6. Inputs and outputs
 
@@ -1190,6 +1191,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   `patch-sources.json`, or it now holds a patched record it didn't; NOTE `[updated]` when none of those records changed);
   REVIEW `[new-editor]` (an active plugin that isn't a master now changes a patched record);
   REVIEW `[duplicate]` (another spelling of the patch, differing in spaces or case, is active too);
+  REVIEW `[old-version]` (0.36.1: the patch was made before 0.36.1, which can write links to the wrong mod's record);
   REVIEW `[patch-changed]` (the loaded patch file isn't the manifest's build);
   NOTE `[patch-off]` (the patch isn't active; nothing else is checked).
   Then `RESULT: UP TO DATE`, `RESULT: NOT CHECKED (...)` (the patch isn't active), `RESULT: REBUILD (n reasons)` (n = PROBLEM and REVIEW lines) or

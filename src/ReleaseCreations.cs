@@ -157,7 +157,7 @@ public static class ReleaseCreations
     public static string PcTwin(string consoleArchive)
     {
         var stem = Path.GetFileNameWithoutExtension(consoleArchive);
-        return stem[..^(IsPlayStation(consoleArchive) ? "_ps" : "_xbox").Length] + ".ba2";
+        return stem[..stem.LastIndexOf('_')] + ".ba2";
     }
 
     /// <summary>The full path of a PC archive's Xbox twin: the same folder (code review round 3: two folders of a zip
@@ -231,8 +231,9 @@ public static class ReleaseCreations
     public static bool IsXbox(string archive) => Path.GetFileNameWithoutExtension(archive).EndsWith("_xbox", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>0.29.0: a PlayStation archive, "MyMod - Main_ps.ba2" (the Creation Kit 1.16.244.0 builds "_xbox" and
-    /// "_ps" archives side by side).</summary>
-    public static bool IsPlayStation(string archive) => Path.GetFileNameWithoutExtension(archive).EndsWith("_ps", StringComparison.OrdinalIgnoreCase);
+    /// "_ps" archives side by side). Since 0.36.1 "_ps5" too.</summary>
+    public static bool IsPlayStation(string archive) => Path.GetFileNameWithoutExtension(archive) is var stem
+        && (stem.EndsWith("_ps", StringComparison.OrdinalIgnoreCase) || stem.EndsWith("_ps5", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>An Xbox or PlayStation archive: a console copy of a PC archive, which needs no Xbox twin of its own.</summary>
     public static bool IsConsole(string archive) => IsXbox(archive) || IsPlayStation(archive);

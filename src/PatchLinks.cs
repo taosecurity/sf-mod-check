@@ -145,6 +145,10 @@ static class PatchLinks
         public readonly Dictionary<FormKey, Stored> Records = new();
         /// <summary>The stored FormID of a record of its own, which shows how it stores those; null when it has none.</summary>
         public readonly uint? OwnRecord;
+        /// <summary>The number of record 0 for each index its own records are stored under. More than one when some are stored
+        /// past the end of its master list, which Mutagen and xEdit read as its own.</summary>
+        public readonly HashSet<uint> OwnFirsts = new();
+        readonly Dictionary<string, Style> styles = new(StringComparer.OrdinalIgnoreCase);
         readonly IdMap ids;
         readonly LoadOrderSetup lo;
         readonly Func<string, uint, uint?> numbers;
@@ -160,29 +164,35 @@ static class PatchLinks
             ids = Map(plugin, Masters);
             numbers = Numbers(plugin.Path, game);
             uint? own = null;
-            Walk(plugin.Path, (_, r) => own ??= ids.DecodeAsRead(r.FormId).File == ids.Self ? r.FormId : null, () => own != null);
+            Walk(plugin.Path, (_, r) =>
+            {
+                if (ids.DecodeAsRead(r.FormId).File != ids.Self) return;
+                own ??= r.FormId;
+                OwnFirsts.Add(FirstOf(r.FormId));
+            });
             OwnRecord = own;
         }
 
         IdMap Map(PluginInfo p, List<string> masters) => new(p.FileName, StyleOf(p.FileName), masters.Select(m => (m, StyleOf(m))));
 
-        Style StyleOf(string file) =>
-            RawHeader.Read(lo.Plugins.First(p => p.FileName.Equals(file, StringComparison.OrdinalIgnoreCase)).Path)!.Style;
+        Style StyleOf(string file) => styles.TryGetValue(file, out var s) ? s
+            : styles[file] = RawHeader.Read(lo.Plugins.First(p => p.FileName.Equals(file, StringComparison.OrdinalIgnoreCase)).Path)!.Style;
 
-        static void Walk(string path, Action<RawFile, RawRecord> each, Func<bool>? enough = null)
+        static void Walk(string path, Action<RawFile, RawRecord> each)
         {
             using var f = new RawFile(path);
-            new RawWalker(f, deep: false, (_, _, _) => { }) { OnRecord = r => { if (enough?.Invoke() != true) each(f, r); } }.Walk();
+            new RawWalker(f, deep: false, (_, _, _) => { }) { OnRecord = r => each(f, r) }.Walk();
         }
 
+        /// <summary>The number of record 0 of the file a stored number belongs to.</summary>
+        public static uint FirstOf(uint number) => number & ((number >> 24) switch { 0xFE => 0xFFFFF000, 0xFD => 0xFFFF0000, _ => 0xFF000000 });
+
         /// <summary>The number of a master's or its own record 0, as the plugin stores it.</summary>
-        uint First(string file) => file == ids.Self && OwnRecord is { } own
-            ? own & ((own >> 24) switch { 0xFE => 0xFFFFF000, 0xFD => 0xFFFF0000, _ => 0xFF000000 })
-            : numbers(file, 0)!.Value;
+        uint First(string file) => file == ids.Self && OwnRecord is { } own ? FirstOf(own) : numbers(file, 0)!.Value;
 
         /// <summary>Whether any of its links has another number in the patch.</summary>
         public bool MovesIn(Func<string, uint, uint?> inPatch) =>
-            Masters.Any(m => inPatch(m, 0) != First(m)) || OwnRecord != null && inPatch(Name, 0) != First(ids.Self);
+            Masters.Any(m => inPatch(m, 0) != First(m)) || OwnFirsts.Any(f => inPatch(Name, 0) != f);
 
         /// <summary>The file and local ID a stored number means.</summary>
         public (string File, uint Local) Decode(uint number)
@@ -206,12 +216,13 @@ static class PatchLinks
 
         public void Load(List<FormKey> keys)
         {
-            var want = new Dictionary<uint, FormKey>();
-            foreach (var k in keys)
-                want[k.ModKey.FileName.String.Equals(Name, StringComparison.OrdinalIgnoreCase) ? First(ids.Self) | k.ID : numbers(k.ModKey.FileName, k.ID)!.Value] = k;
+            var want = keys.ToLookup(k => k.ID);
             Walk(Plugin.Path, (f, r) =>
             {
-                if (!want.TryGetValue(r.FormId, out var k)) return;
+                var (file, local, _, _) = ids.DecodeAsRead(r.FormId);
+                var k = want[file == ids.Self ? IdMap.Mask(local, ids.SelfStyle) : local]
+                    .FirstOrDefault(k => k.ModKey.FileName.String.Equals(file, StringComparison.OrdinalIgnoreCase));
+                if (k.IsNull) return;
                 var raw = new BuildKit.RawRecord(r.Sig, r.FormId, r.Flags, f.Span(r.Offset, 24 + (int)r.Size).ToArray());
                 Records[k] = new(r.Sig, r.FormVersion, raw.Subrecords().Where(s => s.Sig != "EDID").ToList());
             });
@@ -235,8 +246,9 @@ static class PatchLinks
         public IEnumerable<(FormKey Key, List<Field> Fields)> Fields()
         {
             var found = new Dictionary<FormKey, (List<(string Sig, byte[] Data)>? Mutagens, List<(string Sig, byte[] Data)>? Right)>();
-            // RecordCopy takes no navmeshes, so those go through Mutagen alone
-            Write(source.Records.Where(r => r.Value.Sig != "NAVM").Select(r => r.Key).ToList(), true, found);
+            // RecordCopy takes no navmeshes, so those go through Mutagen alone. So does a plugin with its own records under more
+            // than one index: RecordCopy knows one of them, and leaves a link with another as it was.
+            Write(source.Records.Where(r => r.Value.Sig != "NAVM").Select(r => r.Key).ToList(), source.OwnFirsts.Count <= 1, found);
             Write(source.Records.Where(r => r.Value.Sig == "NAVM").Select(r => r.Key).ToList(), false, found);
             if (found.Count == 0) yield break;
             // any plugin written with this master list gives the numbers; the patch has the same ones, but for the masters added at the end
@@ -245,7 +257,11 @@ static class PatchLinks
             var numbers = Numbers(probe, game);
             Log.Write($"patch: {source.Name}: written both ways, comparing");
             foreach (var (k, (mutagens, right)) in found)
-                yield return (k, source.Records[k].Fields.Select((f, i) => Compare(f.Sig, f.Data, mutagens, right?[i].Data, numbers)).ToList());
+                yield return (k, source.Records[k].Fields.Select((f, i) =>
+                    // Mutagen reads these two of a navmesh number by number, so it knows every link in them; the rest is
+                    // corners and triangles, and many of those look like a FormID
+                    source.Records[k].Sig == "NAVM" && f.Sig is "NVNM" or "MNAM" ? new Field(source.Name, f.Sig, null, null, [])
+                    : Compare(f.Sig, f.Data, mutagens, right?[i].Data, numbers)).ToList());
         }
 
         string Folder() => Directory.CreateDirectory(Path.Combine(work, $"{++folders}")).FullName;
@@ -303,7 +319,9 @@ static class PatchLinks
             {
                 var number = U32(data, s);
                 var (file, local) = source.Decode(number);
-                if (local >= FirstModId && numbers(file, local) != number && source.Exists(file, local)) suspects.Add(new(s, number, file));
+                if (local < FirstModId || numbers(file, local) == number) continue;
+                if (file == source.Name && !source.OwnFirsts.Contains(Source.FirstOf(number))) continue;   // no record is stored so
+                if (source.Exists(file, local)) suspects.Add(new(s, number, file));
             }
             if (suspects.Count == 0) return new(source.Name, sig, null, null, []);
             var kept = written?.FirstOrDefault(w => w.Length == data.Length && SameBut(w, data, suspects));

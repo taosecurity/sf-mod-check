@@ -41,6 +41,7 @@ public class PatchLinksTests
             recipe.Conditions.Add(new ConditionFloat { ComparisonValue = 1, Data = new GetDeadConditionData() });
             var cell = new Cell(b) { EditorID = "B_Cell", Flags = Cell.Flag.IsInteriorCell };
             cell.Temporary.Add(new PlacedObject(b) { EditorID = "B_Ref", Base = misc.ToLink<IPlaceableObjectGetter>(), Scale = 1 });
+            cell.NavigationMeshes.Add(new NavigationMesh(b) { EditorID = "B_Navm", NavmeshGeometry = Mesh(cell.FormKey, 0) });
             b.Cells.Add(new CellBlock { SubBlocks = new ExtendedList<CellSubBlock> { new CellSubBlock { Cells = new ExtendedList<Cell> { cell } } } });
             var outside = new Cell(b) { EditorID = "B_Outside", Grid = new CellGrid { Point = new P2Int(0, 0) } };
             outside.Temporary.Add(new PlacedObject(b) { EditorID = "B_FarRef", Base = misc.ToLink<IPlaceableObjectGetter>(), Scale = 1 });
@@ -93,6 +94,16 @@ public class PatchLinksTests
             return ExeTests.RunSplit(["patch", "--data", Data, "--plugins", txt, "--out", Out, "--quiet"]);
         }
 
+        /// <summary>Stores a keyword or misc item of a mod under another number.</summary>
+        public void Restore(string name, uint from, uint to)
+        {
+            var path = Path.Combine(Data, name);
+            var d = File.ReadAllBytes(path);
+            var at = Enumerable.Range(0, d.Length - 24).Single(i => U32(d, i + 12) == from && System.Text.Encoding.ASCII.GetString(d, i, 4) is "KYWD" or "MISC" && U32(d, i + 12) == from);
+            BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(at + 12), to);
+            File.WriteAllBytes(path, d);
+        }
+
         public string PatchFile => Path.Combine(Out, "ConflictPatch.esm");
         public string Report => File.ReadAllText(Path.Combine(Out, "patch-report.md"));
 
@@ -121,9 +132,22 @@ public class PatchLinksTests
             mod.GetTopLevelGroup(typeof(T)).AddUntyped(copy);
             return copy;
         }
+        public NavigationMesh Navm() => (NavigationMesh)from.ToImmutableLinkCache<IStarfieldMod, IStarfieldModGetter>()
+            .ResolveAllContexts<INavigationMesh, INavigationMeshGetter>(from.EnumerateMajorRecords<INavigationMeshGetter>().Single().FormKey).First().GetOrAddAsOverride(mod);
         public PlacedObject Ref(string edid = "B_Ref") => (PlacedObject)from.ToImmutableLinkCache<IStarfieldMod, IStarfieldModGetter>()
             .ResolveAllContexts<IPlacedObject, IPlacedObjectGetter>(from.EnumerateMajorRecords<IPlacedObjectGetter>().Single(r => r.EditorID == edid).FormKey).First().GetOrAddAsOverride(mod);
         public void Fill(int n) { for (var i = 0; i < n; i++) mod.Keywords.AddNew($"{mod.ModKey.Name}_K{i}"); }
+    }
+
+    /// <summary>A navmesh in an interior cell with two triangles. As bytes, their corners 8, 9 and 8, 1 hold 09000800 and
+    /// 01000800, which read as FormIDs of a mod's own first record; x tells two meshes apart.</summary>
+    static NavmeshGeometry Mesh(FormKey cell, float x)
+    {
+        var g = new NavmeshGeometry { Parent = new CellNavmeshParent { Parent = new FormLink<ICellGetter>(cell) } };
+        for (var i = 0; i < 10; i++) g.Vertices.Add(new NavmeshVertex { Point = new P3Float(x + i, i % 3, 0) });
+        g.Triangles.Add(new NavmeshTriangle { Vertices = new P3Int16(5, 8, 9) });
+        g.Triangles.Add(new NavmeshTriangle { Vertices = new P3Int16(5, 8, 1) });
+        return g;
     }
 
     static void Early(Builder b)
@@ -228,6 +252,73 @@ public class PatchLinksTests
         Assert.True(code == 0, stdout + stderr + game.Report);
         Assert.Equal("Extra.esm 000802", game.Link("B_Ref", "XSAD"));
         Assert.Equal(["Base.esm", "Extra.esm", "Early.esm", "Late.esm"], GameData.HeaderMasters(game.PatchFile));
+    }
+
+    /// <summary>Code review round 2: a navmesh is mostly numbers, and Mutagen reads all of them, so none is a link it missed.</summary>
+    [Fact]
+    public void A_navmeshs_own_numbers_arent_taken_for_links()
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", PluginStyle.Full, Early);
+        game.Mod("Mesh.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(4);
+            var n = b.Navm();
+            n.NavmeshGeometry = Mesh(((ICellNavmeshParentGetter)n.NavmeshGeometry!.Parent).Parent.FormKey, 3);
+            n.NavmeshGeometry.EdgeLinks.Add(new EdgeLink { Mesh = n.ToLink<INavigationMeshGetter>() });
+            n.PreCutMapEntries = [new PreCutMapEntry { Reference = b.Ref().ToLink<IStarfieldMajorRecordGetter>(), Triangles = [1] }];
+        });
+        // it holds the game's own mesh, so Mesh.esm's change is lost without the patch
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Navm(); b.Ref().Position = new P3Float(1, 2, 3); b.Top<MiscItem>("B_Misc").Value = 77; });
+        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Mesh.esm", "Late.esm");
+        Assert.True(code == 0, stdout + stderr + game.Report);
+        Assert.Contains("B_Navm", game.Records);
+        Assert.Contains("Early.esm", GameData.HeaderMasters(game.PatchFile));   // so Mesh.esm's own number moves
+    }
+
+    /// <summary>Code review round 2: Late.esm stores its second keyword under 03, past the end of its master list, which
+    /// Mutagen and xEdit read as its own. Nothing here can renumber a link to it, so the record is refused, also when the
+    /// plugin's other numbers stay the same.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_link_to_a_record_stored_past_the_master_list_is_refused(bool lateMoves)
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", PluginStyle.Full, Early);
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 77; }, null, ("B_Misc", "DSDL", _ => Id(0x03000801)));
+        game.Restore("Late.esm", 0x01000801, 0x03000801);
+        var (code, stdout, stderr) = lateMoves ? game.Patch("Base.esm", "Early.esm", "Late.esm") : game.Patch("Base.esm", "Late.esm", "Early.esm");
+        Assert.True(code == 2, stdout + stderr);
+        Assert.Contains("it has a link in a field that can't be renumbered: DSDL, Late.esm", game.Report);
+        Assert.False(File.Exists(game.PatchFile));   // it was the only record to patch
+    }
+
+    /// <summary>Code review round 2: the record that holds the link is itself stored under 03, and two partial forms change
+    /// other fields of it, so the link in the patch comes from there.</summary>
+    [Fact]
+    public void A_link_in_a_record_stored_past_the_master_list_is_refused()
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", PluginStyle.Full, Early);
+        game.Mod("Late.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(1);
+            b.Top<MiscItem>("B_Misc").Value = 77;
+            var m = b.Mod.MiscItems.AddNew("L_Misc"); m.Value = 1; m.Weight = 1;
+        }, null, ("L_Misc", "DSDL", own => Id(own | 0x800)));
+        game.Restore("Late.esm", 0x01000801, 0x03000801);
+        foreach (var (name, change) in new (string, Action<MiscItem>)[] { ("PartA.esm", m => { m.Value = 5; m.Weight = 1; }), ("PartB.esm", m => { m.Value = 1; m.Weight = 6; }) })
+            game.Mod(name, PluginStyle.Full, b =>
+            {
+                var m = new MiscItem(FormKey.Factory("000801:Late.esm"), StarfieldRelease.Starfield) { EditorID = "L_Misc", MajorRecordFlagsRaw = 0x4000 };
+                change(m);
+                b.Mod.MiscItems.Add(m);
+            }, ["Late.esm"]);
+        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm", "PartA.esm", "PartB.esm");
+        Assert.True(code == 2, stdout + stderr);
+        Assert.Contains("it has a link in a field that can't be renumbered: DSDL, Late.esm", game.Report);
+        Assert.DoesNotContain("L_Misc", game.Records);
     }
 
     /// <summary>Both mods store 01000802 in the field, each for a record of its own, so the bytes don't say whose the patch took.</summary>

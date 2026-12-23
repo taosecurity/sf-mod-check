@@ -999,7 +999,7 @@ public static class PatchCommand
         Log.Write($"patch: {LogName(r.RecordType, r.EditorID, key)} not built: {why}");
         if (r.Parent)
         {
-            plan.Notes.RemoveAll(n => n.Contains($"[{key}] is in the patch as the parent of "));
+            ForgetParent(plan, key);
             plan.Notes.Add($"{r.RecordType} {r.EditorID} [{key}] was needed only as the parent of patched records, but {why}, so it is left out with them");
         }
         else plan.NotBuilt.Add(new(key, r.RecordType, r.EditorID, why, FieldsOf(r)));
@@ -1020,12 +1020,19 @@ public static class PatchCommand
         while (plan.Records.FirstOrDefault(p => p.Parent && !plan.Records.Any(c => ParentOf(plan, c) == p.FormKey)) is { } empty)
         {
             plan.Records.Remove(empty);
-            plan.Notes.RemoveAll(n => n.Contains($"[{empty.FormKey}] is in the patch as the parent of "));
-            for (int k = 0; k < plan.NotBuilt.Count; k++)
-                if (plan.NotBuilt[k].FormKey == empty.FormKey && plan.NotBuilt[k].Why.IndexOf(ParentNoteMid, StringComparison.Ordinal) is >= 0 and var at)
-                    plan.NotBuilt[k] = plan.NotBuilt[k] with { Why = plan.NotBuilt[k].Why[..at] };
+            ForgetParent(plan, empty.FormKey);
             Log.Write($"patch: {LogName(empty.RecordType, empty.EditorID, empty.FormKey)} left out: no record inside it is patched any more");
         }
+    }
+
+    /// <summary>Takes back what the report says of a record that was in the patch only as a parent: its note, and the end of
+    /// its "Not built" row when it has one.</summary>
+    static void ForgetParent(Plan plan, FormKey key)
+    {
+        plan.Notes.RemoveAll(n => n.Contains($"[{key}] is in the patch as the parent of "));
+        for (int k = 0; k < plan.NotBuilt.Count; k++)
+            if (plan.NotBuilt[k].FormKey == key && plan.NotBuilt[k].Why.IndexOf(ParentNoteMid, StringComparison.Ordinal) is >= 0 and var at)
+                plan.NotBuilt[k] = plan.NotBuilt[k] with { Why = plan.NotBuilt[k].Why[..at] };
     }
 
     /// <summary>The record a planned one is written inside, or null at the top level or for an interior cell.</summary>

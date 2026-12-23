@@ -167,8 +167,7 @@ public sealed class AssetIndex
     /// <summary>0.36.1: an Xbox or PlayStation archive by its name ("MyMod - Main_xbox.ba2", "_ps", "_ps5"), which the PC
     /// game doesn't load by itself. A file that only such an archive holds is missing on PC. One that an INI lists still
     /// counts as loaded.</summary>
-    public static bool ConsoleArchive(string archive) =>
-        ReleaseCreations.IsConsole(archive) || Path.GetFileNameWithoutExtension(archive).EndsWith("_ps5", StringComparison.OrdinalIgnoreCase);
+    public static bool ConsoleArchive(string archive) => ReleaseCreations.IsConsole(archive);
 
     /// <summary>The console archives of the load order's plugins (full paths), which the PC game doesn't load. Only OnlyInConsole
     /// reads them, to say where a missing file is; release adds the ones beside the masters.</summary>

@@ -2,7 +2,7 @@
 // patch-sources.json that `patch` wrote beside the patch and compares it with the load order as it is now. Read only.
 //   sf-mod-check patch check <patch.esm> [--manifest <patch-sources.json>] [--plugins <Plugins.txt>] [--data <Data folder>]
 //                            [--extra-data <folder>] [--json <file>] [--quiet] [--verbose] [--log <file>]
-// Findings (LEVEL [rule] text): PROBLEM [removed], REVIEW [moved], [updated], [new-editor], [duplicate], [patch-changed],
+// Findings (LEVEL [rule] text): PROBLEM [removed], REVIEW [moved], [updated], [new-editor], [duplicate], [old-version], [patch-changed],
 // NOTE [updated] and [patch-off]. Ends with RESULT: UP TO DATE, RESULT: NOT CHECKED (the patch isn't active), RESULT: REBUILD (n reasons) or RESULT: CANNOT CHECK (why).
 // Exit 0 = up to date (NOTEs only), 1 = something to rebuild or review, 2 = nothing checked (the patch isn't active) or can't check.
 // Ports the private patch_sources.py check; the record hashes in the manifest replace its old-copy archive search.
@@ -320,6 +320,10 @@ public static class PatchCheck
                 $"{name} in the load order ({selfPath}) isn't the build this manifest describes " +
                 (size != man.Patch.Size ? $"(size {size}, manifest {man.Patch.Size})" : "(same size, other SHA-256)") +
                 ", so the checks below judge the manifest's build. Make the patch again with sf-mod-check patch, which writes a new manifest.");
+
+        // 0.36.1: patch no longer writes links with the wrong plugin's number (PatchLinks), so a patch of an older version is made again
+        if (System.Version.TryParse(man.Tool?.Split(' ')[^1], out var made) && made < new System.Version(0, 36, 1))
+            Add("REVIEW", "old-version", name, $"{name} was made with {SafeText.OneLine(man.Tool!)}. A patch made before 0.36.1 can hold links that point at the wrong mod's record: rebuild {name}.");
 
         var (files, masterLists) = PatchSources.Styles(lo);
         Dictionary<FormKey, string>? HashesIn(PluginInfo p)
