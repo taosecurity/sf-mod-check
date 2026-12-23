@@ -134,6 +134,47 @@ public class ReleaseTestedTests
         Has(Run(s, noArchive, [], stage), Level.Note, "stage", "the stage check was skipped");
     }
 
+    // 0.36.1: the PC game doesn't load a console archive, so a staged file or a tested script that only one holds is missing
+    [Theory]
+    [InlineData("MyMod - Main_xbox.ba2")]
+    [InlineData("MyMod - Main_ps.ba2")]
+    public void A_file_that_only_a_console_archive_holds_is_missing_for_stage_and_tested(string console)
+    {
+        using var s = new Sandbox();
+        var stage = s.Sub("stage");
+        foreach (var rel in new[] { @"Scripts\MyMod\Main.pex", @"Scripts\MyMod\Helper.pex", @"Interface\MyMod\Panel.swf" })
+        {
+            var p = Path.Combine(stage, rel.Replace('\\', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(p)!);
+            File.WriteAllText(p, "x");
+        }
+        (string, byte[], bool)[] main = [("scripts/mymod/main.pex", Script(1), true)],
+            all = [.. main, ("scripts/mymod/helper.pex", Script(2), true), ("interface/mymod/panel.swf", [1], false)];
+        var tested = Zip(s, "MyMod-1.0.0.zip", ("MyMod.esm", [1]), ("MyMod - Main.ba2", TriageScriptsTests.Ba2(all)));
+        var only = $"(only in {console}, which the PC game doesn't load)";
+
+        var f = Run(s, Zip(s, "MyMod-1.0.1.zip", ("MyMod.esm", [1]), ("MyMod - Main.ba2", TriageScriptsTests.Ba2(main)), (console, TriageScriptsTests.Ba2(all))), [tested], stage);
+        Has(f, Level.Problem, "stage", @"staged, missing from the archives: scripts\mymod\helper.pex " + only);
+        Has(f, Level.Problem, "stage", @"staged, missing from the archives: interface\mymod\panel.swf " + only);
+        Has(f, Level.Review, "tested", @"script in the tested build, missing now: scripts\mymod\helper.pex " + only);
+        Has(f, Level.Note, "tested", @"script same as the tested build: scripts\mymod\main.pex");
+        Assert.Equal(2, f.Count(x => x.Level == Level.Problem));
+
+        // the ordinary case beside it: the PC archive holds them too
+        f = Run(s, Zip(s, "MyMod-1.0.2.zip", ("MyMod.esm", [1]), ("MyMod - Main.ba2", TriageScriptsTests.Ba2(all)), (console, TriageScriptsTests.Ba2(all))), [tested], stage);
+        Has(f, Level.Note, "stage", "stage matches the archives: 3 files");
+        Assert.True(f.All(x => x.Level == Level.Note), List(f));
+
+        // a file that only a console archive holds and that isn't staged is still named as stale
+        f = Run(s, Zip(s, "MyMod-1.0.3.zip", ("MyMod.esm", [1]), ("MyMod - Main.ba2", TriageScriptsTests.Ba2(all)),
+            (console, TriageScriptsTests.Ba2(("meshes/mymod/old.nif", [1], false)))), [], stage);
+        Has(f, Level.Review, "stage", @"in an archive, not staged (a stale archive?): meshes\mymod\old.nif");
+
+        // a script that was only in the tested build's console archive wasn't in the test on PC
+        var consoleOnly = Zip(s, "MyMod-0.9.0.zip", ("MyMod.esm", [1]), ("MyMod - Main.ba2", TriageScriptsTests.Ba2(main)), (console, TriageScriptsTests.Ba2(all)));
+        Has(Run(s, tested, [consoleOnly]), Level.Review, "tested", @"script not in the tested build (new since the test): scripts\mymod\helper.pex");
+    }
+
     [Fact]
     public void A_tested_file_or_stage_inside_the_game_folder_or_missing_is_exit_2()
     {

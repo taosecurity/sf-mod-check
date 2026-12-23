@@ -79,8 +79,8 @@ public static class ReleaseVoice
         var plugin = pluginName.ToLowerInvariant();
         Log.Write($"voice: {pluginName}: {lines.Count} voiced responses to check");
         if (lines.Count == 0) return o;
-        var (sets, common) = VoiceFiles(c, plugin);
-        if (sets.Count == 0 && common.Count == 0)
+        var (sets, common, console) = VoiceFiles(c, plugin);
+        if (sets.Count == 0 && common.Count == 0 && console.Count == 0)
         {
             o.Add(new(Level.Note, "voice-missing",
                 $"{pluginName}: {Num(lines.Count, "voiced dialogue response")} and no voice files (no \"{Path.GetFileNameWithoutExtension(pluginName)} - Voices_en.ba2\" " +
@@ -94,6 +94,10 @@ public static class ReleaseVoice
                 "for example an NPC that takes its voice from a template, so the voice files weren't checked for that speaker. Check those lines by hand"));
         // 0.36.1: a console voice archive is checked on its own, and doesn't stand in for the PC's voice files
         if (sets.Keys.All(AssetIndex.ConsoleArchive)) sets["its loose files and archives"] = [];
+        var pc = sets.Where(x => !AssetIndex.ConsoleArchive(x.Key)).SelectMany(x => x.Value).Concat(common).ToHashSet(StringComparer.Ordinal);
+        // "; only in MyMod - Main_xbox.ba2, which the PC game doesn't load" when no PC archive or loose file holds such a file
+        string OnlyIn(string label, Func<string, bool> file) => console.Count == 0 || AssetIndex.ConsoleArchive(label) || pc.Any(file) ? ""
+            : AssetIndex.ConsoleOnly(console.Where(x => x.Value.Any(file)).Select(x => x.Key)) is { } only ? $"; {only}" : "";
         foreach (var (label, own) in sets)
         {
             bool Has(string n) => own.Contains(n) || common.Contains(n);
@@ -117,7 +121,7 @@ public static class ReleaseVoice
                         var want = $"sound\\voice\\{plugin}\\{vt}\\{l.Hex}.wem";
                         if (Has(want)) found.Add(vt);
                         else missing.Add(($"{pluginName}: dialogue line {l.Info}: no voice file for voice type {vt} in {label} " +
-                                          $"(expected {want}), so the line plays silent for that speaker. Add the file, or remove that voice type from the line's conditions" +
+                                          $"(expected {want}{OnlyIn(label, n => n == want)}), so the line plays silent for that speaker. Add the file, or remove that voice type from the line's conditions" +
                                           Renamed(l, Has($"sound\\voice\\{plugin}\\{vt}\\{l.Full}.wem")), want));
                     }
                 }
@@ -125,7 +129,7 @@ public static class ReleaseVoice
                 {
                     found.AddRange(folders[l.Hex]);
                     if (found.Count == 0)
-                        missing.Add(($"{pluginName}: dialogue line {l.Info}: no voice file {l.Hex}.wem in any voice-type folder of sound\\voice\\{plugin}\\ in {label}, " +
+                        missing.Add(($"{pluginName}: dialogue line {l.Info}: no voice file {l.Hex}.wem in any voice-type folder of sound\\voice\\{plugin}\\ in {label}{OnlyIn(label, n => n.EndsWith($"\\{l.Hex}.wem", StringComparison.Ordinal))}, " +
                                      "so the line is silent in every voice. Add the file, or give the line a GetIsID or GetIsVoiceType condition if another plugin voices it" +
                                      Renamed(l, folders[l.Full].Any()),
                                      $"sound\\voice\\{plugin}\\{l.Hex}.wem"));
@@ -157,11 +161,13 @@ public static class ReleaseVoice
     static string Num(int n, string one) => $"{n} {one}{(n == 1 ? "" : "s")}";
 
     /// <summary>The plugin's voice file names (Ba2Names.Normalize form) in the run's inputs: per voice archive
-    /// ("PluginName - Voices_en.ba2"), and those that count for every language (loose files, other archives).</summary>
-    static (SortedDictionary<string, HashSet<string>> Sets, HashSet<string> Common) VoiceFiles(ReleaseContext c, string plugin)
+    /// ("PluginName - Voices_en.ba2"), those that count for every language (loose files, other archives), and per console
+    /// archive of any kind the ones it holds, if any (0.36.1).</summary>
+    static (SortedDictionary<string, HashSet<string>> Sets, HashSet<string> Common, SortedDictionary<string, HashSet<string>> Console) VoiceFiles(ReleaseContext c, string plugin)
     {
         var sets = new SortedDictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         var common = new HashSet<string>(StringComparer.Ordinal);
+        var console = new SortedDictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         var prefix = $"sound\\voice\\{plugin}\\";
         var stem = Path.GetFileNameWithoutExtension(plugin) + " - ";
         foreach (var p in c.Packages)
@@ -182,7 +188,12 @@ public static class ReleaseVoice
                     Log.Write($"voice: {file} not read ({e.Message}); the release rules report it");
                     continue;
                 }
-                var mine = names.Where(n => n.StartsWith(prefix, StringComparison.Ordinal));
+                var mine = names.Where(n => n.StartsWith(prefix, StringComparison.Ordinal)).ToList();
+                if (mine.Count > 0 && AssetIndex.ConsoleArchive(file))
+                {
+                    if (!console.TryGetValue(file, out var held)) console[file] = held = new(StringComparer.Ordinal);
+                    held.UnionWith(mine);
+                }
                 var part = Path.GetFileNameWithoutExtension(file)[stem.Length..];
                 if (part.StartsWith("voices_", StringComparison.OrdinalIgnoreCase))
                 {
@@ -192,7 +203,7 @@ public static class ReleaseVoice
                 else if (!AssetIndex.ConsoleArchive(file)) common.UnionWith(mine);
             }
         }
-        return (sets, common);
+        return (sets, common, console);
     }
 
     /// <summary>The voiced responses of the dialogue lines the plugin adds, with the voice types (EditorIDs, lower case)

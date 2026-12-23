@@ -113,6 +113,7 @@ public static class ReleaseNeeds
                 // material database those archives and the zips hold (0.14.0). Like the archive names, the databases
                 // pool across the plugins of one run: a later plugin also sees an earlier plugin's masters' databases.
                 index.Fallback = external.Has;
+                index.ConsoleArchives.AddRange(external.ConsoleArchives.Except(index.ConsoleArchives, StringComparer.OrdinalIgnoreCase).ToList());
                 // 0.36.0: the zips' loose scripts, this plugin's archives, the other zip archives, then the ones outside
                 result[path].Read = new QuestStages.ScriptSource(index,
                     index.OwnArchives(name).Concat(index.GeneralArchivesInLoadOrder().Reverse()).Concat(external.ScriptArchives()).Distinct(StringComparer.OrdinalIgnoreCase).ToList()).Get;
@@ -154,7 +155,7 @@ public static class ReleaseNeeds
                     {
                         reported.Add(m.Path);
                         Add(m, new(Level.Problem, "script-missing",
-                            $"{name} attaches script {m.Script}, but {m.Path} is in none of {Zips(c)} loose files or archives, a --masters-dir mod's " +
+                            $"{name} attaches script {m.Script}, but {m.Path} is in none of {Places(c, m)}, a --masters-dir mod's " +
                             $"archives or the game's archives (used by {Assets.Users(m.Users)}). Put the compiled script in the zip or its archive, " +
                             "or give --masters-dir the folder of the mod it comes from."));
                     }
@@ -162,7 +163,7 @@ public static class ReleaseNeeds
                     {
                         reported.Add(m.Path);
                         Add(m, new(Level.Warning, "sound-missing",
-                            $"{name}: the sound bank {Assets.Users(m.Users)} streams {m.Path}, which is in none of {Zips(c)} loose files or archives, " +
+                            $"{name}: the sound bank {Assets.Users(m.Users)} streams {m.Path}, which is in none of {Places(c, m)}, " +
                             "a --masters-dir mod's archives or the game's archives, so that sound is silent in the game. Put the .wem file in the zip " +
                             "or its archive (under sound\\soundbanks), or generate the bank again in Wwise with its media."));
                     }
@@ -177,7 +178,7 @@ public static class ReleaseNeeds
                         // DMMDeps can't see geometry a .nif names (KnownGaps), so mesh-missing runs with --dmmdeps too (0.15.0)
                         reported.Add(m.Path);
                         Add(m, new(Level.Warning, "mesh-missing",
-                            $"{name}: the model {Assets.Users(m.Users)} names the geometry file {m.Path}, which is in none of {Zips(c)} loose files or archives, " +
+                            $"{name}: the model {Assets.Users(m.Users)} names the geometry file {m.Path}, which is in none of {Places(c, m)}, " +
                             "a --masters-dir mod's archives or the game's archives, so that part of the model doesn't show in the game. Put the .mesh file in " +
                             "the zip or its archive (under geometries), or export the model again with its geometry."));
                     }
@@ -200,7 +201,7 @@ public static class ReleaseNeeds
                     {
                         reported.Add(m.Path);
                         Add(m, new(Level.Warning, m.Kind + "-missing",
-                            $"{name}: the {m.Kind} {m.Path} is in none of {Zips(c)} loose files or archives, a --masters-dir mod's archives " +
+                            $"{name}: the {m.Kind} {m.Path} is in none of {Places(c, m)}, a --masters-dir mod's archives " +
                             (m.Kind == "material" ? "or the game's archives, and isn't in any of their material databases " : "or the game's archives ") +
                             $"(used by {Assets.Users(m.Users)}). Put the file in the zip or its archive, or fix the path in the file that names it."));
                     }
@@ -208,7 +209,7 @@ public static class ReleaseNeeds
                     {
                         reported.Add(m.Path);
                         Add(m, new(Level.Warning, "model-missing",
-                            $"{name} names the model {m.Path}, which is in none of {Zips(c)} loose files or archives, a --masters-dir mod's archives " +
+                            $"{name} names the model {m.Path}, which is in none of {Places(c, m)}, a --masters-dir mod's archives " +
                             $"or the game's archives (used by {Assets.Users(m.Users)}). Put the file in the zip or its archive, or fix the path."));
                     }
                 }
@@ -310,6 +311,11 @@ public static class ReleaseNeeds
     static string Zips(ReleaseContext c) =>
         c.Packages.Count != 1 ? "the zips'" : c.Packages[0].Name == ReleaseCommand.LooseName ? "the given" : c.Packages[0].Name + "'s";
 
+    /// <summary>Where a missing file was looked for in the zips. A file that only a console archive holds is in one of
+    /// their archives, so the text says which one and that the PC game doesn't load it (0.36.1).</summary>
+    static string Places(ReleaseContext c, MissingAsset m) =>
+        m.Console == null ? $"{Zips(c)} loose files or archives" : $"{Zips(c)} loose files or PC archives ({m.Console})";
+
     /// <summary>The folders holding the zips' plugins, each once, in zip order.</summary>
     static List<string> PluginDirs(ReleaseContext c) =>
         c.Packages.SelectMany(p => p.Plugins).Select(p => Path.GetDirectoryName(Path.GetFullPath(p))!)
@@ -376,8 +382,11 @@ public static class ReleaseNeeds
         void Archives(string dir, string stem)
         {
             foreach (var ba2 in Directory.EnumerateFiles(dir, stem + " - *.ba2", new EnumerationOptions { MatchCasing = MatchCasing.CaseInsensitive }))
-                if (!AssetIndex.ConsoleArchive(ba2)) Read(ba2);
+                if (AssetIndex.ConsoleArchive(ba2)) ConsoleArchives.Add(ba2); else Read(ba2);
         }
+
+        /// <summary>The masters' Xbox and PlayStation archives, which don't count (0.36.1): only to say where a missing file is.</summary>
+        public List<string> ConsoleArchives { get; } = new();
 
         readonly List<string> iniPaths = new(), order = new();
 
@@ -545,7 +554,8 @@ public static class ReleaseNeeds
             var reported = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
             foreach (var plugin in pkg.Plugins)
                 if (scripts.TryGetValue(plugin, out var s)) { named.UnionWith(s.Names); reported[Path.GetFileName(plugin)] = s.Reported; }
-            findings.AddRange(MapLists(pkg.Name, staged, lists, named, reported, index == null ? null : index.InCdb));
+            findings.AddRange(MapLists(pkg.Name, staged, lists, named, reported, index == null ? null : index.InCdb,
+                index == null ? null : index.OnlyInConsole));
         }
     }
 
@@ -558,8 +568,10 @@ public static class ReleaseNeeds
     /// mod, 674 of them false). A .mat that a loaded material database holds counts as found, with one NOTE per plugin.</summary>
     internal static List<ReleaseFinding> MapLists(string zip, HashSet<string> staged,
         IReadOnlyList<(string Plugin, HashSet<string> Keep, List<string> Warn, List<string> Discard)> lists,
-        HashSet<string> named, IReadOnlyDictionary<string, HashSet<string>> reported, Func<string, bool?>? inCdb = null)
+        HashSet<string> named, IReadOnlyDictionary<string, HashSet<string>> reported, Func<string, bool?>? inCdb = null,
+        Func<string, string?>? onlyInConsole = null)
     {
+        string Only(string p) => onlyInConsole?.Invoke(p) is { } o ? $" ({o})" : "";
         var f = new List<ReleaseFinding>();
         var keepAll = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (plugin, keep, warn, discard) in lists)
@@ -568,7 +580,7 @@ public static class ReleaseNeeds
             var done = reported.GetValueOrDefault(plugin) ?? [];
             foreach (var p in keep.Where(p => !staged.Contains(p)).Order(StringComparer.Ordinal))
                 if (!done.Contains(p))
-                    f.Add(new(Level.Problem, "dmmdeps", $"{plugin} needs {p} (DMMDeps), but it is not in {zip}: add it to the zip or its archive"));
+                    f.Add(new(Level.Problem, "dmmdeps", $"{plugin} needs {p} (DMMDeps), but it is not in {zip}{Only(p)}: add it to the zip or its archive"));
             int compiled = 0;
             foreach (var p in discard.Distinct())
             {
@@ -579,7 +591,7 @@ public static class ReleaseNeeds
                     Log.Write($"dmmdeps: {plugin}: {p} is in a loaded material database, so it counts as found");
                     continue;
                 }
-                f.Add(new(Level.Problem, "dmmdeps", $"{plugin} references {p} (DMMDeps), but it is found nowhere, not in {zip} nor in the game's archives: " +
+                f.Add(new(Level.Problem, "dmmdeps", $"{plugin} references {p} (DMMDeps), but it is found nowhere, not in {zip} nor in the game's archives{Only(p)}: " +
                                                    "add the file, or fix the reference in the plugin"));
             }
             if (compiled > 0)

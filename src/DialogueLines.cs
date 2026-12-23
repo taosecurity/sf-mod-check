@@ -107,6 +107,8 @@ internal sealed class VoiceFileIndex
 {
     readonly IReadOnlyList<string> dirs;
     readonly Dictionary<string, HashSet<string>> byPlugin = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Per plugin, the names in its console archives (0.36.1): only to say where a missing file is.</summary>
+    readonly Dictionary<string, List<(string Archive, HashSet<string> Names)>> console = new(StringComparer.OrdinalIgnoreCase);
 
     /// <param name="dirs">the folders searched for archives and loose files (LoadOrderInput.AssetDirs)</param>
     public VoiceFileIndex(IReadOnlyList<string> dirs) => this.dirs = dirs;
@@ -118,10 +120,19 @@ internal sealed class VoiceFileIndex
     public bool Has(string plugin, string voiceType, uint wemFile, string ext) =>
         Files(plugin).Contains(PathOf(plugin, voiceType, wemFile, ext));
 
+    /// <summary>"only in MyMod - Main_xbox.ba2, which the PC game doesn't load" for a file that only console archives
+    /// hold, else null (0.36.1).</summary>
+    public string? OnlyInConsole(string plugin, string voiceType, uint wemFile, string ext)
+    {
+        var path = PathOf(plugin, voiceType, wemFile, ext);
+        return Files(plugin).Contains(path) ? null : AssetIndex.ConsoleOnly(console[plugin].Where(x => x.Names.Contains(path)).Select(x => x.Archive));
+    }
+
     HashSet<string> Files(string plugin)
     {
         if (byPlugin.TryGetValue(plugin, out var set)) return set;
         set = new HashSet<string>(StringComparer.Ordinal);
+        var held = console[plugin] = [];
         var lower = plugin.ToLowerInvariant();
         var prefix = $"sound\\voice\\{lower}\\";
         var stem = Path.GetFileNameWithoutExtension(plugin) + " - ";
@@ -131,13 +142,15 @@ internal sealed class VoiceFileIndex
         {
             if (!Directory.Exists(d)) continue;
             IEnumerable<string> ba2s;
-            try { ba2s = Directory.EnumerateFiles(d, "*.ba2").Where(f => Path.GetFileName(f).StartsWith(stem, StringComparison.OrdinalIgnoreCase) && !AssetIndex.ConsoleArchive(f)).ToList(); }
+            try { ba2s = Directory.EnumerateFiles(d, "*.ba2").Where(f => Path.GetFileName(f).StartsWith(stem, StringComparison.OrdinalIgnoreCase)).ToList(); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"lines: voice files: {d} not listed ({e.Message})"); ba2s = []; }
             foreach (var a in ba2s)
             {
                 try
                 {
-                    foreach (var n in Ba2Names.Read(a)) if (n.StartsWith(prefix, StringComparison.Ordinal)) set.Add(n);
+                    var mine = Ba2Names.Read(a).Where(n => n.StartsWith(prefix, StringComparison.Ordinal));
+                    if (AssetIndex.ConsoleArchive(a)) { held.Add((a, mine.ToHashSet(StringComparer.Ordinal))); continue; }
+                    set.UnionWith(mine);
                     archives++;
                 }
                 catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)

@@ -868,12 +868,15 @@ so the game plays them silent, and everything `check` finds in each plugin.
   plugin is compared byte for byte with the tested plugin of the same file name (a `.ba2` alone has no plugin, so
   plugins are compared only when a zip is given). A difference is a REVIEW line, since it is expected only where you
   changed something after the test. Can be given more than once (a zip and its archives, or several archives).
+  Since 0.36.1 the Xbox and PlayStation archives in the zips don't count, because the PC game doesn't load them: a
+  script that is now only in `MyMod - Main_xbox.ba2` is `missing now`, and the line names that archive.
 - `--stage <folder>` (0.15.0): the folder the release was built from, laid out like Data, or with a `Data` folder
   at its top (0.36.0). Every file in it must be in
   one of the release's archives or shipped loose in the zip; one that isn't is a PROBLEM, since the game won't see it.
   Archives, `.achlist` files, DMMDeps output (`*_deps.csv`, `*_deps.json`), plugins and `Scripts\Source` are left
   out, since they never go in an archive. A file in an archive that isn't staged is a REVIEW line (an archive left
-  over from an older build?). A release with no archive gets one NOTE that this check was skipped.
+  over from an older build?). A release with no archive gets one NOTE that this check was skipped. Since 0.36.1 a
+  staged file that only an Xbox or PlayStation archive holds is a PROBLEM too, and the line names that archive.
 - `--accept <rule>:<plugin>:<detail>` (0.15.2): accept one known finding, for a plugin you ship with a known gap in
   someone else's work (a script their plugin names that ships nowhere, say):
   `sf-mod-check release MyPatch-1.0.0.zip --accept script-missing:OtherMod.esm:OtherMod:Toggle`. The rule is one
@@ -927,7 +930,7 @@ texture, `.mesh` geometry or sound shows the same way, as a WARNING line that na
 |---|---|---|
 | `plugin-name` | basic, house | A plugin named `...-ShatteredSpace.esm`, `-Constellation`, `-Starfield`, `-OldMars` or `-SFBGS...`, or `BlueprintShips-...`: Starfield drops it from Plugins.txt and it stops loading. Rename it, for example `-ShatteredSpaceAddon.esm`. |
 | `voice-compressed` | basic, house | `.wem` or `.ffxanim` stored compressed in a `.ba2`: the game plays them silent. Pack with Archive2 `-compression=None`. |
-| `voice-missing` | never (WARNING) | 0.18.0: a dialogue line the plugin adds has no voice file, so it plays silent. A voiced line plays from `sound\voice\<plugin>\<voice type>\<number>.wem`: `<plugin>` is the plugin's file name and `<voice type>` the EditorID of the voice type that speaks it (both in lower case), and `<number>` is the number each response of the line carries, as 8 hex digits with the top byte set to `00` (the game uses only the low 24 bits, so a response numbered `02d68230` plays `00d68230.wem`; a file named by the whole number gets a hint to rename it). When the line's conditions on the speaker (GetIsID on an NPC, or GetIsVoiceType on a voice type or a form list of them, equal to 1) name its voice types, each one needs its file; otherwise the file must be in at least one voice-type folder. Player lines (the player isn't voiced), lines with no responses, lines that share another line's audio (SharedDialog) and overrides of other plugins' lines aren't checked. The files are the plugin's own `<plugin> - Voices_<language>.ba2` archives, each language checked on its own, plus voice files loose in the zip or in its other archives, which count for every language. Up to 25 lines are named per plugin and archive, then one line counts the rest; `--verbose` lists every line. A plugin with dialogue and no voice files at all gets one NOTE (silent, subtitles only), and so do `.wem` files with no `.ffxanim` lip file beside them (the line plays, the lips don't move), lines whose GetIsID speaker has no voice type of its own (for example an NPC that takes its voice from a template: that speaker isn't checked) and a clean result. A plugin whose masters aren't all installed (in Data, beside it in the zips or in a `--masters-dir` folder) isn't checked and gets one NOTE saying so. |
+| `voice-missing` | never (WARNING) | 0.18.0: a dialogue line the plugin adds has no voice file, so it plays silent. A voiced line plays from `sound\voice\<plugin>\<voice type>\<number>.wem`: `<plugin>` is the plugin's file name and `<voice type>` the EditorID of the voice type that speaks it (both in lower case), and `<number>` is the number each response of the line carries, as 8 hex digits with the top byte set to `00` (the game uses only the low 24 bits, so a response numbered `02d68230` plays `00d68230.wem`; a file named by the whole number gets a hint to rename it). When the line's conditions on the speaker (GetIsID on an NPC, or GetIsVoiceType on a voice type or a form list of them, equal to 1) name its voice types, each one needs its file; otherwise the file must be in at least one voice-type folder. Player lines (the player isn't voiced), lines with no responses, lines that share another line's audio (SharedDialog) and overrides of other plugins' lines aren't checked. The files are the plugin's own `<plugin> - Voices_<language>.ba2` archives, each language checked on its own, plus voice files loose in the zip or in its other archives, which count for every language. Voice that only an Xbox or PlayStation archive holds (such as `- Main_xbox.ba2`) is missing on PC, and the WARNING names that archive (since 0.36.1). Up to 25 lines are named per plugin and archive, then one line counts the rest; `--verbose` lists every line. A plugin with dialogue and no voice files at all gets one NOTE (silent, subtitles only), and so do `.wem` files with no `.ffxanim` lip file beside them (the line plays, the lips don't move), lines whose GetIsID speaker has no voice type of its own (for example an NPC that takes its voice from a template: that speaker isn't checked) and a clean result. A plugin whose masters aren't all installed (in Data, beside it in the zips or in a `--masters-dir` folder) isn't checked and gets one NOTE saying so. |
 | `ba2-unreadable` | basic, house | An archive whose header or records don't add up. |
 | `archive-name` | basic, house | 0.14.0: a `.ba2` the game never loads, because it isn't named `<plugin> - <part>.ba2` (with spaces around the dash, `MyMod - Main.ba2` for `MyMod.esm`) beside a plugin in the zips, in the Data folder or in a `--masters-dir` folder. The Xbox twin (`MyMod - Main_xbox.ba2`) and, since 0.29.0, the PlayStation twin (`MyMod - Main_ps.ba2`) carry the same name and pass. A WARNING instead when the zip holds no plugin, or when an INI in the zip lists the archive (it loads only through that INI). Since 0.15.1, a WARNING also when the part after `<plugin> - ` is none of `Main`, `Textures` (each optionally numbered `01` to `99`) or a language's voice archive (`MyMod - Voices_en.ba2`, as the official add-ons ship them, passes; `MyMod - Sounds.ba2` doesn't), or when a numbered archive comes after a gap (`MyMod - Main03.ba2` with no `MyMod - Main02.ba2`; the numbers start at `01`): the game doesn't load it by itself, though an INI archive list such as `sResourceIndexFileList` in the `[Archive]` section can load it on purpose. |
 | `file-name` | never (WARNING) | 0.14.0: a file in the zip, or a name inside one of its archives, with a character outside plain ASCII (accented letters, other scripts, symbols), which archive tools and the game may not find; or a loose file whose path inside Data is over 200 characters, which passes Windows' 260-character limit under Steam's usual Data folder (a longer install path lowers the limit). Two kinds of files the game never loads are skipped: the zip's `fomod` folder, and the files at the top of Data other than plugins, archives and INI files (a README or an image there). Files in any other folder are checked. Up to 5 files are named per zip, then one line counts the rest; `--verbose` lists them all. |
@@ -1517,7 +1520,8 @@ Use it to see which kinds of dialogue line an NPC speaks, and which kinds it sti
 - **Each line** shows its FormKey, topic EditorID, response number, text (cut at 200 characters), whether its voice
   file (`wem`) and lip file (`lip`, an `.ffxanim`) exist, its face (emotion) and how it was found. The files are looked
   for under `sound\voice\<plugin>\<voice type>\` in the plugin's own archives (`<plugin> - *.ba2`) and as loose files;
-  `?` means unknown (the NPC has no voice type of its own). `--no-files` skips the look-up and is faster.
+  `?` means unknown (the NPC has no voice type of its own). `--no-files` skips the look-up and is faster. When only an
+  Xbox or PlayStation archive holds the files, they show `no` and a `note:` line names that archive (since 0.36.1).
 - `--compare <NPC>`: count another NPC's own lines per type too, for example a vanilla companion, in a second column.
   A type the other NPC has and this NPC has no line of at all (own or shared) is marked `missing`. This is the
   coverage report: the `missing` types are the kinds of line still to write. A `--compare` NPC that can't be found is
@@ -2124,6 +2128,8 @@ the load order and the INI archive lists and changes nothing.
 - It lists, per file name, every archive that holds it (every active plugin's `<plugin> - *.ba2` and the archives the
   INIs list, but no Xbox or PlayStation archive) and every loose folder, in game order, and marks the copy the game uses with `<- wins`: **a loose file
   beats every archive, and a later archive beats an earlier one.** A texture (DX10) archive serves only `.dds` files.
+- A matching file that only an Xbox or PlayStation archive holds gets a `note:` line with that archive's name. It
+  doesn't count as found (since 0.36.1).
 - A loose file replaces an archived copy only when an INI sets `bInvalidateOlderFiles=1` and `sResourceDataDirsFinal=`
   under `[Archive]` (the usual StarfieldCustom.ini setup for loose-file mods). When a name is both loose and in a
   loaded archive and the INIs read don't set both, a `note:` line says the game may use the archived copy instead.
@@ -3105,7 +3111,8 @@ Each finding names its check in brackets.
     the Data folder, or inside an archive the game loads: `<plugin> - *.ba2` for the plugin and each of its masters (other languages' voice
     archives and Xbox and PlayStation archives left out), plus the archives `Starfield.ini` and `StarfieldCustom.ini` list. The plugin's own archives
     are looked for in its own folder first; a master's archives and the INIs' archives where the masters are
-    (`--masters-dir`, then Data; with no `--masters-dir`, the plugin's own folder, then Data).
+    (`--masters-dir`, then Data; with no `--masters-dir`, the plugin's own folder, then Data). When only an Xbox or
+    PlayStation archive holds a missing file, the finding names that archive (since 0.36.1).
   - **How it reports:** each missing file is listed once, with up to 3 records that use it. An override isn't blamed
     for a missing file the master's version of the record already names (some vanilla records attach scripts the
     game doesn't ship; `--verbose` lists each one left out).
@@ -3262,8 +3269,10 @@ What the run prints on stderr (unless `--quiet`), and writes to the log:
   report it. No effect in the game has been seen. `patch` writes no child group for a quest, so it doesn't carry the
   value either.
 - An Xbox or PlayStation archive (a name that ends in `_xbox`, `_ps` or `_ps5`, such as `- Main_xbox.ba2`) doesn't count as
-  loaded unless an INI lists it (since 0.36.1). This comes from the names the game's archives and the Creation Kit use;
-  it is not proven by a run of the game.
+  loaded (since 0.36.1). This comes from the names the game's archives and the Creation Kit use; it is not proven by a
+  run of the game. When an INI lists such an archive, `check`, `conflict` and `ba2 find` count it as loaded. `lines` and
+  `release`'s checks of the zip's own archives don't read the INIs, so there it never counts.
+- `voice-format` counts a lip file in any of the plugin's archives, an Xbox or PlayStation archive included.
 - Apart from those, a plugin's archives are every `<plugin> - *.ba2` (Mutagen's rule). That also takes archives with any
   suffix (`- Sounds.ba2`, which `release` warns about) and a longer plugin's archives (`Foo - Patch - Main.ba2` counts for `Foo.esm`
   when `Foo - Patch.esm` isn't active), so the archive count and the archives searched for assets can be a little

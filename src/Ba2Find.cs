@@ -313,6 +313,12 @@ public static class Ba2Find
         var looseNote = looseReplaces || looseOverArchive == 0 ? null
             : $"note: {looseOverArchive:N0} name{(looseOverArchive == 1 ? " is" : "s are")} both loose and in a loaded archive. A loose file replaces the archived copy only when an INI sets [Archive] bInvalidateOlderFiles=1 and sResourceDataDirsFinal= (the usual setup for loose-file mods), and the INIs read don't, so the game may use the archived copy instead (add yours with --ini{(input.Mo2 != null ? "; an MO2 profile's own INI files aren't read" : "")})";
 
+        // 0.36.1: a file that nothing above holds, but a console archive does
+        var consoleNotes = index.ConsoleArchives.SelectMany(a => index.ConsoleNames(a).Where(n => Named(n) && !found.ContainsKey(n)).Select(n => (Name: n, Archive: a)))
+            .GroupBy(x => x.Name, x => x.Archive).GroupBy(g => AssetIndex.ConsoleOnly(g)!)
+            .Select(g => $"note: {g.Count():N0} matching file{(g.Count() == 1 ? " is" : "s are")} {SafeText.OneLine(g.Key)}").ToList();
+        foreach (var n in consoleNotes) Log.Write($"ba2 find: {n}");
+
         var shown = max == 0 ? found.ToList() : found.Take(max).ToList();
         var total = found.Count;
         resultPrinted = true;
@@ -333,6 +339,7 @@ public static class Ba2Find
             // a plugin that didn't load has its archives left out, so the problems are shown (code review 0.27.0 round 7)
             foreach (var l in lo.ProblemLines) Console.WriteLine(l);
             if (looseNote != null) Console.WriteLine(looseNote);
+            foreach (var n in consoleNotes) Console.WriteLine(n);
             var problems = ProblemSuffix(lo.Problems) + lo.NotReadPart;
             Console.WriteLine(total == 0
                 ? $"RESULT: NOT FOUND (no file matches {SafeText.OneLine(pattern)} in {archivesRead:N0} archive{(archivesRead == 1 ? "" : "s")} and {index.LooseDirs.Count:N0} loose folder{(index.LooseDirs.Count == 1 ? "" : "s")}{problems})"

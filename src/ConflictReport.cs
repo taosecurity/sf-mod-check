@@ -123,7 +123,7 @@ public static class Report
                 md.AppendLine("| Severity | Kind | File | Used by |");
                 md.AppendLine("|---|---|---|---|");
                 foreach (var f in g.Take(RowsPerGroup))
-                    md.AppendLine($"| {f.Severity} | {f.Kind} | {(f.Script is null ? "" : Md(f.Script) + " ")}{Code(f.Path)} | {Md(Assets.Users(f.Users))} |");
+                    md.AppendLine($"| {f.Severity} | {f.Kind} | {(f.Script is null ? "" : Md(f.Script) + " ")}{Code(f.Path)}{(f.Console is null ? "" : $" ({Md(f.Console)})")} | {Md(Assets.Users(f.Users))} |");
                 if (g.Count() > RowsPerGroup) md.AppendLine($"\n… {g.Count() - RowsPerGroup} more in conflicts.json");
                 md.AppendLine();
             }
@@ -297,7 +297,7 @@ public static class Report
     // The assets check (0.6.0 part 2), shared by report.md, report.html and conflicts.json.
 
     /// <summary>One missing script or model with its plugin, flattened for the reports.</summary>
-    public record AssetRow(string Plugin, string Severity, string Kind, string Path, string? Script, IReadOnlyList<string> Users, string Text);
+    public record AssetRow(string Plugin, string Severity, string Kind, string Path, string? Script, IReadOnlyList<string> Users, string Text, string? Console = null);
 
     /// <summary>The kinds conflicts.json's missingAssets held up to 0.13.0; the others go to missingFiles.</summary>
     internal static bool IsOldKind(string kind) => kind is "script" or "model";
@@ -310,7 +310,7 @@ public static class Report
     public static List<IGrouping<string, AssetRow>> AssetsByPlugin(Analysis a) =>
         a.MissingAssets.GroupBy(f => f.Plugin)
             .SelectMany(g => g.OrderBy(f => KindOrder(f.Asset.Kind)).ThenBy(f => f.Asset.Path, StringComparer.Ordinal))
-            .Select(f => new AssetRow(f.Plugin, f.Asset.Severity, f.Asset.Kind, f.Asset.Path, f.Asset.Script, f.Asset.Users, f.Asset.Text))
+            .Select(f => new AssetRow(f.Plugin, f.Asset.Severity, f.Asset.Kind, f.Asset.Path, f.Asset.Script, f.Asset.Users, f.Asset.Text, f.Asset.Console))
             .GroupBy(r => r.Plugin).ToList();
 
     /// <summary>The summary count: "3 (1 script, 2 models)", "0" or "not checked (--no-assets)".</summary>

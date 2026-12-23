@@ -110,6 +110,8 @@ public class ReleaseVoiceTests
     [Theory]
     [InlineData("RvTest - Main_xbox.ba2", "RvTest - Voices_en.ba2")]
     [InlineData("RvTest - Voices_en_xbox.ba2", "its loose files and archives")]
+    [InlineData("RvTest - Main_xbox.ba2", "its loose files and archives")]
+    [InlineData("RvTest - Main_ps.ba2", "its loose files and archives")]
     public void A_voice_file_that_only_a_console_archive_holds_is_missing_on_pc(string console, string label)
     {
         using var s = new Sandbox();
@@ -122,6 +124,31 @@ public class ReleaseVoiceTests
         var f = ReleaseVoice.Run(ReleaseNeedsTests.Context(s, pkg, data)).ToList();
         var warn = Assert.Single(f, x => x.Level == Level.Warning);
         Assert.True(warn.Text.Contains("RV_Complete") && warn.Text.Contains(label), ReleaseNeedsTests.List(f));
+        Assert.Contains($"; only in {console}, which the PC game doesn't load)", warn.Text);
+        // the ordinary case beside it: the PC archive holds the voice too
+        using var s2 = new Sandbox();
+        data = Data(s2);
+        pkg = s2.Sub("RvTest");
+        WritePlugin(pkg, complete: true);
+        foreach (var a in new[] { console, "RvTest - Main.ba2" }) File.WriteAllBytes(Path.Combine(pkg, a), AssetsTests.Ba2("GNRL", all));
+        f = ReleaseVoice.Run(ReleaseNeedsTests.Context(s2, pkg, data)).ToList();
+        Assert.True(f.Count > 0 && f.All(x => x.Level == Level.Note && !x.Text.Contains("only in")), ReleaseNeedsTests.List(f));
+    }
+
+    [Fact]
+    public void A_line_with_no_named_speaker_names_the_console_archive_too_unless_a_pc_archive_of_another_language_has_the_file()
+    {
+        using var s = new Sandbox();
+        var data = Data(s);
+        var pkg = s.Sub("RvTest");
+        WritePlugin(pkg);
+        string[] files = ["sound\\voice\\rvtest.esm\\rvvoicea\\00000103.wem", "sound\\voice\\rvtest.esm\\rvvoicea\\00000105.wem"];
+        File.WriteAllBytes(Path.Combine(pkg, "RvTest - Main_xbox.ba2"), AssetsTests.Ba2("GNRL", files));
+        File.WriteAllBytes(Path.Combine(pkg, "RvTest - Voices_de.ba2"), AssetsTests.Ba2("GNRL", files[0]));
+        File.WriteAllBytes(Path.Combine(pkg, "RvTest - Voices_en.ba2"), AssetsTests.Ba2("GNRL", "sound\\voice\\rvtest.esm\\rvvoicea\\00000999.wem"));
+        var f = ReleaseVoice.Run(ReleaseNeedsTests.Context(s, pkg, data)).Where(x => x.Text.Contains("in RvTest - Voices_en.ba2")).ToList();
+        Assert.Contains(f, x => x.Text.Contains("RV_NoFace") && x.Text.Contains("in RvTest - Voices_en.ba2; only in RvTest - Main_xbox.ba2, which the PC game doesn't load, so the line is silent"));
+        Assert.Contains(f, x => x.Text.Contains("RV_NoFile") && !x.Text.Contains("only in"));   // Voices_de.ba2 has it
     }
 
     // 0.18.0 code review round 2: a GetIsID speaker with no voice type of its own (a template voice) isn't dropped

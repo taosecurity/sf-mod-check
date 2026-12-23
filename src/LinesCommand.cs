@@ -313,6 +313,7 @@ public static class LinesCommand
 
             // the voice and lip files: the INFO's own plugin's folder, the NPC's voice type
             var files = new Dictionary<LineRow, (bool? Wem, bool? Lip)>(ReferenceEqualityComparer.Instance);
+            List<string> consoleNotes = [];
             var vf = noFiles || vtName == null ? null : new VoiceFileIndex(input.AssetDirs);
             if (noFiles) Log.Write("lines: --no-files: voice and lip files not looked for");
             else if (vtName == null) Log.Write("lines: the NPC has no voice type of its own (or it has no EditorID), so its voice and lip files can't be named");
@@ -320,7 +321,13 @@ public static class LinesCommand
                 files[l] = vf == null ? (null, null)
                     : (vf.Has(l.VoiceInfo.ModKey.FileName, vtName!, l.WemFile, ".wem"), vf.Has(l.VoiceInfo.ModKey.FileName, vtName!, l.WemFile, ".ffxanim"));
             if (vf != null)
+            {
+                // 0.36.1: a "no" whose file is in a console archive names that archive
+                consoleNotes = lines.Select(l => vf.OnlyInConsole(l.VoiceInfo.ModKey.FileName, vtName!, l.WemFile, ".wem") ?? vf.OnlyInConsole(l.VoiceInfo.ModKey.FileName, vtName!, l.WemFile, ".ffxanim"))
+                    .OfType<string>().GroupBy(x => x).Select(g => $"note: {g.Count()} line{(g.Count() == 1 ? " has its" : "s have their")} voice or lip file {SafeText.OneLine(g.Key)}").ToList();
+                foreach (var n in consoleNotes) Log.Write($"lines: {n}");
                 Log.Write($"lines: voice files: {files.Values.Count(f => f.Wem == true)} of {lines.Count} lines have a .wem, {files.Values.Count(f => f.Lip == true)} a .ffxanim");
+            }
 
             int shared = lines.Count(l => l.Shared);
             int typesHere = counts.Count(c => c.Own + c.Shared > 0);
@@ -331,7 +338,7 @@ public static class LinesCommand
                          (type != null ? $" of type {SafeText.OneLine(type)}" : "");
             resultPrinted = true;
             if (json) Console.WriteLine(Json(version, q, source, npcKey, npc, vtName, female, lines, files, counts, reference, refLines, found, result));
-            else Text(version, source, lo.Plugins.Count, npcKey, npc, vt, vtName, female, lines, files, counts, reference, found, max, quiet, result, sw);
+            else Text(version, source, lo.Plugins.Count, npcKey, npc, vt, vtName, female, lines, files, counts, reference, found, consoleNotes, max, quiet, result, sw);
             Log.Write($"result: {result}, exit code 0, {sw.Elapsed.TotalSeconds:F1} s");
             return 0;
         }
@@ -475,7 +482,7 @@ public static class LinesCommand
 
     static void Text(string version, string source, int pluginCount, FormKey npcKey, INpcGetter npc, FormKey? vt, string? vtName, bool? female,
                      List<LineRow> lines, Dictionary<LineRow, (bool? Wem, bool? Lip)> files, List<TypeCount> counts,
-                     (INpcGetter Npc, FormKey Key)? reference, NpcLines found, int max, bool quiet, string result, Stopwatch sw)
+                     (INpcGetter Npc, FormKey Key)? reference, NpcLines found, List<string> consoleNotes, int max, bool quiet, string result, Stopwatch sw)
     {
         var name = npc.Name?.String is { Length: > 0 } n ? $" \"{SafeText.OneLine(n)}\"" : "";
         if (!quiet) Console.WriteLine($"sf-mod-check {version} lines: {(string.IsNullOrEmpty(npc.EditorID) ? "(no EditorID)" : SafeText.OneLine(npc.EditorID))} [{npcKey}]{name} in {pluginCount} plugins ({source})");
@@ -517,6 +524,7 @@ public static class LinesCommand
         }
         Console.WriteLine($"{found.PlayerLines} player line{(found.PlayerLines == 1 ? "" : "s")} in its scenes (the player is silent, not counted)");
         Console.WriteLine($"{found.GenericLines} generic line{(found.GenericLines == 1 ? "" : "s")} with no speaker, speaker condition or scene alias (any NPC may say them), not listed");
+        foreach (var note in consoleNotes) Console.WriteLine(note);
         if (reference == null)
             Console.WriteLine("HINT: to see which types of line it lacks next to another NPC (for example a vanilla companion), add --compare <that NPC's EditorID or FormKey>.");
         Console.WriteLine($"RESULT: {result} ({sw.Elapsed.TotalSeconds:F0} s)");

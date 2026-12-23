@@ -85,7 +85,7 @@ public sealed class AssetIndex
                              .Order(StringComparer.OrdinalIgnoreCase).ThenBy(x => x, StringComparer.Ordinal))
                 {
                     var suffix = Path.GetFileNameWithoutExtension(ba2)[(stem.Length + 3)..];
-                    if (ConsoleArchive(ba2)) { index.Skipped.Add((Path.GetFileName(ba2), "an Xbox or PlayStation archive, which the PC game doesn't load")); continue; }
+                    if (ConsoleArchive(ba2)) { index.ConsoleArchives.Add(ba2); index.Skipped.Add((Path.GetFileName(ba2), "an Xbox or PlayStation archive, which the PC game doesn't load")); continue; }
                     if (OtherLanguageVoices(suffix, language)) { index.Skipped.Add((Path.GetFileName(ba2), $"voices for another language (--language {language})")); continue; }
                     if (Take(ba2, $"named after {plugin}"))
                     {
@@ -169,6 +169,37 @@ public sealed class AssetIndex
     /// counts as loaded.</summary>
     public static bool ConsoleArchive(string archive) =>
         ReleaseCreations.IsConsole(archive) || Path.GetFileNameWithoutExtension(archive).EndsWith("_ps5", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The console archives of the load order's plugins (full paths), which the PC game doesn't load. Only OnlyInConsole
+    /// reads them, to say where a missing file is; release adds the ones beside the masters.</summary>
+    public List<string> ConsoleArchives { get; } = new();
+    readonly Dictionary<string, HashSet<string>> consoleNames = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>For a file the PC game can't find: "only in MyMod - Main_xbox.ba2, which the PC game doesn't load" when a
+    /// console archive holds it, else null.</summary>
+    public string? OnlyInConsole(string relPath)
+    {
+        var p = Ba2Names.Normalize(relPath);
+        return ConsoleOnly(ConsoleArchives.Where(a => ConsoleNames(a).Contains(p)));
+    }
+
+    /// <summary>The names in one of ConsoleArchives, read once; empty when it can't be read or an INI loads it after all.</summary>
+    public IReadOnlySet<string> ConsoleNames(string archive)
+    {
+        if (consoleNames.TryGetValue(archive, out var set)) return set;
+        set = new HashSet<string>(StringComparer.Ordinal);
+        if (!ordered.Any(o => string.Equals(o.Path, archive, StringComparison.OrdinalIgnoreCase)))
+            try { set.UnionWith(Ba2Names.Read(archive)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { Log.Write($"assets: archive {Path.GetFileName(archive)} could not be read ({e.Message}), so a file in it isn't named"); }
+        return consoleNames[archive] = set;
+    }
+
+    /// <summary>The words every message uses for a file that only these console archives hold; null for none.</summary>
+    public static string? ConsoleOnly(IEnumerable<string> archives)
+    {
+        var names = archives.Select(a => Path.GetFileName(a)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return names.Count == 0 ? null : $"only in {string.Join(" and ", names)}, which the PC game doesn't load";
+    }
 
     /// <summary>"Voices_de" when the language is "en", and the like. A suffix that isn't a voice archive is kept.</summary>
     static bool OtherLanguageVoices(string suffix, string language) =>
@@ -1023,6 +1054,8 @@ public static class Assets
             missing.Add(Odd(new MissingAsset("WARNING", kind, path, null, users.Distinct().ToList()), index));
         missing.AddRange(soundFindings);
         missing.AddRange(faceFindings);
+        // 0.36.1: say so when a console archive holds the file, or its author looks for a file that is there
+        missing = missing.Select(m => m.Kind is "sound-event" or "face-stale" ? m : m with { Console = index.OnlyInConsole(m.Path) }).ToList();
         return (scripts, models, missing, inherited);
     }
 
@@ -1253,12 +1286,15 @@ public sealed record MissingAsset(string Severity, string Kind, string Path, str
     /// and whether that is a loose file here.</summary>
     public string? Trimmed { get; init; }
     public bool TrimmedFound { get; init; }
+    /// <summary>0.36.1: "only in MyMod - Main_xbox.ba2, which the PC game doesn't load", when a console archive holds the file.</summary>
+    public string? Console { get; init; }
+    string ConsolePart => Console == null ? "" : $" ({Console})";
     string What => Kind == "script" ? $"script {Script} ({Path})" : $"{Kind} {Path}";
 
     /// <summary>The face text (0.14.0, D5; kind "face", a NOTE in release). Users holds the one NPC.</summary>
     public string FaceText =>
         $"NPC {Assets.Users(Users)} has its own face but no baked face data: neither {Path} nor its four facecustomization textures " +
-        "(_ao, _color, _normal and _rough .dds) are in a loose file or a loaded archive. Some of Bethesda's own NPCs have none either, so this may be " +
+        "(_ao, _color, _normal and _rough .dds) are in a loose file or a loaded archive" + ConsolePart + ". Some of Bethesda's own NPCs have none either, so this may be " +
         "intended; if the face should look the way you made it, bake it in the Creation Kit (BakeFCT and Bake Char Gen Mesh Geometry) and pack the files with the mod";
 
     /// <summary>The stale-face text (0.15.0, kind "face-stale", a NOTE in release): an override changes another plugin's
@@ -1281,8 +1317,8 @@ public sealed record MissingAsset(string Severity, string Kind, string Path, str
           $"beside the .bnk; if the sound comes from another mod, make that mod a master; used by {Assets.Users(Users)}. {SoundWhere}";
 
     public string Text => Kind == "face" ? FaceText : Kind == "face-stale" ? StaleFaceText : Kind == "sound-event" ? SoundEventText : Trimmed == null
-        ? $"{What} is in no loose file or loaded archive; used by {Assets.Users(Users)}"
+        ? $"{What} is in no loose file or loaded archive{ConsolePart}; used by {Assets.Users(Users)}"
         : TrimmedFound
             ? $"{What} has a part that ends in a dot or a space. Windows trims it and opens the loose file {Trimmed}, so the game may load it on Windows, but an archive lookup uses the exact name, so the file goes missing once it is packed into a .ba2. Fix the path in the record; used by {Assets.Users(Users)}"
-            : $"{What} is in no loose file or loaded archive, and it has a part that ends in a dot or a space (Windows would open {Trimmed}, which isn't there either); used by {Assets.Users(Users)}";
+            : $"{What} is in no loose file or loaded archive{ConsolePart}, and it has a part that ends in a dot or a space (Windows would open {Trimmed}, which isn't there either); used by {Assets.Users(Users)}";
 }

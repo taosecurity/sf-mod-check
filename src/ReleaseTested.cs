@@ -37,9 +37,10 @@ public static class ReleaseTested
     {
         // the new release's scripts: archives first, then loose files, which the game reads over an archive's copy
         var fresh = new Dictionary<string, Script>(StringComparer.Ordinal);
+        var console = ConsoleNames(c);   // 0.36.1: not what the PC game runs
         foreach (var pkg in c.Packages)
         {
-            foreach (var ba2 in pkg.Archives)
+            foreach (var ba2 in pkg.Archives.Where(a => !AssetIndex.ConsoleArchive(a)))
             {
                 var label = $"{pkg.Name}:{Path.GetRelativePath(pkg.Root, ba2)}";
                 try
@@ -106,7 +107,7 @@ public static class ReleaseTested
         // scripts: by meaning
         foreach (var key in fresh.Keys.Union(tested.Keys).Order(StringComparer.Ordinal))
         {
-            if (!fresh.TryGetValue(key, out var now)) { findings.Add(new(Level.Review, TestedRule, $"script in the tested build, missing now: {key}")); continue; }
+            if (!fresh.TryGetValue(key, out var now)) { findings.Add(new(Level.Review, TestedRule, $"script in the tested build, missing now: {key}{OnlyIn(console, key)}")); continue; }
             if (!tested.TryGetValue(key, out var then)) { findings.Add(new(Level.Review, TestedRule, $"script not in the tested build (new since the test): {key}")); continue; }
             List<string> a, b;
             try { a = ListingOf(then); b = ListingOf(now); }
@@ -127,6 +128,22 @@ public static class ReleaseTested
                 : new(Level.Review, TestedRule, $"script differs from the tested build (expected only if its source changed): {key}"));
         }
     }
+
+    /// <summary>The release's console archives with the names in each. One that can't be read is already a PROBLEM of the
+    /// zip rules.</summary>
+    static List<(string Archive, HashSet<string> Names)> ConsoleNames(ReleaseContext c)
+    {
+        var list = new List<(string, HashSet<string>)>();
+        foreach (var a in c.Packages.SelectMany(p => p.Archives).Where(AssetIndex.ConsoleArchive))
+            try { list.Add((a, Ba2Names.Read(a).ToHashSet(StringComparer.Ordinal))); }
+            catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException) { Log.Write($"release: names of {Path.GetFileName(a)} not read: {e.Message}"); }
+        return list;
+    }
+
+    /// <summary>" (only in MyMod - Main_xbox.ba2, which the PC game doesn't load)" when one of these console archives holds
+    /// the file, else nothing.</summary>
+    static string OnlyIn(List<(string Archive, HashSet<string> Names)> console, string name) =>
+        AssetIndex.ConsoleOnly(console.Where(x => x.Names.Contains(name)).Select(x => x.Archive)) is { } only ? $" ({only})" : "";
 
     static List<string> ListingOf(Script s)
     {
@@ -171,6 +188,8 @@ public static class ReleaseTested
             names.Add(norm);
             bool pex = norm.EndsWith(".pex", StringComparison.Ordinal), ba2 = norm.EndsWith(".ba2", StringComparison.Ordinal), plugin = IsPlugin(norm);
             if (!pex && !ba2 && !plugin) continue;
+            // 0.36.1: the test ran on PC, which doesn't load a console archive
+            if (ba2 && AssetIndex.ConsoleArchive(RelPath.FileName(norm)!)) { Log.Write($"tested: {name}: {norm} is an Xbox or PlayStation archive, not compared"); continue; }
             total += e.Length;
             if (total > ReleaseCommand.MaxUnpackedBytes)
                 throw new InvalidDataException($"its scripts, archives and plugins unpack to more than the {ReleaseCommand.MaxUnpackedBytes / (1024 * 1024 * 1024)} GB this check allows");
@@ -263,10 +282,16 @@ public static class ReleaseTested
             findings.Add(new(Level.Note, StageRule, "the release has no archive (.ba2), so the stage check was skipped"));
             return;
         }
+        // 0.36.1: a file that only a console archive holds is missing on PC; one that isn't staged is still named
         var inArchives = new HashSet<string>(StringComparer.Ordinal);
+        var console = new List<(string Archive, HashSet<string> Names)>();
         foreach (var (p, a) in archives)
         {
-            try { inArchives.UnionWith(Ba2Names.Read(a)); }
+            try
+            {
+                var names = Ba2Names.Read(a);
+                if (AssetIndex.ConsoleArchive(a)) console.Add((a, names.ToHashSet(StringComparer.Ordinal))); else inArchives.UnionWith(names);
+            }
             catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
             {
                 // the zip rules already report the archive (ba2-unreadable); its names are unknown, so nothing is compared
@@ -287,14 +312,14 @@ public static class ReleaseTested
         foreach (var f in staged.Where(f => !inArchives.Contains(f) && !loose.Contains(f)))
         {
             missing++;
-            findings.Add(new(Level.Problem, StageRule, $"staged, missing from the archives: {f} (the game won't see it; pack it again, or ship it loose in the zip)"));
+            findings.Add(new(Level.Problem, StageRule, $"staged, missing from the archives: {f}{OnlyIn(console, f)} (the game won't see it; pack it again, or ship it loose in the zip)"));
         }
-        foreach (var f in inArchives.Where(f => !staged.Contains(f)).Order(StringComparer.Ordinal))
+        foreach (var f in inArchives.Union(console.SelectMany(x => x.Names)).Where(f => !staged.Contains(f)).Order(StringComparer.Ordinal))
         {
             extra++;
             findings.Add(new(Level.Review, StageRule, $"in an archive, not staged (a stale archive?): {f}"));
         }
-        Log.Write($"stage: {stage}: {staged.Count} files staged, {inArchives.Count} in {archives.Count} archives, {loose.Count} in the zips; {missing} missing from the archives, {extra} not staged");
+        Log.Write($"stage: {stage}: {staged.Count} files staged, {inArchives.Count} in {archives.Count - console.Count} archives, {console.Sum(x => x.Names.Count)} in {console.Count} console archives, {loose.Count} in the zips; {missing} missing from the archives, {extra} not staged");
         if (missing == 0 && extra == 0)
             findings.Add(new(Level.Note, StageRule, $"stage matches the archives: {staged.Count(inArchives.Contains)} files"));
     }

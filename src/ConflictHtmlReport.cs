@@ -210,7 +210,7 @@ public static class HtmlReport
                 foreach (var g in Report.AssetsByPlugin(a))
                     foreach (var f in g)
                         h.Append($"<tr class=\"f\"><td>{HtmlEncode(f.Plugin)}</td><td><span class=\"badge {(f.Kind == "script" ? "p1" : "p2")}\">{f.Severity}</span></td><td>{f.Kind}</td>" +
-                                 $"<td>{(f.Script is null ? "" : HtmlEncode(f.Script) + " ")}<code>{HtmlEncode(f.Path)}</code></td><td>{HtmlEncode(Assets.Users(f.Users))}</td></tr>");
+                                 $"<td>{(f.Script is null ? "" : HtmlEncode(f.Script) + " ")}<code>{HtmlEncode(f.Path)}</code>{(f.Console is null ? "" : $" ({HtmlEncode(f.Console)})")}</td><td>{HtmlEncode(Assets.Users(f.Users))}</td></tr>");
                 h.Append("</table></div>");
             }
         }

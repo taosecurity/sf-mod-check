@@ -234,6 +234,11 @@ public class LinesTests
         Assert.True(index.Has("LnAddon.esm", "LnVoice", 0x200, ".wem"));
         File.Move(Path.Combine(s.Data, "LnAddon - Main.ba2"), Path.Combine(s.Data, "LnAddon - Main_xbox.ba2"));
         Assert.False(new VoiceFileIndex([s.Data]).Has("LnAddon.esm", "LnVoice", 0x200, ".wem"));
+        var (code, stdout, stderr) = s.InOrder("LnNpc");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Matches(@"\nnote: \d+ lines? (has its|have their) voice or lip file only in LnAddon - Main_xbox\.ba2, which the PC game doesn't load\r?\n", stdout);
+        File.Copy(Path.Combine(s.Data, "LnAddon - Main_xbox.ba2"), Path.Combine(s.Data, "LnAddon - Main.ba2"));   // the ordinary case: on PC too
+        Assert.DoesNotContain("only in", s.InOrder("LnNpc").Item2);
     }
 
     static string Npc(Game s) => s.Npc.ToString();

@@ -273,7 +273,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     `--tested <zip|ba2>` compares each compiled script by meaning (not by bytes) and each plugin byte for byte with the
     tested build; a difference is a REVIEW line (rule `tested`), expected only where something changed after the test.
     `--stage <folder>` is the folder the release was built from: a staged file in no archive and not loose in the zip
-    is a PROBLEM (rule `stage`). A `--tested` file or `--stage` folder inside the game folder is refused (exit 2).
+    is a PROBLEM (rule `stage`). For both, a file that only an Xbox or PlayStation archive holds is missing, and the line
+    names that archive (0.36.1). A `--tested` file or `--stage` folder inside the game folder is refused (exit 2).
 
     To lint scripts whose sources don't ship in the zip, with papyrus-tools v0.16.3 and the Creation Kit's sources
     (0.15.0):
@@ -1247,7 +1248,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
    8 hex digits with the top byte set to `00`, since the game uses only its low 24 bits) in the plugin's own voice archives or
    loose files, for each voice type its speaker conditions name, or in any voice-type folder when they name none.
    A plugin whose masters aren't all installed isn't voice-checked (one NOTE says so). A GetIsID speaker with no
-   voice type of its own (a template voice) isn't checked either; one NOTE names the lines.
+   voice type of its own (a template voice) isn't checked either; one NOTE names the lines. Voice that only an Xbox or
+   PlayStation archive holds is missing on PC; the WARNING names that archive (0.36.1).
    `release` also looks for each new or changed NPC face's baked files (rule `face-missing`, a NOTE when none of
    the five is there, and since 0.15.0 a NOTE that the face is stale when an override changes it but every face
    file found is the master's), archives named so that the game never loads them (rule `archive-name`; since

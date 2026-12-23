@@ -50,7 +50,7 @@ public class ConsoleArchiveTests(Ba2FindPlugins plugins) : IClassFixture<Ba2Find
         Put(w.Dir, $"catest - Textures{suffix}.ba2", "DX10", Dds);
         var r = w.Check(p);
         if (!missing) { Found(r); return; }
-        Expect.Finding(r, "WARNING", "assets", $"model {Nif} is in no loose file or loaded archive");
+        Expect.Finding(r, "WARNING", "assets", $"model {Nif} is in no loose file or loaded archive (only in catest - Main{suffix}.ba2, which the PC game doesn't load); used by");
         Expect.Finding(r, "WARNING", "assets", Dds);
         Put(w.Dir, "catest - Main.ba2", "GNRL", Nif);
         Put(w.Dir, "catest - Textures.ba2", "DX10", Dds);
@@ -77,8 +77,8 @@ public class ConsoleArchiveTests(Ba2FindPlugins plugins) : IClassFixture<Ba2Find
             return ReleaseNeeds.Run(ReleaseNeedsTests.Context(s, pkg, data)).ToList();
         }
         var f = Run("CaXbox", alsoOnPc: false);
-        Assert.Contains(f, x => x.Level == Level.Warning && x.Rule == "model-missing" && x.Text.Contains(Nif));
-        Assert.Contains(f, x => x.Level == Level.Warning && x.Rule == "texture-missing" && x.Text.Contains(Dds));
+        Assert.Contains(f, x => x.Level == Level.Warning && x.Rule == "model-missing" && x.Text.Contains($"{Nif}, which is in none of CaXbox-0.1.0.zip's loose files or PC archives (only in CaXbox - Main_xbox.ba2, which the PC game doesn't load), a"));
+        Assert.Contains(f, x => x.Level == Level.Warning && x.Rule == "texture-missing" && x.Text.Contains(Dds) && x.Text.Contains("(only in CaXbox - Textures_xbox.ba2, which the PC game doesn't load)"));
         f = Run("CaBoth", alsoOnPc: true);
         Assert.DoesNotContain(f, x => x.Rule is "model-missing" or "texture-missing");
     }
@@ -100,9 +100,39 @@ public class ConsoleArchiveTests(Ba2FindPlugins plugins) : IClassFixture<Ba2Find
         Put(pkg, "CaMaster - Textures_xbox.ba2", "DX10", @"textures\catest\pc.dds", @"textures\catest\xbox.dds");
         var c = ReleaseNeedsTests.Context(s, pkg, data, o => o.MastersDirs.Add(masters));
         var f = ReleaseNeeds.Run(c).ToList();
-        Assert.Contains(f, x => x.Rule == "model-missing" && x.Text.Contains(Nif));
+        Assert.Contains(f, x => x.Rule == "model-missing" && x.Text.Contains(Nif) && x.Text.Contains("(only in Other - Main_xbox.ba2, which the PC game doesn't load)"));
         Assert.DoesNotContain(f, x => x.Rule == "texture-missing");
         Assert.Equal([@"textures\catest\pc.dds"], ReleaseNeeds.Stage(c.Packages[0], Path.Combine(s.Dir, "scratch"), []));
+    }
+
+    [Fact]
+    public void Conflicts_reports_name_the_console_archive_that_holds_a_missing_file()
+    {
+        using var s = new Sandbox();
+        var data = s.Sub("Game\\Data");
+        ReleaseNeedsTests.Write(data, "Starfield.esm", (_, _) => { });
+        ReleaseNeedsTests.Write(data, "CaConf.esm", Uses);
+        Put(data, "CaConf - Main_xbox.ba2", "GNRL", Nif);
+        var txt = Path.Combine(s.Dir, "Plugins.txt");
+        File.WriteAllLines(txt, ["*CaConf.esm"]);
+        var o = Path.Combine(s.Dir, "out");
+        var (code, stdout, stderr) = ExeTests.RunSplit(["conflict", "--data", data, "--plugins", txt, "--out", o, "--quiet"]);
+        Assert.True(code == 0, stdout + stderr);
+        var md = File.ReadAllText(Path.Combine(o, "report.md"));
+        Assert.Contains(md.Split('\n'), l => l.Contains($"`{Nif}` (only in CaConf - Main\\_xbox.ba2, which the PC game doesn't load) |"));
+        Assert.Contains(md.Split('\n'), l => l.Contains($"`{Dds}` |"));   // in no archive at all: no such words
+        Assert.Contains($"<code>{Nif}</code> (only in CaConf - Main_xbox.ba2, which the PC game doesn", File.ReadAllText(Path.Combine(o, "report.html")));
+    }
+
+    [Fact]
+    public void Dmmdeps_messages_name_the_console_archive_that_holds_the_file()
+    {
+        string? Only(string p) => p == Nif ? AssetIndex.ConsoleOnly(["My - Main_xbox.ba2", "My - Main_ps.ba2"]) : null;
+        var none = new Dictionary<string, HashSet<string>>();
+        List<ReleaseFinding> Map(string file) => ReleaseNeeds.MapLists("My.zip", [], [("My.esm", [file], [], [file])], [], none, null, Only);
+        var f = Map(Nif);
+        Assert.True(f.Count == 2 && f.All(x => x.Text.Contains(" (only in My - Main_xbox.ba2 and My - Main_ps.ba2, which the PC game doesn't load): add")), ReleaseNeedsTests.List(f));
+        Assert.DoesNotContain(Map(@"meshes\catest\nowhere.nif"), x => x.Text.Contains("only in"));
     }
 
     [Fact]
@@ -122,6 +152,7 @@ public class ConsoleArchiveTests(Ba2FindPlugins plugins) : IClassFixture<Ba2Find
         {
             var (code, o, e) = Find(only);
             Assert.True(code == 1 && o.Contains("RESULT: NOT FOUND"), o + e);
+            Assert.Contains($"note: 1 matching file is only in ModA - {(only == Nif ? "Main" : "Textures")}_xbox.ba2, which the PC game doesn't load", o);
         }
         var both = Find(@"meshes\both.nif");
         Assert.True(both.Code == 0, both.Out + both.Err);
