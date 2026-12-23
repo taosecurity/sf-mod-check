@@ -224,7 +224,7 @@ public static class ForbiddenText
                 string dest;
                 try { dest = Unpack(full); }
                 catch (Exception e) when (Fatal.Recoverable(e)) { throw new InvalidDataException($"the archive {name} can't be read: {Said(e)}", e); }
-                Folder("", dest);
+                Folder("", dest, packed: true);
                 return;
             }
             var files = new List<string> { full };
@@ -263,7 +263,8 @@ public static class ForbiddenText
         }
 
         /// <summary>Every file and folder below root, by its own spelling. A link is listed, never followed.</summary>
-        void Folder(string prefix, string root, int depth = 0)
+        /// <param name="packed">root is an unpacked archive: a .git folder in one goes out with it, so it isn't left out on purpose</param>
+        void Folder(string prefix, string root, int depth = 0, bool packed = false)
         {
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var folders = new Stack<string>([root]);
@@ -284,7 +285,12 @@ public static class ForbiddenText
                 foreach (var x in list)
                 {
                     var rel = Rel(x.FullName);
-                    if (x.Name.Equals(".git", StringComparison.OrdinalIgnoreCase)) { r.LeftOut.Add(prefix + rel); continue; }
+                    if (x.Name.Equals(".git", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (packed) r.NotSearched.Add(new(prefix + rel, "it is a .git folder, and those aren't searched"));
+                        else r.LeftOut.Add(prefix + rel);
+                        continue;
+                    }
                     if (IsList(x.FullName, s.WordsFile) || (s.AllowFile != null && IsList(x.FullName, s.AllowFile))) { r.LeftOut.Add(prefix + rel); continue; }
                     NameHits(prefix, rel, seen);
                     if (TriageCommand.IsRealLink(x.FullName, x.Attributes)) r.NotSearched.Add(new(prefix + rel, "it is a link, and links aren't followed"));
@@ -309,7 +315,7 @@ public static class ForbiddenText
                 {
                     if (depth >= MaxDepth) { r.NotSearched.Add(new(label, $"it is an archive more than {MaxDepth} archives deep")); return; }
                     var dest = Unpack(full);
-                    try { Folder(label + " > ", dest, depth + 1); }
+                    try { Folder(label + " > ", dest, depth + 1, packed: true); }
                     finally { try { Directory.Delete(dest, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"forbidden text: can't remove {dest}: {e.Message}"); } }
                 }
                 else if (rel.EndsWith(".ba2", StringComparison.OrdinalIgnoreCase)) Ba2(label, full);

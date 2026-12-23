@@ -601,6 +601,8 @@ RESULT line then starts with `RESULT: INCOMPLETE`:
 
     NOT KEPT: Spell B_Spell [000801:Base.esm]: field MDOB from Late.esm can't be written
 
+A mod's damaged copy, with a field that runs past the record's end, is refused the same way.
+
 The patch still holds every other record, and you can use it. Copy the listed records by hand in xEdit.
 
 A run that leaves out other records you have to do by hand also writes the patch with the rest, and its RESULT line
@@ -1819,7 +1821,8 @@ archive) and its masters and changes nothing.
     has no record of the same type, or can't be compared, are counted separately;
   - the **changed fields**: for the overrides that differ from the master's version, each top-level field and how many
     overrides change it, with examples written as `<FormKey> <EditorID>: <master value> -> <plugin value>` (a value is cut
-    to 120 characters). A partial form's empty fields aren't counted;
+    to 120 characters). A partial form's empty fields aren't counted. A field Mutagen doesn't know, such as a spell's
+    MDOB, is listed by its four letters with its bytes as hex, and only when nothing else in the record changed (0.36.1);
   - the **cells touched**: each worldspace, and the interiors, with the cells the plugin has a record in or a record
     under, and how many records are in each; and the **placed references** there (new, overrides, deleted overrides), counted
     by the record type of their base (`STAT 700, NPC_ 20`). A base that is found in no plugin counts as `(base not
@@ -2941,7 +2944,8 @@ What it can't do:
 - A very short word can match random bytes in a plugin's binary fields. Use a longer word, or `--whole-word`.
 - FormIDs are shown as the plugin stores them.
 - A plugin given alone brings its `<name> - *.ba2` files and string files beside it, not loose scripts.
-- Links and `.git` folders aren't searched, and a link makes the result "not all searched". An empty folder's name in a
+- Links and `.git` folders aren't searched. A link, or a `.git` folder inside an archive, makes the result "not all
+  searched"; one in a folder on disk is listed under "Left out on purpose". An empty folder's name in a
   7z or rar isn't searched.
 - An accented letter stored as a letter plus a combining accent doesn't match the one-character form.
 - Text files over 64 MB are listed as not searched.

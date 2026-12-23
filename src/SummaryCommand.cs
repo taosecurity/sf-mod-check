@@ -425,15 +425,29 @@ public static class SummaryCommand
         // the value cut here, after OneLine (which would turn Show's own ellipsis into a dot)
         static string Value(IMajorRecordGetter r, string field)
         {
-            var v = SafeText.OneLine(FieldCompare.Show(r, field, ValueWidth * 2));
-            return v.Length > ValueWidth ? v[..(ValueWidth - 3)] + "..." : v;
+            return Cut(SafeText.OneLine(FieldCompare.Show(r, field, ValueWidth * 2)));
+        }
+        static string Cut(string v) => v.Length > ValueWidth ? v[..(ValueWidth - 3)] + "..." : v;
+        // an override that looked like an ITM and isn't: only fields Mutagen doesn't know differ, or they couldn't be compared
+        int notRead = 0;
+        void StoredChange(ItmFields.Change c)
+        {
+            if (c.NotCompared) { notRead++; return; }
+            if (IsDeleted(c.Of.Copy)) return;
+            summary.ChangedOverrides++;
+            foreach (var (field, from, to) in c.Fields)
+            {
+                var key = (SigOf(c.Of.Copy), SafeText.OneLine(field));
+                if (!summary.Fields.TryGetValue(key, out var list)) summary.Fields[key] = list = new();
+                list.Add(new(c.Of.Copy.FormKey.ToString(), EditorIdOf(c.Of.Copy) ?? EditorIdOf(c.Of.Master), Cut(from), Cut(to)));
+            }
         }
         try
         {
             var (itms, notCompared) = Overrides.FindItms(t.Mod, overrides, cache,
-                () => [.. ItmFields.Sources(lo.Plugins, p => p == t), .. ItmFields.Sources(lo.Plugins, p => p != t && closure.Contains(p.FileName))], Compared);
+                () => [.. ItmFields.Sources(lo.Plugins, p => p == t), .. ItmFields.Sources(lo.Plugins, p => p != t && closure.Contains(p.FileName))], Compared, StoredChange);
             s.NotCompared = notCompared;
-            s.NoMaster = Math.Max(0, overrides.Count - pairs - notCompared);
+            s.NoMaster = Math.Max(0, overrides.Count - pairs - (notCompared - notRead));   // those had a master version
             foreach (var r in itms)
             {
                 var sig = SigOf(r);

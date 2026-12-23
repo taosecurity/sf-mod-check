@@ -31,7 +31,16 @@ static class PatchLinks
     /// known). Right: as it must be there (null when it can't be made). Moved: the links Mutagen left as they were.</summary>
     sealed record Field(string Plugin, string Sig, byte[]? Written, byte[]? Right, List<Moved> Moved);
 
-    internal sealed record Stored(string Sig, uint Flags, ushort FormVersion, List<(string Sig, byte[] Data)> Fields);
+    /// <summary>A record as the plugin file has it, without its EDID. Its fields are read on first use, so a damaged record
+    /// fails on its own and not with its plugin's others.</summary>
+    internal sealed class Stored(BuildKit.RawRecord raw)
+    {
+        List<(string Sig, byte[] Data)>? fields;
+        public string Sig => raw.Type;
+        public uint Flags => raw.Flags;
+        public ushort FormVersion => raw.FormVersion;
+        public List<(string Sig, byte[] Data)> Fields => fields ??= raw.Subrecords().Where(s => s.Sig != "EDID").ToList();
+    }
 
     const uint FirstModId = 0x800;     // below it a number is nearly always a count, an index or an alias
     const uint FirstStandIn = 0xF00001;   // FormIDs for the records in the small plugins: far above any real record's
@@ -53,6 +62,18 @@ static class PatchLinks
         }
         List<FormKey> Of(string plugin, IEnumerable<PatchCommand.PatchRecord> of) =>
             of.Where(r => r.Plugins.Contains(plugin, StringComparer.OrdinalIgnoreCase)).Select(r => r.FormKey).ToList();
+        // a copy that can't be read is one the patch takes nothing from: PatchFields refused the records made from such a copy
+        static void Load(Source source, List<FormKey> keys)
+        {
+            source.Load(keys);
+            foreach (var k in keys.Where(source.Records.ContainsKey))
+                try { _ = source.Records[k].Fields; }
+                catch (Exception e) when (Fatal.Recoverable(e))
+                {
+                    source.Records.Remove(k);
+                    Log.Write($"patch: {source.Name}'s copy of {k} can't be read, so its links aren't checked: {SafeText.OneLine(e.Message)}");
+                }
+        }
 
         var unmoved = new List<Source>();
         foreach (var p in plugins)
@@ -61,7 +82,7 @@ static class PatchLinks
             if (!source.MovesIn(inPatch)) { unmoved.Add(source); continue; }
             var order = masters.Concat(source.Masters.Where(m => !masters.Contains(m, StringComparer.OrdinalIgnoreCase))).ToList();
             foreach (var m in order) game.Open(m);
-            source.Load(Of(source.Name, records));
+            Load(source, Of(source.Name, records));
             Log.Write($"patch: checking the links of {source.Records.Count} record(s) from {source.Name}, whose numbers change in the patch");
             foreach (var (k, fields) in new Reference(source, game, order, Path.Combine(work, "links")).Fields()) Hold(k, fields);
         }
@@ -71,7 +92,7 @@ static class PatchLinks
         // the copies whose numbers stay the same: a field of the patch can be theirs
         foreach (var source in unmoved)
         {
-            source.Load(Of(source.Name, records.Where(r => need.Contains(r.FormKey))));
+            Load(source, Of(source.Name, records.Where(r => need.Contains(r.FormKey))));
             foreach (var (k, r) in source.Records) Hold(k, r.Fields.Select(f => new Field(source.Name, f.Sig, f.Data, f.Data, [])));
         }
 
@@ -260,8 +281,7 @@ static class PatchLinks
                 var k = want[file == ids.Self ? IdMap.Mask(local, ids.SelfStyle) : local]
                     .FirstOrDefault(k => k.ModKey.FileName.String.Equals(file, StringComparison.OrdinalIgnoreCase));
                 if (k.IsNull) return;
-                var raw = new BuildKit.RawRecord(r.Sig, r.FormId, r.Flags, f.Span(r.Offset, 24 + (int)r.Size).ToArray());
-                Records[k] = new(r.Sig, r.Flags, r.FormVersion, raw.Subrecords().Where(s => s.Sig != "EDID").ToList());
+                Records[k] = new(new(r.Sig, r.FormId, r.Flags, f.Span(r.Offset, 24 + (int)r.Size).ToArray()));
             });
         }
 

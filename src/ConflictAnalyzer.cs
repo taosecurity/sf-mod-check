@@ -874,8 +874,11 @@ public static class Analyzer
         // 0.36.1: an ITM whose fields Mutagen doesn't know differ in the files is none (ItmFields)
         Where = "comparing the ITMs' stored fields";
         var candidates = allItms.Select(i => i.Stored).OfType<ItmFields.Candidate>().ToList();
-        var changedItms = candidates.Count == 0 ? [] : ItmFields.Find(candidates, ItmFields.Sources(plugins,
-            p => candidates.Any(c => c.Plugin.Equals(p.FileName, StringComparison.OrdinalIgnoreCase) || c.Masters!.Contains(p.Mod.ModKey)))).Select(c => c.Of).ToHashSet();
+        var storedChanges = candidates.Count == 0 ? [] : ItmFields.Find(candidates, ItmFields.Sources(plugins,
+            p => candidates.Any(c => c.Plugin.Equals(p.FileName, StringComparison.OrdinalIgnoreCase) || c.Masters!.Contains(p.Mod.ModKey))));
+        foreach (var c in storedChanges.Where(c => c.NotCompared))
+            result.Errors.Add($"{c.Of.Plugin}: {Impact.TypeName(c.Of.Copy.Registration.ClassType.Name)} {SafeText.OneLine(c.Of.Copy.EditorID)} [{c.Of.Copy.FormKey}] may be an ITM, but {c.Why}");
+        var changedItms = storedChanges.Select(c => c.Of).ToHashSet();
         result.Itms.AddRange(allItms.Where(i => i.Stored == null || !changedItms.Contains(i.Stored)).Select(i => i.Itm));
         Where = "sorting the results";   // the command sets the next step
 

@@ -82,6 +82,18 @@ public class PatchLinksTests
             raw.Write(path);
         }
 
+        /// <summary>Damages a mod's record: after its last field comes one Mutagen doesn't know, whose size runs past the record's end.</summary>
+        public void Damage(string name, string record)
+        {
+            var path = Path.Combine(Data, name);
+            var raw = RawPlugin.Read(path);
+            var r = raw.Records().Single(r => Edid(r) == record);
+            byte[] bytes = [.. r.Bytes, .. "MDOB"u8, 0xFF, 0, 1, 0];
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(4), bytes.Length - 24);
+            raw.Splice(new Dictionary<uint, BuildKit.RawRecord> { [r.FormId] = r with { Bytes = bytes } });
+            raw.Write(path);
+        }
+
         public IdMap Map(string path, string self)
         {
             Style StyleOf(string n) => RawHeader.Read(n == self ? path : Path.Combine(Data, n))!.Style;
@@ -122,7 +134,8 @@ public class PatchLinksTests
     }
 
     internal static string Edid(BuildKit.RawRecord r) =>
-        r.Subrecords().Where(s => s.Sig == "EDID").Select(s => System.Text.Encoding.ASCII.GetString(s.Data).TrimEnd('\0')).FirstOrDefault() ?? $"{r.FormId:X8}";
+        // the EDID comes first; a damaged field after it (Damage) doesn't matter here
+        r.Data() is var d && d.AsSpan().StartsWith("EDID"u8) ? System.Text.Encoding.ASCII.GetString(d, 6, BitConverter.ToUInt16(d, 4)).TrimEnd('\0') : $"{r.FormId:X8}";
 
     internal sealed class Builder(StarfieldMod mod, IStarfieldModGetter from)
     {
@@ -454,6 +467,24 @@ public class PatchLinksTests
         Assert.True(RawPlugin.Read(game.PatchFile).Records().Single(r => Edid(r) == "B_Navm").Subrecords().Single(s => s.Sig == "NVNM").Data.Length > 65535);
         Assert.False(game.Has("B_Spell", "FULL"));
         Assert.False(game.Has("B_World", "OFST"));
+    }
+
+    /// <summary>One record whose last field runs past its end stopped the whole run (code review round 4). Mutagen reads past
+    /// such a field. The spell can't be made from Late.esm's copy; the message is made from the other two mods' copies.</summary>
+    [Fact]
+    public void A_damaged_record_is_refused_and_the_rest_is_built()
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<Spell>("B_Spell").Name = "Early"; b.Top<Message>("B_Msg").Name = "Early"; });
+        game.Mod("Middle.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<Message>("B_Msg"); });
+        game.Damage("Middle.esm", "B_Msg");
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<Spell>("B_Spell").Description = "Late"; b.Top<Message>("B_Msg").Description = "Late"; });
+        game.Damage("Late.esm", "B_Spell");
+        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Middle.esm", "Late.esm");
+        Assert.True(code == 2, stdout + stderr);
+        Assert.StartsWith("RESULT: INCOMPLETE, patch ", ExeTests.ResultLine(stdout));
+        Assert.Matches(@"(?m)^NOT KEPT: Spell B_Spell \[\w{6}:Base.esm\]: Late.esm's copy of it can't be written \(.*MDOB.*runs past the record's data", stdout);
+        Assert.Equal(["B_Msg"], game.Records);
     }
 
     [Fact]

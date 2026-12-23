@@ -46,7 +46,8 @@ public static class Overrides
     /// with placed references), so a caller can name the fields that changed with the same master lookup. An exception
     /// it throws counts the override as not compared. check and triage pass nothing, so nothing changes for them.</param>
     internal static (List<IMajorRecordGetter> Itms, int NotCompared) FindItms(IMajorRecordGetterEnumerable plugin,
-        IEnumerable<IMajorRecordGetter> overrides, ILinkCache masters, Func<List<PatchLinks.Source>>? stored, Action<IMajorRecordGetter, IMajorRecordGetter>? compared = null)
+        IEnumerable<IMajorRecordGetter> overrides, ILinkCache masters, Func<List<PatchLinks.Source>>? stored, Action<IMajorRecordGetter, IMajorRecordGetter>? compared = null,
+        Action<ItmFields.Change>? storedChange = null)
     {
         var itms = new List<IMajorRecordGetter>();
         var versions = new List<IMajorRecordGetter>();   // of each ITM, its master version
@@ -154,6 +155,7 @@ public static class Overrides
             var sources = stored();
             var changed = ItmFields.Find(itms.Zip(versions, (r, m) => new ItmFields.Candidate(sources[0].Name, r, m)).ToList(), sources);
             failed += changed.Count(c => c.NotCompared);
+            if (storedChange != null) changed.ForEach(storedChange);
             var gone = changed.Select(c => c.Of.Copy).ToHashSet(ReferenceEqualityComparer.Instance);
             itms.RemoveAll(gone.Contains);
         }

@@ -107,5 +107,35 @@ public class ItmFieldsTests
         Assert.Equal(["B_Ench"], Itms(game, "Late.esm", "Base.esm", "Early.esm", "Late.esm"));
     }
 
+    /// <summary>Such an override is no ITM, so summary has to count it as changed (code review round 4).</summary>
+    [Fact]
+    public void Summary_lists_such_a_change()
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<Spell>("B_Spell"); b.Top<ObjectEffect>("B_Ench"); }, null, ("B_Spell", "MDOB", own => Id(own | 0x801)));
+        var (code, stdout, stderr) = ExeTests.RunSplit(["summary", Path.Combine(game.Data, "Early.esm"), "--data", game.Data]);
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains(", 1 ITM, 1 field changed in 1 override", ExeTests.ResultLine(stdout));
+        Assert.Matches(@"(?m)^    SPEL MDOB: 1 override\r?\n      \w{6}:Base.esm B_Spell: null -> 01080001\r?$", stdout);
+    }
+
+    /// <summary>One record whose last field runs past its end stopped conflict, and check's whole ITM step (code review round
+    /// 4). It is named, never called an ITM, and the true ITM beside it is found.</summary>
+    [Fact]
+    public void A_damaged_record_is_named_and_the_rest_is_compared()
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<Spell>("B_Spell"); b.Top<ObjectEffect>("B_Ench"); });
+        game.Damage("Early.esm", "B_Spell");
+        Assert.Equal(["B_Ench"], Itms(game, "Early.esm", "Base.esm", "Early.esm"));
+        var path = Path.Combine(game.Data, "Early.esm");
+        Assert.Contains("1 override(s) couldn't be compared with their master version", ExeTests.RunSplit(["check", path, "--data", game.Data]).Stdout);
+        var summary = ExeTests.RunSplit(["summary", path, "--data", game.Data]).Stdout;
+        Assert.Contains("1 override couldn't be compared with the master version", summary);
+        Assert.DoesNotContain("no master version", summary);
+        using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(game.Dir, "conflict-Early.esm", "conflicts.json")));
+        Assert.Matches(@"Early\.esm: spell B_Spell \[\w{6}:Base\.esm\] may be an ITM, but its stored fields can't be compared", string.Join("\n", json.RootElement.GetProperty("Errors").EnumerateArray().Select(e => e.GetString())));
+    }
+
     static IFormLinkGetter<IKeywordGetter> Early(uint id) => new FormLink<IKeywordGetter>(new FormKey(ModKey.FromFileName("Early.esm"), id));
 }

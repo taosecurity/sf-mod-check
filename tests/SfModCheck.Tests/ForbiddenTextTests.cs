@@ -118,6 +118,18 @@ public class ForbiddenTextTests
         Assert.Equal([".git"], r.LeftOut);
     }
 
+    /// <summary>In a zip it goes out with the release, so a clean result would be wrong (code review round 4).</summary>
+    [Fact]
+    public void A_git_folder_in_a_zip_is_not_searched_and_the_result_says_so()
+    {
+        using var b = new Box();
+        var zip = b.Put("Mod.zip", Zip(("a.txt", U("x")), (".git/config", U("OldCove")), ("old.zip", Zip((".git/config", U("OldCove"))))));
+        var r = b.Run("OldCove", zip);
+        Assert.Equal([".git", "old.zip > .git"], r.NotSearched.Select(n => n.File));
+        Assert.Empty(r.LeftOut);
+        Assert.Equal(ForbiddenVerdict.Incomplete, r.Verdict);
+    }
+
     [Fact]
     public void Plugin_fields_name_the_record_and_the_header_counts_too()
     {

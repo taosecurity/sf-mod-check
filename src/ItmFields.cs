@@ -27,8 +27,13 @@ static class ItmFields
         public IReadOnlySet<ModKey>? Masters => masters;
     }
 
-    /// <summary>Why a candidate is no ITM. NotCompared: it couldn't be compared, so it isn't called one.</summary>
-    internal sealed record Change(Candidate Of, string Why, bool NotCompared);
+    /// <summary>Why a candidate is no ITM.</summary>
+    /// <param name="Fields">the fields that differ, with the master's and the plugin's bytes as hex</param>
+    internal sealed record Change(Candidate Of, string Why, List<(string Sig, string From, string To)> Fields)
+    {
+        /// <summary>It couldn't be compared, so it isn't called an ITM.</summary>
+        public bool NotCompared => Fields.Count == 0;
+    }
 
     /// <summary>The candidates that differ after all.</summary>
     /// <param name="lastFirst">the plugins with the candidates and their masters, the last to load first</param>
@@ -51,12 +56,16 @@ static class ItmFields
         var changes = new List<Change>();
         foreach (var c in candidates)
         {
-            string? why;
-            bool failed = false;
-            try { why = Differs(c, selves[c.Plugin], found[c]); }
-            catch (Exception e) when (Fatal.Recoverable(e)) { failed = true; why = $"its stored fields can't be compared ({e.GetType().Name}: {SafeText.OneLine(e.Message)})"; }
-            if (why == null) continue;
-            changes.Add(new(c, why, failed));
+            string why;
+            List<(string Sig, string From, string To)> fields = [];
+            try
+            {
+                fields = Differs(c, selves[c.Plugin], found[c]);
+                if (fields.Count == 0) continue;
+                why = $"field{(fields.Count == 1 ? "" : "s")} {string.Join(", ", fields.Select(f => SafeText.OneLine(f.Sig)))} changed";
+            }
+            catch (Exception e) when (Fatal.Recoverable(e)) { why = $"its stored fields can't be compared ({e.GetType().Name}: {SafeText.OneLine(e.Message)})"; }
+            changes.Add(new(c, why, fields));
             Log.Write($"itm: {c.Plugin}: {c.Copy.Registration.ClassType.Name} {SafeText.OneLine(c.Copy.EditorID)} [{c.Copy.FormKey}] is no ITM: {why}");
         }
         return changes;
@@ -64,7 +73,7 @@ static class ItmFields
 
     static bool IsPartial(PatchLinks.Stored r) => (r.Flags & FieldCompare.PartialFormFlag) != 0;
 
-    static string? Differs(Candidate c, PatchLinks.Source self, List<PatchLinks.Source> versions)
+    static List<(string Sig, string From, string To)> Differs(Candidate c, PatchLinks.Source self, List<PatchLinks.Source> versions)
     {
         var fk = c.Copy.FormKey;
         if (versions.Count == 0) throw new InvalidDataException("no master's file holds a version of it");
@@ -74,16 +83,19 @@ static class ItmFields
         if (!IsPartial(mine))
             foreach (var v in versions.Skip(1))
                 unknown.UnionWith(v.Records[fk].Fields.Select(f => f.Sig).Where(s => mine.Fields.All(f => f.Sig != s)));
+        var changed = new List<(string Sig, string From, string To)>();
         foreach (var sig in unknown)
         {
             var a = Of(mine, sig);
             if (a.Count == 0 && IsPartial(mine)) continue;   // left to the earlier versions
             var from = versions.FirstOrDefault(v => Of(v.Records[fk], sig).Count > 0) ?? versions[^1];
             var b = Of(from.Records[fk], sig);
-            if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, self, p.Second, from))) return $"field {SafeText.OneLine(sig)} isn't the one in {from.Name}";
+            if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, self, p.Second, from))) changed.Add((sig, Hex(b), Hex(a)));
         }
-        return null;
+        return changed;
     }
+
+    static string Hex(List<byte[]> fields) => fields.Count == 0 ? "null" : string.Join(" ", fields.Select(Convert.ToHexString));
 
     static List<byte[]> Of(PatchLinks.Stored r, string sig) => r.Fields.Where(f => f.Sig == sig).Select(f => f.Data).ToList();
 
