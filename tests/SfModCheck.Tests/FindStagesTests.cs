@@ -886,4 +886,45 @@ public class FindStagesTests
         Assert.Equal(2, listing);
         Assert.Contains("--stage-effects looks at one quest", listingError);
     }
+
+    // ---- find --stage-checks (0.36.1; what it lists is in StageUsersTests) ----
+
+    [Fact]
+    public void Stage_checks_lists_the_records_that_check_a_stage_in_place_of_the_fields()
+    {
+        using var game = new Game();
+        var (code, stdout, stderr) = game.Find("SQ_Quest", "--stage-checks", "10");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains($"  stage checks: SQ_Quest [{game.Quest}], stage 10", stdout.ReplaceLineEndings("\n").Split('\n'));
+        Assert.Contains($"        Stages[0] (stage 10) LogEntries[1].Conditions: after SQ_Quest [{game.Quest}] stage 10: true once stage 10 is done", stdout);
+        Assert.Contains($"RESULT: FOUND 1 record; 1 record checks stage 10 of SQ_Quest [{game.Quest}] (", stdout);
+        Assert.DoesNotContain("  fields:", stdout);
+
+        (code, stdout, stderr) = game.Find("SQ_Quest", "--stage-checks", "all", "--max", "0", "--json");
+        Assert.True(code == 0, stdout + stderr);
+        var found = JsonDocument.Parse(stdout).RootElement.GetProperty("matches")[0].GetProperty("stageChecks");
+        Assert.Equal((10, 2), (found.GetProperty("stages")[0].GetProperty("stage").GetInt32(), found.GetProperty("stages")[0].GetProperty("getStageDone").GetInt32()));
+        Assert.Equal(1, found.GetProperty("total").GetInt32());
+    }
+
+    [Fact]
+    public void Stage_checks_refuses_what_it_cannot_read()
+    {
+        using var game = new Game();
+        void Refused(string message, params string[] args)
+        {
+            var (code, stdout, stderr) = game.Find(args);
+            Assert.True(code == 2, $"{string.Join(' ', args)}: exit {code}\n{stdout}{stderr}");
+            Assert.Contains(message, stderr);
+            Assert.Contains("RESULT: CANNOT CHECK (", stdout);
+        }
+        Refused("--stage-checks needs one stage number, such as 20, or all, not \"10-20\"", "SQ_Quest", "--stage-checks", "10-20");
+        Refused("SQ_Keyword is a KYWD record, and --stage-checks reads only a quest (QUST)", "SQ_Keyword", "--stage-checks", "10");
+        Refused("--stage-checks reads a quest (QUST), so it doesn't go with --type MISC", "SQ_Quest", "--type", "MISC", "--stage-checks", "10");
+        Refused("--stage-checks doesn't go with --editorid-match", "--editorid-match", "SQ_", "--stage-checks", "all");
+        var (listing, _, listingError) = ExeTests.RunSplit(["find", "--plugin", Path.Combine(game.Data, "SqBase.esm"), "--data", game.Data, "--stage-checks", "all"]);
+        Assert.Equal(2, listing);
+        Assert.Contains("--stage-checks looks at one quest", listingError);
+        Assert.Contains("while reading conditions in MyMod.esm and its masters, which is already the smallest set --stage-checks reads", FindCommand.MemoryStop("MyMod.esm", stageChecks: true));
+    }
 }

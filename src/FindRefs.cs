@@ -50,7 +50,7 @@ public static class RecordRefs
 
     static string Sig(IMajorRecordGetter r) => Checker.SigsOf(r.GetType())?.FirstOrDefault() ?? Analyzer.TypeShort(r.GetType());
 
-    static string Name(IMajorRecordGetter r) =>
+    internal static string Name(IMajorRecordGetter r) =>
         string.IsNullOrEmpty(r.EditorID) ? $"[{r.FormKey}]" : $"{SafeText.OneLine(r.EditorID)} [{r.FormKey}]";
 
     /// <summary>Scan the load order for the records that point at each target. unread gets a note per plugin that
@@ -254,10 +254,10 @@ public static class RecordRefs
         return result;
     }
 
-    static void CheckMemory(string plugin)
+    internal static void CheckMemory(string plugin, string what = "links")
     {
         if (Analyzer.OverMemoryLimit())
-            throw new MemoryLimitException($"memory passed {Analyzer.MaxManagedBytes / 1e9:F1} GB while reading links in {plugin}");
+            throw new MemoryLimitException($"memory passed {Analyzer.MaxManagedBytes / 1e9:F1} GB while reading {what} in {plugin}");
     }
 
     /// <summary>The text block. max: the records listed at most (0 = all). pluginMode: the --plugin file, or null.</summary>
