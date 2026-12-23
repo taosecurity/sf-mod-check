@@ -221,7 +221,10 @@ public static class ForbiddenText
             {
                 // the archive's own name counts too; an archive that can't be opened stops the run
                 NameHits("", name, new(StringComparer.Ordinal));
-                Folder("", Unpack(full));
+                string dest;
+                try { dest = Unpack(full); }
+                catch (Exception e) when (Fatal.Recoverable(e)) { throw new InvalidDataException($"the archive {name} can't be read: {Said(e)}", e); }
+                Folder("", dest);
                 return;
             }
             var files = new List<string> { full };

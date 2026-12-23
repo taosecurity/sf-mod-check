@@ -340,6 +340,7 @@ public class ForbiddenTextTests
         var r = b.Run("OldCove", input: bad);
         Assert.Equal(ForbiddenVerdict.CannotRun, r.Verdict);
         Assert.NotEqual("", ForbiddenText.Summary(r));
+        Assert.StartsWith("the archive bad.zip can't be read: ", ForbiddenText.Summary(r));
     }
 
     [Fact]

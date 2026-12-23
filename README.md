@@ -1365,7 +1365,7 @@ What it can't do:
 record, the condition in words and what the stage does to it. `--stage-checks all` lists every tested stage with its
 counts. `--max` limits the records listed (default 100; 0 lists them all).
 
-    sf-mod-check find MyQuest --stage-checks 20
+    sf-mod-check find MyQuest --stage-checks 10
 
 From a made-up mod:
 
