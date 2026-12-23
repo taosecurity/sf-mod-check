@@ -43,16 +43,23 @@ static class PatchFields
 
     static string? Problem(IMajorRecordGetter copy, PatchLinks.Source source)
     {
-        Dictionary<string, int> written;
-        try { written = Written(copy, source.Package).CountBy(f => f.Sig).ToDictionary(); }
+        List<string> lost;
+        try { lost = NotWritten(copy, source); }
         catch (Exception e) when (Fatal.Recoverable(e))
         {
             return $"{source.Name}'s copy of it can't be written ({SafeText.OneLine((e.InnerException ?? e).Message)})";
         }
-        var lost = source.Records[copy.FormKey].Fields.CountBy(f => f.Sig)
+        return lost.Count == 0 ? null : $"field{(lost.Count == 1 ? "" : "s")} {string.Join(", ", lost.Select(f => SafeText.OneLine(f)))} from {source.Name} can't be written";
+    }
+
+    /// <summary>The fields in the plugin file's copy of a record (loaded into source) that Mutagen doesn't know: it writes
+    /// fewer of them than the file has. The patch would lose them, and Mutagen's view of the record lacks them (ItmFields).</summary>
+    internal static List<string> NotWritten(IMajorRecordGetter copy, PatchLinks.Source source)
+    {
+        var written = Written(copy, source.Package).CountBy(f => f.Sig).ToDictionary();
+        return source.Records[copy.FormKey].Fields.CountBy(f => f.Sig)
             .Where(f => written.GetValueOrDefault(f.Key) < f.Value && !(copy is IWorldspaceGetter && NotCopied.Contains(f.Key)))
-            .Select(f => SafeText.OneLine(f.Key)).ToList();
-        return lost.Count == 0 ? null : $"field{(lost.Count == 1 ? "" : "s")} {string.Join(", ", lost)} from {source.Name} can't be written";
+            .Select(f => f.Key).ToList();
     }
 
     /// <summary>The fields of a record as Mutagen writes it, with the masters of the plugin it comes from.</summary>

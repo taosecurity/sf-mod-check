@@ -672,7 +672,8 @@ public static class Checker
         // B11: the ITM step reads the cells' children again, so a record there that Mutagen can't read (an empty BFCB
         // component in a ref) stopped the whole check here, though the read above had already reported it
         List<IMajorRecordGetter> itms; int notCompared;
-        try { (itms, notCompared) = Overrides.FindItms(mod, overrides, game.LinkCache); }
+        try { (itms, notCompared) = Overrides.FindItms(mod, overrides, game.LinkCache,
+            () => ItmFields.Sources(game, (pathOf, styles) => ItmFields.Source(self, pathOf, styles, o.Plugin))); }
         catch (Exception e) when (Fatal.Recoverable(e))
         {
             Log.Write($"itm: stopped: {e}");

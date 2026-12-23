@@ -12,6 +12,7 @@
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Binary.Parameters;
+using Mutagen.Bethesda.Plugins.Masters;
 using Mutagen.Bethesda.Plugins.Records;
 using Mutagen.Bethesda.Starfield;
 using SfModCheck.Conflict;
@@ -236,7 +237,10 @@ public static class Clean
                     var hidden = result.Unreadable.Select(u => u.FormKey).ToHashSet(StringComparer.Ordinal);
                     var seen = new HashSet<FormKey>();
                     var overrides = mod.EnumerateMajorRecords().Where(r => r.FormKey.ModKey != self && seen.Add(r.FormKey) && !hidden.Contains(r.FormKey.ToString())).Cast<IMajorRecordGetter>().ToList();
-                    var (found, notCompared) = Overrides.FindItms(mod, overrides, masters.LinkCache);
+                    var (found, notCompared) = Overrides.FindItms(mod, overrides, masters.LinkCache, () => ItmFields.Sources(masters, (pathOf, styles) =>
+                        new(selfName, () => new RawFile(cur, selfName), style, masterNames, SeparatedMasterPackage.Factory(GameRelease.Starfield, self,
+                            style switch { Style.Light => MasterStyle.Small, Style.Medium => MasterStyle.Medium, _ => MasterStyle.Full },
+                            new MasterReferenceCollection(self, mod.MasterReferences), styles), pathOf)));
                     result.NotCompared = notCompared;
                     itms = found.Select(r => (r.FormKey.ToString(), r.EditorID, (r.FormKey.ModKey.FileName.String.ToLowerInvariant(), r.FormKey.ID))).ToList();
                     break;

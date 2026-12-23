@@ -63,7 +63,7 @@ public class FindItmsCellTests
     public void A_cell_override_is_compared_with_the_winning_master_version()
     {
         var (mod, overrides, cache) = Build(childSame: true);
-        var (itms, failed) = Overrides.FindItms(mod, overrides, cache);
+        var (itms, failed) = Overrides.FindItms(mod, overrides, cache, stored: null);
         Assert.Equal(0, failed);
         var names = Names(itms);
         Assert.Contains("SfmCell_Same", names);
@@ -78,7 +78,7 @@ public class FindItmsCellTests
     public void A_changed_child_of_an_overridden_cell_is_not_an_ITM()
     {
         var (mod, overrides, cache) = Build(childSame: false);
-        var (itms, failed) = Overrides.FindItms(mod, overrides, cache);
+        var (itms, failed) = Overrides.FindItms(mod, overrides, cache, stored: null);
         Assert.Equal(0, failed);
         Assert.DoesNotContain(itms, r => r is IPlacedObjectGetter);
         Assert.Equal(["SfmCell_Same"], Names(itms));
@@ -92,7 +92,7 @@ public class FindItmsCellTests
         // the mod's copy of DlcWins now matches the update's version
         var mine = mod.Cells.SelectMany(bl => bl.SubBlocks).SelectMany(sb => sb.Cells).Single(c => c.EditorID == "SfmCell_DlcWins");
         mine.EditorID = dlcCopy.EditorID;
-        var (itms, _) = Overrides.FindItms(mod, overrides, cache);
+        var (itms, _) = Overrides.FindItms(mod, overrides, cache, stored: null);
         Assert.Contains("SfmCell_DlcWins_Updated", Names(itms));
     }
 }

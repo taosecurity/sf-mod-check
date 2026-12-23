@@ -1,0 +1,111 @@
+// 0.36.1: an override whose only change is in a field Mutagen doesn't know (a spell's MDOB, a hazard's OPDS) looked identical
+// to its master version, so check, summary and conflict called it an ITM and clean removed it. Each test runs the built program.
+using System.Text.Json;
+using BuildKit;
+using Mutagen.Bethesda.Plugins;
+using Mutagen.Bethesda.Plugins.Records;
+using Mutagen.Bethesda.Starfield;
+using Xunit;
+using Game = SfModCheck.Tests.PatchLinksTests.Game;
+
+namespace SfModCheck.Tests;
+
+public class ItmFieldsTests
+{
+    static byte[] Id(uint id) => BitConverter.GetBytes(id);
+
+    /// <summary>The records of a plugin that the four commands call ITMs, by EditorID; they must agree. clean's are the ones gone
+    /// from its output.</summary>
+    static List<string> Itms(Game game, string plugin, params string[] active)
+    {
+        var path = Path.Combine(game.Data, plugin);
+        var records = RawPlugin.Read(path).Records().Select(PatchLinksTests.Edid).ToList();
+        var txt = Path.Combine(game.Dir, "Plugins.txt");
+        File.WriteAllLines(txt, active.Select(a => "*" + a));
+        (int Code, string Out) Run(params string[] args)
+        {
+            var (code, stdout, stderr) = ExeTests.RunSplit([.. args, "--data", game.Data]);
+            return (code, stdout + stderr);
+        }
+
+        var check = Run("check", path).Out;
+        var byCheck = records.Where(e => check.Contains($"WARNING [itm] {e} [")).Order().ToList();
+        Assert.Contains($"({byCheck.Count} ITM)", check);
+
+        var (code, summary) = Run("summary", path);
+        Assert.True(code == 0, summary);
+        Assert.Matches($@"\b{byCheck.Count} ITMs?\b", ExeTests.ResultLine(summary));
+
+        var folder = Path.Combine(game.Dir, "conflict-" + plugin);
+        (code, var conflict) = Run("conflict", "--plugins", txt, "--out", folder);
+        Assert.True(code == 0, conflict);
+        using var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "conflicts.json")));
+        var byConflict = json.RootElement.GetProperty("itms").EnumerateArray().Where(i => i.EnumerateObject().Any(p => p.Value.ValueKind == JsonValueKind.String && p.Value.GetString() == plugin))
+            .Select(i => i.EnumerateObject().Single(p => p.Name.Equals("editorID", StringComparison.OrdinalIgnoreCase)).Value.GetString()!).Order().ToList();
+        Assert.Equal(byCheck, byConflict);
+
+        folder = Path.Combine(game.Dir, "clean-" + plugin);
+        (code, var clean) = Run("clean", path, "--out", folder);
+        Assert.True(code == 0, clean);
+        var cleaned = Path.Combine(folder, plugin);
+        var left = File.Exists(cleaned) ? RawPlugin.Read(cleaned).Records().Select(PatchLinksTests.Edid).ToList() : records;
+        Assert.Equal(byCheck, records.Except(left).Order().ToList());
+        return byCheck;
+    }
+
+    static string Hex(string plugin, string record, string sig) => Convert.ToHexString(
+        RawPlugin.Read(plugin).Records().Single(r => PatchLinksTests.Edid(r) == record).Subrecords().Single(s => s.Sig == sig).Data);
+
+    [Theory]
+    [InlineData("B_Spell", "MDOB")]
+    [InlineData("B_Hazard", "OPDS")]
+    public void A_change_in_a_field_mutagen_doesnt_know_is_no_itm(string record, string sig)
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(4);
+            if (sig == "MDOB") b.Top<Spell>("B_Spell"); else b.Top<Hazard>("B_Hazard");
+            b.Top<ObjectEffect>("B_Ench");   // the true ITM beside it
+        }, null, (record, sig, own => Id(own | 0x801)));
+        Assert.Equal(["B_Ench"], Itms(game, "Early.esm", "Base.esm", "Early.esm"));
+        Assert.Equal("01080001", Hex(Path.Combine(game.Dir, "clean-Early.esm", "Early.esm"), record, sig));
+    }
+
+    /// <summary>One link has two numbers in two plugins, and one number is two links: Early.esm is master 01 in its own file and
+    /// 02 in Late.esm, where 01 is Extra.esm.</summary>
+    [Theory]
+    [InlineData(0x02000801u, true)]
+    [InlineData(0x01000801u, false)]
+    [InlineData(0x02000802u, false)]
+    public void Such_a_field_is_compared_by_the_record_it_links_to(uint link, bool itm)
+    {
+        using var game = new Game();
+        game.Mod("Extra.esm", PluginStyle.Full, b => b.Fill(4));
+        game.Mod("Early.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<Spell>("B_Spell"); }, null, ("B_Spell", "MDOB", own => Id(own | 0x801)));
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(1); b.Top<Spell>("B_Spell"); b.Top<ObjectEffect>("B_Ench"); }, ["Extra.esm", "Early.esm"], ("B_Spell", "MDOB", _ => Id(link)));
+        Assert.Equal(itm ? ["B_Ench", "B_Spell"] : ["B_Ench"], Itms(game, "Late.esm", "Base.esm", "Extra.esm", "Early.esm", "Late.esm"));
+    }
+
+    /// <summary>0.5001 is 3F000800 as bytes, which reads as the first record of whichever plugin holds it. It is no link.</summary>
+    [Fact]
+    public void A_float_in_such_a_field_isnt_taken_for_a_link()
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<Hazard>("B_Hazard"); }, null, ("B_Hazard", "OPDS", _ => Id(0x3F000800)));
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<Hazard>("B_Hazard"); }, ["Early.esm"], ("B_Hazard", "OPDS", _ => Id(0x3F000800)));
+        Assert.Equal(["B_Hazard"], Itms(game, "Late.esm", "Base.esm", "Early.esm", "Late.esm"));
+    }
+
+    [Fact]
+    public void Leaving_such_a_field_out_is_a_change_too()
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<Spell>("B_Spell"); }, null, ("B_Spell", "MDOB", own => Id(own | 0x801)));
+        // the misc item's link keeps Early.esm a master: without it the spell is Base.esm's, an ITM
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(1); b.Top<Spell>("B_Spell"); b.Top<ObjectEffect>("B_Ench"); b.Top<MiscItem>("B_Misc").Keywords = [Early(0x800)]; }, ["Early.esm"]);
+        Assert.Equal(["B_Ench"], Itms(game, "Late.esm", "Base.esm", "Early.esm", "Late.esm"));
+    }
+
+    static IFormLinkGetter<IKeywordGetter> Early(uint id) => new FormLink<IKeywordGetter>(new FormKey(ModKey.FromFileName("Early.esm"), id));
+}

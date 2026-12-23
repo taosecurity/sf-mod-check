@@ -7,6 +7,7 @@
 //     with their own overrides, so they are left out of their parent's comparison
 //   - header bookkeeping is ignored: version control, form version, timestamps, and the Compressed flag
 //     (compressing a record doesn't change it). Deleted and partial-form flags do count.
+//   - a field Mutagen doesn't know is compared in the plugin files (ItmFields, 0.36.1)
 using System.Collections;
 using System.Reflection;
 using Mutagen.Bethesda;
@@ -38,14 +39,17 @@ public static class Overrides
     };
 
     /// <summary>The overrides identical to their master version, and how many couldn't be compared.</summary>
+    /// <param name="stored">0.36.1: the plugin and then its masters as files, the last to load first (ItmFields.Sources), asked for only
+    /// when there is an ITM to confirm. null: a caller that doesn't use the ITMs.</param>
     /// <param name="compared">0.26.0 (summary): called with (override, master version) for each override whose master
     /// version was found and is of the same type, including the parents the ITM test keeps without comparing (a cell
     /// with placed references), so a caller can name the fields that changed with the same master lookup. An exception
     /// it throws counts the override as not compared. check and triage pass nothing, so nothing changes for them.</param>
-    public static (List<IMajorRecordGetter> Itms, int NotCompared) FindItms(IMajorRecordGetterEnumerable plugin,
-        IEnumerable<IMajorRecordGetter> overrides, ILinkCache masters, Action<IMajorRecordGetter, IMajorRecordGetter>? compared = null)
+    internal static (List<IMajorRecordGetter> Itms, int NotCompared) FindItms(IMajorRecordGetterEnumerable plugin,
+        IEnumerable<IMajorRecordGetter> overrides, ILinkCache masters, Func<List<PatchLinks.Source>>? stored, Action<IMajorRecordGetter, IMajorRecordGetter>? compared = null)
     {
         var itms = new List<IMajorRecordGetter>();
+        var versions = new List<IMajorRecordGetter>();   // of each ITM, its master version
         int failed = 0, noMaster = 0, otherType = 0, flagsDiffer = 0, comparedCount = 0, parents = 0;
         ModKey? modKey = (plugin as IModGetter)?.ModKey;   // a cell of the plugin's own is new: no master version expected
         bool timing = Environment.GetEnvironmentVariable("SFMODCHECK_TIMING") == "1";
@@ -134,7 +138,7 @@ public static class Overrides
                 else if (orig.GetType() != rec.GetType()) otherType++;
                 else if ((rec.MajorRecordFlagsRaw & ~CompressedFlag) != (orig.MajorRecordFlagsRaw & ~CompressedFlag)) { flagsDiffer++; pair = orig; }
                 else { comparedCount++; same = SameFields(rec, orig, 0); pair = orig; }
-                if (same) itms.Add(rec);
+                if (same) { itms.Add(rec); versions.Add(orig!); }
                 if (pair != null) compared?.Invoke(rec, pair);
                 if (timing)
                 {
@@ -144,6 +148,14 @@ public static class Overrides
                 }
             }
             catch (Exception e) when (Fatal.Recoverable(e)) { tResolve.Stop(); failed++; }
+        }
+        if (stored != null && itms.Count > 0)
+        {
+            var sources = stored();
+            var changed = ItmFields.Find(itms.Zip(versions, (r, m) => new ItmFields.Candidate(sources[0].Name, r, m)).ToList(), sources);
+            failed += changed.Count(c => c.NotCompared);
+            var gone = changed.Select(c => c.Of.Copy).ToHashSet(ReferenceEqualityComparer.Instance);
+            itms.RemoveAll(gone.Contains);
         }
         Log.Write($"itm: {parents} parents kept, {noMaster} with no master version found, {otherType} of another type, " +
                   $"{flagsDiffer} with other flags, {comparedCount} compared field by field, {itms.Count} identical, {failed} couldn't be compared");

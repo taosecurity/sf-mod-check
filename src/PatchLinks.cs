@@ -31,7 +31,7 @@ static class PatchLinks
     /// known). Right: as it must be there (null when it can't be made). Moved: the links Mutagen left as they were.</summary>
     sealed record Field(string Plugin, string Sig, byte[]? Written, byte[]? Right, List<Moved> Moved);
 
-    internal sealed record Stored(string Sig, ushort FormVersion, List<(string Sig, byte[] Data)> Fields);
+    internal sealed record Stored(string Sig, uint Flags, ushort FormVersion, List<(string Sig, byte[] Data)> Fields);
 
     const uint FirstModId = 0x800;     // below it a number is nearly always a count, an index or an alias
     const uint FirstStandIn = 0xF00001;   // FormIDs for the records in the small plugins: far above any real record's
@@ -51,8 +51,8 @@ static class PatchLinks
             if (!held.TryGetValue(k, out var list)) held[k] = list = new();
             list.AddRange(fields);
         }
-        List<FormKey> Of(PluginInfo p, IEnumerable<PatchCommand.PatchRecord> of) =>
-            of.Where(r => r.Plugins.Contains(p.FileName, StringComparer.OrdinalIgnoreCase)).Select(r => r.FormKey).ToList();
+        List<FormKey> Of(string plugin, IEnumerable<PatchCommand.PatchRecord> of) =>
+            of.Where(r => r.Plugins.Contains(plugin, StringComparer.OrdinalIgnoreCase)).Select(r => r.FormKey).ToList();
 
         var unmoved = new List<Source>();
         foreach (var p in plugins)
@@ -61,7 +61,7 @@ static class PatchLinks
             if (!source.MovesIn(inPatch)) { unmoved.Add(source); continue; }
             var order = masters.Concat(source.Masters.Where(m => !masters.Contains(m, StringComparer.OrdinalIgnoreCase))).ToList();
             foreach (var m in order) game.Open(m);
-            source.Load(Of(p, records));
+            source.Load(Of(source.Name, records));
             Log.Write($"patch: checking the links of {source.Records.Count} record(s) from {source.Name}, whose numbers change in the patch");
             foreach (var (k, fields) in new Reference(source, game, order, Path.Combine(work, "links")).Fields()) Hold(k, fields);
         }
@@ -71,7 +71,7 @@ static class PatchLinks
         // the copies whose numbers stay the same: a field of the patch can be theirs
         foreach (var source in unmoved)
         {
-            source.Load(Of(source.Plugin, records.Where(r => need.Contains(r.FormKey))));
+            source.Load(Of(source.Name, records.Where(r => need.Contains(r.FormKey))));
             foreach (var (k, r) in source.Records) Hold(k, r.Fields.Select(f => new Field(source.Name, f.Sig, f.Data, f.Data, [])));
         }
 
@@ -140,53 +140,76 @@ static class PatchLinks
     static Func<string, uint, uint?> Numbers(IReadOnlySeparatedMasterPackage p) =>
         (file, id) => p.TryLookupModKey(ModKey.FromFileName(file), true, out var style, out var index) ? FormID.Factory(style, index, id).Raw : null;
 
-    /// <summary>A plugin that holds a version of a patched record.</summary>
+    /// <summary>A plugin that holds a version of a record, read raw.</summary>
     internal sealed class Source
     {
-        public readonly PluginInfo Plugin;
-        public string Name => Plugin.FileName;
+        public readonly string Name;
+        /// <summary>The plugin's file, or null for one held in memory.</summary>
+        public readonly string? FilePath;
         public readonly List<string> Masters;
         public readonly Dictionary<FormKey, Stored> Records = new();
         /// <summary>Its masters as Mutagen maps them.</summary>
         public readonly IReadOnlySeparatedMasterPackage Package;
         /// <summary>The stored FormID of a record of its own, which shows how it stores those; null when it has none.</summary>
-        public readonly uint? OwnRecord;
+        public uint? OwnRecord { get { Scan(); return ownRecord; } }
         /// <summary>The number of record 0 for each index its own records are stored under. More than one when some are stored
         /// past the end of its master list, which Mutagen and xEdit read as its own.</summary>
-        public readonly HashSet<uint> OwnFirsts = new();
+        public HashSet<uint> OwnFirsts { get { Scan(); return ownFirsts!; } }
+        uint? ownRecord;
+        HashSet<uint>? ownFirsts;
         readonly Dictionary<string, Style> styles = new(StringComparer.OrdinalIgnoreCase);
         readonly IdMap ids;
-        readonly LoadOrderSetup lo;
+        readonly Func<RawFile> open;
+        readonly Func<string, string> pathOf;
         readonly Func<string, uint, uint?> numbers;
         readonly Dictionary<string, HashSet<uint>> newRecords = new(StringComparer.OrdinalIgnoreCase);
 
-        public Source(PluginInfo plugin, LoadOrderSetup lo, GameData game)
+        public Source(PluginInfo plugin, LoadOrderSetup lo, GameData game) : this(plugin.FileName, plugin.Path, Opened(plugin, game), PathIn(lo.Plugins)) { }
+
+        /// <param name="pathOf">the file of a master, by its name</param>
+        public Source(string name, string path, IReadOnlySeparatedMasterPackage package, Func<string, string> pathOf)
+            : this(name, () => new RawFile(path), RawHeader.Read(path)!.Style, GameData.HeaderMasters(path), package, pathOf) => FilePath = path;
+
+        public Source(string name, Func<RawFile> open, Style style, List<string> masters, IReadOnlySeparatedMasterPackage package, Func<string, string> pathOf)
         {
-            Plugin = plugin;
-            this.lo = lo;
-            Masters = GameData.HeaderMasters(plugin.Path);
-            foreach (var m in Masters) game.Open(m);
-            game.Open(plugin.FileName);
-            ids = Map(plugin, Masters);
-            numbers = Numbers(Package = PackageOf(plugin.Path, game));
-            uint? own = null;
-            Walk(plugin.Path, (_, r) =>
-            {
-                if (ids.DecodeAsRead(r.FormId).File != ids.Self) return;
-                own ??= r.FormId;
-                OwnFirsts.Add(FirstOf(r.FormId));
-            });
-            OwnRecord = own;
+            Name = name;
+            Masters = masters;
+            this.open = open;
+            this.pathOf = pathOf;
+            styles[name] = style;
+            ids = Map(name, masters);
+            numbers = Numbers(Package = package);
         }
 
-        IdMap Map(PluginInfo p, List<string> masters) => new(p.FileName, StyleOf(p.FileName), masters.Select(m => (m, StyleOf(m))));
+        internal static Func<string, string> PathIn(IReadOnlyList<PluginInfo> plugins) => file => plugins.First(p => p.FileName.Equals(file, StringComparison.OrdinalIgnoreCase)).Path;
 
-        Style StyleOf(string file) => styles.TryGetValue(file, out var s) ? s
-            : styles[file] = RawHeader.Read(lo.Plugins.First(p => p.FileName.Equals(file, StringComparison.OrdinalIgnoreCase)).Path)!.Style;
-
-        static void Walk(string path, Action<RawFile, RawRecord> each)
+        static IReadOnlySeparatedMasterPackage Opened(PluginInfo plugin, GameData game)
         {
-            using var f = new RawFile(path);
+            foreach (var m in GameData.HeaderMasters(plugin.Path)) game.Open(m);
+            game.Open(plugin.FileName);
+            return PackageOf(plugin.Path, game);
+        }
+
+        void Scan()
+        {
+            if (ownFirsts != null) return;
+            var firsts = new HashSet<uint>();
+            Walk(open, (_, r) =>
+            {
+                if (ids.DecodeAsRead(r.FormId).File != ids.Self) return;
+                ownRecord ??= r.FormId;
+                firsts.Add(FirstOf(r.FormId));
+            });
+            ownFirsts = firsts;
+        }
+
+        IdMap Map(string file, List<string> masters) => new(file, StyleOf(file), masters.Select(m => (m, StyleOf(m))));
+
+        Style StyleOf(string file) => styles.TryGetValue(file, out var s) ? s : styles[file] = RawHeader.Read(pathOf(file))!.Style;
+
+        static void Walk(Func<RawFile> open, Action<RawFile, RawRecord> each)
+        {
+            using var f = open();
             new RawWalker(f, deep: false, (_, _, _) => { }) { OnRecord = r => each(f, r) }.Walk();
         }
 
@@ -213,24 +236,32 @@ static class PatchLinks
             if (!newRecords.TryGetValue(file, out var set))
             {
                 newRecords[file] = set = new();
-                var p = lo.Plugins.First(p => p.FileName.Equals(file, StringComparison.OrdinalIgnoreCase));
-                var map = Map(p, GameData.HeaderMasters(p.Path));
-                Walk(p.Path, (_, r) => { var d = map.DecodeAsRead(r.FormId); if (d.File == map.Self) set.Add(IdMap.Mask(d.Local, map.SelfStyle)); });
+                bool self = file == ids.Self;
+                var map = self ? ids : Map(file, GameData.HeaderMasters(pathOf(file)));
+                Walk(self ? open : () => new RawFile(pathOf(file)), (_, r) => { var d = map.DecodeAsRead(r.FormId); if (d.File == map.Self) set.Add(IdMap.Mask(d.Local, map.SelfStyle)); });
             }
             return set.Contains(local);
+        }
+
+        /// <summary>Whether a stored number is that of a record that exists. An index past the end of the master list means the
+        /// plugin itself, but counts only when it stores its own records so: nearly every float is such a number.</summary>
+        public bool MayBeLink(uint number)
+        {
+            var (file, local) = Decode(number);
+            return local >= FirstModId && (file != Name || OwnFirsts.Contains(FirstOf(number))) && Exists(file, local);
         }
 
         public void Load(List<FormKey> keys)
         {
             var want = keys.ToLookup(k => k.ID);
-            Walk(Plugin.Path, (f, r) =>
+            Walk(open, (f, r) =>
             {
                 var (file, local, _, _) = ids.DecodeAsRead(r.FormId);
                 var k = want[file == ids.Self ? IdMap.Mask(local, ids.SelfStyle) : local]
                     .FirstOrDefault(k => k.ModKey.FileName.String.Equals(file, StringComparison.OrdinalIgnoreCase));
                 if (k.IsNull) return;
                 var raw = new BuildKit.RawRecord(r.Sig, r.FormId, r.Flags, f.Span(r.Offset, 24 + (int)r.Size).ToArray());
-                Records[k] = new(r.Sig, r.FormVersion, raw.Subrecords().Where(s => s.Sig != "EDID").ToList());
+                Records[k] = new(r.Sig, r.Flags, r.FormVersion, raw.Subrecords().Where(s => s.Sig != "EDID").ToList());
             });
         }
 
@@ -325,9 +356,7 @@ static class PatchLinks
             {
                 var number = U32(data, s);
                 var (file, local) = source.Decode(number);
-                if (local < FirstModId || numbers(file, local) == number) continue;
-                if (file == source.Name && !source.OwnFirsts.Contains(Source.FirstOf(number))) continue;   // no record is stored so
-                if (source.Exists(file, local)) suspects.Add(new(s, number, file));
+                if (numbers(file, local) != number && source.MayBeLink(number)) suspects.Add(new(s, number, file));
             }
             if (suspects.Count == 0) return new(source.Name, sig, null, null, []);
             var kept = written?.FirstOrDefault(w => w.Length == data.Length && SameBut(w, data, suspects));
@@ -436,7 +465,7 @@ static class PatchLinks
         // The source's own header, but for the flag that says its text is in string files.
         byte[] Header()
         {
-            var bytes = RawPlugin.ReadGroups(source.Plugin.Path, new HashSet<string>()).Header.Bytes.ToArray();
+            var bytes = RawPlugin.ReadGroups(source.FilePath!, new HashSet<string>()).Header.Bytes.ToArray();
             BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(8), U32(bytes, 8) & ~Flags.Localized);
             return bytes;
         }

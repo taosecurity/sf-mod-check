@@ -473,7 +473,7 @@ public static class TextCommand
         }
         try
         {
-            var (_, notCompared) = Overrides.FindItms(t.Mod, overrides, cache, Compared);
+            var (_, notCompared) = Overrides.FindItms(t.Mod, overrides, cache, stored: null, Compared);
             if (notCompared > 0)
                 pt.Unread.Add($"{Plural(notCompared, "override", "overrides")} couldn't be compared with the master version, so their strings are listed in full as \"{KindNoMaster}\"");
         }

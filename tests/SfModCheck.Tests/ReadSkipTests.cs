@@ -248,7 +248,7 @@ public class ReadSkipTests
         ReadRepair.Remember(mod, [], [holder.FormKey]);
         var cache = new IStarfieldModGetter[] { b }.ToImmutableLinkCache<IStarfieldMod, IStarfieldModGetter>();
         var handed = new List<FormKey>();
-        var (itms, notCompared) = Overrides.FindItms(mod, mod.EnumerateMajorRecords<ICellGetter>().ToList(), cache, (ov, _) => handed.Add(ov.FormKey));
+        var (itms, notCompared) = Overrides.FindItms(mod, mod.EnumerateMajorRecords<ICellGetter>().ToList(), cache, stored: null, (ov, _) => handed.Add(ov.FormKey));
         Assert.Empty(itms);
         Assert.Equal([changed.FormKey], handed);
         Assert.Equal(1, notCompared);

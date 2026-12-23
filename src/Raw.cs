@@ -18,6 +18,7 @@ public sealed unsafe class RawFile : IDisposable
 {
     readonly MemoryMappedFile? map;
     readonly MemoryMappedViewAccessor? view;
+    readonly System.Runtime.InteropServices.GCHandle pinned;
     readonly byte* p;
     public long Length { get; }
     public string Path { get; }
@@ -33,6 +34,15 @@ public sealed unsafe class RawFile : IDisposable
         p += view.PointerOffset;
     }
 
+    /// <summary>A plugin held in memory (0.36.1: clean's ITM passes); path is only its name.</summary>
+    public RawFile(byte[] bytes, string path)
+    {
+        Path = path;
+        Length = bytes.Length;
+        pinned = System.Runtime.InteropServices.GCHandle.Alloc(bytes, System.Runtime.InteropServices.GCHandleType.Pinned);
+        p = (byte*)pinned.AddrOfPinnedObject();
+    }
+
     public uint U32(long o) => *(uint*)(p + o);
     public int I32(long o) => *(int*)(p + o);
     public ushort U16(long o) => *(ushort*)(p + o);
@@ -43,6 +53,7 @@ public sealed unsafe class RawFile : IDisposable
     {
         if (view != null) { view.SafeMemoryMappedViewHandle.ReleasePointer(); view.Dispose(); }
         map?.Dispose();
+        if (pinned.IsAllocated) pinned.Free();
     }
 }
 

@@ -185,6 +185,7 @@ public static class Analyzer
     {
         bool withOfficial = officialTypes is not null && only is null;
         var result = new Analysis();
+        var allItms = new List<(ItmRecord Itm, ItmFields.Candidate? Stored)>();
         var onlySet = only is null ? null : new HashSet<string>(only, StringComparer.OrdinalIgnoreCase);
         var byName = plugins.ToDictionary(p => p.FileName, StringComparer.OrdinalIgnoreCase);
 
@@ -566,7 +567,7 @@ public static class Analyzer
             // This record's results are kept only once all of it is worked out (code review): a failure part way used to
             // leave some entries behind, and a reorder-cost key without its position, which stopped the final sort.
             var recLost = new List<LostChange>();
-            var recItms = new List<ItmRecord>();
+            var recItms = new List<(ItmRecord Itm, ItmFields.Candidate? Stored)>();
             var recCost = new List<((string Earlier, string Later) Pair, string Text)>();
             var recUnreadable = new List<string>();
             var recChanges = new List<FieldChange>();   // only with `only` (triage)
@@ -707,7 +708,12 @@ public static class Analyzer
                     && !ReadRepair.LostChildren(versions[i].Plugin.Mod, formKey))   // fix 21: its child was left out of the read
                 {
                     var r = versions[i].Rec;
-                    recItms.Add(new(versions[i].Plugin.FileName, formKey, r.Registration.ClassType.Name, SafeText.OneLine(r.EditorID)));
+                    // the version it is compared with in the files: its last master's, or the one the record starts from
+                    int b = i < origin ? origin : -1;
+                    for (int j = n - 1; j >= 0; j--)
+                        if (j != i && masters.Contains(versions[j].Plugin.Mod.ModKey) && (j < i || LoadOrderSetup.IsBlueprint(versions[j].Plugin.FileName))) { b = j; break; }
+                    recItms.Add((new(versions[i].Plugin.FileName, formKey, r.Registration.ClassType.Name, SafeText.OneLine(r.EditorID)),
+                        b < 0 ? null : new(versions[i].Plugin.FileName, r, versions[b].Rec, new HashSet<ModKey>(masters) { versions[b].Plugin.Mod.ModKey })));
                 }
             }
 
@@ -804,7 +810,7 @@ public static class Analyzer
                 }
 
             result.Lost.AddRange(recLost);
-            result.Itms.AddRange(recItms);
+            allItms.AddRange(recItms);
             // translation-only fields have their own MaxChanges, so they never push a real change out (code review 0.17.0)
             foreach (var ch in recChanges)
                 if ((ch.TranslationsOnly ? result.TranslationChanges : result.Changes.Count - result.TranslationChanges) < Analysis.MaxChanges)
@@ -864,6 +870,13 @@ public static class Analyzer
             if (own >= 0) result.Errors[own] += $"; {shortText}";
             else result.Errors.Add(text);
         }
+
+        // 0.36.1: an ITM whose fields Mutagen doesn't know differ in the files is none (ItmFields)
+        Where = "comparing the ITMs' stored fields";
+        var candidates = allItms.Select(i => i.Stored).OfType<ItmFields.Candidate>().ToList();
+        var changedItms = candidates.Count == 0 ? [] : ItmFields.Find(candidates, ItmFields.Sources(plugins,
+            p => candidates.Any(c => c.Plugin.Equals(p.FileName, StringComparison.OrdinalIgnoreCase) || c.Masters!.Contains(p.Mod.ModKey)))).Select(c => c.Of).ToHashSet();
+        result.Itms.AddRange(allItms.Where(i => i.Stored == null || !changedItms.Contains(i.Stored)).Select(i => i.Itm));
         Where = "sorting the results";   // the command sets the next step
 
         // Records were worked through one type at a time; put the results back in the order the records were found,

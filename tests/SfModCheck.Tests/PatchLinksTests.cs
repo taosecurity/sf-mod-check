@@ -21,7 +21,7 @@ public class PatchLinksTests
 
     /// <summary>Base.esm (full) with a misc item, a spell, an enchantment, a message, a load screen, a recipe with a condition,
     /// and one placed object in an interior cell and one in a worldspace.</summary>
-    sealed class Game : Sandbox
+    internal sealed class Game : Sandbox
     {
         public readonly string Data;
         public string Out => Path.Combine(Dir, "patch");
@@ -35,6 +35,7 @@ public class PatchLinksTests
             b.Keywords.AddNew("B_Keyword");
             var spell = b.Spells.AddNew("B_Spell"); spell.Name = "Spell"; spell.Description = "Words";
             var ench = b.ObjectEffects.AddNew("B_Ench"); ench.Name = "Ench";
+            b.Hazards.AddNew("B_Hazard").Name = "Hazard";
             var msg = b.Messages.AddNew("B_Msg"); msg.Name = "Title"; msg.Description = "Text";
             var screen = b.LoadScreens.AddNew("B_Screen"); screen.Description = "Words";
             var recipe = b.ConstructibleObjects.AddNew("B_Recipe"); recipe.Description = "Words";
@@ -120,10 +121,10 @@ public class PatchLinksTests
         public HashSet<string> Records => RawPlugin.Read(PatchFile).Records().Select(Edid).ToHashSet();
     }
 
-    static string Edid(BuildKit.RawRecord r) =>
+    internal static string Edid(BuildKit.RawRecord r) =>
         r.Subrecords().Where(s => s.Sig == "EDID").Select(s => System.Text.Encoding.ASCII.GetString(s.Data).TrimEnd('\0')).FirstOrDefault() ?? $"{r.FormId:X8}";
 
-    sealed class Builder(StarfieldMod mod, IStarfieldModGetter from)
+    internal sealed class Builder(StarfieldMod mod, IStarfieldModGetter from)
     {
         public StarfieldMod Mod => mod;
         public T Top<T>(string edid) where T : class, IMajorRecord

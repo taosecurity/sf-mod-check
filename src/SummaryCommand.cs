@@ -430,7 +430,8 @@ public static class SummaryCommand
         }
         try
         {
-            var (itms, notCompared) = Overrides.FindItms(t.Mod, overrides, cache, Compared);
+            var (itms, notCompared) = Overrides.FindItms(t.Mod, overrides, cache,
+                () => [.. ItmFields.Sources(lo.Plugins, p => p == t), .. ItmFields.Sources(lo.Plugins, p => p != t && closure.Contains(p.FileName))], Compared);
             s.NotCompared = notCompared;
             s.NoMaster = Math.Max(0, overrides.Count - pairs - notCompared);
             foreach (var r in itms)
