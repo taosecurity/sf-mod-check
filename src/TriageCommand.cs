@@ -4,7 +4,8 @@
 // It is triage, not a verdict: each finding is a NOTE (information) or a LOOK (worth a person's look), with the file and
 // the reason. It writes <out>\<mod>-triage.html, .txt and .json and nothing else (an archive is unpacked into a temp
 // folder that is always removed). It never uploads anything and never runs the mod's code.
-// Exit 0 = report written, 2 = bad input or setup. There is no "fail" exit.
+// Exit 0 = report written, 2 = bad input or setup. The report has no "fail" exit; only --fail-on-replaced (0.36.1,
+// ReplacedGate.cs) ends with 1, when the mod replaces a game file that the given text file doesn't name.
 // The sections live in TriageFiles.cs (files, replaces vanilla), TriageSwf.cs (menu files, 0.32.0), TriagePlugins.cs,
 // TriageScripts.cs and TriageBinaries.cs; the report writer in TriageReport.cs.
 using System.Diagnostics.CodeAnalysis;
@@ -286,7 +287,10 @@ public static class TriageCommand
 {
     public const string Usage =
         "usage: sf-mod-check triage <mod.zip | mod.7z | mod.rar | mod folder | plugin> [--game <folder>] [--out <folder>]\n" +
-        "                         [--manalyze <manalyze.exe>] [--quiet] [--verbose] [--log <file>]\n" +
+        "                         [--manalyze <manalyze.exe>] [--fail-on-replaced <text file>] [--quiet] [--verbose] [--log <file>]\n" +
+        "  --fail-on-replaced <text file>  fail (exit 1) when the mod replaces one of the game's own files and this text\n" +
+        "            file, such as the mod's description, doesn't name it, or when something couldn't be compared. A script\n" +
+        "            is named by its name, any other file by its file name. It also writes <mod>-triage-replaced.json.\n" +
         "  An ERROR of the check command's rules is a LOOK, quest-fragment-cast included (0.36.0); the two quest-stage\n" +
         "  WARNING rules run only in check.";
 
@@ -309,6 +313,8 @@ public static class TriageCommand
                 { What = "a folder for the report", Example = "triage-report", Output = true },
             new("--manalyze", "The path of manalyze.exe, to run Manalyze on each DLL and EXE as well, with its offline plugins only.", Accepts.File)
                 { What = "the path of manalyze.exe" },
+            new("--fail-on-replaced", "Fail when the mod replaces one of the game's own files and this text file, such as the mod's description, doesn't name it. It needs the mod's download or folder, not a plugin.", Accepts.File)
+                { What = "a text file that names the replaced game files", Example = "description.txt" },
             CommonOptions.Quiet with { Help = "Leave out the tool's name and version line, the summary line and the LOOK lines, which are all in the report." },
             CommonOptions.Verbose,
             CommonOptions.Log,
@@ -321,10 +327,12 @@ public static class TriageCommand
             new(OutputKind.Html, "--out") { File = "*-triage.html" },
             new(OutputKind.Text, "--out") { File = "*-triage.txt" },
             new(OutputKind.Json, "--out") { File = "*-triage.json" },
+            new(OutputKind.Json, "--out") { File = "*-triage-replaced.json", With = ["--fail-on-replaced"] },
         ],
         ExitCodes =
         [
             new(0, ExitResult.Ok, "The report was written. It can list things to look at."),
+            new(1, ExitResult.Attention, "With --fail-on-replaced: a replaced game file isn't named, or something couldn't be checked. The report was written."),
             new(2, ExitResult.Failed, "It could not run, so there is no report."),
         ],
     };
@@ -375,11 +383,12 @@ public static class TriageCommand
     {
         var o = new TriageOptions();
         bool quiet = false, verbose = false;
-        string? logFile = null, game = null;
+        string? logFile = null, game = null, namesFile = null;
         var reader = new OptionReader(Spec);
         reader.Value("--game", v => { game = v; });
         reader.Value("--out", v => { o.Out = v; });
         reader.Value("--manalyze", v => { o.Manalyze = v; });
+        reader.Value("--fail-on-replaced", v => { namesFile = v; });
         reader.Value("--log", v => { logFile = v; });
         reader.Switch("--verbose", () => verbose = true);
         reader.Switch("--quiet", () => quiet = true);
@@ -400,7 +409,7 @@ public static class TriageCommand
         }
         if (!quiet) Console.Error.WriteLine(byline);
         if (verbose) Log.ToStderr();
-        if (logFile != null && Log.ToFile(logFile) is { } logError) return CantRun(Log.FailWhy, logError);
+        if (logFile != null && Log.ToFile(logFile, namesFile == null ? [] : [(namesFile, "the --fail-on-replaced file")]) is { } logError) return CantRun(Log.FailWhy, logError);
         Log.Write($"sf-mod-check {version} triage on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}, .NET {Environment.Version}");
         Log.Write($"arguments: {string.Join(" ", a.Select(x => x.Contains(' ') ? $"\"{x}\"" : x))}");
 
@@ -443,6 +452,13 @@ public static class TriageCommand
             return CantRun($"{Shown(input)}: not a mod download or plugin",
                 $"can't triage {input}: give a .zip, .7z or .rar download, a mod folder, or a plugin (.esm .esp .esl).");
         Log.Write($"input: {kind} {Log.Describe(input)}");
+        if (namesFile != null)
+        {
+            if (kind == TriageInputKind.Plugin)
+                return CantRun("--fail-on-replaced needs the mod's download or folder",
+                    $"can't use --fail-on-replaced with one plugin, {input}: the mod's loose files wouldn't be compared. Give the mod's download or folder.");
+            if (ReplacedGate.ReadNames(namesFile, out var namesWhy) == null) return CantRun("the --fail-on-replaced file can't be used", namesWhy);
+        }
 
         // an example that works in any shell: a full path, not %USERPROFILE% (only cmd.exe expands it; third code review)
         var example = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) is { Length: > 0 } docs ? docs : Path.GetTempPath(), "Triage");
@@ -467,6 +483,9 @@ public static class TriageCommand
             return CantRun("the report folder can't be made", $"can't write the report to {outDir}: {e.Message} Give --out a folder you can write to.");
         }
         Log.Write($"report folder: {outDir}{(o.Out == null ? " (default)" : " (from --out)")}");
+        if (namesFile != null && ReportEndings.Append(ReplacedEnding).Any(e => OutGuard.SameFile(Path.Combine(outDir, ReportStem(Shown(input))) + e, namesFile)))
+            return CantRun("the --fail-on-replaced file is one this run writes",
+                $"can't use --fail-on-replaced {namesFile}: this run writes its report to that file. Give a file of your own, such as the mod's description.");
 
         // ---- unpack ----
         var work = Directory.CreateTempSubdirectory("sf-mod-check-triage-").FullName;
@@ -538,6 +557,13 @@ public static class TriageCommand
             var stem = Path.Combine(outDir, ReportStem(report.InputName));
             var written = report.WriteAll(stem);
             Log.Write($"written: {string.Join(", ", written)}");
+            ReplacedGate.Answer? gate = null;
+            if (namesFile != null)
+            {
+                gate = ReplacedGate.Check(new(ctx, namesFile));
+                File.WriteAllText(stem + ReplacedEnding, ReplacedGate.Json(gate), new System.Text.UTF8Encoding(false));
+                Log.Write($"written: {stem + ReplacedEnding}");
+            }
 
             int looks = report.Findings.Count(f => f.Level == TriageLevel.Look), notes = report.Findings.Count - looks;
             if (!quiet)
@@ -547,7 +573,22 @@ public static class TriageCommand
                     Console.WriteLine($"LOOK [{f.Section}] {(f.File != "" ? SafeText.OneLine(f.File) + ": " : "")}{SafeText.OneLine(f.Text)}");   // 0.29.0: names from the mod, one line each
                 foreach (var i in report.Incomplete) Console.WriteLine($"INCOMPLETE {SafeText.OneLine(i)}");
             }
-            Console.WriteLine($"RESULT: REPORT WRITTEN ({looks} to look at, {notes} notes{(report.Incomplete.Count > 0 ? $", {report.Incomplete.Count} sections incomplete" : "")}) {written[0]}");
+            var summary = $"REPORT WRITTEN ({looks} to look at, {notes} notes{(report.Incomplete.Count > 0 ? $", {report.Incomplete.Count} sections incomplete" : "")}) {written[0]}";
+            if (gate != null)
+            {
+                // --fail-on-replaced (0.36.1): the RESULT line is the gate's
+                if (!quiet)
+                {
+                    Console.WriteLine(summary);
+                    Console.WriteLine();
+                    Console.Write(ReplacedGate.Text(gate));
+                }
+                var (word, code) = gate.Outcome switch { ReplacedGate.Outcome.Pass => ("OK", 0), ReplacedGate.Outcome.NotNamed => ("NOT NAMED", 1), _ => ("NOT CHECKED", 1) };
+                Console.WriteLine($"RESULT: {word} ({ReplacedGate.Verdict(gate)}) {stem + ReplacedEnding}");
+                Log.Write($"result: {word}, exit code {code}");
+                return code;
+            }
+            Console.WriteLine($"RESULT: {summary}");
             Log.Write("result: report written, exit code 0");
             return 0;
         }
@@ -600,6 +641,10 @@ public static class TriageCommand
         ".esm" or ".esp" or ".esl" => TriageInputKind.Plugin,
         _ => null,
     };
+
+    /// <summary>What triage adds to ReportStem for each report file (TriageReport.WriteAll), and for --fail-on-replaced's.</summary>
+    static readonly string[] ReportEndings = [".html", ".txt", ".json"];
+    const string ReplacedEnding = "-replaced.json";
 
     /// <summary>"Some Mod-1.2.zip" -> "Some Mod-1.2"; a plugin keeps its extension in the name ("Foo.esm" -> "Foo.esm"),
     /// so a plugin's report never lands on top of its download's.</summary>

@@ -634,13 +634,14 @@ public sealed class VanillaIndex
             try
             {
                 var idx = ReadCache(file, key);
-                if (idx != null)
+                // an archive that couldn't be read (a lock, a permission) may be readable now, so such an index is built again (0.36.1)
+                if (idx != null && idx.Unreadable.Count == 0)
                 {
                     idx.CachePath = file; idx.Took = sw.Elapsed;
                     Log.Write($"vanilla index: read {file} ({idx.Count:N0} paths from {idx.Archives.Count} archives) in {sw.Elapsed.TotalSeconds:F2} s");
                     return loaded[memo] = idx;
                 }
-                Log.Write($"vanilla index: {file} is for other archives (a game update?), so it is built again");
+                Log.Write($"vanilla index: {file} is for other archives (a game update?) or lacks one that couldn't be read, so it is built again");
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or EndOfStreamException or ArgumentException or FormatException or OverflowException)
             {

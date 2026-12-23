@@ -327,8 +327,7 @@ public class TriageFilesTests
     {
         using var s = new Sandbox();
         var data = Game(s, ("Starfield - Misc.ba2", Names("scripts\\a.pex", "meshes\\b.nif")),
-                           ("ShatteredSpace - Main01.ba2", Names("scripts\\c.pex")),
-                           ("Starfield - Broken.ba2", T("damaged, not BTDX at all......")));
+                           ("ShatteredSpace - Main01.ba2", Names("scripts\\c.pex")));
         VanillaIndex.ForgetLoaded();
         var first = VanillaIndex.Get(data);
         Assert.True(first.Built);
@@ -336,7 +335,7 @@ public class TriageFilesTests
         Assert.Equal("Starfield - Misc.ba2", first.ArchiveOf("Scripts/A.pex"));
         Assert.Equal("ShatteredSpace - Main01.ba2", first.ArchiveOf("scripts\\c.pex"));
         Assert.Null(first.ArchiveOf("scripts\\nothere.pex"));
-        Assert.Equal("Starfield - Broken.ba2", Assert.Single(first.Unreadable).Archive);
+        Assert.Empty(first.Unreadable);
         Assert.NotNull(first.CachePath);
         Assert.StartsWith(Path.Combine(s.Dir, "cache", "vanilla-index"), first.CachePath);
 
@@ -345,7 +344,6 @@ public class TriageFilesTests
         Assert.False(second.Built);
         Assert.Equal(first.CachePath, second.CachePath);
         Assert.Equal("ShatteredSpace - Main01.ba2", second.ArchiveOf("scripts\\c.pex"));
-        Assert.Single(second.Unreadable);
 
         // a game update: an archive's size and time change, so the index is built again and the old cache removed
         File.WriteAllBytes(Path.Combine(data, "ShatteredSpace - Main01.ba2"), Names("scripts\\c.pex", "scripts\\d.pex"));
@@ -362,6 +360,28 @@ public class TriageFilesTests
         var fourth = VanillaIndex.Get(data);
         Assert.True(fourth.Built);
         Assert.Equal(4, fourth.Count);
+    }
+
+    [Fact]
+    public void An_index_that_lacks_an_archive_is_built_again_so_the_archive_counts_once_it_can_be_read()
+    {
+        using var s = new Sandbox();
+        var data = Game(s, ("Starfield - Misc.ba2", Names("scripts\\a.pex")), ("Starfield - Broken.ba2", T("damaged, not BTDX at all......")),
+                           ("Starfield - Locked.ba2", Names("scripts\\b.pex")));
+        var locked = Path.Combine(data, "Starfield - Locked.ba2");
+        VanillaIndex.ForgetLoaded();
+        // FileShare.None stops other readers on Windows only; the damaged archive shows the same on every system
+        using (File.Open(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var first = VanillaIndex.Get(data);
+            Assert.Contains(first.Unreadable, u => u.Archive == "Starfield - Broken.ba2");
+            if (OperatingSystem.IsWindows()) Assert.Contains(first.Unreadable, u => u.Archive == "Starfield - Locked.ba2");
+        }
+        VanillaIndex.ForgetLoaded();
+        var second = VanillaIndex.Get(data);
+        Assert.True(second.Built);
+        Assert.Equal("Starfield - Broken.ba2", Assert.Single(second.Unreadable).Archive);
+        Assert.Equal("Starfield - Locked.ba2", second.ArchiveOf("scripts\\b.pex"));
     }
 
     [Fact]
