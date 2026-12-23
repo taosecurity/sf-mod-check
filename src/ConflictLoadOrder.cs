@@ -128,6 +128,10 @@ public class LoadOrderSetup
         RecordsNotRead += records;
     }
 
+    /// <summary>The plugins the game may load that aren't in Plugins, because they (or a master) can't be read or a master
+    /// is missing, with the reason (0.36.1: patch says which plugins it was built without).</summary>
+    public List<NotCompared> NotLoaded { get; } = new();
+
     /// <summary>"2 load-order problems", and ", 3 records not read in full" when there are any.</summary>
     public string ProblemCounts => $"{Problems.Count} load-order problems{NotReadPart}";
 
@@ -274,6 +278,12 @@ public class LoadOrderSetup
         // Open in order, pulling any master forward if it is listed later; plugins with missing masters are skipped.
         var opened = new Dictionary<string, PluginInfo>(StringComparer.OrdinalIgnoreCase);
         var skipped = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Skip(string name, string why)
+        {
+            setup.AddProblem($"{name}: {why}");
+            setup.NotLoaded.Add(new(name, why));
+            skipped.Add(name);
+        }
         bool Open(string name, Stack<string> chain)
         {
             if (opened.ContainsKey(name)) return true;
@@ -283,8 +293,7 @@ public class LoadOrderSetup
             try { masters = ModHeaderMasters(path); }
             catch (Exception e) when (Fatal.Recoverable(e))   // unreadable, or a damaged header (sizes past the end): skip it, not the run (0.5.0)
             {
-                setup.AddProblem($"{name}: cannot be read ({e.GetType().Name}), plugin skipped; run sf-mod-check check on it for details");
-                skipped.Add(name);
+                Skip(name, $"cannot be read ({e.GetType().Name}), plugin skipped; run sf-mod-check check on it for details");
                 return false;
             }
             chain.Push(name);
@@ -296,8 +305,7 @@ public class LoadOrderSetup
                 var inOrder = wanted.Contains(m, StringComparer.OrdinalIgnoreCase);
                 if (!inOrder || !Open(m, chain))
                 {
-                    setup.AddProblem($"{name}: master {m} is {(inOrder ? "unloadable" : "missing or inactive")}, plugin skipped");
-                    skipped.Add(name);
+                    Skip(name, $"master {m} is {(inOrder ? "unloadable" : "missing or inactive")}, plugin skipped");
                     chain.Pop();
                     return false;
                 }
@@ -334,8 +342,7 @@ public class LoadOrderSetup
             }
             catch (Exception e) when (Fatal.Recoverable(e))   // a damaged plugin is skipped, not the whole run (0.5.0)
             {
-                setup.AddProblem($"{name}: cannot be opened ({e.GetType().Name}: {e.Message.Split('\n')[0]}), plugin skipped; run sf-mod-check check on it for details");
-                skipped.Add(name);
+                Skip(name, $"cannot be opened ({e.GetType().Name}: {e.Message.Split('\n')[0]}), plugin skipped; run sf-mod-check check on it for details");
                 return false;
             }
             var info = new PluginInfo(opened.Count, name, IsOfficial(name), masters, mod) { Path = path, ReadWarnings = readWarnings };

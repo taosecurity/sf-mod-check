@@ -47,6 +47,9 @@ public record FieldChange(string Plugin, FormKey FormKey, string RecordType, str
     public bool TranslationsOnly { get; init; }
 }
 
+/// <summary>Something of one plugin that couldn't be compared, so a conflict with it may be missing from the results.</summary>
+public record NotCompared(string Plugin, string Why);
+
 public class Analysis
 {
     public int RecordsOverriddenByMods;
@@ -58,6 +61,9 @@ public class Analysis
     public Dictionary<(string Earlier, string Later), List<string>> ReorderCost { get; } = new();
     public Dictionary<string, int> UnreadableFields { get; } = new();
     public List<string> Errors { get; } = new();
+    // patch (0.36.1): what could hide a lost change in this run, by plugin. Errors says most of it too, but it also lists
+    // problems that hide nothing here, and it doesn't name the plugin of a field that can't be read.
+    public List<NotCompared> NotCompared { get; } = new();
     // triage (0.8.0): with Run's `only` set, the fields those plugins changed on purpose (at most MaxChanges; the rest
     // are counted in ChangesNotListed). Empty without it. 0.17.0: translation-only fields have a MaxChanges of their own
     // (TranslationChanges counts them, TranslationChangesNotListed the ones past it).
@@ -222,14 +228,16 @@ public static class Analyzer
         // error text alone can't tell two groups apart, so it isn't used (code review).
         var reported = new HashSet<(string Plugin, string Record, string Why)>();
         var reportedTypes = new HashSet<(string Plugin, string What)>();
-        void ReadProblem(PluginInfo p, string what, Exception e)
+        void ReadProblem(PluginInfo p, string what, Exception e, bool mayHide = false)
         {
             while (e is System.Reflection.TargetInvocationException { InnerException: { } inner }) e = inner;   // a group property's getter
             var why = Impact.Summary(e);
             var at = RecordOf(e);
             var plugin = p.FileName.ToLowerInvariant();
             if (!reportedTypes.Add((plugin, what)) | (at.Length > 0 && !reported.Add((plugin, at, why)))) return;
-            result.Errors.Add($"{p.FileName}: could not read its {what} records{(at.Length > 0 ? $" (at {at})" : "")}, so its changes to them were not checked ({why})");
+            var text = $"could not read its {what} records{(at.Length > 0 ? $" (at {at})" : "")}, so its changes to them were not checked ({why})";
+            result.Errors.Add($"{p.FileName}: {text}");
+            if (mayHide) result.NotCompared.Add(new(p.FileName, text));
         }
         foreach (var p in plugins.Where(p => !p.Official && (onlySet is null || onlySet.Contains(p.FileName))))
         {
@@ -239,7 +247,7 @@ public static class Analyzer
             // listed under "Tool limits hit". Records read before the failure stay (TryAdd keeps them once).
             // 0.26.0: the read with its per-group fallback is RecordWalk.Each, shared with overrides
             Where = $"reading {p.FileName}";
-            if (!RecordWalk.Each(p, rec => AddTargets(p, rec), (what, e) => ReadProblem(p, what, e)))
+            if (!RecordWalk.Each(p, rec => AddTargets(p, rec), (what, e) => ReadProblem(p, what, e, mayHide: true)))
                 collectFailed.Add(p.FileName);
         }
         result.RecordsOverriddenByMods = targets.Count;
@@ -323,7 +331,7 @@ public static class Analyzer
                         if (e.By.Count == 0 || e.By[^1] != p) e.By.Add(p);
                     }
                 }
-                catch (Exception e) when (Fatal.Recoverable(e)) { ReadProblem(p, "official override", e); }
+                catch (Exception e) when (Fatal.Recoverable(e)) { ReadProblem(p, "official override", e, mayHide: true); }
                 if (OverMemory()) throw MemoryStop($"finding the records {p.FileName} overrides");
             }
             int added = 0;
@@ -394,6 +402,37 @@ public static class Analyzer
                 if (!leftOut.TryGetValue(fk, out var by)) leftOut[fk] = by = new();
                 by.Add(p);
             }
+        // 0.36.1: a record that a compared plugin changes, in a copy Mutagen can't read, is no target when no other
+        // compared plugin changes it, so no pass below counts it. It can hide a conflict only when another plugin
+        // changes the record too: an official one, or with `only` any other mod.
+        var unseen = plugins.Where(p => !p.Official && (onlySet is null || onlySet.Contains(p.FileName)))
+            .Select(p => (Plugin: p, Keys: ReadRepair.LeftOutOf(p.Mod).Where(fk => fk.ModKey != p.Mod.ModKey && !targets.ContainsKey(fk)).ToHashSet()))
+            .Where(u => u.Keys.Count > 0).ToList();
+        if (unseen.Count > 0)
+        {
+            var changedBy = unseen.SelectMany(u => u.Keys).Distinct().ToDictionary(fk => fk, _ => new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            foreach (var p in plugins.Where(p => p.Masters.Count > 0))
+            {
+                Where = $"reading {p.FileName} to see which unreadable records it changes too";
+                try
+                {
+                    foreach (var fk in p.Mod.EnumerateMajorRecords().Select(r => r.FormKey).Concat(ReadRepair.LeftOutOf(p.Mod)))
+                        if (fk.ModKey != p.Mod.ModKey && changedBy.TryGetValue(fk, out var by)) by.Add(p.FileName);
+                }
+                catch (Exception e) when (Fatal.Recoverable(e)) { foreach (var by in changedBy.Values) by.Add(p.FileName); }   // can't tell: it may
+                if (OverMemory()) throw MemoryStop(Where);
+            }
+            foreach (var (p, keys) in unseen)
+                if (keys.Count(fk => changedBy[fk].Any(q => !q.Equals(p.FileName, StringComparison.OrdinalIgnoreCase))) is > 0 and var both)
+                    result.NotCompared.Add(new(p.FileName, $"{both} record{(both == 1 ? "" : "s")} that another plugin changes too {(both == 1 ? "was" : "were")} not compared, because Mutagen can't read its {(both == 1 ? "copy" : "copies")}"));
+        }
+        // fields that couldn't be read or compared, by plugin and field (0.36.1): the records they are in
+        var unreadFields = new Dictionary<(string Plugin, string Field), List<FormKey>>();
+        void FieldNotCompared(string plugin, string field, FormKey record)
+        {
+            if (!unreadFields.TryGetValue((plugin, field), out var list)) unreadFields[(plugin, field)] = list = new();
+            if (!list.Contains(record)) list.Add(record);
+        }
         foreach (var group in pairs.GroupBy(t => t.Item2).OrderBy(g => g.Key.Name, StringComparer.Ordinal))
         {
             var type = group.Key;
@@ -531,6 +570,15 @@ public static class Analyzer
             var recCost = new List<((string Earlier, string Later) Pair, string Text)>();
             var recUnreadable = new List<string>();
             var recChanges = new List<FieldChange>();   // only with `only` (triage)
+            // 0.36.1: the whole record was skipped, so each mod that changes it is named (official plugins only when
+            // no mod does). With fewer than two changed copies there was nothing to lose.
+            void RecordNotCompared(string why)
+            {
+                if (versions.Count < 3) return;
+                var changers = versions.Any(v => !v.Plugin.Official) ? versions.Where(v => !v.Plugin.Official) : versions.Skip(1);
+                foreach (var v in changers)
+                    result.NotCompared.Add(new(v.Plugin.FileName, $"{formKey} ({Impact.TypeName(TypeShort(type))}) was not compared ({why})"));
+            }
             // A record whose versions can't be compared is skipped and listed, not the whole run (0.5.1; reads are lazy,
             // so a damaged field can throw anywhere below).
             try
@@ -540,6 +588,7 @@ public static class Analyzer
             if (versions.Any(v => v.Rec.GetType() != recType))
             {
                 result.Errors.Add($"{formKey}: record type differs between plugins, skipped");
+                RecordNotCompared("its record type differs between plugins");
                 continue;
             }
             var fields = FieldCompare.Fields(recType);
@@ -553,6 +602,14 @@ public static class Analyzer
             {
                 recUnreadable.Add($"{r.Registration.ClassType.Name}.{field}");
             }
+            // 0.36.1: names the plugin whose value of field f can't be read, of the versions just compared (the first of
+            // them when neither fails on its own)
+            void NotComparedField(int f, int i, int other)
+            {
+                if (versions.Count < 3) return;   // one changed copy and the original: nothing to lose
+                var bad = new[] { i, other }.Where(v => v >= 0 && FullRead.CannotRead(vals[v, f])).DefaultIfEmpty(i);
+                foreach (var v in bad) FieldNotCompared(versions[v].Plugin.FileName, $"{TypeShort(type)}.{fields[f].Name}", formKey);
+            }
             for (int i = 0; i < n; i++)
                 for (int f = 0; f < nf; f++)
                 {
@@ -561,6 +618,7 @@ public static class Analyzer
                     {
                         unsure[i] = true;
                         Unreadable(versions[i].Rec, fields[f].Name);
+                        if (n > 2) FieldNotCompared(versions[i].Plugin.FileName, $"{TypeShort(type)}.{fields[f].Name}", formKey);
                     }
                 }
             // A middle plugin is safe to leave out only if a later full version beats it on every field; one whose field
@@ -616,7 +674,7 @@ public static class Analyzer
                     var baseVal = b >= 0 ? vals[b, f] : null;
                     bool same, failed = false;
                     try { same = FieldCompare.DeepEq(vals[i, f], baseVal, 0); }
-                    catch (Exception err) when (Fatal.Recoverable(err)) { same = true; failed = true; unsure[i] = true; Unreadable(versions[i].Rec, fields[f].Name); }
+                    catch (Exception err) when (Fatal.Recoverable(err)) { same = true; failed = true; unsure[i] = true; Unreadable(versions[i].Rec, fields[f].Name); NotComparedField(f, i, b); }
                     if (!same) intended[i].Add(f);
                     // a field the comparison couldn't read is counted once above and gets no detail (code review 0.17.0)
                     if (!failed && onlySet is not null && onlySet.Contains(versions[i].Plugin.FileName))
@@ -675,7 +733,7 @@ public static class Analyzer
                     if (winnerMasters.Contains(loser.Mod.ModKey)) continue;   // winner saw this plugin and decided
                     bool same;
                     try { same = FieldCompare.DeepEq(vals[i, f], vals[k, f], 0); }
-                    catch (Exception err) when (Fatal.Recoverable(err)) { same = true; Unreadable(versions[i].Rec, fields[f].Name); }   // counted in Tool limits (0.5.0)
+                    catch (Exception err) when (Fatal.Recoverable(err)) { same = true; Unreadable(versions[i].Rec, fields[f].Name); NotComparedField(f, i, k); }   // counted in Tool limits (0.5.0)
                     if (same) continue;
                     lostByPair.TryAdd((i, k), new());
                     // The base game value: the first version that supplies this field (normally the defining plugin).
@@ -771,6 +829,7 @@ public static class Analyzer
             {
                 result.Errors.Add($"{formKey} ({Impact.TypeName(TypeShort(type))}): could not compare its versions in {string.Join(", ", versions.Select(v => v.Plugin.FileName))}, " +
                                   $"so it was skipped ({Impact.Summary(e)})");
+                RecordNotCompared(Impact.Summary(e));
             }
             finally
             {
@@ -781,17 +840,24 @@ public static class Analyzer
                 // record clears it at the top of the loop
             }
         }
+            void Counted(string p, string text)
+            {
+                result.Errors.Add($"{p}: {text}");
+                result.NotCompared.Add(new(p, text));
+            }
             foreach (var (p, count) in notCompared)
-                result.Errors.Add($"{p}: {count} other {Impact.TypeName(TypeShort(type))} record{(count == 1 ? " was" : "s were")} not compared, " +
+                Counted(p, $"{count} other {Impact.TypeName(TypeShort(type))} record{(count == 1 ? " was" : "s were")} not compared, " +
                                   $"because {p} may change {(count == 1 ? "it" : "them")} too but its {Impact.TypeName(TypeShort(type))} records could not all be read");
             foreach (var (p, count) in comparedWithout)
-                result.Errors.Add($"{p}: {count} other {Impact.TypeName(TypeShort(type))} record{(count == 1 ? " was" : "s were")} compared without its version: " +
+                Counted(p, $"{count} other {Impact.TypeName(TypeShort(type))} record{(count == 1 ? " was" : "s were")} compared without its version: " +
                                   $"{p} may change {(count == 1 ? "it" : "them")} too, but its {Impact.TypeName(TypeShort(type))} records could not all be read, " +
                                   $"so its own entries (a change a later plugin overrides, an ITM, a reorder cost) are not listed");
             foreach (var (p, count) in notComparedType)
-                result.Errors.Add($"{p}: {count} other {Impact.TypeName(TypeShort(type))} record{(count == 1 ? " was" : "s were")} not compared, " +
+                Counted(p, $"{count} other {Impact.TypeName(TypeShort(type))} record{(count == 1 ? " was" : "s were")} not compared, " +
                                   $"because {p} may hold the first version of {(count == 1 ? "it" : "them")} as another record type, but its records' types could not all be read");
         }
+        foreach (var ((plugin, field), records) in unreadFields)
+            result.NotCompared.Add(new(plugin, $"{field} could not be read or compared in {records.Count} record{(records.Count == 1 ? "" : "s")} ({string.Join(", ", records.Take(5))}{(records.Count > 5 ? $" and {records.Count - 5} more" : "")})"));
         foreach (var (p, text, shortText) in typeProblems)
         {
             var own = result.Errors.FindIndex(e => e.StartsWith($"{p.FileName}: could not read its ", StringComparison.Ordinal));

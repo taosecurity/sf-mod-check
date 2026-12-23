@@ -186,7 +186,7 @@ public class PartialDefaultFieldTests
         using var s = new Sandbox();
         var (output, said) = RunPatch(s, m => m.Notes, (key, who) => new Note(key, StarfieldRelease.Starfield)
         { EditorID = "PD_Note", Name = who, Weight = who == "Thin" ? 7 : 1, Data = new NoteVoice() }, "EDID", "DATA");
-        Assert.Contains("1 records not built, 1 to do by hand (report: ", said);
+        Assert.Contains("1 records not built, 1 to do by hand, 1 plugin not fully compared (report: ", said);
         Assert.Contains("PD_Note", File.ReadAllText(Path.Combine(output, "patch-report.md")).Replace("\\", ""));
         Assert.False(File.Exists(Path.Combine(output, "ConflictPatch.esm")));
     }

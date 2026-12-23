@@ -238,7 +238,7 @@ public class PatchTests
         game.Mod("ModC.esm", (m, b) => Misc(m, b).Weight = 7);
         PatchCellsTests.MakeUnreadable(Path.Combine(game.Data, "ModC.esm"), "MISC");
         var (code, stdout, stderr) = game.Patch(["Base.esm", "ModA.esm", "ModB.esm", "ModC.esm"], "--pick", "000800:Base.esm:Value=ModA.esm");
-        Assert.True(code == 0, stdout + stderr);
+        Assert.True(code == 2, stdout + stderr);   // 0.36.1: ModC is not fully compared
         Assert.False(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")), stdout + stderr);
         Assert.Contains("Mutagen can't read ModC.esm's copy", stdout + stderr);
     }
@@ -260,10 +260,84 @@ public class PatchTests
         File.WriteAllBytes(path, bytes);
         Assert.ThrowsAny<Exception>(() => Assert.Single(game.Open(path).MiscItems).XALG);
 
+        Compared(game, game.Patch(["Base.esm", "ModM.esm"]));   // nobody else changes the item: no conflict can be missing
         var (code, stdout, stderr) = game.Patch(["Base.esm", "ModM.esm", "ModA.esm", "ModB.esm"]);
-        Assert.True(code == 0, stdout + stderr);
+        Assert.True(code == 2, stdout + stderr);   // 0.36.1: what ModM did to that field, and may have lost, can't be seen
         var report = File.ReadAllText(Path.Combine(game.Out, "patch-report.md"));
+        Assert.Contains("- ModM.esm: MiscItem.XALG could not be read or compared in 1 record (000800:Base.esm)", report);
         Assert.True(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")), report);
+        var misc = Assert.Single(game.Open(Path.Combine(game.Out, "ConflictPatch.esm")).MiscItems);
+        Assert.Equal((10, 2f), (misc.Value, misc.Weight));
+    }
+
+    /// <summary>0.36.1: the run missed something, and the RESULT line, the report and the exit code say so.</summary>
+    static void NotFullyCompared(Game game, (int Code, string Stdout, string Stderr) run, string plugin, string why)
+    {
+        Assert.StartsWith("RESULT: OK, ", ExeTests.ResultLine(run.Stdout));
+        Assert.Contains(", 1 plugin not fully compared", ExeTests.ResultLine(run.Stdout));
+        var report = File.ReadAllText(Path.Combine(game.Out, "patch-report.md"));
+        Assert.Contains("## Not fully compared (1 plugin)", report);
+        Assert.Contains($"- {plugin}: {why}", report);
+        Assert.Equal(2, run.Code);
+    }
+
+    static void Compared(Game game, (int Code, string Stdout, string Stderr) run)
+    {
+        Assert.True(run.Code == 0, run.Stdout + run.Stderr);
+        Assert.StartsWith("RESULT: OK, ", ExeTests.ResultLine(run.Stdout));
+        Assert.DoesNotContain("ully compared", run.Stdout + File.ReadAllText(Path.Combine(game.Out, "patch-report.md")));
+    }
+
+    // 0.36.1 (check CR19, N3): an ordinary conflict on an item whose copy in ModC can't be read was left out, and with --quiet
+    // nothing said so. A run that this copy can't touch still ends with exit code 0.
+    [Fact]
+    public void A_conflict_left_out_because_of_an_unreadable_copy_is_named()
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
+        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
+        game.Mod("ModC.esm", (m, b) => Misc(m, b).Value = 7);
+        game.Mod("ModD.esm", (m, b) => Misc(m, b, "B_Misc2").Value = 70);
+        game.Mod("ModE.esm", (m, b) => Misc(m, b, "B_Misc2").Weight = 30);
+        PatchCellsTests.MakeUnreadable(Path.Combine(game.Data, "ModC.esm"), "MISC");
+        string[] all = ["Base.esm", "ModA.esm", "ModB.esm", "ModC.esm", "ModD.esm", "ModE.esm"];
+        NotFullyCompared(game, game.Patch(all, "--only", "ModA.esm"), "ModC.esm", "1 other misc item record was not compared");
+        NotFullyCompared(game, game.Patch(all, "--only", "ModC.esm"), "ModC.esm", "1 record that another plugin changes too was not compared");
+        Compared(game, game.Patch(all, "--only", "ModD.esm"));
+        Compared(game, game.Patch(["Base.esm", "ModC.esm", "ModD.esm", "ModE.esm"]));   // nobody else changes that item
+        NotFullyCompared(game, game.Patch(all), "ModC.esm", "1 other misc item record was not compared");
+        var misc = Assert.Single(game.Open(Path.Combine(game.Out, "ConflictPatch.esm")).MiscItems);   // the rest is patched
+        Assert.Equal(("B_Misc2", 70, 30f), (misc.EditorID, misc.Value, misc.Weight));
+    }
+
+    [Fact]
+    public void An_unreadable_record_of_a_mods_own_does_not_count()
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
+        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
+        game.Mod("ModOwn.esm", (m, b) => m.MiscItems.AddNew("Own_Misc").Value = 3);
+        PatchCellsTests.MakeUnreadable(Path.Combine(game.Data, "ModOwn.esm"), "MISC");
+        Compared(game, game.Patch(["Base.esm", "ModA.esm", "ModB.esm", "ModOwn.esm"]));
+    }
+
+    [Fact]
+    public void A_plugin_that_cant_be_opened_is_named_and_the_rest_is_patched()
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
+        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
+        File.WriteAllBytes(Path.Combine(game.Data, "ModC.esm"), [1, 2, 3]);
+        using (var g = new GameData(game.Data))
+        {
+            var needsA = Plugin.New("ModNeedsA.esm", PluginStyle.Light, "test", "made-up mod");
+            Misc(needsA, g.Open("Base.esm")).Keywords!.Add(new FormKey(g.Open("ModA.esm").ModKey, 0x800).ToLink<IKeywordGetter>());
+            PluginWriter.Write(needsA, game.Data, g, NoGap);
+        }
+        NotFullyCompared(game, game.Patch(["Base.esm", "ModB.esm", "ModNeedsA.esm"]), "ModNeedsA.esm", "master ModA.esm is missing or inactive");
+        // a line for a plugin that isn't there: the game loads nothing for it either
+        Compared(game, game.Patch(["Base.esm", "ModA.esm", "ModB.esm", "ModGone.esm"]));
+        NotFullyCompared(game, game.Patch(["Base.esm", "ModA.esm", "ModB.esm", "ModC.esm"]), "ModC.esm", "cannot be read");
         var misc = Assert.Single(game.Open(Path.Combine(game.Out, "ConflictPatch.esm")).MiscItems);
         Assert.Equal((10, 2f), (misc.Value, misc.Weight));
     }

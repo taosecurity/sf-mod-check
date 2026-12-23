@@ -1034,10 +1034,43 @@ public class PatchCellsTests
         game.Mod("ModA.esm", (m, b, c) => Move(Game.RefIn(m, c, game.RefInterior)));
         game.Mod("ModB.esm", (m, b, c) => Game.RefIn(m, c, game.RefInterior).Scale = 2);
         var (code, stdout, stderr) = game.Patch("Base.esm", "ModC.esm", "ModA.esm", "ModB.esm");
-        Assert.True(code == 0, stdout + stderr);
+        Assert.True(code == 2, stdout + stderr);   // 0.36.1: what ModC changed in the cell, and lost, can't be seen
+        Assert.Contains(" records not built, 1 plugin not fully compared, ", ExeTests.ResultLine(stdout));
         var cell = Assert.Single(game.OpenPatch().EnumerateMajorRecords<ICellGetter>());
         Assert.Single(cell.Components);
         Assert.Single(cell.Temporary);
+    }
+
+    /// <summary>0.36.1 (check CR19, N1): ModC holds only an exterior cell Mutagen can't read, so the object that ModA and
+    /// ModB change in an interior cell isn't compared. 0.36.0 ended "OK, nothing to patch" with exit code 0 and its report
+    /// didn't name ModC. When the cell can be read, the object is patched and the run ends with 0.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_unreadable_exterior_cell_is_named_when_it_stops_the_comparison(bool unreadable)
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b, c) => Move(Game.RefIn(m, c, game.RefInterior)));
+        game.Mod("ModB.esm", (m, b, c) => Game.RefIn(m, c, game.RefInterior).Scale = 2);
+        game.Mod("ModC.esm", (m, b, c) => Game.CellIn(m, c, game.Exterior).WaterHeight = 7);
+        if (unreadable) MakeUnreadable(Path.Combine(game.Data, "ModC.esm"), "CELL");
+        var (code, stdout, stderr) = game.Patch("Base.esm", "ModA.esm", "ModB.esm", "ModC.esm");
+        var (result, report) = (ExeTests.ResultLine(stdout), File.ReadAllText(Path.Combine(game.Out, "patch-report.md")));
+        Assert.StartsWith("RESULT: OK, ", result);
+        if (unreadable)
+        {
+            Assert.Contains(" records not built, 1 plugin not fully compared (report: ", result);
+            Assert.Contains("## Not fully compared (1 plugin)", report);
+            Assert.Contains("- ModC.esm: could not read its world records", report);
+            Assert.Contains("- ModC.esm: 1 other placed object record was not compared", report);
+            Assert.Equal(2, code);
+        }
+        else
+        {
+            Assert.DoesNotContain("ully compared", result + report);
+            Assert.True(code == 0, stdout + stderr);
+            Assert.Contains(game.OpenPatch().EnumerateMajorRecords<IPlacedObjectGetter>(), r => r.FormKey == game.RefInterior && r.Scale == 2);
+        }
     }
 
     // 0.36.0, code review round 7: a parent whose last partial copy holds a field whole was refused because an older

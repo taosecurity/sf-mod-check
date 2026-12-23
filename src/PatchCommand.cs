@@ -18,7 +18,8 @@
 //                      [--include-official] [--max-memory <GB>] [--quiet] [--verbose] [--log <file>]
 // --include-official (0.10.0, off by default) also restores changes one official plugin loses to another.
 // Exit 0 = patch written (or nothing to patch), 1 = written, but reading it back found a difference (don't use it),
-// 2 = could not run, or (0.36.1) the run is OK but left out records to do by hand, 3 = stopped at --max-memory.
+// 2 = could not run, or (0.36.1) the run is OK but left out records to do by hand or couldn't compare every plugin in
+// full, 3 = stopped at --max-memory.
 // Every run ends with one RESULT line.
 using System.Collections;
 using System.Diagnostics;
@@ -85,7 +86,7 @@ public static class PatchCommand
         [
             new(0, ExitResult.Ok, "The patch was written, or there was nothing to patch."),
             new(1, ExitResult.Failed, "Reading the patch back found a difference, so don't use it."),
-            new(2, ExitResult.Failed, "It could not run, or it left out records to do by hand. The RESULT line then says OK, and the patch holds the rest."),
+            new(2, ExitResult.Failed, "It could not run, or it left out records to do by hand or couldn't compare every plugin in full. In those two cases the RESULT line says OK, and the patch holds the rest."),
             new(3, ExitResult.Failed, "It stopped at --max-memory, so no patch was written."),
         ],
     };
@@ -478,6 +479,8 @@ public static class PatchCommand
                 return 2;
             }
             plan.IncludeOfficial = includeOfficial;
+            plan.NotCompared.AddRange(lo.NotLoaded.Concat(analysis.NotCompared));
+            foreach (var n in plan.NotCompared) Log.Write($"patch: not fully compared: {n.Plugin}: {SafeText.OneLine(n.Why)}");
             foreach (var pk in picks.Where(pk => !pk.Used))
                 Console.Error.WriteLine(NotUsedWarning(pk));
             foreach (var pk in picks.Where(pk => pk.Used && pk.Overruled is not null))
@@ -489,6 +492,10 @@ public static class PatchCommand
             // 0.36.1 (the user's answer of 2026-12-22): a run that refused records says how many and ends with exit code 2
             int byHand = plan.NotBuilt.Count(n => n.ByHand);
             var byHandText = byHand == 0 ? "" : $", {byHand} to do by hand";
+            // and so does a run that couldn't compare some plugins in full: a lost change may be missing from the patch
+            var incomplete = plan.NotFullyCompared;
+            if (incomplete > 0) byHandText += $", {PluginCount(incomplete)} not fully compared";
+            int okCode = byHand == 0 && incomplete == 0 ? 0 : 2;
             var reportPath = Path.Combine(outDir, "patch-report.md");
             var patchPath = Path.Combine(outDir, name);
             var withPatchTxt = Path.Combine(outDir, "Plugins-with-patch.txt");
@@ -505,7 +512,7 @@ public static class PatchCommand
                 resultPrinted = true;
                 Console.WriteLine($"RESULT: OK, nothing to patch: {plan.Forwarded} forwardable fields, {plan.NotBuilt.Count} records not built{inPartText}{byHandText} " +
                                   $"(report: {reportPath}; {sw.Elapsed.TotalSeconds:F0} s)");
-                return byHand == 0 ? 0 : 2;
+                return okCode;
             }
 
             Analyzer.Where = $"writing {patchPath}";
@@ -530,7 +537,7 @@ public static class PatchCommand
                               $"{choiceKept} choice{(choiceKept == 1 ? "" : "s")} kept the winner's value, {plan.NotBuilt.Count} record{(plan.NotBuilt.Count == 1 ? "" : "s")} not built{inPartText}{byHandText}, " +
                               $"{masters.Count} masters (report: {reportPath}; {sw.Elapsed.TotalSeconds:F0} s)");
             Fatal.AfterResult(() => Log.Write($"result: {plan.Records.Count} records, {plan.Forwarded} forwarded, {mismatches.Count} read-back differences, {sw.Elapsed.TotalSeconds:F1} s"));
-            return mismatches.Count > 0 ? 1 : byHand == 0 ? 0 : 2;
+            return mismatches.Count > 0 ? 1 : okCode;
         }
         finally { foreach (var p in lo.Plugins) p.Mod.Dispose(); }
     }
@@ -613,6 +620,10 @@ public static class PatchCommand
         public List<ChoiceField> Choices { get; } = new();
         public List<NotBuiltRecord> NotBuilt { get; } = new();
         public List<string> Notes { get; } = new();
+        /// <summary>0.36.1: what couldn't be compared, by plugin, so a lost change may be missing from this plan.</summary>
+        public List<NotCompared> NotCompared { get; } = new();
+        /// <summary>How many plugins NotCompared names.</summary>
+        public int NotFullyCompared => NotCompared.Select(n => n.Plugin).Distinct(StringComparer.OrdinalIgnoreCase).Count();
         // made with --include-official: some records restore a change one official plugin loses to another
         public bool IncludeOfficial { get; set; }
         public int Forwarded => Records.Sum(r => r.Fields.Count(f => !f.Picked));
@@ -2436,6 +2447,7 @@ public static class PatchCommand
     // when the report is opened in a Markdown viewer (/security-review 0.9.0).
     static string Md(string? s) => SfModCheck.Conflict.Report.Md(SafeText.OneLine(s ?? ""));
     static string Md(FormKey k) => Md(k.ToString());
+    static string PluginCount(int n) => $"{n} plugin{(n == 1 ? "" : "s")}";
 
     static void WriteReport(string path, Plan plan, LoadOrderSetup lo, string name, List<string>? masters, List<string>? mismatches, string version, Mo2Profile? mo2 = null, string rerunOptions = "")
     {
@@ -2527,6 +2539,15 @@ public static class PatchCommand
             sb.AppendLine();
             foreach (var n in plan.NotBuilt)
                 sb.AppendLine($"- {Md(n.RecordType)} {Md(n.EditorID)} [{Md(n.FormKey)}]{(n.Fields.Count > 0 ? $" ({string.Join(", ", n.Fields.Select(f => Md(f)))})" : "")}: {Md(n.Why)}");
+            sb.AppendLine();
+        }
+        if (plan.NotCompared.Count > 0)
+        {
+            sb.AppendLine($"## Not fully compared ({PluginCount(plan.NotFullyCompared)}): a lost change may be missing here");
+            sb.AppendLine();
+            sb.AppendLine("sf-mod-check couldn't read or load all of these plugins, so this patch and the lists above may lack a conflict with them. Compare them in xEdit.");
+            sb.AppendLine();
+            foreach (var n in plan.NotCompared) sb.AppendLine($"- {Md(n.Plugin)}: {Md(n.Why)}");
             sb.AppendLine();
         }
         if (plan.Notes.Count > 0)

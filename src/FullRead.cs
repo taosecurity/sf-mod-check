@@ -77,6 +77,9 @@ public static class FullRead
     static IEnumerable<PropertyInfo> Readable(Type t) => t.GetProperties(BindingFlags.Public | BindingFlags.Instance)
         .Where(p => p.CanRead && p.GetIndexParameters().Length == 0 && !Overrides.HoldsRecords(p.PropertyType));
 
+    /// <summary>Whether a field's value, or anything inside it, throws when it is read (0.36.1).</summary>
+    internal static bool CannotRead(object? value) => Fails(() => value, 0);
+
     // Whether a value, or anything inside it, throws when it is read.
     static bool Fails(Func<object?> read, int depth)
     {
