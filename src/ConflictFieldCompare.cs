@@ -149,8 +149,10 @@ public static class FieldCompare
         {
             object? x = n.GetValue(part), y = n.GetValue(whole);
             var held = TestOf(part.GetType(), n.Name);
-            // a list has no marker: it is just empty when the file has none of its entries
-            if (held is null ? (several ? IsEmpty(x) : x is null) && !IsEmpty(y) : !held(part) && held(whole) && !DeepEq(x, y, 0)) left.Add([.. path, n.Name]);
+            // a list has no marker: it is just empty when the file has none of its entries. A nullable number or switch is
+            // null then, and 0 or false is a value the earlier copy holds (0.36.1: a weather with every cloud layer disabled)
+            bool optional = Nullable.GetUnderlyingType(n.PropertyType) is not null;
+            if (held is null ? (several && !optional ? IsEmpty(x) : x is null) && (optional ? y is not null : !IsEmpty(y)) : !held(part) && held(whole) && !DeepEq(x, y, 0)) left.Add([.. path, n.Name]);
             else AddLeftOut(x, y, [.. path, n.Name], left);
         }
     }

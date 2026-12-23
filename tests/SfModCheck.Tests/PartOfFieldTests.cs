@@ -138,6 +138,54 @@ public class PartOfFieldTests
         Assert.Contains("a partial form holds only part of Clouds: the copy in PdThin.esm leaves out Clouds", File.ReadAllText(Path.Combine(folder, "patch-report.md")).Replace("\\", ""));
     }
 
+    static Weather DisabledClouds(FormKey key, string who)
+    {
+        var w = new Weather(key, StarfieldRelease.Starfield) { EditorID = who == "A" ? "PF_WeatherA" : "PF_Weather" };
+        foreach (var c in w.Clouds) (c.Enabled, c.XSpeed, c.YSpeed, c.Colors, c.Alphas) = (false, who == "Thin" ? -0.1f : 0.1f, 0.1f, new(), new() { Day = 1 });
+        return w;
+    }
+
+    /// <summary>0.36.1 (check CR11, case w1): every cloud layer is disabled (NAM1), and the partial copy holds the other four
+    /// cloud subrecords. A left-out "disabled" counted as nothing, so the patch turned the layers on and said RESULT: OK.</summary>
+    [Fact]
+    public void A_partial_weather_that_leaves_out_the_disabled_cloud_layers_is_named_and_not_built()
+    {
+        using var s = new Sandbox();
+        Refused(PartialDefaultFieldTests.RunPatch(s, m => m.Weathers, DisabledClouds, "RNAM", "QNAM", "PNAM", "JNAM"),
+            "a partial form holds only part of Clouds: the copy in PdThin.esm leaves out Clouds[0].Enabled, Clouds[1].Enabled, ");
+        var (code, o, e) = ExeTests.RunSplit(["find", "PF_Weather", "--full", "--data", Path.Combine(s.Dir, "Data"), "--plugins", Path.Combine(s.Dir, "Plugins.txt"), "--quiet"]);
+        Assert.True(code == 0, o + e);
+        Assert.Contains("held in part: Clouds: the partial form in PdThin.esm leaves out Clouds[0].Enabled, ", o);
+        Assert.Contains("Enabled: (left out by the partial form in PdThin.esm; PdC.esm's copy has it)", o);
+    }
+
+    [Fact]
+    public void Patch_uses_the_disabled_cloud_layers_a_partial_weather_holds_whole()
+    {
+        using var s = new Sandbox();
+        var w = PartialDefaultFieldTests.PatchOf(s, m => m.Weathers, DisabledClouds, "RNAM", "QNAM", "PNAM", "JNAM", "NAM1");
+        Assert.Equal("PF_WeatherA", w.EditorID);
+        Assert.All(w.Clouds, c => Assert.Equal((false, -0.1f), (c.Enabled, MathF.Round(c.XSpeed!.Value, 1))));
+    }
+
+    /// <summary>The other field with a number that may be missing: a package's idle timer (IDLT). An earlier copy's 0 is a
+    /// value too, and so is a 0 that the partial copy sets.</summary>
+    [Fact]
+    public void A_packages_idle_timer_of_0_counts_as_a_value_in_either_copy()
+    {
+        static Func<FormKey, string, Package> With(float before, float thin) => (key, who) => new Package(key, StarfieldRelease.Starfield)
+        {
+            EditorID = who == "A" ? "PF_PackA" : "PF_Pack",
+            IdleAnimations = new() { Type = PackageIdles.Types.Random, TimerSetting = who == "Thin" ? thin : before, Animations = [FormKey.Factory("000A60:PdBase.esm").ToLink<IIdleAnimationGetter>()] },
+        };
+        using var left = new Sandbox();
+        Refused(PartialDefaultFieldTests.RunPatch(left, m => m.Packages, With(0, 0), "PKDT", "PKCU", "IDLF", "IDLC", "IDLA"),
+            "the copy in PdThin.esm leaves out IdleAnimations.TimerSetting, which PdC.esm's copy has");
+        using var set = new Sandbox();
+        var p = PartialDefaultFieldTests.PatchOf(set, m => m.Packages, With(5, 0), "PKDT", "PKCU", "IDLF", "IDLC", "IDLT", "IDLA");
+        Assert.Equal(("PF_PackA", 0f), (p.EditorID, p.IdleAnimations?.TimerSetting));
+    }
+
     /// <summary>A map marker with only its flags, on an object placed in a cell. Its cell isn't needed then either.</summary>
     [Fact]
     public void Patch_leaves_out_a_placed_object_whose_partial_copy_holds_part_of_the_map_marker()
@@ -249,7 +297,8 @@ public class PartOfFieldTests
 
     /// <summary>Every field of every record type that Mutagen writes as two or more kinds of subrecord, lists aside (a copy
     /// holds a list whole): a partial copy with exactly one of them never passes for the whole field. The field reads as
-    /// left out, or HeldInPart names what is missing. A copy with all of them is never refused.
+    /// left out, or HeldInPart names what is missing. A copy with all of them is never refused. The second pass (0.36.1)
+    /// leaves out exactly one of them, which the earlier copy holds as made, as all 0 or as all FF.
     /// Fails for a field it can't fill or read, unless a list below names it.</summary>
     [Fact]
     public void A_partial_copy_with_one_part_of_a_field_never_passes_for_the_whole_field()
@@ -257,7 +306,8 @@ public class PartOfFieldTests
         using var box = new Sandbox();
         var covered = new SortedDictionary<string, int>(StringComparer.Ordinal);
         List<string> unfilled = [], unread = [], wrong = [], refused = [];
-        int parts = 0, named = 0;
+        int parts = 0, named = 0, compared = 0, namedOne = 0;
+        var lost = new SortedDictionary<string, SortedDictionary<string, List<string>>>(StringComparer.Ordinal);
         foreach (var t in typeof(StarfieldMod).Assembly.GetTypes().Where(t => !t.IsAbstract && typeof(StarfieldMajorRecord).IsAssignableFrom(t)))
         {
             IMajorRecord New()
@@ -310,6 +360,29 @@ public class PartOfFieldTests
                     if (FieldCompare.HeldInPart([full, thin], g) is not null) named++;
                     else if (!FieldCompare.DeepEq(v, FieldCompare.Get(g, full), 0)) wrong.Add($"{name} with only {one}");
                 }
+                foreach (var one in own)
+                {
+                    var thin = Copy(FieldCompare.PartialFormFlag, f => f != one);
+                    foreach (var value in new[] { "", "=00", "=FF" })
+                    {
+                        var earlier = value == "" ? full : MadeRecords.Read(box.Dir, t, sig, 0, PluginEdit.PackFields(fields.Select(f =>
+                            (f.Sig, f.Sig == one ? Enumerable.Repeat(Convert.ToByte(value[1..], 16), f.Bytes.Length).ToArray() : f.Bytes))));
+                        if (thin is null || earlier is null) continue;
+                        try
+                        {
+                            if (!FieldCompare.Provides(thin, g, out var v)) continue;
+                            compared++;
+                            if (FieldCompare.HeldInPart([earlier, thin], g) is not null) namedOne++;
+                            else if (!FieldCompare.DeepEq(v, FieldCompare.Get(g, earlier), 0))
+                            {
+                                if (!lost.TryGetValue(p.Name, out var of)) lost[p.Name] = of = new(StringComparer.Ordinal);
+                                if (!of.TryGetValue(one, out var values)) of[one] = values = [];
+                                if (!values.Contains(value)) values.Add(value);
+                            }
+                        }
+                        catch (Exception) { }   // a value of all 0 or FF that Mutagen can't read
+                    }
+                }
             }
         }
         Assert.True(wrong.Count == 0, $"{wrong.Count} taken as whole: {string.Join(", ", wrong)}");
@@ -329,5 +402,12 @@ public class PartOfFieldTests
             "IdleAnimations, MapMarker, Model 44, Morphs, OnBegin, OnChange, OnEnd, Parent, Patrol, SkeletalModel, " +
             "SkinTexture, Water, Weather, WorldModel 2; 638 parts, 444 named",
              string.Join(", ", covered.Select(c => c.Value == 1 ? c.Key : $"{c.Key} {c.Value}")) + $"; {parts} parts, {named} named");
+        // The second pass. A part of an entry of a list (destruction stages, chargen data): a list counts as held whole (README,
+        // Known limits). A part with "=00" is only missed when it is empty in the earlier copy: no material swaps, no path.
+        Assert.Equal("AltSkeleton: MOD6=00 MOD7=00; Aurora: MOLM=00; BodyData: MOLM=00; ChargenAndSkintones: FDSI FDSL FMRI FMRN FMRS " +
+            "FMRU MPGM MPGN; Destructible: DMDL DMDS DMDT DSTA FLLD MODC MODF MOLM XFLG; FirstPersonModel: MLM3=00 MLM4=00; " +
+            "Model: MOLM=00; SkeletalModel: MOLM=00; WorldModel: MLM1=00 MLM2=00 MLM4=00; 1779 compared, 1323 named",
+            string.Join("; ", lost.Select(l => $"{l.Key}: " +
+            string.Join(" ", l.Value.Select(o => o.Value.Contains("") ? o.Key : o.Key + string.Concat(o.Value))))) + $"; {compared} compared, {namedOne} named");
     }
 }

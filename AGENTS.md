@@ -952,7 +952,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   `entries` and `--full`'s tree take each value it leaves out from the newest earlier copy that holds it, a
   `partial form:` line under the heading names those plugins, and the match gains `winnerPartial: true` and
   `fieldsFrom` (the plugins). Since 0.36.0 `heldInPart` [{`field`, `plugin`, `leavesOut`, `heldBy`}] (text: `held in part:`)
-  names a field a partial form holds only part of (a model's light layer without its mesh); it is there only when needed,
+  names a field a partial form holds only part of (a model's light layer without its mesh; since 0.36.1 also
+  a weather's cloud layers that are all disabled, or a package's idle timer of 0, in the earlier copy); it is there only when needed,
   and `--full` says `(left out by the partial form in <plugin>; <plugin>'s copy has it)` in place of each missing part. With `--plugin` and no record (0.16.1), the text lists every record (at most `--max`), then
   `... and n more records (...)` when some were left out, then `<plugin> holds n records: n new, n overrides; by
   type: ...`, then `RESULT: FOUND n record(s) in <plugin>[, n listed] (n s)`; the JSON adds `plugin`, `total`,
