@@ -1,4 +1,4 @@
-// 0.36.1: the links in a patch that Mutagen doesn't list (PatchLinks). Each test builds made-up plugins, some of whose fields
+// 0.36.1: the links in a patch that Mutagen doesn't list (PatchLinks), and the fields it can't write (PatchFields). Each test builds made-up plugins, some of whose fields
 // are put in as bytes, runs the built program, and reads the numbers in the patch by the patch's own master list.
 using System.Buffers.Binary;
 using BuildKit;
@@ -206,10 +206,10 @@ public class PatchLinksTests
         }, null, ("B_Spell", "MDOB", own => Id(own | 0x800)), ("B_Ench", "ENIT", own => Enit(own | 0x801)), ("B_Msg", "INAM", own => Id(own | 0x802)),
             ("B_Screen", "NNAM", own => Id(own | 0x803)), ("B_Recipe", "CTDA", own => Ctda(own | 0x800)));
         var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
-        Assert.True(code == 0, stdout + stderr + game.Report);
-        Assert.Contains("5 records", ExeTests.ResultLine(stdout));
-        // Mutagen drops these, so no number of theirs can be wrong
-        Assert.Equal((false, false), (game.Has("B_Spell", "MDOB"), game.Has("B_Screen", "NNAM")));
+        Assert.True(code == 2, stdout + stderr + game.Report);
+        Assert.Contains("3 records", ExeTests.ResultLine(stdout));
+        Assert.Contains("2 records not built, 2 to do by hand", ExeTests.ResultLine(stdout));
+        Assert.Equal(["B_Ench", "B_Msg", "B_Recipe"], game.Records.Order());   // Mutagen can't write the other two's fields
         Assert.Equal("Late.esm 000801", game.Link("B_Ench", "ENIT", 19));
         Assert.Equal("Late.esm 000802", game.Link("B_Msg", "INAM"));
         Assert.Equal("Late.esm 000800", game.Link("B_Recipe", "CTDA", 28));
@@ -331,9 +331,87 @@ public class PatchLinksTests
             null, ("B_Ref", "XSAD", own => Id(own | 0x802, 17)));
         var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
         Assert.True(code == 2, stdout + stderr);
+        Assert.StartsWith("RESULT: INCOMPLETE, patch ", ExeTests.ResultLine(stdout));
         Assert.Contains("1 to do by hand", ExeTests.ResultLine(stdout));
         Assert.Contains("it has a link in a field that can't be renumbered: XSAD, Late.esm", game.Report);
         Assert.Equal(["B_Misc"], game.Records);   // the object's cell was there only for it
+    }
+
+    /// <summary>A field Mutagen can't write (a spell's MDOB, a load screen's NNAM) was left out of the patch with
+    /// RESULT: OK, so the patch undid it. The field is in the winner, or in the mod whose change is brought back.</summary>
+    [Theory]
+    [InlineData("MDOB", "Late.esm")]
+    [InlineData("MDOB", "Early.esm")]
+    [InlineData("NNAM", "Late.esm")]
+    [InlineData("NNAM", "Early.esm")]
+    public void A_record_with_a_field_that_cant_be_written_is_refused_and_named(string sig, string holder)
+    {
+        using var game = new Game();
+        var record = sig == "MDOB" ? "B_Spell" : "B_Screen";
+        void Change(Builder b, bool early)
+        {
+            b.Fill(4);
+            if (early) b.Top<MiscItem>("B_Misc").Weight = 9; else b.Top<MiscItem>("B_Misc").Value = 77;   // the harmless record beside it
+            if (sig == "MDOB") { var s = b.Top<Spell>("B_Spell"); if (early) s.Name = "Early"; else s.Description = "Late"; }
+            else { var s = b.Top<LoadScreen>("B_Screen"); if (early) s.Description = "Early"; }
+        }
+        foreach (var name in new[] { "Early.esm", "Late.esm" })
+            game.Mod(name, PluginStyle.Full, b => Change(b, name == "Early.esm"), null, name == holder ? [(record, sig, own => Id(own | 0x800))] : []);
+        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
+        Assert.True(code == 2, stdout + stderr);
+        Assert.StartsWith("RESULT: INCOMPLETE, patch ", ExeTests.ResultLine(stdout));
+        Assert.Contains("1 to do by hand", ExeTests.ResultLine(stdout));
+        Assert.Matches($@"(?m)^NOT KEPT: \w+ {record} \[\w{{6}}:Base.esm\]: field {sig} from {holder} can't be written", stdout);
+        Assert.Contains($"field {sig} from {holder} can't be written", game.Report);
+        Assert.Equal(["B_Misc"], game.Records);
+    }
+
+    /// <summary>Such a field in a cell that is in the patch only as the parent of a patched object: the object goes with it.</summary>
+    [Fact]
+    public void A_field_that_cant_be_written_in_a_parent_cell_takes_the_object_out()
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", PluginStyle.Full, Early);
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Ref().Position = new P3Float(1, 2, 3); b.Top<MiscItem>("B_Misc").Value = 77; },
+            null, ("B_Cell", "ZZZZ", _ => Id(1)));
+        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
+        Assert.True(code == 2, stdout + stderr);
+        Assert.Contains("NOT KEPT: Cell B_Cell", stdout);
+        Assert.Contains("field ZZZZ from Late.esm can't be written", game.Report);
+        Assert.Contains("1 to do by hand", ExeTests.ResultLine(stdout));
+        Assert.Equal(["B_Misc"], game.Records);
+    }
+
+    /// <summary>A patch leaves a worldspace's RNAM, OFST and CLSZ out on purpose (0.13.0), a field over 65535 bytes has its
+    /// size in one of its own, and a change brought back can take a field away. None of the three is a loss.</summary>
+    [Fact]
+    public void Fields_left_out_on_purpose_dont_refuse_a_record()
+    {
+        using var game = new Game();
+        static Worldspace World(Builder b) { var w = b.Top<Worldspace>("B_World"); w.SubCells.Clear(); return w; }
+        game.Mod("Early.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(4);
+            World(b).Name = "Early";
+            b.Top<Spell>("B_Spell").Name = null;
+            var n = b.Navm();
+            n.NavmeshGeometry = Mesh(((ICellNavmeshParentGetter)n.NavmeshGeometry!.Parent).Parent.FormKey, 3);
+            for (var i = 0; i < 9000; i++) n.NavmeshGeometry.Vertices.Add(new NavmeshVertex { Point = new P3Float(i, 1, 0) });
+        });
+        game.Mod("Late.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(4);
+            World(b).WaterEnvironmentMap = "late.dds";
+            b.Navm();
+            b.Top<Spell>("B_Spell").Description = "Late";
+        }, null, ("B_World", "RNAM", _ => new byte[16]), ("B_World", "OFST", _ => new byte[8]), ("B_World", "CLSZ", _ => new byte[8]));
+        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
+        Assert.True(code == 0, stdout + stderr + game.Report);
+        Assert.Contains(", 0 records not built, ", ExeTests.ResultLine(stdout));
+        Assert.Equal(["B_Cell", "B_Navm", "B_Spell", "B_World"], game.Records.Order());
+        Assert.True(RawPlugin.Read(game.PatchFile).Records().Single(r => Edid(r) == "B_Navm").Subrecords().Single(s => s.Sig == "NVNM").Data.Length > 65535);
+        Assert.False(game.Has("B_Spell", "FULL"));
+        Assert.False(game.Has("B_World", "OFST"));
     }
 
     [Fact]
@@ -345,7 +423,7 @@ public class PatchLinksTests
         game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Ref().Position = new P3Float(1, 2, 3); }, null, ("B_Ref", "XSAD", own => Id(own | 0x802, 17)));
         var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
         Assert.True(code == 2, stdout + stderr);
-        Assert.StartsWith("RESULT: OK, nothing to patch", ExeTests.ResultLine(stdout));
+        Assert.StartsWith("RESULT: INCOMPLETE, no patch written", ExeTests.ResultLine(stdout));
         Assert.Contains("1 to do by hand", ExeTests.ResultLine(stdout));
         Assert.False(File.Exists(game.PatchFile));
     }

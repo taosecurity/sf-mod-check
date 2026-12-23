@@ -31,7 +31,7 @@ static class PatchLinks
     /// known). Right: as it must be there (null when it can't be made). Moved: the links Mutagen left as they were.</summary>
     sealed record Field(string Plugin, string Sig, byte[]? Written, byte[]? Right, List<Moved> Moved);
 
-    sealed record Stored(string Sig, ushort FormVersion, List<(string Sig, byte[] Data)> Fields);
+    internal sealed record Stored(string Sig, ushort FormVersion, List<(string Sig, byte[] Data)> Fields);
 
     const uint FirstModId = 0x800;     // below it a number is nearly always a count, an index or an alias
     const uint FirstStandIn = 0xF00001;   // FormIDs for the records in the small plugins: far above any real record's
@@ -130,19 +130,23 @@ static class PatchLinks
 
     /// <summary>The number a plugin file stores for a record, or null when the record's file is neither the plugin nor one of
     /// its masters. Mutagen's own mapping, which RecordCopy uses too.</summary>
-    static Func<string, uint, uint?> Numbers(string path, GameData game)
-    {
-        var p = SeparatedMasterPackage.Factory(GameRelease.Starfield, new ModPath(path), game.MasterStyles);
-        return (file, id) => p.TryLookupModKey(ModKey.FromFileName(file), true, out var style, out var index) ? FormID.Factory(style, index, id).Raw : null;
-    }
+    static Func<string, uint, uint?> Numbers(string path, GameData game) => Numbers(PackageOf(path, game));
+
+    static IReadOnlySeparatedMasterPackage PackageOf(string path, GameData game) =>
+        SeparatedMasterPackage.Factory(GameRelease.Starfield, new ModPath(path), game.MasterStyles);
+
+    static Func<string, uint, uint?> Numbers(IReadOnlySeparatedMasterPackage p) =>
+        (file, id) => p.TryLookupModKey(ModKey.FromFileName(file), true, out var style, out var index) ? FormID.Factory(style, index, id).Raw : null;
 
     /// <summary>A plugin that holds a version of a patched record.</summary>
-    sealed class Source
+    internal sealed class Source
     {
         public readonly PluginInfo Plugin;
         public string Name => Plugin.FileName;
         public readonly List<string> Masters;
         public readonly Dictionary<FormKey, Stored> Records = new();
+        /// <summary>Its masters as Mutagen maps them.</summary>
+        public readonly IReadOnlySeparatedMasterPackage Package;
         /// <summary>The stored FormID of a record of its own, which shows how it stores those; null when it has none.</summary>
         public readonly uint? OwnRecord;
         /// <summary>The number of record 0 for each index its own records are stored under. More than one when some are stored
@@ -162,7 +166,7 @@ static class PatchLinks
             foreach (var m in Masters) game.Open(m);
             game.Open(plugin.FileName);
             ids = Map(plugin, Masters);
-            numbers = Numbers(plugin.Path, game);
+            numbers = Numbers(Package = PackageOf(plugin.Path, game));
             uint? own = null;
             Walk(plugin.Path, (_, r) =>
             {

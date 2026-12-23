@@ -404,8 +404,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     is listed there too but must not be copied by hand. The `conflict` run on `Plugins-with-patch.txt` still lists
     those records, Choices that kept the winner's value, and harmless lost changes (only a reorder, letter case or
     undocumented fields; letter case includes a file name stored as raw bytes since 0.13.0), which `patch` leaves alone by design. Exit 1 means the read-back
-    found a difference: tell the user not to install that patch. Exit 2 with `RESULT: OK` (0.36.1) means the patch is
-    good but some records are left for the user to do by hand (`<n> to do by hand`: give them the report's "Not built" list),
+    found a difference: tell the user not to install that patch. Exit 2 with `RESULT: OK` or `RESULT: INCOMPLETE`
+    (0.36.1) means the patch is good but some records are left for the user to do by hand (`<n> to do by hand`: give them the report's "Not built" list),
     or some plugins couldn't be compared in full (`<n> plugins not fully compared`: a lost change may be missing; give
     them the report's "Not fully compared" list). Other options: `--plugins`, `--mo2`, `--profile`,
     `--data`, `--extra-data`, `--max-memory`, `--log` as for `conflict`; `--out <folder>` (never the Data folder, the
@@ -1168,7 +1168,10 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   report's "Not built" row names the plugin and the missing parts, or the plugin whose copy of the record or its parent
   Mutagen can't read (0.36.1: with the fields when only some of that copy can't be read), or a link that can't be
   renumbered for the patch (`it has a link in a field that can't be renumbered: <field>, <plugin>`; 0.36.1, and a patch
-  made before 0.36.1 can hold wrong links, so tell the user to build it again); a `--pick` on such a record
+  made before 0.36.1 can hold wrong links, so tell the user to build it again), or a field that can't be written
+  (`field <field> from <plugin> can't be written`; 0.36.1). Those last two also get a line `NOT KEPT: <type> <EditorID>
+  [<FormKey>]: <reason>` on stdout, and the RESULT line then starts with `RESULT: INCOMPLETE, patch <path>: ...` or, when
+  no record is left, `RESULT: INCOMPLETE, no patch written: ...`; a `--pick` on such a record
   gets a WARNING that names the plugin instead; a run that leaves out
   records to do by hand still writes the patch with the rest and starts with `RESULT: OK`, but since 0.36.1 it says
   `<n> records not built, <n> to do by hand` and ends with exit code 2; the navmesh info map and a change lost to a
@@ -1177,7 +1180,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   another plugin may change too: exit code 2 as well, and the report's "Not fully compared" list has one line per
   plugin and reason), or `RESULT: OK, nothing to patch: ...`, `RESULT: FAILED, <n> read-back differences (don't use this patch),
   ...`, `RESULT: CANNOT BUILD (...)` or `RESULT: STOPPED (...)`. Exit codes: 0 = written (or nothing to patch); 1 =
-  written, but the read-back found a difference (don't use it); 2 = `RESULT: OK` with `<n> to do by hand` or `not fully compared` (0.36.1:
+  written, but the read-back found a difference (don't use it); 2 = `RESULT: OK` or `RESULT: INCOMPLETE` with `<n> to do by hand` or `not fully compared` (0.36.1:
   the patch is written and can be used, or there was nothing else to patch), or `RESULT: CANNOT BUILD` (couldn't run);
   3 = stopped at `--max-memory`.
 - **patch check input** (0.15.0): `sf-mod-check patch check <patch.esm>` with `--manifest <patch-sources.json>`

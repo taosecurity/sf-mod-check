@@ -18,7 +18,7 @@
 //                      [--include-official] [--max-memory <GB>] [--quiet] [--verbose] [--log <file>]
 // --include-official (0.10.0, off by default) also restores changes one official plugin loses to another.
 // Exit 0 = patch written (or nothing to patch), 1 = written, but reading it back found a difference (don't use it),
-// 2 = could not run, or (0.36.1) the run is OK but left out records to do by hand or couldn't compare every plugin in
+// 2 = could not run, or (0.36.1) the patch is good but left out records to do by hand or couldn't compare every plugin in
 // full, 3 = stopped at --max-memory.
 // Every run ends with one RESULT line.
 using System.Collections;
@@ -86,7 +86,7 @@ public static class PatchCommand
         [
             new(0, ExitResult.Ok, "The patch was written, or there was nothing to patch."),
             new(1, ExitResult.Failed, "Reading the patch back found a difference, so don't use it."),
-            new(2, ExitResult.Failed, "It could not run, or it left out records to do by hand or couldn't compare every plugin in full. In those two cases the RESULT line says OK, and the patch holds the rest."),
+            new(2, ExitResult.Failed, "It could not run, or it left out records to do by hand or couldn't compare every plugin in full. In those two cases the RESULT line says OK or INCOMPLETE, and the patch holds the rest."),
             new(3, ExitResult.Failed, "It stopped at --max-memory, so no patch was written."),
         ],
     };
@@ -488,6 +488,7 @@ public static class PatchCommand
                 if (plan.NotBuilt.FirstOrDefault(r => r.FormKey == pk.FormKey) is { } nb) pk.Why = $"that record isn't built: {nb.Why}";
             foreach (var pk in picks.Where(pk => !pk.Used))
                 Console.Error.WriteLine(NotUsedWarning(pk));
+            foreach (var line in plan.NotKept) Console.WriteLine($"NOT KEPT: {line}");
             foreach (var pk in picks.Where(pk => pk.Used && pk.Overruled is not null))
                 Console.Error.WriteLine($"WARNING: --pick {pk.FormKey}{(pk.Field is null ? "" : ":" + pk.Field)}={pk.Plugin} was not used: {pk.Overruled}");
 
@@ -514,7 +515,7 @@ public static class PatchCommand
                 if (File.Exists(sourcesPath)) File.Delete(sourcesPath);
                 WriteReport(reportPath, plan, lo, name, null, null, version, input.Mo2, input.RerunOptions());
                 resultPrinted = true;
-                Console.WriteLine($"RESULT: OK, nothing to patch: {plan.Forwarded} forwardable fields, {plan.NotBuilt.Count} records not built{inPartText}{byHandText} " +
+                Console.WriteLine($"RESULT: {(plan.NotKept.Count == 0 ? "OK, nothing to patch" : "INCOMPLETE, no patch written")}: {plan.Forwarded} forwardable fields, {plan.NotBuilt.Count} records not built{inPartText}{byHandText} " +
                                   $"(report: {reportPath}; {sw.Elapsed.TotalSeconds:F0} s)");
                 return okCode;
             }
@@ -532,7 +533,7 @@ public static class PatchCommand
             resultPrinted = true;
             var choiceKept = plan.Choices.Count(c => !c.Picked && !c.Forward);
             var listsMerged = plan.Choices.Count(c => c.Merged);
-            var head = mismatches.Count == 0 ? "RESULT: OK" : $"RESULT: FAILED, {mismatches.Count} read-back differences (don't use this patch)";
+            var head = mismatches.Count == 0 ? plan.NotKept.Count == 0 ? "RESULT: OK" : "RESULT: INCOMPLETE" : $"RESULT: FAILED, {mismatches.Count} read-back differences (don't use this patch)";
             Console.WriteLine($"{head}, patch {patchPath}: {plan.Records.Count} records, {plan.Forwarded} fields forwarded, {plan.Choices.Count(c => c.Picked && !c.Merged)} picks used, {listsMerged} shared lists merged, " +
                               $"{choiceKept} choice{(choiceKept == 1 ? "" : "s")} kept the winner's value, {plan.NotBuilt.Count} record{(plan.NotBuilt.Count == 1 ? "" : "s")} not built{inPartText}{byHandText}, " +
                               $"{masters.Count} masters (report: {reportPath}; {sw.Elapsed.TotalSeconds:F0} s)");
@@ -605,7 +606,14 @@ public static class PatchCommand
         /// <summary>Fields whose value the patch built in memory from several versions (0.19.0: a quest's merged script
         /// data), with that value: the read-back compares the written field with it.</summary>
         public Dictionary<string, object> Built { get; init; } = new();
+        /// <summary>The copies the record is made from: the ones that make it up in the game today, and those of the plugins
+        /// whose changes are brought back (0.36.1).</summary>
+        public required List<(PluginInfo Plugin, IMajorRecordGetter Copy)> MadeFrom { get; init; }
     }
+
+    /// <param name="forwarded">the fields taken from other plugins' copies (none for a record that is in the patch as a parent)</param>
+    static List<(PluginInfo, IMajorRecordGetter)> MadeFromOf(List<(PluginInfo Plugin, IMajorRecordGetter Rec)> vs, List<ForwardedField> forwarded) =>
+        vs.Where((v, i) => i >= BaseOf(vs) || forwarded.Any(f => f.From.Equals(v.Plugin.FileName, StringComparison.OrdinalIgnoreCase))).ToList();
 
     public sealed class Plan
     {
@@ -619,6 +627,9 @@ public static class PatchCommand
         public Dictionary<FormKey, FormKey> DialogParents { get; } = new();
         public List<ChoiceField> Choices { get; } = new();
         public List<NotBuiltRecord> NotBuilt { get; } = new();
+        /// <summary>0.36.1: a line for each record that was built and then left out, because the patch would hold a wrong link
+        /// (PatchLinks) or lose a field (PatchFields).</summary>
+        public List<string> NotKept { get; } = new();
         public List<string> Notes { get; } = new();
         /// <summary>0.36.1: what couldn't be compared, by plugin, so a lost change may be missing from this plan.</summary>
         public List<NotCompared> NotCompared { get; } = new();
@@ -895,7 +906,7 @@ public static class PatchCommand
                 var cvs = vs!;
                 var edid = cvs[^1].Rec.EditorID;
                 plan.Records.Add(new(c, "Cell", edid, rec!, new(), cvs.Select(v => v.Plugin.FileName).ToList(),
-                    source!.ToDictionary(s => s.Key, s => cvs[s.Value].Rec), new()) { Parent = true });
+                    source!.ToDictionary(s => s.Key, s => cvs[s.Value].Rec), new()) { Parent = true, MadeFrom = MadeFromOf(cvs, []) });
                 plan.Notes.RemoveAll(n => n.Contains($"[{c}]") && n.EndsWith("so it is left out"));
                 NoteNotBuiltParent(plan, c, ChildrenText(refs.Select(r => r.Record)));
                 plan.Notes.Add($"Cell {edid} [{c}] is in the patch as the parent of {ChildrenText(refs.Select(r => r.Record))}: " +
@@ -947,7 +958,7 @@ public static class PatchCommand
                 }
                 var edid = vs[^1].Rec.EditorID;
                 plan.Records.Add(new(w, "Worldspace", edid, rec, new(), vs.Select(v => v.Plugin.FileName).ToList(),
-                    source.ToDictionary(s => s.Key, s => vs[s.Value].Rec), new()) { Parent = true });
+                    source.ToDictionary(s => s.Key, s => vs[s.Value].Rec), new()) { Parent = true, MadeFrom = MadeFromOf(vs, []) });
                 // it may have been left out above as equal to today's record; it is in now, as the cells' parent
                 plan.Notes.RemoveAll(n => n.Contains($"[{w}]") && n.EndsWith("so it is left out"));
                 // a worldspace whose own build failed keeps its "Not built" row, which now says it is in only as a parent
@@ -990,12 +1001,13 @@ public static class PatchCommand
         }
     }
 
-    /// <summary>0.36.1: takes a planned record out because it has a link that can't be renumbered for the patch (PatchLinks),
-    /// and with it every record that is written inside it.</summary>
+    /// <summary>0.36.1: takes a planned record out because it has a link that can't be renumbered for the patch (PatchLinks) or
+    /// a field that can't be written (PatchFields), and with it every record that is written inside it.</summary>
     internal static void DropRefused(Plan plan, FormKey key, string why)
     {
         if (plan.Records.FirstOrDefault(r => r.FormKey == key) is not { } r) return;   // it went with its parent
         plan.Records.Remove(r);
+        plan.NotKept.Add($"{LogName(r.RecordType, r.EditorID, key)}: {why}");
         Log.Write($"patch: {LogName(r.RecordType, r.EditorID, key)} not built: {why}");
         if (r.Parent)
         {
@@ -1241,7 +1253,7 @@ public static class PatchCommand
             var edid = pvs[^1].Rec.EditorID;
             var type = Analyzer.TypeShort(parentType);
             plan.Records.Add(new(k, type, edid, rec!, new(), pvs.Select(v => v.Plugin.FileName).ToList(),
-                source!.ToDictionary(s => s.Key, s => pvs[s.Value].Rec), new()) { Parent = true });
+                source!.ToDictionary(s => s.Key, s => pvs[s.Value].Rec), new()) { Parent = true, MadeFrom = MadeFromOf(pvs, []) });
             plan.Notes.RemoveAll(n => n.Contains($"[{k}]") && n.EndsWith("so it is left out"));
             NoteNotBuiltParent(plan, k, kidsText);
             plan.Notes.Add($"{type} {edid} [{k}] is in the patch as the parent of {kidsText}: the record as the game uses it today, with no field changed");
@@ -1381,14 +1393,16 @@ public static class PatchCommand
                 throw new RefusedException($"Mutagen can't read {v.Plugin.FileName}'s copy of it, so a patch would undo that copy");
     }
 
+    /// <summary>The last full version, which the later (partial) ones are laid over.</summary>
+    static int BaseOf(List<(PluginInfo Plugin, IMajorRecordGetter Rec)> vs) => Math.Max(0, vs.FindLastIndex(v => !FieldCompare.IsPartial(v.Rec)));
+
     /// <summary>The record as the game uses it today: the last full version, with each later (partial) version's own
     /// fields laid over it. Source says which version each field's value comes from (an index into vs).</summary>
     static (IMajorRecord Rec, Dictionary<string, int> Source, PropertyInfo[] Fields) Compose(List<(PluginInfo Plugin, IMajorRecordGetter Rec)> vs, Copies copies)
     {
         if (ComposeFailsForTest.Value is { } fails && fails(vs[^1].Rec.FormKey))
             throw new InvalidOperationException("made to fail by a test");
-        int baseIdx = vs.FindLastIndex(v => !FieldCompare.IsPartial(v.Rec));
-        if (baseIdx < 0) baseIdx = 0;
+        int baseIdx = BaseOf(vs);
         RefuseUnread(vs, baseIdx);
         var rec = CopyOf(vs[baseIdx].Rec);
         // Only fields the record really stores: a reader's own bookkeeping (QuestBinaryOverlay.QuestSubGroupTriggerSpecs,
@@ -2225,7 +2239,7 @@ public static class PatchCommand
             }
         plan.Records.Add(new(fk, first.RecordType, first.EditorID, rec, forwarded, plugins,
             source.Where(s => !merged.ContainsKey(s.Key) && !built.ContainsKey(s.Key)).ToDictionary(s => s.Key, s => vs[s.Value].Rec),
-            merged.ToDictionary(m => m.Key, m => m.Value.Select(x => x.Held).ToList())) { Built = new(built) });
+            merged.ToDictionary(m => m.Key, m => m.Value.Select(x => x.Held).ToList())) { Built = new(built), MadeFrom = MadeFromOf(vs, forwarded) });
     }
 
     /// <summary>List entries in hash buckets: Contains is a bucket lookup plus a deep compare (FieldCompare.DeepEq) on
@@ -2271,7 +2285,7 @@ public static class PatchCommand
         return false;
     }
 
-    static void ClearChildRecords(IMajorRecord rec)
+    internal static void ClearChildRecords(IMajorRecord rec)
     {
         foreach (var p in rec.GetType().GetProperties())
         {
@@ -2339,7 +2353,8 @@ public static class PatchCommand
 
     /// <summary>Writes the patch in a folder of its own, reads it back, renumbers the links Mutagen doesn't list (0.36.1,
     /// PatchLinks) and only then moves it into place, so a run that stops leaves the last patch as it was. A record with a
-    /// link that can't be renumbered leaves the plan, and the rest is written again. Nothing is written for an empty plan.</summary>
+    /// field that can't be written leaves the plan first (PatchFields). One with a link that can't be renumbered leaves it
+    /// too, and the rest is written again. Nothing is written for an empty plan.</summary>
     static (List<string> Masters, List<string> Mismatches) MakePatch(Plan plan, LoadOrderSetup lo, string dataDir, IReadOnlyList<string> overDirs, string outDir, string name)
     {
         var target = Path.Combine(outDir, name);
@@ -2347,6 +2362,8 @@ public static class PatchCommand
         var more = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
+            Analyzer.Where = "looking for fields the patch can't hold";
+            foreach (var (key, why) in Quietly(() => PatchFields.Lost(plan, lo, dataDir, overDirs))) DropRefused(plan, key, why);
             while (plan.Records.Count > 0)
             {
                 Analyzer.Where = $"writing {target}";

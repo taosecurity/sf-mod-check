@@ -602,7 +602,7 @@ public class PatchCellsTests
     {
         var plan = new PatchCommand.Plan();
         PatchCommand.PatchRecord Rec(IMajorRecord r, string type, bool parent) =>
-            new(r.FormKey, type, r.EditorID, r, new(), new() { "Base.esm" }, new(), new()) { Parent = parent };
+            new(r.FormKey, type, r.EditorID, r, new(), new() { "Base.esm" }, new(), new()) { Parent = parent, MadeFrom = [] };
         var cell = new Cell(FormKey.Factory("000801:Base.esm"), StarfieldRelease.Starfield) { EditorID = "B_Cell" };
         var obj = new PlacedObject(FormKey.Factory("000811:Base.esm"), StarfieldRelease.Starfield);
         plan.Records.AddRange([Rec(cell, "Cell", true), Rec(obj, "PlacedObject", false)]);
@@ -627,7 +627,7 @@ public class PatchCellsTests
         var plan = new PatchCommand.Plan();
         var w = FormKey.Factory("000900:Base.esm");
         PatchCommand.PatchRecord Rec(IMajorRecord r, string type, bool parent) =>
-            new(r.FormKey, type, r.EditorID, r, new(), new() { "Base.esm" }, new(), new()) { Parent = parent };
+            new(r.FormKey, type, r.EditorID, r, new(), new() { "Base.esm" }, new(), new()) { Parent = parent, MadeFrom = [] };
         var pure = new Cell(FormKey.Factory("000801:Base.esm"), StarfieldRelease.Starfield) { EditorID = "B_Pure" };
         var own = new Cell(FormKey.Factory("000802:Base.esm"), StarfieldRelease.Starfield) { EditorID = "B_Own" };
         var failed = new Cell(FormKey.Factory("000803:Base.esm"), StarfieldRelease.Starfield) { EditorID = "B_Failed" };
@@ -667,7 +667,7 @@ public class PatchCellsTests
         Assert.Equal("patched objects", PatchCommand.ChildrenText([]));
         var w = FormKey.Factory("000900:Base.esm");
         PatchCommand.PatchRecord Rec(IMajorRecord r, string type, bool parent) =>
-            new(r.FormKey, type, r.EditorID, r, new(), new() { "Base.esm" }, new(), new()) { Parent = parent };
+            new(r.FormKey, type, r.EditorID, r, new(), new() { "Base.esm" }, new(), new()) { Parent = parent, MadeFrom = [] };
         var cell = new Cell(FormKey.Factory("000801:Base.esm"), StarfieldRelease.Starfield) { EditorID = "B_Pure" };
         var obj = new PlacedObject(FormKey.Factory("000811:Base.esm"), StarfieldRelease.Starfield);
 

@@ -593,8 +593,17 @@ listed under "Not built" with `it has a link in a field that can't be renumbered
 tell which record such a link means: two mods store the same number there for different records, for example, or the
 patch merged the field from several mods.
 
-A run that leaves out records you have to do by hand still writes the patch with the rest, and its RESULT line still
-starts with `RESULT: OK`, because the patch is right as far as it goes. The line then gives their number
+Mutagen can't write some fields at all, such as a spell's MDOB or a load screen's NNAM. A patch without that field would
+undo the mod's value, so since 0.36.1 `patch` leaves such a record out and names the field and the plugin; before, it
+wrote the record without the field and said nothing. Both kinds of record get a line of their own on the screen, and the
+RESULT line then starts with `RESULT: INCOMPLETE`:
+
+    NOT KEPT: Spell B_Spell [000801:Base.esm]: field MDOB from Late.esm can't be written
+
+The patch still holds every other record, and you can use it. Copy the listed records by hand in xEdit.
+
+A run that leaves out other records you have to do by hand also writes the patch with the rest, and its RESULT line
+starts with `RESULT: OK`, because the patch is right as far as it goes. In both cases the line gives their number
 (`3 records not built, 2 to do by hand`), and since 0.36.1 the run ends with exit code 2 (it was 0). The report names
 each of them. The navmesh info map and a change lost to a BlueprintShips file (below) are "not built" too, but there is
 nothing to do for them, so they don't count as "to do by hand" and don't change the exit code.
@@ -799,7 +808,8 @@ patch or load order that can't be read, a bad argument). `--help` prints the usa
 **Exit codes:** 0 = patch written (or nothing to patch: the RESULT line says so and no plugin is written); 1 = the
 patch was written but reading it back found a difference: don't use it, and report it with a `--log` file; 2 = it
 left out records you have to do by hand, or couldn't compare every plugin in full (since 0.36.1; the line starts with
-`RESULT: OK` and says `<n> to do by hand` or `<n> plugins not fully compared`, and the patch, if there was anything to
+`RESULT: OK`, or with `RESULT: INCOMPLETE` when a record would have lost a field or held a wrong link, and says
+`<n> to do by hand` or `<n> plugins not fully compared`, and the patch, if there was anything to
 patch, holds the rest), or it couldn't run (`RESULT: CANNOT BUILD`, no patch
 written); 3 = stopped at `--max-memory` (`RESULT: STOPPED`). In a script, tell the two kinds of 2 apart by the start
 of the RESULT line. It is always the last line on stdout, for example:
@@ -3303,7 +3313,7 @@ Things found and left alone, because they need an unusual file or setup and no w
 - `conflict`, `patch` and `find --versions` take a 0, a false or an empty list that a partial copy sets as left out, so `patch` keeps the earlier copy's value there. So do `find` (its fields, `--full`, `--where` and `--fields`) and `summary`, except for a 0 or false in an optional field, which they read as set. None of 172 real plugins checked on 2026-12-22 sets an optional field to 0 or false in a partial copy.
 - When a partial form holds only part of a field (a model's light layer without its mesh), `conflict`, `find --versions`, `find --where`, `find --fields` and `summary` read the missing parts as empty or 0. `patch` doesn't build such a record, and `find` names the parts. When the partial form holds a later part without the one that opens the field (a worldspace's parent flags without the parent), Mutagen doesn't read it, so every command takes the field as left out and nothing says so. A partial form that holds a list is read as holding the whole list, and each entry whole (a destruction stage without its model, for example). None of the 143 partial records in 172 plugins checked on 2026-12-22 holds part of a field.
 - When Mutagen can't read an exterior cell, or a worldspace's persistent cell, sf-mod-check leaves that cell out and names it, as it does an interior one (0.36.1). `check` then gives a WARNING and checks the rest of the plugin; until 0.36.0 it ended with `RESULT: FAILED`. `patch` compares everything else and ends with exit code 2 (0.35.1 and 0.36.0 left out the worldspace, cell and placed-object conflicts that plugin may touch and said nothing, or stopped with `RESULT: CANNOT BUILD`). The cell can't be left out when its FormID is stored twice in the plugin: the plugin's worldspaces, cells and placed objects are then not compared, and `patch` lists that under "Not fully compared". `clean` still refuses a plugin with such a cell. None of 172 plugins checked on 2026-12-22 has one.
-- `patch` leaves out a field that Mutagen can't write, such as a spell's MDOB or a load screen's NNAM, and doesn't say so: the patched record is then without that mod's value. Seen with made-up plugins. `patch` finds the links Mutagen doesn't know as links with BuildKit's list, which comes from xEdit's definitions; a link that neither has keeps its old number.
+- `patch` refuses a record with a field it can't write, such as a spell's MDOB or a load screen's NNAM, and names it (0.36.1). Mutagen doesn't read such a field either. When it is the only thing a mod changes in a record, `patch` doesn't see that change, `check` and `conflict` call the record an ITM, and `clean` removes it: look at `clean`'s list of removed ITMs in xEdit before you use the cleaned plugin. All of this was seen with made-up plugins. `patch` finds the links Mutagen doesn't know as links with BuildKit's list, which comes from xEdit's definitions; a link that neither has keeps its old number.
 - `check` passes some links of an odd type. In a field that takes a group of types, every type in Mutagen's list for the group passes: a static as a recipe's component, or a static, an activator or a container as a container's item. A type the official masters themselves use in a field passes there: a resource as a recipe's required perk, a placed reference as what a recipe makes, an NPC as the actor value of a property, or a static, door, misc item or NPC as a legendary filter's object mod. `data\link-types-seen.txt` lists these types for every field.
 - `check` does not test the type of these links, because Mutagen reads them back as links to any record: the faction, NPC and global of an owner, and the damage type of a magic effect that changes or blocks damage of one type. They count as links "with no type to test".
 - `release` and `triage` read a quest's scripts from the first of a plugin's own archives that holds them. It matters only when two archives of one plugin hold different copies of a script.
