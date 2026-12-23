@@ -22,9 +22,9 @@
       },
       "Taosecurity.Starfield.BuildKit": {
         "type": "Direct",
-        "requested": "[0.9.1, 0.9.1]",
-        "resolved": "0.9.1",
-        "contentHash": "WwPSfLIF1eko2l9aOARvmKMi+ZzDZPllDfQ7+fH7xIm1tOxiw9d2JgbH+ylYyB7puB7yFpKnwgxj9QVAlLQ1Hg==",
+        "requested": "[0.10.2, 0.10.2]",
+        "resolved": "0.10.2",
+        "contentHash": "9kbCfEjLQ5jr4evjvDK+GwOimGg2BcquTa39sSX5NKwd9vniqxsstC7o8X8X6FQrEZNZtvHyd+I0MUI1CQfiFQ==",
         "dependencies": {
           "Mutagen.Bethesda.Starfield": "[0.55.0]"
         }

@@ -1165,7 +1165,9 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   forwarded, <n> picks used, <n> shared lists merged, <n> choices kept the winner's value, <n> records not built, <n> masters (report: <path>;
   <s> s)` (0.36.0: `<n> records not built (<n> because a partial form holds only part of a field)` when that is why; the
   report's "Not built" row names the plugin and the missing parts, or the plugin whose copy of the record or its parent
-  Mutagen can't read (0.36.1: with the fields when only some of that copy can't be read); a `--pick` on such a record
+  Mutagen can't read (0.36.1: with the fields when only some of that copy can't be read), or a link that can't be
+  renumbered for the patch (`it has a link in a field that can't be renumbered: <field>, <plugin>`; 0.36.1, and a patch
+  made before 0.36.1 can hold wrong links, so tell the user to build it again); a `--pick` on such a record
   gets a WARNING that names the plugin instead; a run that leaves out
   records to do by hand still writes the patch with the rest and starts with `RESULT: OK`, but since 0.36.1 it says
   `<n> records not built, <n> to do by hand` and ends with exit code 2; the navmesh info map and a change lost to a

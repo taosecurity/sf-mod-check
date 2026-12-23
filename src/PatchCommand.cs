@@ -481,6 +481,11 @@ public static class PatchCommand
             plan.IncludeOfficial = includeOfficial;
             plan.NotCompared.AddRange(lo.NotLoaded.Concat(analysis.NotCompared));
             foreach (var n in plan.NotCompared) Log.Write($"patch: not fully compared: {n.Plugin}: {SafeText.OneLine(n.Why)}");
+            var patchPath = Path.Combine(outDir, name);
+            var (masters, mismatches) = MakePatch(plan, lo, input.PluginDir, overDirs, outDir, name);   // 0.33.0: masters from the mirror's copy when on
+            UnusePicksOfLeftOut(plan, picks);   // a record refused while writing
+            foreach (var pk in picks.Where(pk => !pk.Used && pk.Why is null))
+                if (plan.NotBuilt.FirstOrDefault(r => r.FormKey == pk.FormKey) is { } nb) pk.Why = $"that record isn't built: {nb.Why}";
             foreach (var pk in picks.Where(pk => !pk.Used))
                 Console.Error.WriteLine(NotUsedWarning(pk));
             foreach (var pk in picks.Where(pk => pk.Used && pk.Overruled is not null))
@@ -497,7 +502,6 @@ public static class PatchCommand
             if (incomplete > 0) byHandText += $", {PluginCount(incomplete)} not fully compared";
             int okCode = byHand == 0 && incomplete == 0 ? 0 : 2;
             var reportPath = Path.Combine(outDir, "patch-report.md");
-            var patchPath = Path.Combine(outDir, name);
             var withPatchTxt = Path.Combine(outDir, "Plugins-with-patch.txt");
             var sourcesPath = Path.Combine(outDir, PatchSources.FileName);
             if (plan.Records.Count == 0)
@@ -515,11 +519,7 @@ public static class PatchCommand
                 return okCode;
             }
 
-            Analyzer.Where = $"writing {patchPath}";
-            var masters = WritePatch(plan, lo, input.PluginDir, overDirs, outDir, name);   // 0.33.0: masters from the mirror's copy when on
             File.WriteAllLines(withPatchTxt, withoutPatch.Append("*" + name));
-            Analyzer.Where = $"reading {patchPath} back";
-            var mismatches = ReadBack(patchPath, plan, lo);
             // what the patch was built from, for `patch check` (0.15.0)
             Analyzer.Where = $"writing {sourcesPath}";
             var sources = PatchSources.Build(version, patchPath, lo, masters,
@@ -967,6 +967,18 @@ public static class PatchCommand
                            "they index objects and cells of the plugin that holds them, which a patch doesn't have");
         // a record built first and then left out with its parent cell or worldspace takes its picks' rows with it: those
         // picks weren't used after all (code review 0.13.0, round 8)
+        UnusePicksOfLeftOut(plan, picks);
+        // a pick on a record that isn't built (dialogue, NAVI, a BlueprintShips winner, a cell with no place) says so in
+        // its "was not used" warning, rather than the general text (code review 0.13.0, round 7)
+        foreach (var pk in picks.Where(pk => !pk.Used && pk.Why is null))
+            if (plan.NotBuilt.FirstOrDefault(r => r.FormKey == pk.FormKey) is { } nb)
+                pk.Why = $"that record isn't built: {nb.Why}";
+            else pk.Why = UnreadCopy(lo, pk.FormKey);   // 0.36.1 (check CR19, N4): a whole-record pick too
+        return plan;
+    }
+
+    static void UnusePicksOfLeftOut(Plan plan, List<Pick> picks)
+    {
         var inPatch = plan.Records.Select(r => r.FormKey).ToHashSet();
         var leftOut = plan.NotBuilt.Select(r => r.FormKey).Where(k => !inPatch.Contains(k)).ToHashSet();
         plan.Choices.RemoveAll(c => leftOut.Contains(c.FormKey));
@@ -976,14 +988,51 @@ public static class PatchCommand
             pk.Overruled = null;
             pk.Why = null;
         }
-        // a pick on a record that isn't built (dialogue, NAVI, a BlueprintShips winner, a cell with no place) says so in
-        // its "was not used" warning, rather than the general text (code review 0.13.0, round 7)
-        foreach (var pk in picks.Where(pk => !pk.Used && pk.Why is null))
-            if (plan.NotBuilt.FirstOrDefault(r => r.FormKey == pk.FormKey) is { } nb)
-                pk.Why = $"that record isn't built: {nb.Why}";
-            else pk.Why = UnreadCopy(lo, pk.FormKey);   // 0.36.1 (check CR19, N4): a whole-record pick too
-        return plan;
     }
+
+    /// <summary>0.36.1: takes a planned record out because it has a link that can't be renumbered for the patch (PatchLinks),
+    /// and with it every record that is written inside it.</summary>
+    internal static void DropRefused(Plan plan, FormKey key, string why)
+    {
+        if (plan.Records.FirstOrDefault(r => r.FormKey == key) is not { } r) return;   // it went with its parent
+        plan.Records.Remove(r);
+        Log.Write($"patch: {LogName(r.RecordType, r.EditorID, key)} not built: {why}");
+        if (r.Parent)
+        {
+            plan.Notes.RemoveAll(n => n.Contains($"[{key}] is in the patch as the parent of "));
+            plan.Notes.Add($"{r.RecordType} {r.EditorID} [{key}] was needed only as the parent of patched records, but {why}, so it is left out with them");
+        }
+        else plan.NotBuilt.Add(new(key, r.RecordType, r.EditorID, why, FieldsOf(r)));
+        if (r.Record is IWorldspaceGetter)
+            DropCellsOfLostWorld(plan, key, plan.Records.Where(c => c.Record is ICellGetter && plan.Places[c.FormKey].World == key).ToList(), $"can't go in the patch ({why})");
+        else if (r.Record is ICellGetter)
+            foreach (var o in plan.Records.Where(o => IsCellChild(o.Record) && PlaceOf(plan, o).Cell == key).ToList())
+            {
+                plan.Records.Remove(o);
+                plan.NotBuilt.Add(new(o.FormKey, o.RecordType, o.EditorID, $"its cell {key} can't go in the patch ({why})", FieldsOf(o)));
+            }
+        else if (r.Record is IQuestGetter)
+            DropDialogChildren(plan, plan.Records.Where(t => t.Record is IDialogTopicGetter && DialogParentOf(plan, t) == key).ToList(), $"its quest {key} can't go in the patch ({why})");
+        else if (r.Record is IDialogTopicGetter)
+            DropDialogChildren(plan, plan.Records.Where(l => l.Record is IDialogResponsesGetter && DialogParentOf(plan, l) == key).ToList(), $"its topic {key} can't go in the patch ({why})");
+
+        // a parent that is in the patch only for records that have now left it leaves too, and then its own parent
+        while (plan.Records.FirstOrDefault(p => p.Parent && !plan.Records.Any(c => ParentOf(plan, c) == p.FormKey)) is { } empty)
+        {
+            plan.Records.Remove(empty);
+            plan.Notes.RemoveAll(n => n.Contains($"[{empty.FormKey}] is in the patch as the parent of "));
+            for (int k = 0; k < plan.NotBuilt.Count; k++)
+                if (plan.NotBuilt[k].FormKey == empty.FormKey && plan.NotBuilt[k].Why.IndexOf(ParentNoteMid, StringComparison.Ordinal) is >= 0 and var at)
+                    plan.NotBuilt[k] = plan.NotBuilt[k] with { Why = plan.NotBuilt[k].Why[..at] };
+            Log.Write($"patch: {LogName(empty.RecordType, empty.EditorID, empty.FormKey)} left out: no record inside it is patched any more");
+        }
+    }
+
+    /// <summary>The record a planned one is written inside, or null at the top level or for an interior cell.</summary>
+    static FormKey? ParentOf(Plan plan, PatchRecord r) =>
+        IsCellChild(r.Record) ? PlaceOf(plan, r).Cell
+        : r.Record is ICellGetter ? plan.Places[r.FormKey].World
+        : r.Record is IDialogTopicGetter or IDialogResponsesGetter ? DialogParentOf(plan, r) : null;
 
     /// <summary>Why a pick on a record can't be used when Mutagen can't read a plugin's copy of it (the last such plugin
     /// is named), or null when every copy was read.</summary>
@@ -2281,8 +2330,85 @@ public static class PatchCommand
         return null;
     }
 
-    static List<string> WritePatch(Plan plan, LoadOrderSetup lo, string dataDir, IReadOnlyList<string> overDirs, string outDir, string name)
+    /// <summary>Writes the patch in a folder of its own, reads it back, renumbers the links Mutagen doesn't list (0.36.1,
+    /// PatchLinks) and only then moves it into place, so a run that stops leaves the last patch as it was. A record with a
+    /// link that can't be renumbered leaves the plan, and the rest is written again. Nothing is written for an empty plan.</summary>
+    static (List<string> Masters, List<string> Mismatches) MakePatch(Plan plan, LoadOrderSetup lo, string dataDir, IReadOnlyList<string> overDirs, string outDir, string name)
     {
+        var target = Path.Combine(outDir, name);
+        var work = Path.Combine(outDir, $"patch-tmp-{Guid.NewGuid():N}"[..18]);
+        var more = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            while (plan.Records.Count > 0)
+            {
+                Analyzer.Where = $"writing {target}";
+                var masters = WritePatch(plan, lo, dataDir, overDirs, work, name, more);
+                var file = Path.Combine(work, name);
+                Analyzer.Where = $"reading {target} back";
+                var mismatches = ReadBack(file, plan, lo);
+                Analyzer.Where = $"renumbering links in {target}";
+                var links = Quietly(() => PatchLinks.Fix(file, plan.Records, lo, dataDir, overDirs, masters, work));
+                foreach (var (key, why) in links.Refused) DropRefused(plan, key, why);
+                more.UnionWith(links.MoreMasters);
+                if (links.Refused.Count > 0 || links.MoreMasters.Count > 0) continue;
+                Log.Write($"patch: {links.Renumbered} field(s) with links Mutagen doesn't list renumbered");
+                Analyzer.Where = $"writing {target}";
+                MoveOver(file, target);
+                return (masters, mismatches);
+            }
+            return ([], []);
+        }
+        finally
+        {
+            try { if (Directory.Exists(work)) Directory.Delete(work, true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine($"note: the temporary folder {work} couldn't be deleted ({SafeText.OneLine(e.Message)}); delete it yourself");
+            }
+        }
+    }
+
+    /// <summary>Replaces the old patch. A virus scanner often opens a new file for a moment, so it waits up to 2 seconds, as BuildKit does.</summary>
+    static void MoveOver(string file, string target)
+    {
+        for (var since = Stopwatch.StartNew(); ; Thread.Sleep(50))
+            try { File.Move(file, target, true); return; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                if (since.ElapsedMilliseconds > 2000)
+                    throw new IOException($"{target} can't be replaced, so it is still the old one: {e.Message} If another program has it open (xEdit, the Creation Kit or the game), close that program and run again", e);
+            }
+    }
+
+    /// <summary>BuildKit reports on standard output and standard error; that goes to the log, so the RESULT line stays the program's own.</summary>
+    static T Quietly<T>(Func<T> action)
+    {
+        var (output, error) = (Console.Out, Console.Error);
+        var captured = new StringWriter();
+        Console.SetOut(captured);
+        Console.SetError(captured);
+        try { return action(); }
+        finally
+        {
+            Console.SetOut(output);
+            Console.SetError(error);
+            foreach (var line in captured.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries)) Log.Write("writer: " + line.TrimEnd());
+        }
+    }
+
+    /// <param name="more">plugins that must be masters too, because a link Mutagen doesn't list points into them</param>
+    static List<string> WritePatch(Plan plan, LoadOrderSetup lo, string dataDir, IReadOnlyList<string> overDirs, string outDir, string name, IReadOnlySet<string> more)
+    {
+        // a second write (MakePatch) puts the records inside their parents again
+        foreach (var r in plan.Records)
+            switch (r.Record)
+            {
+                case Worldspace w: w.TopCell = null; w.SubCells.Clear(); break;
+                case Cell c: c.Persistent.Clear(); c.Temporary.Clear(); c.NavigationMeshes.Clear(); break;
+                case Quest q: q.DialogTopics.Clear(); break;
+                case DialogTopic t: t.Responses.Clear(); break;
+            }
         var patch = Plugin.New(name, PluginStyle.Light, PatchAuthor,"Local conflict patch for one load order. For your own game only: it holds other authors' data.");
         if (name.EndsWith(".esp", StringComparison.OrdinalIgnoreCase)) patch.ModHeader.Flags &= ~StarfieldModHeader.HeaderFlag.Master;
         // Worldspaces go in before the cells: an exterior cell is written inside its worldspace's block (0.13.0).
@@ -2329,6 +2455,7 @@ public static class PatchCommand
         var masterSet = new HashSet<string>(plan.Records.SelectMany(r => r.Plugins), StringComparer.OrdinalIgnoreCase);
         foreach (var r in plan.Records) masterSet.Add(r.FormKey.ModKey.FileName);
         foreach (var l in patch.EnumerateFormLinks()) if (!l.IsNull) masterSet.Add(l.FormKey.ModKey.FileName);
+        masterSet.UnionWith(more);
         var missing = masterSet.Where(m => !index.ContainsKey(m)).ToList();
         if (missing.Count > 0) throw new InvalidOperationException($"the patch would need masters that aren't loaded: {string.Join(", ", missing.Select(m => SafeText.OneLine(m)))}");
         var masters = masterSet.OrderBy(m => index[m]).Select(m => lo.Plugins[index[m]].FileName).ToList();
@@ -2340,8 +2467,9 @@ public static class PatchCommand
             var why = new List<string>();
             if (plan.Records.Any(r => r.Plugins.Contains(m, StringComparer.OrdinalIgnoreCase) || r.FormKey.ModKey.FileName.String.Equals(m, StringComparison.OrdinalIgnoreCase)))
                 why.Add("it has a version of a patched record");
-            if (patch.EnumerateFormLinks().Any(l => !l.IsNull && l.FormKey.ModKey.FileName.String.Equals(m, StringComparison.OrdinalIgnoreCase)))
+            if (more.Contains(m) || patch.EnumerateFormLinks().Any(l => !l.IsNull && l.FormKey.ModKey.FileName.String.Equals(m, StringComparison.OrdinalIgnoreCase)))
                 why.Add("a value the patch copies points at a record that file defines");
+            plan.Notes.RemoveAll(n => n.StartsWith($"the patch has the master {m}, because "));
             plan.Notes.Add($"the patch has the master {m}, because {string.Join(" and ", why)}; " +
                            "the game loads BlueprintShips files after every plugin, so the patch loads before this master, " +
                            "as a mod with such a master does");
@@ -2350,23 +2478,11 @@ public static class PatchCommand
 
         using var game = new GameData(dataDir, overDirs.Count > 0 ? overDirs : null);
         foreach (var m in masters) game.Open(m);
-        // PluginWriter reports on standard output; that goes to the log, so the RESULT line stays the program's own.
-        var before = Console.Out;
-        var captured = new StringWriter();
-        Console.SetOut(captured);
-        try
+        Quietly(() => PluginWriter.Write(patch, outDir, game, new WriteOptions
         {
-            PluginWriter.Write(patch, outDir, game, new WriteOptions
-            {
-                Masters = masters.Select(m => ModKey.FromFileName(m)).ToList(),
-                GapCheck = false,   // the gap check is a separate script; sf-mod-check check covers the plugin instead
-            });
-        }
-        finally
-        {
-            Console.SetOut(before);
-            foreach (var line in captured.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries)) Log.Write("writer: " + line.TrimEnd());
-        }
+            Masters = masters.Select(m => ModKey.FromFileName(m)).ToList(),
+            GapCheck = false,   // the gap check is a separate script; sf-mod-check check covers the plugin instead
+        }));
         return masters;
     }
 

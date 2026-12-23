@@ -1,0 +1,281 @@
+// 0.36.1: the links in a patch that Mutagen doesn't list (PatchLinks). Each test builds made-up plugins, some of whose fields
+// are put in as bytes, runs the built program, and reads the numbers in the patch by the patch's own master list.
+using System.Buffers.Binary;
+using BuildKit;
+using Mutagen.Bethesda;
+using Mutagen.Bethesda.Plugins;
+using Mutagen.Bethesda.Plugins.Cache;
+using Mutagen.Bethesda.Plugins.Records;
+using Mutagen.Bethesda.Starfield;
+using Noggog;
+using Xunit;
+
+namespace SfModCheck.Tests;
+
+public class PatchLinksTests
+{
+    static readonly WriteOptions NoGap = new() { GapCheck = false, FixEffects = false };
+
+    static byte[] Id(uint id, int size = 4) { var d = new byte[size]; BinaryPrimitives.WriteUInt32LittleEndian(d, id); return d; }
+    static uint U32(byte[] d, int at = 0) => BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(at));
+
+    /// <summary>Base.esm (full) with a misc item, a spell, an enchantment, a message, a load screen, a recipe with a condition,
+    /// and one placed object in an interior cell and one in a worldspace.</summary>
+    sealed class Game : Sandbox
+    {
+        public readonly string Data;
+        public string Out => Path.Combine(Dir, "patch");
+
+        public Game()
+        {
+            Data = Sub("Data");
+            var b = Plugin.New("Base.esm", PluginStyle.Full, "test", "made-up base game");
+            var misc = b.MiscItems.AddNew("B_Misc");
+            misc.Value = 5; misc.Weight = 1;
+            b.Keywords.AddNew("B_Keyword");
+            var spell = b.Spells.AddNew("B_Spell"); spell.Name = "Spell"; spell.Description = "Words";
+            var ench = b.ObjectEffects.AddNew("B_Ench"); ench.Name = "Ench";
+            var msg = b.Messages.AddNew("B_Msg"); msg.Name = "Title"; msg.Description = "Text";
+            var screen = b.LoadScreens.AddNew("B_Screen"); screen.Description = "Words";
+            var recipe = b.ConstructibleObjects.AddNew("B_Recipe"); recipe.Description = "Words";
+            recipe.Conditions.Add(new ConditionFloat { ComparisonValue = 1, Data = new GetDeadConditionData() });
+            var cell = new Cell(b) { EditorID = "B_Cell", Flags = Cell.Flag.IsInteriorCell };
+            cell.Temporary.Add(new PlacedObject(b) { EditorID = "B_Ref", Base = misc.ToLink<IPlaceableObjectGetter>(), Scale = 1 });
+            b.Cells.Add(new CellBlock { SubBlocks = new ExtendedList<CellSubBlock> { new CellSubBlock { Cells = new ExtendedList<Cell> { cell } } } });
+            var outside = new Cell(b) { EditorID = "B_Outside", Grid = new CellGrid { Point = new P2Int(0, 0) } };
+            outside.Temporary.Add(new PlacedObject(b) { EditorID = "B_FarRef", Base = misc.ToLink<IPlaceableObjectGetter>(), Scale = 1 });
+            var world = b.Worldspaces.AddNew("B_World");
+            world.SubCells.Add(new WorldspaceBlock { GroupType = GroupTypeEnum.ExteriorCellBlock, Items = new ExtendedList<WorldspaceSubBlock> {
+                new WorldspaceSubBlock { GroupType = GroupTypeEnum.ExteriorCellSubBlock, Items = new ExtendedList<Cell> { outside } } } });
+            using var g = new GameData(Data);
+            PluginWriter.Write(b, Data, g, NoGap);
+        }
+
+        /// <summary>A mod whose fields named in bytes are then put into its records (by EditorID), after the EDID or in place of one with the name.</summary>
+        public void Mod(string name, PluginStyle style, Action<Builder> build, string[]? masters = null, params (string Record, string Sig, Func<uint, byte[]> Data)[] bytes)
+        {
+            var mod = Plugin.New(name, style, "test", "made-up mod");
+            using var g = new GameData(Data);
+            var from = g.Open("Base.esm");
+            foreach (var m in masters ?? []) g.Open(m);
+            build(new(mod, from));
+            PluginWriter.Write(mod, Data, g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [.. new[] { "Base.esm" }.Concat(masters ?? []).Select(m => ModKey.FromFileName(m))] });
+            if (bytes.Length == 0) return;
+            var path = Path.Combine(Data, name);
+            var raw = RawPlugin.Read(path);
+            var ids = Map(path, name);
+            var own = raw.Records().Select(r => r.FormId).First(f => ids.DecodeAsRead(f).File == name);
+            var first = own & ((own >> 24) == 0xFE ? 0xFFFFF000 : 0xFF000000);
+            var records = raw.Records().ToDictionary(r => Edid(r));
+            var replace = new Dictionary<uint, BuildKit.RawRecord>();
+            foreach (var (record, sig, data) in bytes)
+            {
+                var r = replace.GetValueOrDefault(records[record].FormId, records[record]);
+                var subs = r.Subrecords();
+                var at = subs.FindIndex(s => s.Sig == sig);
+                if (at >= 0) subs[at] = (sig, data(first)); else subs.Insert(1, (sig, data(first)));
+                replace[r.FormId] = r.WithSubrecords(subs);
+            }
+            raw.Splice(replace);
+            raw.Write(path);
+        }
+
+        public IdMap Map(string path, string self)
+        {
+            Style StyleOf(string n) => RawHeader.Read(n == self ? path : Path.Combine(Data, n))!.Style;
+            return new(self, StyleOf(self), GameData.HeaderMasters(path).Select(m => (m, StyleOf(m))));
+        }
+
+        public (int Code, string Stdout, string Stderr) Patch(params string[] active)
+        {
+            var txt = Path.Combine(Dir, "Plugins.txt");
+            File.WriteAllLines(txt, active.Select(a => "*" + a));
+            return ExeTests.RunSplit(["patch", "--data", Data, "--plugins", txt, "--out", Out, "--quiet"]);
+        }
+
+        public string PatchFile => Path.Combine(Out, "ConflictPatch.esm");
+        public string Report => File.ReadAllText(Path.Combine(Out, "patch-report.md"));
+
+        /// <summary>The record a number in the patch means, such as "Late.esm 000801".</summary>
+        public string Link(string record, string sig, int at = 0)
+        {
+            var data = RawPlugin.Read(PatchFile).Records().Single(r => Edid(r) == record).Subrecords().Single(s => s.Sig == sig).Data;
+            var (file, local, _, _) = Map(PatchFile, "ConflictPatch.esm").DecodeAsRead(U32(data, at));
+            return $"{file} {local:X6}";
+        }
+
+        public bool Has(string record, string sig) => RawPlugin.Read(PatchFile).Records().Single(r => Edid(r) == record).Subrecords().Any(s => s.Sig == sig);
+
+        public HashSet<string> Records => RawPlugin.Read(PatchFile).Records().Select(Edid).ToHashSet();
+    }
+
+    static string Edid(BuildKit.RawRecord r) =>
+        r.Subrecords().Where(s => s.Sig == "EDID").Select(s => System.Text.Encoding.ASCII.GetString(s.Data).TrimEnd('\0')).FirstOrDefault() ?? $"{r.FormId:X8}";
+
+    sealed class Builder(StarfieldMod mod, IStarfieldModGetter from)
+    {
+        public StarfieldMod Mod => mod;
+        public T Top<T>(string edid) where T : class, IMajorRecord
+        {
+            var copy = (T)(IMajorRecord)from.EnumerateMajorRecords().Single(r => r.EditorID == edid).DeepCopy();
+            mod.GetTopLevelGroup(typeof(T)).AddUntyped(copy);
+            return copy;
+        }
+        public PlacedObject Ref(string edid = "B_Ref") => (PlacedObject)from.ToImmutableLinkCache<IStarfieldMod, IStarfieldModGetter>()
+            .ResolveAllContexts<IPlacedObject, IPlacedObjectGetter>(from.EnumerateMajorRecords<IPlacedObjectGetter>().Single(r => r.EditorID == edid).FormKey).First().GetOrAddAsOverride(mod);
+        public void Fill(int n) { for (var i = 0; i < n; i++) mod.Keywords.AddNew($"{mod.ModKey.Name}_K{i}"); }
+    }
+
+    static void Early(Builder b)
+    {
+        b.Fill(4);
+        b.Top<MiscItem>("B_Misc").Weight = 9;
+        b.Ref().Scale = 2;
+    }
+
+    [Theory]
+    [InlineData(PluginStyle.Full)]
+    [InlineData(PluginStyle.Light)]
+    public void A_link_mutagen_keeps_as_bytes_points_at_the_same_record_in_the_patch(PluginStyle style)
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", style, Early);
+        game.Mod("Late.esm", style, b =>
+        {
+            b.Fill(4);
+            var m = b.Top<MiscItem>("B_Misc");
+            m.Value = 77;
+            m.Keywords = [b.Mod.Keywords.First().ToLink<IKeywordGetter>()];
+            b.Ref().Position = new P3Float(1, 2, 3);
+        }, null, ("B_Misc", "DSDL", own => Id(own | 0x801)), ("B_Ref", "XSAD", own => Id(own | 0x802, 17)));
+        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
+        Assert.True(code == 0, stdout + stderr + game.Report);
+        Assert.Equal("Late.esm 000801", game.Link("B_Misc", "DSDL"));
+        Assert.Equal("Late.esm 000802", game.Link("B_Ref", "XSAD"));
+        Assert.Equal("Late.esm 000800", game.Link("B_Misc", "KWDA"));   // a link Mutagen knows
+        Assert.Empty(Directory.GetDirectories(game.Out));   // the working folder is gone
+    }
+
+    [Fact]
+    public void So_do_links_among_other_values_and_in_other_record_types()
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(4);
+            b.Top<Spell>("B_Spell").Name = "Early";
+            b.Top<ObjectEffect>("B_Ench").Name = "Early";
+            b.Top<Message>("B_Msg").Name = "Early";
+            b.Top<LoadScreen>("B_Screen").Description = "Early";
+            b.Top<ConstructibleObject>("B_Recipe").Description = "Early";
+        });
+        byte[] Enit(uint link) { var d = new byte[27]; Id(link).CopyTo(d, 19); return d; }
+        byte[] Ctda(uint link) { var d = new byte[32]; BitConverter.GetBytes(1f).CopyTo(d, 4); d[8] = 46; d[20] = 4; Id(link).CopyTo(d, 28); return d; }
+        game.Mod("Late.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(4);
+            b.Top<Spell>("B_Spell").Description = "Late";
+            b.Top<ObjectEffect>("B_Ench");
+            b.Top<Message>("B_Msg").Description = "Late";
+            b.Top<LoadScreen>("B_Screen");
+            b.Top<ConstructibleObject>("B_Recipe");
+        }, null, ("B_Spell", "MDOB", own => Id(own | 0x800)), ("B_Ench", "ENIT", own => Enit(own | 0x801)), ("B_Msg", "INAM", own => Id(own | 0x802)),
+            ("B_Screen", "NNAM", own => Id(own | 0x803)), ("B_Recipe", "CTDA", own => Ctda(own | 0x800)));
+        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
+        Assert.True(code == 0, stdout + stderr + game.Report);
+        Assert.Contains("5 records", ExeTests.ResultLine(stdout));
+        // Mutagen drops these, so no number of theirs can be wrong
+        Assert.Equal((false, false), (game.Has("B_Spell", "MDOB"), game.Has("B_Screen", "NNAM")));
+        Assert.Equal("Late.esm 000801", game.Link("B_Ench", "ENIT", 19));
+        Assert.Equal("Late.esm 000802", game.Link("B_Msg", "INAM"));
+        Assert.Equal("Late.esm 000800", game.Link("B_Recipe", "CTDA", 28));
+    }
+
+    [Fact]
+    public void So_does_a_link_in_a_worldspace()
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", PluginStyle.Full, b => { b.Fill(4); b.Ref("B_FarRef").Scale = 2; });
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Ref("B_FarRef").Position = new P3Float(1, 2, 3); },
+            null, ("B_FarRef", "XSAD", own => Id(own | 0x802, 17)), ("B_FarRef", "XSL1", own => [.. Id(1), .. Id(own | 0x801), .. Id(0)]));
+        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
+        Assert.True(code == 0, stdout + stderr + game.Report);
+        Assert.Equal("Late.esm 000802", game.Link("B_FarRef", "XSAD"));
+        Assert.Equal("Late.esm 000801", game.Link("B_FarRef", "XSL1", 4));   // a snap link: a count, then the linked object
+        Assert.Equal("Base.esm 000001", game.Link("B_FarRef", "XSL1"));   // the count is still 1
+    }
+
+    [Fact]
+    public void A_link_whose_plugin_keeps_its_place_is_written_as_it_was()
+    {
+        using var game = new Game();
+        game.Mod("First.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 77; }, null, ("B_Misc", "DSDL", own => Id(own | 0x801)));
+        game.Mod("Second.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Weight = 9; });
+        var (code, stdout, stderr) = game.Patch("Base.esm", "First.esm", "Second.esm");
+        Assert.True(code == 0, stdout + stderr + game.Report);
+        Assert.Equal("First.esm 000801", game.Link("B_Misc", "DSDL"));
+    }
+
+    [Fact]
+    public void A_plugin_only_such_a_link_points_into_becomes_a_master()
+    {
+        using var game = new Game();
+        game.Mod("Extra.esm", PluginStyle.Full, b => b.Fill(4));
+        game.Mod("Early.esm", PluginStyle.Full, Early);
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(1); b.Ref().Position = new P3Float(1, 2, 3); },
+            ["Extra.esm"], ("B_Ref", "XSAD", _ => Id(0x01000802, 17)));
+        var (code, stdout, stderr) = game.Patch("Base.esm", "Extra.esm", "Early.esm", "Late.esm");
+        Assert.True(code == 0, stdout + stderr + game.Report);
+        Assert.Equal("Extra.esm 000802", game.Link("B_Ref", "XSAD"));
+        Assert.Equal(["Base.esm", "Extra.esm", "Early.esm", "Late.esm"], GameData.HeaderMasters(game.PatchFile));
+    }
+
+    /// <summary>Both mods store 01000802 in the field, each for a record of its own, so the bytes don't say whose the patch took.</summary>
+    [Fact]
+    public void A_link_that_cant_be_told_apart_is_refused_with_its_record()
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", PluginStyle.Full, Early, null, ("B_Ref", "XSAD", own => Id(own | 0x802, 17)));
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 77; b.Ref().Position = new P3Float(1, 2, 3); },
+            null, ("B_Ref", "XSAD", own => Id(own | 0x802, 17)));
+        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
+        Assert.True(code == 2, stdout + stderr);
+        Assert.Contains("1 to do by hand", ExeTests.ResultLine(stdout));
+        Assert.Contains("it has a link in a field that can't be renumbered: XSAD, Late.esm", game.Report);
+        Assert.Equal(["B_Misc"], game.Records);   // the object's cell was there only for it
+    }
+
+    [Fact]
+    public void A_run_that_refuses_every_record_leaves_no_patch()
+    {
+        using var game = new Game();
+        Directory.CreateDirectory(game.Out);
+        game.Mod("Early.esm", PluginStyle.Full, b => { b.Fill(4); b.Ref().Scale = 2; }, null, ("B_Ref", "XSAD", own => Id(own | 0x802, 17)));
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Ref().Position = new P3Float(1, 2, 3); }, null, ("B_Ref", "XSAD", own => Id(own | 0x802, 17)));
+        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
+        Assert.True(code == 2, stdout + stderr);
+        Assert.StartsWith("RESULT: OK, nothing to patch", ExeTests.ResultLine(stdout));
+        Assert.Contains("1 to do by hand", ExeTests.ResultLine(stdout));
+        Assert.False(File.Exists(game.PatchFile));
+    }
+
+    [Fact]
+    public void A_run_that_cant_replace_the_old_patch_leaves_it_whole()
+    {
+        if (!OperatingSystem.IsWindows()) return;   // elsewhere an open file can be replaced
+        using var game = new Game();
+        game.Mod("Early.esm", PluginStyle.Full, Early);
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 77; });
+        Directory.CreateDirectory(game.Out);
+        // a patch of an earlier run, open in another program
+        Assert.Equal(0, game.Patch("Base.esm", "Early.esm", "Late.esm").Code);
+        var old = File.ReadAllBytes(game.PatchFile);
+        (int Code, string Stdout, string Stderr) run;
+        using (new FileStream(game.PatchFile, FileMode.Open, FileAccess.Read, FileShare.Read))
+            run = game.Patch("Base.esm", "Early.esm", "Late.esm");
+        Assert.True(run.Code == 2, run.Stdout + run.Stderr);
+        Assert.Contains("is still the old one", run.Stdout + run.Stderr);
+        Assert.Equal(old, File.ReadAllBytes(game.PatchFile));
+        Assert.Empty(Directory.GetDirectories(game.Out));
+    }
+}
