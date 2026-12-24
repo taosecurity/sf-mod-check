@@ -137,6 +137,10 @@ static class CopyRecords
         var find = EditProof.MasterFinder(folders);
         var bytes = File.ReadAllBytes(readFrom);
         var (donorName, outName) = (Path.GetFileName(readFrom), Path.GetFileName(outFull));
+        // the donor is looked up by name too (it can be a master of the new plugin), and the --masters-dir folders come first
+        if (find(donorName) is { } same && !same.Equals(readFrom, StringComparison.OrdinalIgnoreCase) && !File.ReadAllBytes(same).AsSpan().SequenceEqual(bytes))
+            throw new EditRefusedException($"{SafeText.OneLine(same)}, in a --masters-dir folder, is another version of the plugin to copy from, and copy would use it as the new plugin's master.",
+                "Leave that folder out of --masters-dir. If it is the game's Data folder, give it with --data, which is searched last.");
         var (_, masters, _, all) = PluginEdit.Layout(bytes);
         Refuse(bytes, donorName, masters, outName, find, intoFrom == null);
         var target = intoFrom == null ? null : Target(intoFrom, donorName, outName, find, folders);

@@ -577,6 +577,29 @@ public class CopyCommandTests
         Assert.Equal(asNew, stdout.Contains("WARNING: "));
     }
 
+    /// <summary>A --masters-dir folder can hold another version of the plugin (an installed one, for example). copy names it and says what to do,
+    /// and doing that works. The same plugin there is no reason to stop.</summary>
+    [Fact]
+    public void Another_version_in_a_masters_folder_is_refused()
+    {
+        using var game = Made();
+        var (installed, built) = (Path.Combine(game.Data, "Mod.esm"), Path.Combine(game.Sub("Build"), "Mod.esm"));
+        File.Copy(installed, built);
+        (int Code, string Stdout, string Stderr) Run(params string[] rest) => ExeTests.RunSplit(["copy", built, "--record", "B_Misc", "--record", "M_Sword", "--out", New(game), "--quiet", .. rest]);
+        var (code, stdout, stderr) = Run("--data", game.Data, "--masters-dir", game.Data);
+        Assert.True(code == 0, stdout + stderr);
+        File.Delete(New(game));
+
+        game.Mod("Mod.esm", PluginStyle.Full, b => { b.Fill(2); b.Top<MiscItem>("B_Misc").Value = 1; });
+        Refused(game, $"{installed}, in a --masters-dir folder, is another version of the plugin to copy from", Run("--data", game.Data, "--masters-dir", game.Data));
+
+        (code, stdout, stderr) = Run("--data", game.Data);
+        Assert.True(code == 0, stdout + stderr);
+        File.Copy(built, installed, true);   // Links reads the new plugin beside its masters
+        Assert.Equal("Base.esm 000801, Small2.esm 000802, Mod.esm 000801", Links(game, "B_Misc", "KWDA"));
+        Assert.Equal("Mod.esm 000802", Links(game, "B_Misc", "DSDL"));
+    }
+
     /// <summary>A master of a master can have the name too, as `edit --rename-editorids` sees it.</summary>
     [Fact]
     public void A_name_a_masters_master_has_is_taken()

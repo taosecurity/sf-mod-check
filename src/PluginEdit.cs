@@ -196,13 +196,16 @@ public static class PluginEdit
                 throw new EditRefusedException($"{selfName} is already a {h.Style.ToString().ToLowerInvariant()} plugin.",
                     "--set-light only turns a full plugin into a light one; leave it out.");
             // 0.36.0 (Round 6 A1): a record stored past the end of the master list is the plugin's own too (DecodeAsRead)
-            var outside = records.Where(r => ids.DecodeAsRead(r.FormId) is var d && d.File == selfName && (remastered?.NewIds.GetValueOrDefault(d.Local, d.Local) ?? d.Local) is < 0x800 or > 0xFFF).ToList();
+            var own = records.Select(r => (Rec: r, D: ids.DecodeAsRead(r.FormId))).Where(r => r.D.File == selfName).ToList();
+            var outside = own.Where(r => (remastered?.NewIds.GetValueOrDefault(r.D.Local, r.D.Local) ?? r.D.Local) is < 0x800 or > 0xFFF).Select(r => r.Rec).ToList();
             if (outside.Count > 0)
             {
                 var first = outside[0];
                 throw new EditRefusedException(
                     $"{selfName} has {outside.Count} own record{(outside.Count == 1 ? "" : "s")} with an ID outside 000800 to 000FFF (the first is {first.Sig} {ids.DecodeAsRead(first.FormId).Local:X6}), and a light plugin can only hold those.",
-                    newIds ? $"Keep it a full plugin, or use {FormIdChange.Compact} light, which puts every own record there." : $"Keep it a full plugin, or add {FormIdChange.Compact} light, which renumbers those records in the same run.");
+                    own.Count > LightSlot.Capacity ? $"Keep it a full plugin: it has {FormIdChange.Many(own.Count)} records of its own, and a light one holds up to {FormIdChange.Many(LightSlot.Capacity)}."
+                        : own.Any(r => r.D.Local < LinkPlaces.FirstModId) ? $"Keep it a full plugin, or compact it in xEdit first ({FormIdChange.Compact} doesn't take records below 000800)."
+                        : newIds ? $"Keep it a full plugin, or use {FormIdChange.Compact} light, which puts every own record there." : $"Keep it a full plugin, or add {FormIdChange.Compact} light, which renumbers those records in the same run.");
             }
             flags |= Flags.Light;
             changes.Add(new("set-light", null, "type: full -> light"));

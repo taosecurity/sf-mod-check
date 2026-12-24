@@ -2380,8 +2380,8 @@ change that the plugin was undoing; the report lists it under "What cleaning giv
   master (or any master whose FormIDs the plugin writes another way): the version's FormIDs are renumbered for the
   plugin's master list, and only the values Mutagen reads as links change.
 - **Masters nothing uses any more are dropped**, with the same proofs as `edit --drop-master`.
-- **Header bookkeeping:** the ONAM list loses records the plugin no longer holds, the record count is set right, and
-  the next free ID is raised above the plugin's highest own FormID.
+- **Header bookkeeping:** the ONAM and TNAM lists lose records the plugin no longer holds, the record count is set
+  right, and the next free ID is raised above the plugin's highest own FormID.
 
 **Opt-in fixes, beyond xEdit.** Each is off until you ask, and the report recommends it when it is safe in your load
 order:
@@ -2654,6 +2654,8 @@ never changes the plugin it reads.
   it. `--with-children` also copies what belongs to a named one.
 - `--as-new --prefix Abc_` makes new records with new FormIDs, their EditorIDs starting with the prefix.
 - `--into <plugin>` starts the new file from an existing plugin, with all its records, and adds the copies.
+- `--masters-dir`: searched before the plugin's own folder and `--data`. A folder that holds another version of the
+  plugin you copy from is refused; if that is the game's Data folder, give it with `--data`.
 - **The new file** is a full plugin with an empty description (`edit --set-light` makes it light). A name ending in
   `.esl` is refused.
 

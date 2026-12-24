@@ -547,8 +547,8 @@ public static class CleanCommand
                 catch (InvalidDataException e) { return Refuse($"its master {SafeText.OneLine(m)} can't be read: {SafeText.OneLine(e.Message)}"); }
             }
 
-            // the fixes in order (NOTES "(f)" Fix order): deleted refs undeleted (so they aren't ITM candidates), ITMs,
-            // masters left unused, the header; the opt-in fixes 5 and 6 (restores) and 7 (near-ITMs) after fix 2 and
+            // the fixes in order (NOTES "(f)" Fix order): deleted refs undeleted (so they aren't ITM candidates), ITMs, the
+            // header, masters left unused (last, so the header's lists keep no master for a removed record); the opt-in fixes 5 and 6 (restores) and 7 (near-ITMs) after fix 2 and
             // before the ITM passes, so a cell or topic they leave identical goes in those
             var udr = SfModCheck.Clean.UndeleteRefs(bytes, name, set);
             var restore = SfModCheck.Clean.RestoreDeleted(udr.Output, name, set, o.RestoreDeleted, o.RestoreNavmesh);
@@ -556,12 +556,12 @@ public static class CleanCommand
             var itm = SfModCheck.Clean.RemoveItms(noise.Output, name, set, stringsFrom: readFrom);
             itm.Partly = SfModCheck.Clean.PartlyReadIn(itm.Output, name, set, itm.Masked);
             SfModCheck.Clean.SettleUndeleted(udr, itm);
-            var mast = SfModCheck.Clean.DropUnusedMasters(itm.Output, name, set, itm.Unreadable.Count);
-            var head = SfModCheck.Clean.FixHeader(bytes, mast.Output, name, set);
+            var head = SfModCheck.Clean.FixHeader(bytes, itm.Output, name, set);
+            var mast = SfModCheck.Clean.DropUnusedMasters(head.Output, name, set, itm.Unreadable.Count);
             run.Udr = udr; run.Restore = restore; run.Noise = noise; run.Itm = itm; run.Masters = mast; run.Header = head;
-            run.Light = CleanReports.JudgeLight(head.Output, name, SfModCheck.Clean.Styles(set));
+            run.Light = CleanReports.JudgeLight(mast.Output, name, SfModCheck.Clean.Styles(set));
             run.Recommended = CleanReports.Recommend(restore, noise);
-            if (restore.Restored.Count > 0) SfModCheck.Clean.FindUsers(restore.Restored, head.Output, name, set, masked: itm.Masked);
+            if (restore.Restored.Count > 0) SfModCheck.Clean.FindUsers(restore.Restored, mast.Output, name, set, masked: itm.Masked);
             if (udr.Undeleted.Count == 0 && restore.Restored.Count == 0 && noise.Removed.Count == 0 && itm.Removed.Count == 0 && mast.Dropped.Count == 0 && !head.Changed)
             {
                 run.Result = "already clean";
@@ -580,7 +580,7 @@ public static class CleanCommand
             var inMasked = noise.Output.AsSpan().SequenceEqual(bytes) ? itm.Masked : SfModCheck.Clean.UnreadableIn(bytes, name, set);
             var claims = CleanProof.Claims(readFrom, itm, mast, set, udr, restore, noise, inMasked);
             var keepAt = o.Preview ? null : System.IO.Path.Combine(folder, name);
-            try { run.Proof = CleanProof.Prove(readFrom, head.Output, claims, dataDir, o.MastersDirs, own, keepAt); }
+            try { run.Proof = CleanProof.Prove(readFrom, mast.Output, claims, dataDir, o.MastersDirs, own, keepAt); }
             catch (EditRefusedException e) { return Refuse(SafeText.OneLine(e.Reason), SafeText.OneLine(e.Fix)); }
             if (run.Proof.Failed is { } failed) { run.Result = "not kept"; run.Reason = $"the {failed.Name} proof failed: {SafeText.OneLine(failed.Reason)}"; }
             else if (run.Proof.Kept) { run.Result = "cleaned"; run.KeptAt = keepAt; }
@@ -852,6 +852,7 @@ public static class CleanCommand
             if (h.CountBefore != h.CountAfter) parts.Add($"record count {h.CountBefore} -> {h.CountAfter}");
             if (h.NextBefore != h.NextAfter) parts.Add($"next object ID {h.NextBefore:X8} -> {h.NextAfter:X8}");
             if (h.OnamRemoved.Count > 0) parts.Add($"{Plural(h.OnamRemoved.Count, "ONAM entry", "ONAM entries")} removed");
+            if (h.TnamRemoved > 0) parts.Add($"{Plural(h.TnamRemoved, "TNAM entry", "TNAM entries")} removed");
             if (r.Udr is { OnamAdded.Count: > 0 } ua) parts.Add($"{Plural(ua.OnamAdded.Count, "ONAM entry", "ONAM entries")} added (undeleted temporary refs)");
             yield return $"  header: {(parts.Count == 0 ? "unchanged" : string.Join("; ", parts))}";
         }

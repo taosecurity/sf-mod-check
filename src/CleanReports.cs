@@ -36,13 +36,16 @@ public sealed class GivesBackReport
 /// light plugin holds), "light" or "medium" (it uses no full slot already).</summary>
 public sealed record LightSlot(string Verdict, int OwnRecords, int Outside, string? FirstOutside)
 {
+    /// <summary>Some own records are below 000800, where `edit --compact` refuses.</summary>
+    public bool Low { get; init; }
+
     /// <summary>The most own records a light plugin can hold with `edit --set-light`'s range, 000800 to 000FFF.</summary>
     public const int Capacity = 0x800;
 
     public string Text => Verdict switch
     {
         "set-light" => $"this plugin could be light: its {OwnRecords} own record{(OwnRecords == 1 ? "" : "s")} all have IDs in 000800 to 000FFF, so `sf-mod-check edit <cleaned plugin> --out <new file> --set-light` frees a full plugin slot. A plugin that has this one as a master must then be saved again in the Creation Kit or xEdit.",
-        "compact" => $"this plugin could be light, but compacting is needed first: {Outside} of its {OwnRecords} own records have IDs outside 000800 to 000FFF (the first is {FirstOutside}). `sf-mod-check edit <cleaned plugin> --out <new file> --compact light --set-light` does both. Saves and plugins that use the old IDs lose those records, so it suits a mod that isn't in use yet.",
+        "compact" => $"this plugin could be light, but compacting is needed first: {Outside} of its {OwnRecords} own records have IDs outside 000800 to 000FFF (the first is {FirstOutside}). {(Low ? "Do that in xEdit, because some are below 000800, and `edit --compact` doesn't take those." : "`sf-mod-check edit <cleaned plugin> --out <new file> --compact light --set-light` does both.")} Saves and plugins that use the old IDs lose those records, so it suits a mod that isn't in use yet.",
         "too many" => $"this plugin can't be light: it has {OwnRecords.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} own records, and a light plugin holds up to {Capacity.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)}.",
         "light" => "already a light plugin.",
         _ => "a medium plugin: it uses no full plugin slot already.",
@@ -69,7 +72,7 @@ public static class CleanReports
         var outside = own.Where(x => x.D.Local is < 0x800 or > 0xFFF).ToList();
         string? first = outside.Count > 0 ? $"{outside[0].Sig} {outside[0].D.Local:X6}" : null;
         var verdict = outside.Count == 0 ? "set-light" : own.Count <= LightSlot.Capacity ? "compact" : "too many";
-        return new(verdict, own.Count, outside.Count, first);
+        return new(verdict, own.Count, outside.Count, first) { Low = own.Any(x => x.D.Local < LinkPlaces.FirstModId) };
     }
 
     /// <summary>The opt-in fixes for this plugin (NOTES "Choices made overnight", B5): --remove-noise whenever near-ITMs

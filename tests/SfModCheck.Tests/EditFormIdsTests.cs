@@ -106,6 +106,7 @@ public class EditFormIdsTests
         Assert.Contains("2 records renumbered; 1 warning about the old IDs; ", stdout);
         Assert.Contains("a script (Game.GetFormFromFile) that uses one of the 2 renumbered records by its old ID loses it", stdout);
         Assert.Equal(style == PluginStyle.Full, stdout.Contains("still a full one (--set-light makes it light)"));
+        Assert.Equal(style == PluginStyle.Medium, stdout.Contains("still a medium one (--set-light takes only a full plugin)"));
         Assert.Equal(style.ToString(), RawHeader.Read(New(game))!.Style.ToString());
     }
 
@@ -276,6 +277,29 @@ public class EditFormIdsTests
         Assert.True(code == 2 && stdout.Contains("RESULT: REFUSED") && stdout.Contains("Other.esm"), stdout + stderr);
     }
 
+    /// <summary>`clean` takes out the only record that uses a master, and the header's lists (ONAM, TNAM) name that record. The master goes in the same run.</summary>
+    [Theory]
+    [InlineData("ONAM")]
+    [InlineData("TNAM")]
+    public void The_headers_lists_dont_keep_a_master_for_a_record_clean_takes_out(string list)
+    {
+        using var game = new Game();
+        game.Mod("Mod.esm", PluginStyle.Full, b => { b.Fill(1); b.Ref(); });
+        var bytes = File.ReadAllBytes(Input(game));
+        var id = Id(Record(Input(game), "B_Ref").FormId);
+        var fields = Subrecords.Parse(bytes.AsSpan(24, BitConverter.ToInt32(bytes, 4)), out _).Where(f => f.Type != "ONAM").ToList();
+        fields.Insert(fields.FindIndex(f => f.Type == "MAST"), (list, list == "TNAM" ? [.. Id(0x88), .. id] : id));
+        File.WriteAllBytes(Input(game), [.. Clean.PackHeader(bytes[..24], fields), .. bytes.AsSpan(24 + BitConverter.ToInt32(bytes, 4))]);
+        var folder = Path.Combine(game.Dir, "Cleaned");
+        var (code, stdout, stderr) = ExeTests.RunSplit(["clean", Input(game), "--data", game.Data, "--out", folder, "--quiet"]);
+        Assert.True(code == 0, stdout + stderr);
+        var made = Path.Combine(folder, "Mod.esm");
+        Assert.True(File.Exists(made), stdout + stderr);
+        Assert.Equal(["Mod_K0"], Records(made).Select(PatchLinksTests.Edid));
+        Assert.True(GameData.HeaderMasters(made).Count == 0, stdout + stderr);
+        Assert.DoesNotContain(RawPlugin.Read(made).Header.Subrecords(), f => f.Sig == list);
+    }
+
     /// <summary>A plugin whose cells are all in a worldspace has no group of interior cells.</summary>
     [Fact]
     public void A_worldspaces_cells_stay_in_their_blocks()
@@ -358,6 +382,8 @@ public class EditFormIdsTests
     [InlineData("--compact light", "many", "Mod.esm has 2,049 records of its own, and a light plugin holds 2,048 (000800 to 000FFF)", "Use --compact medium, or keep the IDs it has.")]
     [InlineData("--renumber 1000 --set-light", "fits", "Mod.esm has 4 own records with an ID outside 000800 to 000FFF", "or use --compact light, which puts every own record there.")]
     [InlineData("--set-light", "far", "Mod.esm has 4 own records with an ID outside 000800 to 000FFF", "or add --compact light, which renumbers those records in the same run.")]
+    [InlineData("--set-light", "low", "Mod.esm has 1 own record with an ID outside 000800 to 000FFF (the first is KYWD 000123)", "or compact it in xEdit first (--compact doesn't take records below 000800).")]
+    [InlineData("--set-light", "many", "Mod.esm has 1 own record with an ID outside 000800 to 000FFF", "Keep it a full plugin: it has 2,049 records of its own, and a light one holds up to 2,048.")]
     [InlineData("--renumber 1000", "none", "Mod.esm has no records of its own, so --renumber 001000 has nothing to renumber", "Leave out")]
     [InlineData("--renumber 1000", "low", "Mod.esm has 1 of its own records below 000800 (the first is 000123)", "Renumber the plugin in xEdit instead")]
     [InlineData("--compact light", "marked", "Mod.esm is marked as a light plugin, but it has a record 001234 of its own", "Take the type flag off")]

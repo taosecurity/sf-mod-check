@@ -63,8 +63,6 @@ public sealed class DiffAllowance
     public Dictionary<RecKey, string> Removed { get; } = [];
     /// <summary>(edit --remove) Interior cells are among the removed records, so INCC must count those left.</summary>
     public bool InteriorsRemoved { get; init; }
-    /// <summary>--remove: the removed records leave the header's TNAM lists too. (`clean` leaves those lists as they are.)</summary>
-    public bool LeaveTnam { get; init; }
     /// <summary>HEDR's record count and next object ID may change (clean, fix 4; edit --remove, --compact and --renumber): the count must then be the new
     /// file's records plus groups, and a changed next ID must be raised (its top byte kept).</summary>
     public bool HeaderCounts { get; init; }
@@ -99,7 +97,7 @@ public sealed class DiffAllowance
     /// <summary>edit's rules: --set-light, --drop-master, the --set-text targets, the new EditorIDs, the records of --remove, the new master list, the new IDs, the links of --redirect, the lists of --fix-lists and the references of --persistent.</summary>
     public static DiffAllowance ForEdit(EditPlan plan, EditResult result, Func<string, Style?> masterStyle)
     {
-        var a = new DiffAllowance { SetLight = plan.SetLight, Texts = result.Texts, HeaderCounts = result.Removal != null || result.Masters?.NewNextId != null || result.Persistent != null, NewIds = result.Masters?.NewIds, NextId = result.Masters?.NewNextId, InteriorsRemoved = result.Removal?.TakesInteriors == true, LeaveTnam = result.Removal != null,
+        var a = new DiffAllowance { SetLight = plan.SetLight, Texts = result.Texts, HeaderCounts = result.Removal != null || result.Masters?.NewNextId != null || result.Persistent != null, NewIds = result.Masters?.NewIds, NextId = result.Masters?.NewNextId, InteriorsRemoved = result.Removal?.TakesInteriors == true,
             NumbersMoved = result.Masters?.Moves == true, MasterOrder = result.Masters?.NewMasters, ReproveChanged = result.Redirect is { } redirect ? (_, file, _) => redirect.Problem(file, result.Texts) : result.Lists is { } lists ? (_, file, _) => lists.Problem(file, result.Texts, masterStyle) : result.Masters == null && result.Persistent == null ? null : (_, _, _) => null };   // Diff in EditProof.Run looks at those two again
         foreach (var r in result.Removal?.Removed ?? []) a.Removed[result.Removal!.DiffKey(r.Rec)] = RecordRemoval.Option;
         if (plan.DropMaster != null) a.MastersRemoved.Add(plan.DropMaster);
@@ -551,7 +549,7 @@ public static class EditProof
                 else a[i] = ("ONAM", kept.ToArray());
             }
         // and its lists of scenes and topics: a record type, then FormIDs
-        if (allow.LeaveTnam)
+        if (allow.Removed.Count > 0)
             for (int i = a.Count - 1; i >= 0; i--)
             {
                 if (a[i].Type != "TNAM" || a[i].Data.Length < 8 || a[i].Data.Length % 4 != 0) continue;

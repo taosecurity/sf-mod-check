@@ -7,7 +7,7 @@
 //   then the cell itself when it is identical). A pass that would still remove something after the cap is reported as
 //   "more remain". The header is left as it is here: fix 4 rewrites HEDR and ONAM afterwards.
 // Fix 3 (DropUnusedMasters) drops the masters left unused through edit's --drop-master; fix 4 (FixHeader) sets HEDR's
-// count and next ID and removes the ONAM entries of records that left the plugin. Fix 2 (UndeleteRefs) undeletes and
+// count and next ID and removes the ONAM and TNAM entries of records that left the plugin. Fix 2 (UndeleteRefs) undeletes and
 // disables deleted refs; the opt-in fixes 5 and 6 (RestoreDeleted) and 7 (RemoveNoise, near-ITMs) run before the ITM passes.
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
@@ -121,6 +121,8 @@ public sealed class HeaderFix
     public uint? NextBefore { get; set; }
     public uint? NextAfter { get; set; }
     public List<string> OnamRemoved { get; } = [];
+    /// <summary>How many entries left the header's lists of scenes and topics (TNAM).</summary>
+    public int TnamRemoved { get; set; }
     public bool Changed { get; set; }
 }
 
@@ -579,9 +581,9 @@ public static class Clean
 
     /// <summary>Fix 4, the header (NOTES "(f)" Fix order, "(b)" Our rule): HEDR's record count becomes the records plus
     /// groups after the header; HEDR's next object ID is raised to the highest own local ID + 1 when it is at or below
-    /// it (the top byte kept; the Creation Kit's 0 and 000800 placeholders left alone, as check leaves them); ONAM loses
-    /// the entries whose record was in the original plugin and is no longer in this one (an ONAM left empty goes). Other
-    /// header fields are kept as they are. original is the plugin before any fix; current is after the others. INCC isn't
+    /// it (the top byte kept; the Creation Kit's 0 and 000800 placeholders left alone, as check leaves them); ONAM and
+    /// TNAM lose the entries whose record was in the original plugin and is no longer in this one (a list left empty goes). Other
+    /// header fields are kept as they are. original is the plugin before any fix; current is after those that take records out. INCC isn't
     /// changed (Choices made overnight).</summary>
     public static HeaderFix FixHeader(byte[] original, byte[] current, string selfName, MasterSet masters)
     {
@@ -643,14 +645,20 @@ public static class Clean
             }
         }
 
-        // ONAM: entries whose record left the plugin
-        foreach (var v in TakeOutOfOnam(fields, v => Key(ids, v) is { } k && gone.Contains(k)))
+        // ONAM and TNAM: entries whose record left the plugin
+        bool Left(uint v) => Key(ids, v) is { } k && gone.Contains(k);
+        foreach (var v in TakeOutOfOnam(fields, Left))
         {
             result.OnamRemoved.Add($"{Key(ids, v)!.Value.Item2:X6}:{ids.Decode(v).File}");
             changed = true;
         }
         if (result.OnamRemoved.Count > 0)
             Log.Write($"clean: header: {result.OnamRemoved.Count} ONAM entr{(result.OnamRemoved.Count == 1 ? "y" : "ies")} removed (their records left the plugin), e.g. {string.Join(", ", result.OnamRemoved.Take(3))}");
+        if ((result.TnamRemoved = RecordRemoval.TakeOutOfTnam(fields, Left)) > 0)
+        {
+            changed = true;
+            Log.Write($"clean: header: {result.TnamRemoved} TNAM entr{(result.TnamRemoved == 1 ? "y" : "ies")} removed (their records left the plugin)");
+        }
 
         if (!changed) return result;
         var body = PluginEdit.PackFields(fields);

@@ -4,7 +4,7 @@
 //   diff  - edit's DiffProof with clean's allowance: the records gone are exactly those the fixes removed, and each is
 //           re-proved from the input's bytes by a second reader (DiffFields.Differ, the diff command's comparer, against
 //           the winning master version, not Overrides.FindItms); the header changes only in HEDR's count and next ID,
-//           the ONAM entries of removed records and the masters fix 3 dropped; everything else is byte-identical, or
+//           the ONAM and TNAM entries of removed records and the masters fix 3 dropped; everything else is byte-identical, or
 //           field-identical with only the renumbering a dropped master causes. Fix 2's undeleted refs are re-proved against their master version (ReproveUndeleted);
 //           fixes 5 and 6's restored records (ReproveRestored) and fix 7's near-ITMs (ReproveNoise) by their own second readers.
 //   gap   - no gap error or warning the input doesn't have (edit's GapProof).

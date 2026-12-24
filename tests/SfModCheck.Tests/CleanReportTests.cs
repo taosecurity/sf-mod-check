@@ -261,6 +261,14 @@ public class CleanReportTests
         var c = CleanReports.JudgeLight(outside, "GbTest.esm", WorldStyles);
         Assert.Equal(("compact", 1, "KYWD 001000"), (c.Verdict, c.Outside, c.FirstOutside));
         Assert.Contains("compacting is needed", c.Text);
+        Assert.Contains("--compact light --set-light` does both", c.Text);
+
+        // `edit --compact` refuses a record below 000800, so the report doesn't name it as the way
+        Bytes.SetU32(outside, Bytes.Items(outside).First(i => !i.Group && i.Sig == "KYWD").Off + 12, 0x01000700);
+        c = CleanReports.JudgeLight(outside, "GbTest.esm", WorldStyles);
+        Assert.Equal(("compact", 1, "KYWD 000700"), (c.Verdict, c.Outside, c.FirstOutside));
+        Assert.Contains("Do that in xEdit", c.Text);
+        Assert.DoesNotContain("--compact light", c.Text);
 
         var many = Plugin.New("GbMany.esm", PluginStyle.Full, "test", "more own records than a light plugin holds");
         for (int i = 0; i <= LightSlot.Capacity; i++) many.Keywords.AddNew($"GbKw{i}");

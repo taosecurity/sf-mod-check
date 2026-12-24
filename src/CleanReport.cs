@@ -329,6 +329,7 @@ public sealed class CleanReport
             if (h.CountBefore != h.CountAfter) parts.Add($"the record count went from {h.CountBefore?.ToString("N0", CultureInfo.InvariantCulture)} to {h.CountAfter?.ToString("N0", CultureInfo.InvariantCulture)}");
             if (h.NextBefore != h.NextAfter) parts.Add($"the next object ID went from {h.NextBefore:X8} to {h.NextAfter:X8}");
             if (h.OnamRemoved.Count > 0) parts.Add($"{N(h.OnamRemoved.Count, "ONAM entry was", "ONAM entries were")} removed for records no longer in the plugin");
+            if (h.TnamRemoved > 0) parts.Add($"{N(h.TnamRemoved, "entry was", "entries were")} removed from the lists of scenes and topics (TNAM) for the same reason");
             yield return Fix("The plugin's header",
                 "the header counts the plugin's records, holds the next free ID for new records, and lists (in ONAM) the temporary references of a master that the plugin changes.",
                 "the game reads the ONAM list: a change to a temporary reference that isn't listed is ignored. Tools read the count and the next ID.",
@@ -682,7 +683,7 @@ public sealed class CleanReport
                     partlyRead = i.Partly.Select(x => new { sig = x.Sig, formKey = x.FormKey.ToString(), editorId = x.EditorId, fields = x.Fields, why = x.Why }),
                 } : null,
                 mastersDropped = r.Masters?.Dropped,
-                header = r.Header is { } h ? new { hedrBefore = h.CountBefore, hedrAfter = h.CountAfter, nextIdBefore = h.NextBefore, nextIdAfter = h.NextAfter, onamRemoved = h.OnamRemoved.Count } : null,
+                header = r.Header is { } h ? new { hedrBefore = h.CountBefore, hedrAfter = h.CountAfter, nextIdBefore = h.NextBefore, nextIdAfter = h.NextAfter, onamRemoved = h.OnamRemoved.Count, tnamRemoved = h.TnamRemoved } : null,
                 proofs = r.Proof?.Proof.Select(p => new { name = p.Name, passed = p.Passed, reason = p.Reason }),
                 givesBack = r.GivesBack is { } g ? new
                 {

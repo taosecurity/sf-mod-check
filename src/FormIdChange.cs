@@ -18,7 +18,7 @@ static class FormIdChange
     /// <summary>The last ID a plugin of a type can hold. The first is always LinkPlaces.FirstModId here.</summary>
     static uint Last(Style style) => style switch { Style.Light => 0xFFF, Style.Medium => 0xFFFF, _ => 0xFFFFFF };
     static string Range(Style style) => $"{LinkPlaces.FirstModId:X6} to {Last(style):X6}";
-    static string Many(int n) => n.ToString("N0", CultureInfo.InvariantCulture);
+    internal static string Many(int n) => n.ToString("N0", CultureInfo.InvariantCulture);
     static string Named(Style style) => style.ToString().ToLowerInvariant();
 
     /// <summary>The value of --renumber, or null and what is wrong with it.</summary>
@@ -102,7 +102,8 @@ static class FormIdChange
         var edit = (compact != null ? Compact : Renumber)[2..];
         var moved = Moved(plugin).ToList();
         int links = plugin.Moved().Links;
-        var flag = compact == null || plugin.Style != Style.Full || setLight ? ""
+        var flag = compact == null || setLight ? ""
+            : plugin.Style == Style.Medium ? "; the plugin is still a medium one (--set-light takes only a full plugin)"
             : compact == Style.Light ? "; the plugin is still a full one (--set-light makes it light)" : "; the plugin is still a full one (set the medium flag in the Creation Kit or xEdit)";
         var all = new EditChange(edit, null, $"{Many(moved.Count)} of the plugin's own records {(moved.Count == 1 ? "has a new ID" : "have new IDs")}, {moved.Min(m => m.New.ID):X6} to {moved.Max(m => m.New.ID):X6}; {Many(links)} link{(links == 1 ? "" : "s")} renumbered{flag}");
         return [all, .. moved.Select(m =>
