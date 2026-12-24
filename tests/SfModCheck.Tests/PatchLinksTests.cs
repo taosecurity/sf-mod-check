@@ -95,6 +95,9 @@ public class PatchLinksTests
         public static byte[] Traversal(uint flags, uint link) =>
             [.. new[] { 1f, 2, 3, 4, 5, 6, 7, 8, 9, 10 }.SelectMany(BitConverter.GetBytes), .. Id(flags), .. Id(link), .. new byte[8]];
 
+        /// <summary>One traversal that is all zeros but for its link.</summary>
+        public static byte[] ZeroTraversal(uint link) => [.. new byte[44], .. Id(link), .. new byte[8]];
+
         /// <summary>Damages a mod's record: after its last field comes one Mutagen doesn't know, whose size runs past the record's end.</summary>
         public void Damage(string name, string record)
         {
@@ -484,6 +487,36 @@ public class PatchLinksTests
         Assert.Equal("Late.esm 000801", game.Link("B_Cell", "XTV2", 44));
     }
 
+    /// <summary>0.37.1: Mutagen takes a traversal that starts with 16 zero bytes for the end of the list and writes zeros from there on, so the
+    /// patch had no link there with RESULT: OK. Zeros alone at the end are normal in the game's own plugins.</summary>
+    [Theory]
+    [InlineData("first", false)]
+    [InlineData("second", false)]
+    [InlineData("zeros", true)]
+    public void A_traversal_that_starts_with_zeros_is_refused_and_named(string which, bool built)
+    {
+        using var game = new Game();
+        byte[] Value(uint own) => which switch
+        {
+            "first" => Game.ZeroTraversal(own | 0x802),
+            "second" => [.. Game.Traversal(0, own | 0x801), .. Game.ZeroTraversal(own | 0x802)],
+            _ => [.. Game.Traversal(0, own | 0x801), .. new byte[70]],
+        };
+        game.Mod("Early.esm", PluginStyle.Full, Early);
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Ref().Position = new P3Float(1, 2, 3); b.Top<MiscItem>("B_Misc").Value = 77; }, null, ("B_Ref", "XTV2", Value));
+        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
+        Assert.True(code == (built ? 0 : 2), stdout + stderr);
+        if (built)
+        {
+            Assert.Equal(56 + 70, game.Bytes("B_Ref", "XTV2").Length);
+            Assert.Equal("Late.esm 000801", game.Link("B_Ref", "XTV2", 44));
+            return;
+        }
+        Assert.StartsWith("RESULT: INCOMPLETE, patch ", ExeTests.ResultLine(stdout));
+        Assert.Matches(@"(?m)^NOT KEPT: PlacedObject B_Ref \[00080B:Base.esm\]: field XTV2 from Late.esm can't be written\r?$", stdout);
+        Assert.Equal(["B_Misc"], game.Records);
+    }
+
     /// <summary>To Mutagen the two mods' values are equal, so nothing says which one the patch must hold.</summary>
     [Theory]
     [InlineData("XTV2", "XTV2 traversal flags")]
@@ -613,12 +646,80 @@ public class PatchLinksTests
         // a patch of an earlier run, open in another program
         Assert.Equal(0, game.Patch("Base.esm", "Early.esm", "Late.esm").Code);
         var old = File.ReadAllBytes(game.PatchFile);
+        var beside = Beside(game);
         (int Code, string Stdout, string Stderr) run;
         using (new FileStream(game.PatchFile, FileMode.Open, FileAccess.Read, FileShare.Read))
             run = game.Patch("Base.esm", "Early.esm", "Late.esm");
         Assert.True(run.Code == 2, run.Stdout + run.Stderr);
         Assert.Contains("is still the old one", run.Stdout + run.Stderr);
         Assert.Equal(old, File.ReadAllBytes(game.PatchFile));
+        Assert.Equal(beside, Beside(game));
+        Assert.Empty(Directory.GetDirectories(game.Out));
+    }
+
+    /// <summary>The files a run writes beside the patch, with their text.</summary>
+    static List<string> Beside(Game game) => new[] { "patch-report.md", "Plugins-with-patch.txt", "patch-sources.json" }.Select(f => File.ReadAllText(Path.Combine(game.Out, f))).ToList();
+
+    /// <summary>0.37.1: a run that stops right after it put the new patch in place left the last run's report beside it. Here it stops
+    /// because a folder is in the way of patch-sources.json.</summary>
+    [Fact]
+    public void A_run_that_stops_after_the_move_leaves_no_old_report_beside_the_new_patch()
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", PluginStyle.Full, Early);
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 77; });
+        Assert.Equal(0, game.Patch("Base.esm", "Early.esm", "Late.esm").Code);
+        var old = File.ReadAllBytes(game.PatchFile);
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 78; });
+        File.Delete(Path.Combine(game.Out, "patch-sources.json"));
+        Directory.CreateDirectory(Path.Combine(game.Out, "patch-sources.json"));
+        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
+        Assert.True(code == 2, stdout + stderr);
+        Assert.NotEqual(old, File.ReadAllBytes(game.PatchFile));
+        Assert.False(File.Exists(Path.Combine(game.Out, "patch-report.md")), "the last run's report is beside the new patch");
+    }
+
+    /// <summary>0.37.1: a patch that reads back differently replaced the last one. Run in this process, because no plugin is known to cause it.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_patch_that_reads_back_differently_leaves_the_old_one(bool before)
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", PluginStyle.Full, Early);
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 77; });
+        var old = new byte[0];
+        List<string> beside = [];
+        if (before)
+        {
+            Assert.Equal(0, game.Patch("Base.esm", "Early.esm", "Late.esm").Code);
+            (old, beside) = (File.ReadAllBytes(game.PatchFile), Beside(game));
+        }
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 78; });
+        var txt = Path.Combine(game.Dir, "Plugins.txt");
+        File.WriteAllLines(txt, ["*Base.esm", "*Early.esm", "*Late.esm"]);
+        var (output, said) = (Console.Out, new StringWriter());
+        int code;
+        try
+        {
+            PatchCommand.ReadBackFailsForTest.Value = true;
+            Console.SetOut(said);
+            code = PatchCommand.Run(["--data", game.Data, "--plugins", txt, "--out", game.Out, "--quiet"], "0.0.0", "test");
+        }
+        finally
+        {
+            Console.SetOut(output);
+            PatchCommand.ReadBackFailsForTest.Value = false;
+        }
+        Assert.True(code == 1, said.ToString());
+        Assert.Contains("ERROR [patch] made to differ by a test", said.ToString());
+        Assert.StartsWith("RESULT: FAILED, 1 read-back difference, no patch written" + (before ? $"; the old patch {game.PatchFile} is unchanged (" : " ("), ExeTests.ResultLine(said.ToString()));
+        if (before)
+        {
+            Assert.Equal(old, File.ReadAllBytes(game.PatchFile));
+            Assert.Equal(beside, Beside(game));
+        }
+        else Assert.False(File.Exists(game.PatchFile));
         Assert.Empty(Directory.GetDirectories(game.Out));
     }
 }

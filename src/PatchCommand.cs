@@ -502,8 +502,8 @@ public static class PatchCommand
             var incomplete = plan.NotFullyCompared;
             if (incomplete > 0) byHandText += $", {PluginCount(incomplete)} not fully compared";
             int okCode = byHand == 0 && incomplete == 0 ? 0 : 2;
-            var reportPath = Path.Combine(outDir, "patch-report.md");
-            var withPatchTxt = Path.Combine(outDir, "Plugins-with-patch.txt");
+            var reportPath = Path.Combine(outDir, ReportName);
+            var withPatchTxt = Path.Combine(outDir, WithPatchName);
             var sourcesPath = Path.Combine(outDir, PatchSources.FileName);
             if (plan.Records.Count == 0)
             {
@@ -513,11 +513,23 @@ public static class PatchCommand
                 if (File.Exists(withPatchTxt)) File.Delete(withPatchTxt);
                 // and its manifest, which would describe that patch (0.15.0)
                 if (File.Exists(sourcesPath)) File.Delete(sourcesPath);
-                WriteReport(reportPath, plan, lo, name, null, null, version, input.Mo2, input.RerunOptions());
+                WriteReport(reportPath, plan, lo, name, null, version, input.Mo2, input.RerunOptions());
                 resultPrinted = true;
                 Console.WriteLine($"RESULT: {(plan.NotKept.Count == 0 ? "OK, nothing to patch" : "INCOMPLETE, no patch written")}: {plan.Forwarded} forwardable fields, {plan.NotBuilt.Count} records not built{inPartText}{byHandText} " +
                                   $"(report: {reportPath}; {sw.Elapsed.TotalSeconds:F0} s)");
                 return okCode;
+            }
+
+            // 0.37.1: a patch that isn't what was built doesn't replace the last one, and the files beside that one stay too
+            if (mismatches.Count > 0)
+            {
+                foreach (var m in mismatches) Log.Write($"patch: read-back difference: {SafeText.OneLine(m)}");
+                foreach (var m in mismatches.Take(10)) Console.WriteLine($"ERROR [patch] {m}");
+                Console.Error.WriteLine("This is a fault in sf-mod-check and not in your mods. Run again with --log and report the log.");
+                resultPrinted = true;
+                Console.WriteLine($"RESULT: FAILED, {mismatches.Count} read-back difference{(mismatches.Count == 1 ? "" : "s")}, no patch written" +
+                                  $"{(File.Exists(patchPath) ? $"; the old patch {patchPath} is unchanged" : "")} ({sw.Elapsed.TotalSeconds:F0} s)");
+                return 1;
             }
 
             File.WriteAllLines(withPatchTxt, withoutPatch.Append("*" + name));
@@ -528,17 +540,16 @@ public static class PatchCommand
             PatchSources.Write(sourcesPath, sources);
             Log.Write($"patch-sources: {sourcesPath}: {sources.Masters.Count} masters, {sources.Records.Count} records, " +
                       $"{sources.Records.Sum(r => r.Editors.Count(e => e.Hash is null))} editor copies without a hash");
-            WriteReport(reportPath, plan, lo, name, masters, mismatches, version, input.Mo2, input.RerunOptions());
-            foreach (var m in mismatches.Take(10)) Console.WriteLine($"ERROR [patch] {m}");
+            WriteReport(reportPath, plan, lo, name, masters, version, input.Mo2, input.RerunOptions());
             resultPrinted = true;
             var choiceKept = plan.Choices.Count(c => !c.Picked && !c.Forward);
             var listsMerged = plan.Choices.Count(c => c.Merged);
-            var head = mismatches.Count == 0 ? plan.NotKept.Count == 0 ? "RESULT: OK" : "RESULT: INCOMPLETE" : $"RESULT: FAILED, {mismatches.Count} read-back differences (don't use this patch)";
+            var head = plan.NotKept.Count == 0 ? "RESULT: OK" : "RESULT: INCOMPLETE";
             Console.WriteLine($"{head}, patch {patchPath}: {plan.Records.Count} records, {plan.Forwarded} fields forwarded, {plan.Choices.Count(c => c.Picked && !c.Merged)} picks used, {listsMerged} shared lists merged, " +
                               $"{choiceKept} choice{(choiceKept == 1 ? "" : "s")} kept the winner's value, {plan.NotBuilt.Count} record{(plan.NotBuilt.Count == 1 ? "" : "s")} not built{inPartText}{byHandText}, " +
                               $"{masters.Count} masters (report: {reportPath}; {sw.Elapsed.TotalSeconds:F0} s)");
-            Fatal.AfterResult(() => Log.Write($"result: {plan.Records.Count} records, {plan.Forwarded} forwarded, {mismatches.Count} read-back differences, {sw.Elapsed.TotalSeconds:F1} s"));
-            return mismatches.Count > 0 ? 1 : okCode;
+            Fatal.AfterResult(() => Log.Write($"result: {plan.Records.Count} records, {plan.Forwarded} forwarded, {sw.Elapsed.TotalSeconds:F1} s"));
+            return okCode;
         }
         finally { foreach (var p in lo.Plugins) p.Mod.Dispose(); }
     }
@@ -1358,6 +1369,9 @@ public static class PatchCommand
     /// (AsyncLocal), so the paths that keep the patch writable when a record can't be built can be run (code review
     /// 0.13.0, round 7). Always null in a real run.</summary>
     internal static readonly AsyncLocal<Func<FormKey, bool>?> ComposeFailsForTest = new();
+
+    /// <summary>For a test: the written patch reads back with a difference (no plugin is known to cause one).</summary>
+    internal static readonly AsyncLocal<bool> ReadBackFailsForTest = new();
 
     const string InPartWords = "a partial form holds only part of";
 
@@ -2353,8 +2367,8 @@ public static class PatchCommand
 
     /// <summary>Writes the patch in a folder of its own, reads it back, renumbers the links Mutagen doesn't list (0.36.1,
     /// PatchLinks), puts back the values Mutagen changes (0.37.0, PatchFields.PutBack) and only then moves it into place, so a
-    /// run that stops leaves the last patch as it was. A record with a field that can't be written leaves the plan first
-    /// (PatchFields). One with a link that can't be renumbered leaves it too, and the rest is written again. Nothing is
+    /// run that stops leaves the last patch as it was, and so does one whose patch reads back differently (0.37.1). A record
+    /// with a field that can't be written leaves the plan first (PatchFields). One with a link that can't be renumbered leaves it too, and the rest is written again. Nothing is
     /// written for an empty plan.</summary>
     static (List<string> Masters, List<string> Mismatches) MakePatch(Plan plan, LoadOrderSetup lo, string dataDir, IReadOnlyList<string> overDirs, string outDir, string name)
     {
@@ -2386,11 +2400,12 @@ public static class PatchCommand
                     plan.Notes.RemoveAll(n => n.StartsWith("the patch has the master "));   // the next write adds the ones that still hold
                     continue;
                 }
+                if (mismatches.Count > 0) return (masters, mismatches);
                 Log.Write($"patch: {links.Renumbered} field(s) with links Mutagen doesn't list renumbered");
                 Analyzer.Where = $"writing {target}";
                 var back = Quietly(() => PatchFields.PutBack(file, kept.Where(k => plan.Records.Any(r => r.FormKey == k.FormKey)).ToList(), dataDir, overDirs, masters));
                 Log.Write($"patch: {back} field(s) that Mutagen changes written with the plugin's own values");
-                MoveOver(file, target);
+                Replace(file, target, work);
                 return (masters, mismatches);
             }
             return ([], []);
@@ -2435,15 +2450,37 @@ public static class PatchCommand
         }
     }
 
-    /// <summary>Replaces the old patch. A virus scanner often opens a new file for a moment, so it waits up to 2 seconds, as BuildKit does.</summary>
-    static void MoveOver(string file, string target)
+    const string ReportName = "patch-report.md", WithPatchName = "Plugins-with-patch.txt";
+
+    /// <summary>Replaces the old patch. Its report and load order go first, into the work folder: a run stopped before it writes its own
+    /// would leave them beside the new patch (0.37.1). They come back when the patch can't be replaced. The old patch-sources.json
+    /// stays, because `patch check` sees that it describes another build.</summary>
+    static void Replace(string file, string target, string work)
+    {
+        var old = new[] { ReportName, WithPatchName }.Select(n => (Here: Path.Combine(Path.GetDirectoryName(target)!, n), Aside: Path.Combine(work, n)))
+            .Where(f => File.Exists(f.Here)).ToList();
+        try
+        {
+            foreach (var (here, aside) in old) MoveOver(here, aside, here);
+            MoveOver(file, target, target);
+        }
+        catch
+        {
+            foreach (var (here, aside) in old.Where(f => File.Exists(f.Aside))) File.Move(aside, here);
+            throw;
+        }
+    }
+
+    /// <summary>Moves a file. A virus scanner often opens a new file for a moment, so it waits up to 2 seconds, as BuildKit does.</summary>
+    /// <param name="old">the file of the last run that the message names</param>
+    static void MoveOver(string file, string target, string old)
     {
         for (var since = Stopwatch.StartNew(); ; Thread.Sleep(50))
             try { File.Move(file, target, true); return; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 if (since.ElapsedMilliseconds > 2000)
-                    throw new IOException($"{target} can't be replaced, so it is still the old one: {e.Message} If another program has it open (xEdit, the Creation Kit or the game), close that program and run again", e);
+                    throw new IOException($"{old} can't be replaced, so it is still the old one: {e.Message} If another program has it open (xEdit, the Creation Kit or the game), close that program and run again", e);
             }
     }
 
@@ -2588,6 +2625,7 @@ public static class PatchCommand
     static List<string> ReadBack(string path, Plan plan, LoadOrderSetup lo)
     {
         var diffs = new List<string>();
+        if (ReadBackFailsForTest.Value) diffs.Add("made to differ by a test");
         using var written = StarfieldMod.CreateFromBinaryOverlay(path, StarfieldRelease.Starfield,
             new BinaryReadParameters { MasterFlagsLookup = new LoadOrder<IModMasterStyledGetter>(lo.Plugins.Select(p => (IModMasterStyledGetter)p.Mod)) });
         var got = written.EnumerateMajorRecords().ToDictionary(r => r.FormKey);
@@ -2644,7 +2682,7 @@ public static class PatchCommand
     static string Md(FormKey k) => Md(k.ToString());
     static string PluginCount(int n) => $"{n} plugin{(n == 1 ? "" : "s")}";
 
-    static void WriteReport(string path, Plan plan, LoadOrderSetup lo, string name, List<string>? masters, List<string>? mismatches, string version, Mo2Profile? mo2 = null, string rerunOptions = "")
+    static void WriteReport(string path, Plan plan, LoadOrderSetup lo, string name, List<string>? masters, string version, Mo2Profile? mo2 = null, string rerunOptions = "")
     {
         var sb = new StringBuilder();
         sb.AppendLine($"# Conflict patch: {name}");
@@ -2652,14 +2690,6 @@ public static class PatchCommand
         sb.AppendLine($"Made by sf-mod-check {version} patch on {DateTime.Now:yyyy-MM-dd HH:mm}, for this load order only ({lo.OrderSource}).");
         sb.AppendLine("For your own game only: the patch holds other authors' data, so don't publish it.");
         sb.AppendLine();
-        if (mismatches is { Count: > 0 })
-        {
-            sb.AppendLine("## Don't use this patch");
-            sb.AppendLine();
-            sb.AppendLine("Reading the written plugin back found differences from what was built. Run again with --log and report the log.");
-            foreach (var m in mismatches) sb.AppendLine($"- {Md(m)}");
-            sb.AppendLine();
-        }
         if (plan.Records.Count == 0)
         {
             sb.AppendLine("Nothing to patch: no lost change could be brought back by a patch built here.");

@@ -125,13 +125,14 @@ static class PatchFields
     }
 
     /// <summary>The fields in the plugin file's copy of a record (loaded into source) that Mutagen doesn't know, or reads as
-    /// empty: it writes fewer of them than the file has, or fewer that hold data. The patch would lose them, and Mutagen's
-    /// view of the record lacks them (ItmFields).</summary>
+    /// empty: it writes fewer of them than the file has, or fewer that hold data, or it
+    /// reads only the front of a traversal list (0.37.1). The patch would lose them, and Mutagen's view of the record lacks them (ItmFields).</summary>
     internal static List<string> NotWritten(IMajorRecordGetter copy, LinkPlaces.Source source)
     {
         var written = Written(copy, source.Package).ToLookup(f => f.Sig, f => f.Data.Length > 0);
         return source.Records[copy.FormKey].Fields.GroupBy(f => f.Sig, f => f.Data.Length > 0)
-            .Where(f => (written[f.Key].Count() < f.Count() || written[f.Key].Count(full => full) < f.Count(full => full))
+            .Where(f => (written[f.Key].Count() < f.Count() || written[f.Key].Count(full => full) < f.Count(full => full)
+                    || f.Key == "XTV2" && !ItmFields.Of(source.Records[copy.FormKey], f.Key).All(GapCheck.Xtv2ReadWhole))
                 && !(copy is IWorldspaceGetter && NotCopied.Contains(f.Key)))
             .Select(f => f.Key).ToList();
     }

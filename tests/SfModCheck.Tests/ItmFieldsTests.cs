@@ -114,6 +114,16 @@ public class ItmFieldsTests
         Assert.Contains(sig == "XTV2" ? "XTV2 traversal flags: changed: 0x0 -> 0x2" : "XLLD: changed: 01000000 -> 0F000000", stdout);
     }
 
+    /// <summary>0.37.1: Mutagen reads nothing of a traversal that starts with zeros, so a change of its link looked like none.</summary>
+    [Fact]
+    public void A_change_in_a_traversal_that_starts_with_zeros_is_no_itm()
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", PluginStyle.Full, b => { b.Fill(4); b.Ref(); b.Top<ObjectEffect>("B_Ench"); }, null, ("B_Ref", "XTV2", _ => Game.ZeroTraversal(0x801)));
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Ref(); b.Top<MiscItem>("B_Misc").Keywords = [Early(0x800)]; }, ["Early.esm"], ("B_Ref", "XTV2", _ => Game.ZeroTraversal(0x802)));
+        Assert.DoesNotContain("B_Ref", Itms(game, "Late.esm", "Base.esm", "Early.esm", "Late.esm"));
+    }
+
     /// <summary>One link has two numbers in two plugins, and one number is two links: Early.esm is master 01 in its own file and
     /// 02 in Late.esm, where 01 is Extra.esm.</summary>
     [Theory]
