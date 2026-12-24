@@ -83,6 +83,40 @@ public class DiffDetailTests
     }
 
     [Fact]
+    public void Exe_diff_and_find_versions_say_that_the_kept_entries_moved()
+    {
+        // 0.37.1: a list that moved and also gained an entry showed only the entry
+        using var s = new Sandbox();
+        var a = Build(s, "a");
+        var r = Run("diff", a, Build(s, "b", swapKeywords: true, keywords: 3), "--quiet", "--data", s.Sub("nodata"));
+        Assert.Equal(1, r.Code);
+        var lines = r.Stdout.Replace("\r", "").Split('\n').ToList();
+        int at = lines.FindIndex(l => l.StartsWith("    MISC 000810:Mod.esm MOD_Rock: Keywords", StringComparison.Ordinal));
+        Assert.True(at >= 0, r.Stdout);
+        Assert.Equal("      Keywords: kept entries, other order", lines[at + 1]);
+        Assert.StartsWith("      Keywords[0]: added: ", lines[at + 2]);
+
+        // the same two lists as two copies in a load order
+        var data = s.Sub("order");
+        File.Copy(a, Path.Combine(data, "Mod.esm"));
+        var over = Plugin.New("Over.esm", PluginStyle.Full, "test", "made-up override");
+        using (var g = new GameData(data))
+        {
+            var m = over.MiscItems.GetOrAddAsOverride(g.Open("Mod.esm").MiscItems.First(x => x.EditorID == "MOD_Rock"));
+            var extra = over.Keywords.AddNew("OV_Extra");
+            m.Keywords = [m.Keywords![1], m.Keywords[0], extra.ToLink<IKeywordGetter>()];
+            PluginWriter.Write(over, data, g, NoGap);
+        }
+        var txt = Path.Combine(s.Dir, "Plugins.txt");
+        File.WriteAllLines(txt, ["*Mod.esm", "*Over.esm"]);
+        r = Run("find", "MOD_Rock", "--versions", "--data", data, "--plugins", txt);
+        Assert.True(r.Code == 0, r.Stdout + r.Stderr);
+        Assert.Contains("(winner): built on Mod.esm, 2 changes", r.Stdout);
+        Assert.Contains("         Keywords: kept entries, other order", r.Stdout);
+        Assert.Contains("         Keywords[2]: added: ", r.Stdout);
+    }
+
+    [Fact]
     public void Dropped_translations_are_named_beside_the_real_change()
     {
         using var s = new Sandbox();

@@ -23,6 +23,7 @@ public record DetailLine(string Path, string Kind, string Before, string After);
 public sealed class TriageDetail
 {
     public const string Changed = "changed", Added = "added", Removed = "removed", Reordered = "same entries, other order",
+        Moved = "kept entries, other order",   // 0.37.1: beside the entries the list gained or lost
         TranslationsDropped = "same English text, translations dropped", TranslationsAdded = "same English text, translations added";
 
     /// <summary>Detail lines kept per record (all its fields together), and as many more of the translation kinds, so those
@@ -172,6 +173,8 @@ public sealed class TriageDetail
         {
             var bByKey = lb.ToDictionary(x => KeyValue(x, key)!, x => x);
             var aKeys = new HashSet<string>(la.Select(x => KeyValue(x, key)!));
+            if (!la.Select(x => KeyValue(x, key)!).Where(bByKey.ContainsKey).SequenceEqual(lb.Select(x => KeyValue(x, key)!).Where(aKeys.Contains)))
+                Add(path, Moved, la, lb);
             foreach (var x in la)
             {
                 var k = KeyValue(x, key)!;
@@ -195,8 +198,35 @@ public sealed class TriageDetail
             return;
         }
         var used = new HashSet<int>(match.Where(x => x >= 0));
+        if (OtherOrder(la, lb, match, depth + 1)) Add(path, Moved, la, lb);
         for (int i = 0; i < la.Count; i++) if (match[i] < 0) Add($"{path}[{i}]", Removed, la[i], null);
         for (int j = 0; j < lb.Count; j++) if (!used.Contains(j)) Add($"{path}[{j}]", Added, null, lb[j]);
+    }
+
+    /// <summary>Whether the entries that match (Match's answer) stand in another order in lb. Equal entries can stand for
+    /// each other, so B, A to A, B, A is an entry added in front and no move: the longest run of entries both lists hold in
+    /// one order is then as long as the number that match.</summary>
+    bool OtherOrder(List<object?> la, List<object?> lb, int[] match, int depth)
+    {
+        var kept = match.Where(x => x >= 0).ToList();
+        if (kept.Zip(kept.Skip(1)).All(p => p.First < p.Second)) return false;
+        // each entry's number: equal entries get the same one
+        var seen = new List<(int Hash, object? Entry)>();
+        int Number(object? x)
+        {
+            var h = cmp.Hash(x, depth);
+            int n = seen.FindIndex(s => (s.Hash == h || s.Hash == 2 || h == 2) && Eq(s.Entry, x, depth));   // 2: no hash (Match)
+            if (n >= 0) return n;
+            seen.Add((h, x));
+            return seen.Count - 1;
+        }
+        var a = la.Select(Number).ToList();
+        var b = lb.Select(Number).ToList();
+        var run = new int[b.Count + 1];   // run[j]: the longest one of a's entries so far and b's first j
+        foreach (var x in a)
+            for (int j = 1, corner = 0; j <= b.Count; j++)
+                (corner, run[j]) = (run[j], x == b[j - 1] ? corner + 1 : Math.Max(run[j], run[j - 1]));
+        return run[^1] < kept.Count;
     }
 
     /// <summary>For each entry of la, the index of an equal entry of lb, each used once (-1: none); null when the lists are

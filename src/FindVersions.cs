@@ -200,7 +200,7 @@ public static class RecordVersions
         {
             TriageDetail.Added => $"{c.Path}: added: {Cut(c.After)}",
             TriageDetail.Removed => $"{c.Path}: removed: {Cut(c.Before)}",
-            TriageDetail.Reordered => $"{c.Path}: {c.Kind}",
+            TriageDetail.Reordered or TriageDetail.Moved => $"{c.Path}: {c.Kind}",
             _ => $"{c.Path}: {c.Kind}: {Cut(c.Before)} -> {Cut(c.After)}",
         };
         if (c.Base != (builtOn ?? "")) text += c.Base.Length > 0 ? $" (against {c.Base})" : " (no earlier copy among its masters has it)";

@@ -277,6 +277,53 @@ public class TriageDetailTests
         Assert.Equal(TriageDetail.Reordered, rows[0][4]);
     }
 
+    /// <summary>One line per difference of a list of numbers (no key) or, with "key", of quest stages matched by Index.</summary>
+    static string Lines(string before, string after, bool key)
+    {
+        object List(string s) => key ? s.Split(' ').Select(x => new QuestStage { Index = ushort.Parse(x) }).ToList() : s.Split(' ').Select(int.Parse).ToList();
+        var (lines, hidden) = new TriageDetail().Field("L", List(before), List(after), null);
+        Assert.Equal(0, hidden);
+        return string.Join("; ", lines.Select(l => $"{l.Path} {l.Kind}"));
+    }
+
+    [Theory]   // 0.37.1: each case with "kept entries" named only the entries gained or lost before
+    [InlineData("1 2 3", "3 1 2 4", false, "L kept entries, other order; L[3] added")]
+    [InlineData("1 2 3 4", "3 1 2", false, "L kept entries, other order; L[3] removed")]
+    [InlineData("1 2 3", "3 1 2 4", true, "L kept entries, other order; L[Index 4] added")]
+    [InlineData("1 2 3 4", "3 1 2", true, "L kept entries, other order; L[Index 4] removed")]
+    [InlineData("1 2 3 4", "3 1 2 5", true, "L kept entries, other order; L[Index 4] removed; L[Index 5] added")]
+    [InlineData("1 2 1", "1 1 2 3", false, "L kept entries, other order; L[3] added")]
+    // nothing moved: an entry gained or lost anywhere, equal entries included
+    [InlineData("1 2 3", "4 1 2 3", false, "L[0] added")]
+    [InlineData("1 2 3", "1 3", false, "L[1] removed")]
+    [InlineData("1 2 3", "4 1 2 3", true, "L[Index 4] added")]
+    [InlineData("1 2 3", "1 3", true, "L[Index 2] removed")]
+    [InlineData("2 1", "1 2 1", false, "L[2] added")]
+    [InlineData("1 2 1", "2 1", false, "L[2] removed")]
+    public void A_list_whose_kept_entries_moved_says_so_beside_the_entries_it_gained_or_lost(string before, string after, bool key, string lines) =>
+        Assert.Equal(lines, Lines(before, after, key));
+
+    [Fact]
+    public void A_moved_and_longer_condition_list_is_named_in_the_table()
+    {
+        static ConditionFloat C(int alias) => new() { Data = new GetIsAliasRefConditionData { FirstParameter = alias }, ComparisonValue = 1 };
+        using var game = new Game(s =>
+        {
+            var q = new Quest(s) { EditorID = "TD_Quest" };
+            q.DialogConditions.AddRange([C(1), C(2), C(3)]);
+            s.Quests.Add(q);
+        });
+        game.Mod((m, s) =>
+        {
+            var q = m.Quests.GetOrAddAsOverride(s.Quests.First());
+            q.DialogConditions.Clear();
+            q.DialogConditions.AddRange([C(3), C(1), C(2), C(4)]);
+        });
+        var c = game.Run();
+        Assert.Equal([("DialogConditions", "kept entries, other order"), ("DialogConditions[3]", "added")], Detail(c).Select(r => (r[3], r[4])));
+        Assert.DoesNotContain("often harmless", Notes(c));   // an order of conditions can matter
+    }
+
     [Fact]
     public void A_list_too_long_to_match_gives_one_line_not_every_entry_removed_and_added()
     {
