@@ -88,32 +88,21 @@ sealed class RecordUses
     {
         var rest = new List<(RawRecord Rec, int Field, int At)>();
         List<string> all = [Path.GetDirectoryName(Path.GetFullPath(inputPath))!, .. folders];
-        var source = LinkPlaces.Open(inputPath, all);
-        source.Load(hits.Select(h => PluginEdit.KeyFor(ids, h.Rec.FormId)).Distinct().ToList());
-        var work = Directory.CreateTempSubdirectory("sf-mod-check-edit-").FullName;
-        try
+        var found = LinkPlaces.Find(inputPath, all, hits.Select(h => PluginEdit.KeyFor(ids, h.Rec.FormId)).Distinct().ToList(), "edit");
+        foreach (var g in hits.GroupBy(h => h.Rec.Offset))
         {
-            var found = PatchCommand.Quietly(() => LinkPlaces.Find(source, all, work, "edit"));
-            foreach (var g in hits.GroupBy(h => h.Rec.Offset))
+            var r = g.First().Rec;
+            var types = Subrecords.Parse(PluginEdit.Body(input, r), out _).Select(f => f.Type).ToList();
+            var at = LinkPlaces.FieldNumbers(types);
+            var (links, unsure) = found[PluginEdit.KeyFor(ids, r.FormId)];
+            foreach (var (p, sure) in links.Select(p => (p, true)).Concat(unsure.Select(p => (p, false))))
             {
-                var r = g.First().Rec;
-                var types = Subrecords.Parse(PluginEdit.Body(input, r), out _).Select(f => f.Type).ToList();
-                var at = Enumerable.Range(0, types.Count).Where(i => types[i] != "EDID").ToList();   // LinkPlaces doesn't count the EDID
-                var (links, unsure) = found[PluginEdit.KeyFor(ids, r.FormId)];
-                foreach (var (p, sure) in links.Select(p => (p, true)).Concat(unsure.Select(p => (p, false))))
-                {
-                    var type = p.Field >= 0 ? types[at[p.Field]] : null;
-                    if (p.Text == 0 && !p.Voice && Named(p.Number) is { } key && (type == null || skip?.Invoke(r.Sig, type) != true))
-                        Uses.Add(new(r, key, sure ? UseKind.Link : UseKind.Unsure, type, p));
-                }
-                var taken = links.Concat(unsure).Where(p => p.Field >= 0).Select(p => (at[p.Field], p.At)).ToHashSet();
-                rest.AddRange(g.Where(h => !Enumerable.Range(h.At - 3, 7).Any(near => taken.Contains((h.Field, near)))));
+                var type = p.Field >= 0 ? types[at[p.Field]] : null;
+                if (p.Text == 0 && !p.Voice && Named(p.Number) is { } key && (type == null || skip?.Invoke(r.Sig, type) != true))
+                    Uses.Add(new(r, key, sure ? UseKind.Link : UseKind.Unsure, type, p));
             }
-        }
-        finally
-        {
-            try { Directory.Delete(work, true); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"edit: {work} can't be deleted: {e.Message}"); }
+            var taken = links.Concat(unsure).Where(p => p.Field >= 0).Select(p => (at[p.Field], p.At)).ToHashSet();
+            rest.AddRange(g.Where(h => !Enumerable.Range(h.At - 3, 7).Any(near => taken.Contains((h.Field, near)))));
         }
         hits = rest;
     }

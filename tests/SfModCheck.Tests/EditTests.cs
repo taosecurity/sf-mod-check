@@ -554,8 +554,8 @@ public class EditTests
         return Save(w, name, b);
     }
 
-    // code review 0.25.0 round 1: a FormID of a later master in a field Mutagen doesn't read as a link (here a text
-    // field), with no link to that record anywhere, would keep its old index; it is refused, not left or guessed
+    // code review 0.25.0 round 1: a FormID of a later master in bytes nobody reads (a byte array), with no link to that
+    // record anywhere, would keep its old index; it is refused, not left or guessed. In a text it is no link (0.37.0)
     [Fact]
     public void DropMaster_RefusesAFormIdMutagenDoesNotList()
     {
@@ -571,8 +571,12 @@ public class EditTests
 
         // Other's keyword as stored (index 2), in the text only
         var hidden = WithDescription(w, input, "unread-hidden", BitConverter.GetBytes(0x02000000u | 0x414243));
-        var why = Assert.Throws<EditRefusedException>(() => Apply(w, hidden, new EditPlan { DropMaster = "UnusedFull.esm" })).Reason;
-        Assert.Contains("stores 02414243 in its DESC field at byte 0, which names a record of Other.esm (414243)", why);
+        var kept = Apply(w, hidden, new EditPlan { DropMaster = "UnusedFull.esm" });
+        Assert.Equal(FieldOf(File.ReadAllBytes(hidden), "MESG", "DESC"), FieldOf(kept.Output, "MESG", "DESC"));
+        Assert.Contains("left 1 look-alike value alone", kept.Changes[0].What);
+        var blob = BuildWith(w, "unread-blob", PluginStyle.Full, [World.Full, "UnusedFull.esm", "Other.esm"], mod => mod.MiscItems.AddNew("SFM_Misc").FLAG = BitConverter.GetBytes(0x02000000u | 0x414243));
+        var why = Assert.Throws<EditRefusedException>(() => Apply(w, blob, new EditPlan { DropMaster = "UnusedFull.esm" })).Reason;
+        Assert.Contains("stores 02414243 in its FLAG field at byte 0, which names a record of Other.esm (414243)", why);
         Assert.Contains("Mutagen doesn't read that field as a link", why);
         // a number that names no record of Other.esm is left alone
         var noRecord = WithDescription(w, input, "unread-norecord", BitConverter.GetBytes(0x02000000u | 0x414244));
@@ -584,9 +588,10 @@ public class EditTests
     }
 
     // code review 0.25.0 round 1: two overlapping windows that both look like a linked FormID (here one byte apart
-    // from a real-looking one) are refused; the old scan rewrote the first and skipped the second
+    // from a real-looking one): the old scan rewrote the first and skipped the second. In a text neither is a link, so
+    // both stay (0.37.0; refused before)
     [Fact]
-    public void DropMaster_RefusesOverlappingLookalikes()
+    public void DropMaster_LeavesOverlappingLookalikesInATextAlone()
     {
         using var w = new World();
         ExtraMaster(w, "UnusedFull.esm", PluginStyle.Full);
@@ -598,13 +603,15 @@ public class EditTests
         });
         // bytes 1..4 and 4..7 both read 02414202, Other's keyword as stored
         var hidden = WithDescription(w, input, "overlap-hidden", [0x58, 0x02, 0x42, 0x41, 0x02, 0x42, 0x41, 0x02]);
-        var why = Assert.Throws<EditRefusedException>(() => Apply(w, hidden, new EditPlan { DropMaster = "UnusedFull.esm" })).Reason;
-        Assert.Contains("DESC field holds two overlapping values that both look like FormIDs (at bytes 1 and 4)", why);
-        // apart (bytes 0..3 and 4..7) in a text: since 0.28.0 Mutagen's probe read says neither is a link, and each
-        // names a real record, so the drop is refused (0.25.0 renumbered both)
+        // apart (bytes 0..3 and 4..7) in a text: 0.25.0 renumbered both, and 0.28.0 to 0.36.1 refused the drop
         var apart = WithDescription(w, input, "overlap-apart", [0x02, 0x42, 0x41, 0x02, 0x02, 0x42, 0x41, 0x02]);
-        Assert.Contains("stores 02414202 in its DESC field at byte 0, which names a record of Other.esm (414202), but Mutagen doesn't read that field as a link",
-            Assert.Throws<EditRefusedException>(() => Apply(w, apart, new EditPlan { DropMaster = "UnusedFull.esm" })).Reason);
+        foreach (var text in new[] { hidden, apart })
+        {
+            var o = Prove(w, text, Path.GetFileNameWithoutExtension(text) + "-out.esm", new EditPlan { DropMaster = "UnusedFull.esm" });
+            AllPassed(o);
+            Assert.Equal(FieldOf(File.ReadAllBytes(text), "MESG", "DESC"), FieldOf(o.Edit.Output, "MESG", "DESC"));
+            Assert.Contains("left 2 look-alike values alone", o.Edit.Changes[0].What);
+        }
         // the same two values apart as two real links (a keyword list) are both renumbered
         var links = BuildWith(w, "overlap-links", PluginStyle.Full, [World.Full, "UnusedFull.esm", "Other.esm"], mod =>
             mod.MiscItems.AddNew("SFM_Misc").Keywords = [kw.FormKey.ToLink<IKeywordGetter>(), kw.FormKey.ToLink<IKeywordGetter>()]);
@@ -625,7 +632,7 @@ public class EditTests
         other.Keywords.Add(new Keyword(new FormKey(other.ModKey, 0x024142), StarfieldRelease.Starfield) { EditorID = "Other_Unlinked" });
         using (var g = new GameData(w.Dir)) PluginWriter.Write(other, w.Dir, g, NoGap);
         // 0.28.0: the two links sit in a keyword list (KWDA), a field Mutagen reads as links (in a text the probe read
-        // now refuses them; DropMaster_RefusesOverlappingLookalikes)
+        // leaves them alone; DropMaster_LeavesOverlappingLookalikesInATextAlone)
         var b = BuildWith(w, "inside", PluginStyle.Full, [World.Full, "UnusedFull.esm", "Other.esm"], mod =>
             mod.MiscItems.AddNew("SFM_Misc").Keywords = [kw.FormKey.ToLink<IKeywordGetter>(), kw.FormKey.ToLink<IKeywordGetter>()]);
         // links at bytes 0 and 4 (02414202); byte 1 reads 02024142, Other's unlinked keyword
@@ -965,10 +972,10 @@ public class EditTests
     }
 
     // 10. a number in a text field that equals a linked ID by accident. 0.25.0 renumbered it and the proof's diff
-    // caught the text change; since 0.28.0 (design (b) test 4) the probe read says Mutagen doesn't read it as a link and
-    // it names a real record, so the drop is refused before anything is written
+    // caught the text change; 0.28.0 to 0.36.1 refused the drop (design (b) test 4: Mutagen doesn't read it as a link, and
+    // it names a real record). Since 0.37.0 LinkPlaces says that a text holds no link, so the text stays as it is
     [Fact]
-    public void Proof_CatchesAnAccidentalRenumbering()
+    public void An_accidental_FormID_in_a_text_stays()
     {
         using var w = new World();
         ExtraMaster(w, "UnusedFull.esm", PluginStyle.Full);
@@ -987,10 +994,10 @@ public class EditTests
         Bytes.SetU32(b, at, 0x02000000u | 0x414243);
         File.WriteAllBytes(input, b);
 
-        var why = Assert.Throws<EditRefusedException>(() => Prove(w, input, "accident-out.esm", new EditPlan { DropMaster = "UnusedFull.esm" })).Reason;
-        Assert.Contains("MESG ", why);
-        Assert.Contains("stores 02414243 in its DESC field at byte 0, which names a record of Other.esm (414243), but Mutagen doesn't read that field as a link", why);
-        Assert.False(File.Exists(Path.Combine(w.Dir, "accident-out.esm")));
+        AllPassed(Prove(w, input, "accident-out.esm", new EditPlan { DropMaster = "UnusedFull.esm" }));
+        var made = File.ReadAllBytes(Path.Combine(w.Dir, "accident-out.esm"));
+        Assert.Equal(FieldOf(b, "MESG", "DESC"), FieldOf(made, "MESG", "DESC"));
+        Assert.Equal(BitConverter.GetBytes(0x01414243u), FieldOf(made, "MISC", "KWDA"));
         NoTemp(w, "accident-out.esm");
         Assert.Equal(b, File.ReadAllBytes(input));
     }

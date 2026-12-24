@@ -202,14 +202,14 @@ public class HiddenLinksTests
         finally { EditProof.CorruptForTest = null; }
     }
 
-    /// <summary>A plugin's own numbers move when a master goes. Snap links and splines are followed by their layout, and the count of a water field stays.</summary>
+    /// <summary>A plugin's own numbers move when a master goes, also in the fields that Mutagen doesn't read as links, and the count of a water field stays.</summary>
     [Theory]
     [InlineData(PluginStyle.Full)]
     [InlineData(PluginStyle.Medium)]
     [InlineData(PluginStyle.Light)]
     public void Each_known_link_follows_a_removed_master(PluginStyle style)
     {
-        foreach (var record in new[] { "H_Snap", "H_Spline", "H_Water" })
+        foreach (var (record, _, _) in Fields)
         {
             using var game = WithMasters();
             var mod = Make(game, "Mod.esm", style, ["Full2.esm"], record);
@@ -217,6 +217,210 @@ public class HiddenLinksTests
             Assert.Equal(["Base.esm"], GameData.HeaderMasters(New(game)));
             Assert.Equal(Meant(game, mod), Meant(game, New(game), "Mod.esm"));
         }
+    }
+
+    /// <summary>`Make`'s plugin with only this field, whose own link names a record of Full2.esm instead.</summary>
+    static string NamesFull2(Game game, PluginStyle style, string record, string sig, int[] at)
+    {
+        var mod = Make(game, "Mod.esm", style, ["Full2.esm"], record);
+        var raw = RawPlugin.Read(mod);
+        var rec = raw.Records().Single(r => PatchLinksTests.Edid(r) == record);
+        var subs = rec.Subrecords();
+        int i = subs.FindIndex(s => s.Sig == sig);
+        var data = subs[i].Data.ToArray();
+        foreach (var p in at) Id(0x01000801).CopyTo(data, p);
+        subs[i] = (sig, data);
+        raw.Splice(new Dictionary<uint, BuildKit.RawRecord> { [rec.FormId] = rec.WithSubrecords(subs) });
+        raw.Write(mod);
+        return mod;
+    }
+
+    /// <summary>When the only link into a master is in one of these fields, the master stays, for `edit` and for `clean`.</summary>
+    [Theory]
+    [InlineData(PluginStyle.Full)]
+    [InlineData(PluginStyle.Medium)]
+    [InlineData(PluginStyle.Light)]
+    public void A_master_that_a_field_names_stays(PluginStyle style)
+    {
+        foreach (var (record, sig, at) in Fields.Where(f => f.At is not []))
+        {
+            using var game = WithMasters();
+            var mod = NamesFull2(game, style, record, sig, at);
+            var (code, stdout, stderr) = Edit(mod, game, "--drop-master", "Full2.esm");
+            Assert.True(code == 2 && stdout.Contains("RESULT: REFUSED") && (stdout.Contains("Full2.esm is still used") || stdout.Contains("The two use checks disagree on Full2.esm") || stdout.Contains("names a voice file of Full2.esm")), $"{record} {sig}: {stdout}{stderr}");
+            // Mutagen lists a volume's links itself, and the refusal then counts them
+            if (sig != "XVL2") Assert.True(stdout.Contains(sig), $"{record} {sig}: {stdout}");
+            Assert.False(File.Exists(New(game)));
+
+            var masters = GameData.HeaderMasters(mod);
+            using var set = new MasterSet(game.Data);
+            foreach (var m in masters) set.Open(m);
+            var cleaned = Clean.DropUnusedMasters(File.ReadAllBytes(mod), "Mod.esm", set);
+            Assert.True(cleaned.Dropped.Count == 0 && cleaned.Kept.Any(k => k.Master == "Full2.esm"), $"{record} {sig}: dropped {string.Join(", ", cleaned.Dropped)}");
+        }
+    }
+
+    /// <summary>Nobody can say what a number in a worldspace is when it names a record, so the master stays, whether the number names a record of it or one
+    /// that would get a new number.</summary>
+    [Theory]
+    [InlineData(0x01000801u, "Full2.esm is still used: 1 value that Mutagen doesn't list as a link names its records: 1 in WRLD DNAM fields")]
+    [InlineData(0x02000801u, "stores 02000801 in its DNAM field at byte 4, which names a record of Mod.esm (000801)")]
+    public void A_number_that_may_be_a_link_keeps_the_master(uint number, string why)
+    {
+        using var game = WithMasters();
+        game.Mod("Mod.esm", PluginStyle.Full, b => { b.Fill(4); b.Mod.Worldspaces.AddNew("H_World"); }, ["Full2.esm"], ("H_World", "DNAM", _ => [.. Id(0), .. Id(number)]));
+        var (code, stdout, stderr) = Edit(Path.Combine(game.Data, "Mod.esm"), game, "--drop-master", "Full2.esm");
+        Assert.True(code == 2 && stdout.Contains("RESULT: REFUSED") && stdout.Contains(why), stdout + stderr);
+    }
+
+    /// <summary>A condition names a record of the plugin and one that the master doesn't have any more.</summary>
+    [Fact]
+    public void A_link_to_a_record_that_is_gone_keeps_the_master()
+    {
+        using var game = WithMasters();
+        game.Mod("Mod.esm", PluginStyle.Full, b => { b.Fill(4); b.Mod.Quests.AddNew("H_Quest").DialogConditions.Add(new ConditionFloat { ComparisonValue = 1, Data = new GetDeadConditionData() }); },
+            ["Full2.esm"], ("H_Quest", "CTDA", own => Condition(72, 2, own | 0x801, 0x01000FFF)));
+        var (code, stdout, stderr) = Edit(Path.Combine(game.Data, "Mod.esm"), game, "--drop-master", "Full2.esm");
+        Assert.True(code == 2 && stdout.Contains("Full2.esm is still used: QUST ") && stdout.Contains(" links to 000FFF of it in its CTDA field"), stdout + stderr);
+    }
+
+    /// <summary>`clean` drops a master that nothing names, and its proof follows the links that Mutagen doesn't list.</summary>
+    [Theory]
+    [InlineData(PluginStyle.Full)]
+    [InlineData(PluginStyle.Medium)]
+    [InlineData(PluginStyle.Light)]
+    public void Each_known_link_follows_when_clean_drops_a_master(PluginStyle style)
+    {
+        foreach (var record in new[] { "H_QFirst", "H_QRun", "H_LSecond", "H_LTopic", "H_Ench" })
+        {
+            using var game = WithMasters();
+            var mod = Make(game, "Mod.esm", style, ["Full2.esm"], record);
+            var (o, e, folder) = (new StringWriter(), new StringWriter(), New(game) + "-cleaned");
+            var code = CleanCommand.Run([mod, "--out", folder, "--data", game.Data, "--log", folder + ".log"], "9.9.9", "byline", o, e);
+            Assert.True(code == 0 && o.ToString().Contains("RESULT: CLEANED"), record + ": " + o + e);
+            var cleaned = Path.Combine(folder, "Mod.esm");
+            Assert.DoesNotContain("Full2.esm", GameData.HeaderMasters(cleaned));
+            Assert.Equal(Meant(game, mod), Meant(game, cleaned));
+            Assert.Single(File.ReadAllLines(folder + ".log"), l => l.Contains("edit: drop-master Full2.esm: Mutagen finds"));   // the drop takes minutes on a large mod
+        }
+    }
+
+    /// <summary>The proof asks again where the links are, because Mutagen reads the old number and the new one as plain numbers.</summary>
+    [Theory]
+    [InlineData(15)]   // the parameter's old number again
+    [InlineData(4)]    // the number the condition compares with
+    public void A_condition_left_wrong_fails_the_proof(int at)
+    {
+        using var game = WithMasters();
+        var mod = Make(game, "Mod.esm", PluginStyle.Full, ["Full2.esm"], "H_QFirst");
+        EditProof.CorruptForTest = b => { b[b.AsSpan().IndexOf("CTDA"u8) + 6 + at]++; return b; };
+        try { var stdout = Edit(mod, game, "--drop-master", "Full2.esm").Out; Assert.True(stdout.Contains("CTDA field doesn't have just the new numbers of its links"), stdout); }
+        finally { EditProof.CorruptForTest = null; }
+    }
+
+    /// <summary>A line's new text, its voice file number and a condition that Mutagen doesn't read as a link go in one run.</summary>
+    [Fact]
+    public void A_new_text_goes_with_a_link_that_Mutagen_doesnt_list()
+    {
+        using var game = WithMasters();
+        var mod = Make(game, "Mod.esm", PluginStyle.Full, ["Full2.esm"], "H_LFirst");
+        Kept(mod, game, "--drop-master", "Full2.esm", "--set-text", "H_LFirst", "--text", "Other words.");
+        Assert.Equal(Meant(game, mod), Meant(game, New(game), "Mod.esm"));
+        Assert.Equal("Other words.\0"u8.ToArray(), Field(New(game), "H_LFirst", "NAM1"));
+
+        // a voice file number in the same line moves too
+        File.Delete(New(game));
+        File.Delete(mod);
+        mod = Make(game, "Mod.esm", PluginStyle.Full, ["Full2.esm"], "H_Voice", withLink: true);
+        var bytes = File.ReadAllBytes(mod);
+        Condition(72, 2, 0x02000801, 0).CopyTo(bytes, bytes.AsSpan().IndexOf(Field(mod, "H_Voice", "CTDA")));
+        File.WriteAllBytes(mod, bytes);
+        Kept(mod, game, "--drop-master", "Full2.esm", "--set-text", "H_Voice", "--text", "Other words.");
+        Assert.Equal(Condition(72, 2, 0x01000801, 0), Field(New(game), "H_Voice", "CTDA"));
+        Assert.Equal(0x01ABCDEFu, BitConverter.ToUInt32(Field(New(game), "H_Voice", "TRDA"), 4));
+    }
+
+    [Fact]
+    public void A_link_keeps_the_master_when_another_master_is_missing()
+    {
+        using var game = WithMasters();
+        game.Mod("Gone.esm", PluginStyle.Full, b => b.Fill(1));
+        var mod = Make(game, "Mod.esm", PluginStyle.Full, ["Full2.esm", "Gone.esm"], "H_QFirst");
+        var bytes = File.ReadAllBytes(mod);
+        Id(0x01000801).CopyTo(bytes, bytes.AsSpan().IndexOf(Field(mod, "H_QFirst", "CTDA")) + 12);
+        File.WriteAllBytes(mod, bytes);
+        File.Delete(Path.Combine(game.Data, "Gone.esm"));
+        var (code, stdout, stderr) = Edit(mod, game, "--drop-master", "Full2.esm");
+        Assert.True(code == 2 && stdout.Contains("RESULT: REFUSED (Gone.esm can't be found, so a stored value that may be one of its FormIDs can't be checked"), stdout + stderr);
+    }
+
+    /// <summary>Mutagen reads a cell that holds one object twice, and an answer about one of the two could be wrong for the other.</summary>
+    [Fact]
+    public void An_object_that_is_there_twice_keeps_the_master()
+    {
+        using var game = WithMasters();
+        var mod = Make(game, "Mod.esm", PluginStyle.Full, ["Full2.esm"], "H_Volume");
+        var bytes = File.ReadAllBytes(mod);
+        int volume = bytes.AsSpan().IndexOf("EDID\u0009\0H_Volume\0"u8) - 24, size = 24 + (int)BitConverter.ToUInt32(bytes, volume + 4);
+        for (int at = 0; at < volume; at++)   // each group around it grows
+            if (bytes.AsSpan(at).StartsWith("GRUP"u8) && at + BitConverter.ToUInt32(bytes, at + 4) is var end && end > volume) Id((uint)(end - at + size)).CopyTo(bytes, at + 4);
+        File.WriteAllBytes(mod, [.. bytes[..(volume + size)], .. bytes[volume..]]);
+        var (code, stdout, stderr) = Edit(mod, game, "--drop-master", "Full2.esm");
+        Assert.True(code == 2 && stdout.Contains("RESULT: REFUSED (Mod.esm holds the record ") && stdout.Contains(" twice, so its links can't be told apart from other values."), stdout + stderr);
+    }
+
+    /// <summary>A number in a script's text that takes the place of its length, so that Mutagen can't read the script when the search for links tries
+    /// another number there.</summary>
+    [Fact]
+    public void A_number_in_a_size_stays()
+    {
+        using var game = WithMasters();
+        game.Mod("Mod.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(4);
+            var script = new ScriptEntry { Name = "H_Script" };
+            script.Properties.Add(new ScriptStringProperty { Name = "Long", Data = "\0\u0002" + new string('a', 0x802 - 2) });   // its length and first letters are 02000802, another record of the plugin
+            script.Properties.Add(new ScriptObjectProperty { Name = "Key", Object = new FormLink<IStarfieldMajorRecordGetter>(FormKey.Factory("000801:Mod.esm")) });
+            b.Mod.Activators.AddNew("H_Box").VirtualMachineAdapter = new VirtualMachineAdapter { Scripts = { script } };
+        }, ["Full2.esm"]);
+        var mod = Path.Combine(game.Data, "Mod.esm");
+        var was = Field(mod, "H_Box", "VMAD");
+        int text = was.AsSpan().IndexOf(Id(0x02000802)), link = was.AsSpan().LastIndexOf(Id(0x02000801));
+        Assert.True(text > 0 && link > text);
+        var log = New(game) + ".log";
+        Kept(mod, game, "--drop-master", "Full2.esm", "--log", log);
+        Assert.Contains("Mutagen can't read ", File.ReadAllText(log));
+        Id(0x01000801).CopyTo(was, link);
+        Assert.Equal(was, Field(New(game), "H_Box", "VMAD"));
+    }
+
+    /// <summary>The navmesh map's links move with a removed master. Another number in it, a corner's place here, is none and stays.</summary>
+    [Theory]
+    [InlineData(PluginStyle.Full)]
+    [InlineData(PluginStyle.Medium)]
+    [InlineData(PluginStyle.Light)]
+    public void A_navmesh_maps_links_follow_a_removed_master(PluginStyle style)
+    {
+        using var game = WithMasters();
+        var mod = Map(game, style, ["Full2.esm"], number: 0x02000801);
+        byte[] Number(string path) => Record(path, "M_Navi").Subrecords().First(s => s.Sig == "NVMI").Data[52..56];
+        Assert.Equal(Id(0x02000801), Number(mod));
+        var meant = InMap(game, mod);
+        Kept(mod, game, "--drop-master", "Full2.esm");
+        Assert.Equal(meant, InMap(game, New(game)));
+        Assert.Equal(Id(0x02000801), Number(New(game)));
+    }
+
+    /// <summary>A number that crosses two values of an object's bounds, and is one of the plugin's records by chance, stays.</summary>
+    [Fact]
+    public void A_number_across_two_bounds_stays()
+    {
+        using var game = WithMasters();
+        byte[] bounds = [0, 0, 0, 0, 0, 0, 0, 0x01, 0x08, 0, 0x02, .. new byte[13]];
+        game.Mod("Mod.esm", PluginStyle.Full, b => { b.Fill(4); b.Mod.Activators.AddNew("H_Box").ObjectBounds = new ObjectBounds(); }, ["Full2.esm"], ("H_Box", "OBND", _ => bounds));
+        var mod = Path.Combine(game.Data, "Mod.esm");
+        Assert.Contains("left 1 look-alike value alone", Kept(mod, game, "--drop-master", "Full2.esm"));
+        Assert.Equal(bounds, Field(New(game), "H_Box", "OBND"));
     }
 
     /// <summary>A light or medium plugin's own snap link in the full form moves with the full masters.</summary>
@@ -443,7 +647,7 @@ public class HiddenLinksTests
 
     /// <summary>A navmesh map with an entry whose traversals and place are bytes to Mutagen. Its second entry names an object, as leftovers in the
     /// game's own map do.</summary>
-    static string Map(Game game, PluginStyle style, string[]? masters = null)
+    static string Map(Game game, PluginStyle style, string[]? masters = null, uint number = 0)
     {
         game.Mod("Mod.esm", style, b =>
         {
@@ -455,6 +659,7 @@ public class HiddenLinksTests
                 var end = SfModCheck.Tests.Bytes.Traversal(own | 0x800, own | 0x801);
                 Id(own | 0x802).CopyTo(end, 4 + 4);           // the traversal's cell
                 Id(0x801).CopyTo(end, 4 + 8);                 // its traversal record, a master's
+                if (number != 0) Id(number).CopyTo(end, 4 + 12);
                 Id(own | 0x803).CopyTo(end, 4 + 60 + 1 + 8);   // the parent cell
                 if (b.Mod.NavigationMeshInfoMaps.Count == 0) b.Mod.NavigationMeshInfoMaps.AddNew("M_Navi");
                 b.Mod.NavigationMeshInfoMaps.Single().MapInfos.Add(new NavigationMapInfo { NavigationMesh = new FormLink<INavigationMeshGetter>(FormKey.Factory(mesh)), Data = new byte[20], Unknown = end });

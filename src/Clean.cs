@@ -202,6 +202,8 @@ public sealed class MasterFix
     /// <summary>A stored FormID of the input as the output stores it, through every drop in turn (null when nothing was
     /// dropped). The proofs use it to match the input's gap and check messages to the output's.</summary>
     public Func<uint, uint>? Remap { get; set; }
+    /// <summary>The records with a new number in a link that Mutagen doesn't list, for the diff proof.</summary>
+    public HashSet<RecKey> HiddenLinks { get; } = [];
 }
 
 public static class Clean
@@ -460,8 +462,8 @@ public static class Clean
     /// is one of its records (an override; found raw, without reading the master), or when the drop-master use check
     /// refuses to drop it. As xEdit does for Starfield (EnforceAllMasters), every master of a used master (and theirs)
     /// is kept too. The use check runs on the input as it is; the drops then run on the new bytes in turn, each checked
-    /// again. The first use check stops at the first raw use when Mutagen finds none (EditPlan.StopAtFirstUse): the
-    /// master is kept either way, and the drops still run the full check. selfName is the plugin's file name; masters
+    /// again (the first one finds the input's bytes, so it takes the use check's result). The first use check stops at the
+    /// first raw use when Mutagen finds none (EditPlan.StopAtFirstUse): the master is kept either way, and the drops still run the full check. selfName is the plugin's file name; masters
     /// must be able to locate every master. unreadable (the ITM passes' Unreadable count) above 0 keeps every master:
     /// the use check can't tell links from other values in a record Mutagen can't read, and a drop renumbers them.</summary>
     public static MasterFix DropUnusedMasters(byte[] input, string selfName, MasterSet masters, int unreadable = 0)
@@ -502,6 +504,7 @@ public static class Clean
         // the use check for every master that isn't plainly used or plainly required, each on the input as it is
         Style? MasterStyle(string m) => masters.Locate(m) is { } p && RawHeader.Read(p) is { } h ? h.Style : null;
         var unused = new List<string>();
+        (string Master, EditResult Result)? first = null;   // the first drop is the same edit of the same bytes again, and on a large mod it takes minutes
         var dir = Path.Combine(Path.GetTempPath(), "sf-mod-check-clean-" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(6)).ToLowerInvariant());
         try
         {
@@ -521,7 +524,8 @@ public static class Clean
                 {
                     // StopAtFirstUse: a master the raw scan plainly finds in use is kept without the long unread-value
                     // passes (the answer is the same); a master this check lets go gets the full check below
-                    PluginEdit.Apply(input, selfName, MasterStyle, new EditPlan { DropMaster = m, StopAtFirstUse = true }, inputPath, masters.Locate);
+                    var r = PluginEdit.Apply(input, selfName, MasterStyle, new EditPlan { DropMaster = m, StopAtFirstUse = true }, inputPath, masters.Locate);
+                    first ??= (m, r);
                     unused.Add(m);
                 }
                 catch (EditRefusedException e)
@@ -544,9 +548,11 @@ public static class Clean
             {
                 try
                 {
-                    var r = PluginEdit.Apply(cur, selfName, MasterStyle, new EditPlan { DropMaster = m }, WriteIn(cur), masters.Locate);
+                    var r = first?.Master == m ? first.Value.Result
+                        : PluginEdit.Apply(cur, selfName, MasterStyle, new EditPlan { DropMaster = m }, WriteIn(cur), masters.Locate);
                     cur = r.Output;
                     result.Dropped.Add(m);
+                    result.HiddenLinks.UnionWith(r.HiddenLinks);
                     if (r.Remap is { } step)
                     {
                         var before = result.Remap;

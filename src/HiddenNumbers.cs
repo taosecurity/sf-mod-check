@@ -32,6 +32,15 @@ static class HiddenNumbers
     /// <summary>Whether a spline can't be read, so nobody knows where its links are. (RecordCopy still knows snap links.)</summary>
     public static bool Misfit(string record, string field, byte[] data) => (record, field) == ("REFR", "XNSE") && Spline(data) == null;
 
+    /// <summary>Whether Mutagen lists every link of a record type, so that LinkPlaces has nothing to add: a navmesh, whose geometry is full of numbers
+    /// that are some record's by chance.</summary>
+    public static bool ReadWhole(string record) => record == "NAVM";
+
+    /// <summary>Whether LinkPlaces finds every link in a field that Mutagen keeps as bytes, so that any other number in it is none: the navmesh map's entries
+    /// (it reads them itself, or is unsure about each number), traversals and reflection data (BuildKit knows their layouts).</summary>
+    public static bool LinksKnown(string record, string field, byte[] data) =>
+        (record, field) is ("NAVI", "NVMI") or ("CELL" or "REFR", "XTV2") || data.AsSpan().StartsWith("BETH"u8);
+
     static List<int>? Snaps(byte[] d)
     {
         var found = new List<int>();

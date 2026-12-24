@@ -492,6 +492,25 @@ static class LinkPlaces
         return new(Path.GetFileName(path), path, PackageOf(path, game), m => EditProof.MasterFinder(folders)(m)!);
     }
 
+    /// <summary>The links of these records of a plugin.</summary>
+    /// <param name="folders">where the plugin and its masters are, the first one first</param>
+    /// <param name="command">for the log and the work folder's name</param>
+    internal static Dictionary<FormKey, Found> Find(string path, IReadOnlyList<string> folders, List<FormKey> keys, string command)
+    {
+        var source = Open(path, folders);
+        source.Load(keys);
+        var work = Directory.CreateTempSubdirectory($"sf-mod-check-{command}-").FullName;
+        try { return PatchCommand.Quietly(() => Find(source, folders, work, command)); }
+        finally
+        {
+            try { Directory.Delete(work, true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"{command}: {work} can't be deleted: {e.Message}"); }
+        }
+    }
+
+    /// <summary>The number in the whole record of each field that a Place counts: all but the EDID.</summary>
+    internal static List<int> FieldNumbers(IEnumerable<string> types) => types.Select((t, i) => (t, i)).Where(f => f.t != "EDID").Select(f => f.i).ToList();
+
     /// <summary>The links of the source's loaded records. One made-up master of each style goes in front of the source's own, so
     /// every number changes.</summary>
     /// <param name="folders">where the source and its masters are, the first one first</param>

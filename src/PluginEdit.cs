@@ -91,6 +91,8 @@ public sealed record EditResult(byte[] Output, List<EditChange> Changes)
     internal RemasteredPlugin? Masters { get; init; }
     /// <summary>--redirect: the links that change, or null.</summary>
     internal LinkRedirect? Redirect { get; init; }
+    /// <summary>--drop-master: the records with a new number in a link that Mutagen doesn't list. The diff proof compares them in the files.</summary>
+    public IReadOnlySet<RecKey> HiddenLinks { get; init; } = new HashSet<RecKey>();
 }
 
 public static class PluginEdit
@@ -296,12 +298,12 @@ public static class PluginEdit
         if (remastered != null) changes.InsertRange(0, newIds ? FormIdChange.Changes(remastered, plan.Compact, plan.SetLight) : MasterList.Changes(remastered, plan.SortMasters));
         var newNames = EditorIdRenamer.InMessages(renamed);
         if (newIds) newNames = FormIdChange.InMessages(remastered!) is var withIds && newNames is { } names ? m => names(withIds(m)) : withIds;
-        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], Removal = removal, Masters = remastered, Redirect = redirect };
+        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], Removal = removal, Masters = remastered, Redirect = redirect, HiddenLinks = drop?.Hidden ?? [] };
     }
 
     /// <summary>The files of these masters and of their masters, to any depth, each once. One that isn't found is left out: the
     /// gap proof refuses a missing master with its own message.</summary>
-    static List<string> AllMasters(IEnumerable<string> masters, Func<string, string?>? masterPath)
+    internal static List<string> AllMasters(IEnumerable<string> masters, Func<string, string?>? masterPath)
     {
         var paths = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -321,16 +323,26 @@ public static class PluginEdit
     /// <summary>The number of probe passes the last --drop-master on this thread made (for the tests and the log).</summary>
     [ThreadStatic] internal static int ProbePasses;
 
+    /// <summary>The refusal for a master whose records are needed and that isn't found.</summary>
+    internal static EditRefusedException MasterMissing(string file) =>
+        new($"{file} can't be found, so a stored value that may be one of its FormIDs can't be checked before it is renumbered.",
+            "Put the master in the Data folder or name its folder with --masters-dir, then run the edit again.");
+
     /// <summary>A --drop-master in progress: the old and new ID maps, the plugin's link set (file, local ID as stored)
     /// and the counts for the report. 0.28.0: Probe finds which candidate windows Mutagen reads as links, and Payload
-    /// renumbers only those.</summary>
-    sealed class Drop(string name, int mastIndex, Style droppedStyle, IdMap oldIds, IdMap newIds, HashSet<(string, uint)> links, Func<string, uint, bool> namesRecord)
+    /// renumbers only those. 0.37.0: Settle asks LinkPlaces about the records with a value in doubt.</summary>
+    sealed class Drop(string name, int mastIndex, Style droppedStyle, IdMap oldIds, IdMap newIds, HashSet<(string, uint)> links, Func<string, uint, bool> namesRecord,
+        Func<List<RawRecord>, IReadOnlyDictionary<long, LinksInDoubt.Known>> ask)
     {
         public readonly string Name = name;
         public readonly int MastIndex = mastIndex;
         public int RecordIds, Labels, Onam, Values, LookAlikes, Voices;
         /// <summary>The candidate windows (record offset in the input, field number, byte) whose probe Mutagen read as a link.</summary>
         readonly HashSet<(long Rec, int Field, int At)> confirmed = [];
+        /// <summary>What LinkPlaces says about the records with a value in doubt, by their offsets. Their links are these and no others.</summary>
+        readonly Dictionary<long, LinksInDoubt.Known> asked = [];
+        /// <summary>Those of them where a link moves that Mutagen doesn't list.</summary>
+        public readonly HashSet<RecKey> Hidden = [];
         const string Keep = "Keep the master. If you are sure it is unused, remove it in xEdit and check the plugin there.";
 
         /// <summary>A stored FormID re-encoded for the new master list, in the style it is written in. A value that
@@ -355,14 +367,15 @@ public static class PluginEdit
         public bool IsLink(uint v) => oldIds.Decode(v) is var d && d.File != null && links.Contains((d.File.ToLowerInvariant(), d.Local));
 
         /// <summary>The record's fields and its candidate windows: each 4-byte window (field number, byte) whose value
-        /// is one of the plugin's link values and moves with the drop. Every byte offset is looked at. Refused (nothing
-        /// guessed): a value that would be renumbered and names a real record but isn't one of Mutagen's link values (a
-        /// FormID in a field Mutagen doesn't read), and two overlapping link windows where either would be renumbered
-        /// (it can't be told which one is the FormID).</summary>
-        public (List<(string Type, byte[] Data)> Fields, List<(int Field, int At)> Candidates) Scan(RawRecord rec, byte[] body)
+        /// is one of the plugin's link values and moves with the drop. Every byte offset is looked at. In doubt (Settle
+        /// asks LinkPlaces): a value that would be renumbered and names a real record but isn't one of Mutagen's link
+        /// values. In a record that LinkPlaces was asked about, the windows are those of its links.</summary>
+        /// <param name="doubt">takes the windows in doubt</param>
+        public (List<(string Type, byte[] Data)> Fields, List<(int Field, int At)> Candidates) Scan(RawRecord rec, byte[] body, List<(RawRecord Rec, int Field, int At)>? doubt = null)
         {
             var fields = Subrecords.Parse(body, out var why);
             if (why != null) throw new EditRefusedException($"{rec.Sig} {rec.FormId:X8}'s fields don't add up ({why}).", "Run `sf-mod-check check` on the plugin; the record is damaged.");
+            if (asked.TryGetValue(rec.Offset, out var its)) return (fields, its.Links.Where(Moves).Select(p => (p.Field, p.At)).ToList());
             var found = new List<(int Field, int At)>();
             for (int f = 0; f < fields.Count; f++)
             {
@@ -377,8 +390,6 @@ public static class PluginEdit
                     }
                     continue;
                 }
-                int lastEnd = -1, lastAt = -1;   // the last link window seen in this field
-                bool lastMoves = false;
                 // where the link windows start: a window that overlaps one can't be a FormID of its own
                 var isLink = new bool[Math.Max(0, d.Length - 3)];
                 for (int j = 0; j < isLink.Length; j++) isLink[j] = IsLink(BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(j)));
@@ -395,22 +406,16 @@ public static class PluginEdit
                     var v = BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(j));
                     if (!isLink[j])
                     {
-                        // a value that isn't a link but would be renumbered and names a real record: refused, unless it
+                        // a value that isn't a link but would be renumbered and names a real record: in doubt, unless it
                         // overlaps a link window (that window is the FormID) or is the plugin itself written in a style
                         // it never uses for its own IDs (a light or medium style other than its own)
                         if (!OverlapsLink(j) && oldIds.Decode(v) is var u && u.File != null
                             && !(u.File == oldIds.Self && u.Written != Style.Full && u.Written != oldIds.SelfStyle)
-                            && Remap(v) != v && namesRecord(u.File, u.Local))
-                            throw Unread(rec, fields[f].Type, j, v);
+                            && Remap(v) != v && doubt != null && !HiddenNumbers.ReadWhole(rec.Sig) && namesRecord(u.File, u.Local))
+                            doubt.Add((rec, f, j));
                         continue;
                     }
                     var n = Remap(v);
-                    // two link windows that overlap: one of them is a number that only looks like a FormID
-                    if (j < lastEnd && (n != v || lastMoves))
-                        throw new EditRefusedException(
-                            $"{rec.Sig} {rec.FormId:X8}'s {fields[f].Type} field holds two overlapping values that both look like FormIDs (at bytes {lastAt} and {j}), so it can't be told which one to renumber.",
-                            Keep);
-                    lastEnd = j + 4; lastAt = j; lastMoves = n != v;
                     if (n != v) found.Add((f, j));
                 }
             }
@@ -427,10 +432,46 @@ public static class PluginEdit
                 Keep);
         }
 
+        bool Moves(LinkPlaces.Place p) => Remap(p.Number) != p.Number;
+
+        /// <summary>Asks LinkPlaces about the records with a value in doubt (0.37.0): its links there are renumbered, and nothing else in
+        /// them. Refused: a number that would change and may be a link, and one in bytes that nobody reads, so nobody
+        /// can say what it is.</summary>
+        void Settle(byte[] input, byte[] header, List<(RawRecord Rec, int Field, int At)> doubt, string selfName, LoadOrder<IModMasterStyledGetter> styles)
+        {
+            if (doubt.Count == 0) return;
+            var records = doubt.Select(d => d.Rec).DistinctBy(r => r.Offset).ToList();
+            Log.Write($"edit: drop-master {Name}: {records.Count} records with {doubt.Count} values in doubt: {Where(input, doubt)}");
+            var answers = ask(records);
+            var fields = records.ToDictionary(r => r.Offset, r => Subrecords.Parse(Body(input, r), out _));
+            foreach (var r in records)
+            {
+                var its = asked[r.Offset] = answers[r.Offset];
+                foreach (var p in its.Unsure.Where(Moves))
+                    throw p.Field >= 0 ? Unread(r, fields[r.Offset][p.Field].Type, p.At, p.Number)
+                        : new EditRefusedException($"{r.Sig} {r.FormId:X8} links to a record of {SafeText.OneLine(p.File)} ({p.Local:X6}), but it can't be told where the FormID to renumber is.", Keep);
+                foreach (var p in its.Links.Where(p => Name.Equals(oldIds.Decode(p.Number).File, StringComparison.OrdinalIgnoreCase)))
+                    throw new EditRefusedException($"{Name} is still used: {r.Sig} {r.FormId:X8} links to {p.Local:X6} of it in its {fields[r.Offset][p.Field].Type} field.", Keep);
+                foreach (var p in its.Links.Where(Moves))
+                {
+                    confirmed.Add((r.Offset, p.Field, p.At));
+                    if (p.Unlisted) Hidden.Add(DiffKey(oldIds, r.FormId));
+                }
+            }
+            var left = doubt.Distinct().Where(d => !asked[d.Rec.Offset].Links.Any(p => p.Field == d.Field && Math.Abs(p.At - d.At) < 4)).ToList();
+            var open = left.Where(d => !HiddenNumbers.LinksKnown(d.Rec.Sig, fields[d.Rec.Offset][d.Field].Type, fields[d.Rec.Offset][d.Field].Data)).ToList();
+            var unread = open.Count == 0 ? [] : UnreadHits(input, header, open, r => oldIds.Decode(r.FormId) is var d && d.File != null ? (d.File.ToLowerInvariant(), d.Local) : null, selfName, styles, false, out _);
+            if (unread.Count > 0) Log.Write($"edit: drop-master {Name}: in bytes that Mutagen keeps raw or doesn't read: {Where(input, unread)}");
+            foreach (var (r, f, at) in unread)
+                throw Unread(r, fields[r.Offset][f].Type, at, LinkPlaces.U32(fields[r.Offset][f].Data, at));
+            LookAlikes += left.Count;
+            Log.Write($"edit: drop-master {Name}: asked about {records.Count} records with {doubt.Count} values in doubt: {asked.Values.Sum(a => a.Links.Count(Moves))} links to renumber in them, {Hidden.Count} records with one that Mutagen doesn't list, {left.Count} values left alone");
+        }
+
         /// <summary>The body with the link windows renumbered; the same array when nothing changes. Only the candidate
-        /// windows whose probe Mutagen read as a link are renumbered (0.28.0). Any other candidate is a number that
-        /// only looks like a link value: refused when it names a real record of the plugin or a master, else left as it
-        /// is and counted.</summary>
+        /// windows whose probe Mutagen read as a link are renumbered (0.28.0), and the links LinkPlaces found (Settle). Any
+        /// other candidate is a number that only looks like a link value, and that names no record: left as it is and
+        /// counted.</summary>
         public byte[] Payload(RawRecord rec, byte[] body)
         {
             var (fields, candidates) = Scan(rec, body);
@@ -441,8 +482,6 @@ public static class PluginEdit
                 var v = BinaryPrimitives.ReadUInt32LittleEndian(fields[f].Data.AsSpan(j));
                 if (!confirmed.Contains((rec.Offset, f, j)))
                 {
-                    var u = oldIds.Decode(v);
-                    if (namesRecord(u.File!, u.Local)) throw Unread(rec, fields[f].Type, j, v);
                     LookAlikes++;
                     Log.Write($"edit: drop-master: left {v:X8} alone in {rec.Sig} {rec.FormId:X8}'s {fields[f].Type} field at byte {j}: Mutagen doesn't read it as a link, and it names no record");
                     continue;
@@ -469,23 +508,39 @@ public static class PluginEdit
         /// record gets a probe value, a FormID of the dropped master with a local ID of its own (nothing links to the
         /// dropped master, as the use check proved), in a copy of the plugin made in memory; Mutagen reads that copy, and
         /// each probe it reports as a link of the record it was put in marks its window as a real link. More candidates
-        /// than the master's local range holds are probed in passes. Refused: a probe read that throws, and a probe
-        /// Mutagen reports only in another record (the links can't be told apart from other values then).</summary>
+        /// than the master's local range holds are probed in passes, and so are two that overlap. Refused: a probe copy that can't be read to the end, and a probe
+        /// Mutagen reports only in another record (the links can't be told apart from other values then). A window that Mutagen
+        /// doesn't read as a link and that names a real record is in doubt, and so are those of a record it can't read with
+        /// the probes in it (one of them took the place of a count or a size).</summary>
         public void Probe(byte[] input, byte[] header, List<RawRecord> records, string selfName, LoadOrder<IModMasterStyledGetter> styles)
         {
             var all = new List<(RawRecord Rec, int Field, int At)>();
+            var doubt = new List<(RawRecord Rec, int Field, int At)>();
             foreach (var r in records)
-                foreach (var (f, j) in Scan(r, Body(input, r)).Candidates)
-                    if (!confirmed.Contains((r.Offset, f, j))) all.Add((r, f, j));
+            {
+                int before = doubt.Count;
+                var candidates = Scan(r, Body(input, r), doubt).Candidates;
+                if (doubt.Count == before) all.AddRange(candidates.Where(c => !confirmed.Contains((r.Offset, c.Field, c.At))).Select(c => (r, c.Field, c.At)));
+            }
+            ProbeAll(input, header, all, doubt, selfName, styles);
+            Settle(input, header, doubt, selfName, styles);
+        }
+
+        void ProbeAll(byte[] input, byte[] header, List<(RawRecord Rec, int Field, int At)> all, List<(RawRecord Rec, int Field, int At)> doubt, string selfName, LoadOrder<IModMasterStyledGetter> styles)
+        {
             int known = confirmed.Count;
             ProbePasses = 0;
             if (all.Count == 0) { Log.Write($"edit: drop-master {Name}: no candidate link windows, no probe read"); return; }
             int range = ProbeRangeForTest ?? droppedStyle switch { Style.Light => 0xFFF, Style.Medium => 0xFFFF, _ => 0xFFFFFF };
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            for (int start = 0; start < all.Count; start += range)
+            // two windows that overlap: at most one of them is a FormID, and each gets a pass where no other overlaps it
+            var starts = all.Select(c => (c.Rec.Offset, c.Field, c.At)).ToHashSet();
+            bool Overlaps((RawRecord Rec, int Field, int At) c) => Enumerable.Range(1, 3).Any(n => starts.Contains((c.Rec.Offset, c.Field, c.At - n)) || starts.Contains((c.Rec.Offset, c.Field, c.At + n)));
+            var others = new List<(RawRecord Rec, int Field, int At)>();   // the windows that Mutagen doesn't read as links
+            foreach (var chunk in all.GroupBy(c => Overlaps(c) ? 1 + c.At % 4 : 0).OrderBy(g => g.Key).SelectMany(g => g.Chunk(range)))
             {
                 ProbePasses++;
-                var pass = all.Skip(start).Take(range).Select((c, i) => (c.Rec, c.Field, c.At, Local: (uint)(i + 1))).ToList();
+                var pass = chunk.Select((c, i) => (c.Rec, c.Field, c.At, Local: (uint)(i + 1))).ToList();
                 var byRec = pass.GroupBy(c => c.Rec.Offset).ToDictionary(g => g.Key, g => g.ToList());
                 var probe = Rewrite(input, header, (rec, stored) => byRec.TryGetValue(rec.Offset, out var list)
                     ? new RecordChange(rec.FormId, b =>
@@ -503,28 +558,34 @@ public static class PluginEdit
 
                 // which probes Mutagen reads as links, by the record they are reported in
                 var seen = new Dictionary<(string, uint), HashSet<uint>>();
-                string? at = null;
+                var broken = new HashSet<(string, uint)>();   // records whose links Mutagen can't read with the probes in them
                 try
                 {
                     using var ms = new MemoryStream(probe, writable: false);
                     using var mod = StarfieldMod.CreateFromBinaryOverlay(ms, StarfieldRelease.Starfield, ModKey.FromFileName(selfName), new BinaryReadParameters { MasterFlagsLookup = styles });
                     foreach (var rec in mod.EnumerateMajorRecords())
                     {
-                        at = rec.EditorID is { Length: > 0 } eid ? $"{eid} [{rec.FormKey}]" : rec.FormKey.ToString();
                         var key = ((rec.FormKey.ModKey == mod.ModKey ? selfName : rec.FormKey.ModKey.FileName.String).ToLowerInvariant(), rec.FormKey.ID);
-                        foreach (var l in rec.EnumerateFormLinks())
+                        try
                         {
-                            if (l.IsNull || !l.FormKey.ModKey.FileName.String.Equals(Name, StringComparison.OrdinalIgnoreCase)) continue;
-                            if (!seen.TryGetValue(key, out var set)) seen[key] = set = [];
-                            set.Add(l.FormKey.ID);
+                            foreach (var l in rec.EnumerateFormLinks())
+                            {
+                                if (l.IsNull || !l.FormKey.ModKey.FileName.String.Equals(Name, StringComparison.OrdinalIgnoreCase)) continue;
+                                if (!seen.TryGetValue(key, out var set)) seen[key] = set = [];
+                                set.Add(l.FormKey.ID);
+                            }
                         }
-                        at = null;
+                        catch (Exception e) when (Fatal.Recoverable(e))
+                        {
+                            Log.Write($"edit: drop-master {Name}: Mutagen can't read {rec.FormKey} with the probes in it ({e.GetType().Name}: {SafeText.OneLine(e.Message)})");
+                            broken.Add(key);
+                        }
                     }
                 }
                 catch (Exception e) when (Fatal.Recoverable(e) && e is not EditRefusedException)
                 {
                     throw new EditRefusedException(
-                        $"The links of {(at != null ? SafeText.OneLine(at) : "a record")} can't be told apart from other values: Mutagen can't read the probe copy ({e.GetType().Name}: {SafeText.OneLine(e.Message)}).",
+                        $"The links of the records can't be told apart from other values: Mutagen can't read the probe copy ({e.GetType().Name}: {SafeText.OneLine(e.Message)}).",
                         Keep);
                 }
                 var anywhere = seen.Values.SelectMany(s => s).ToHashSet();
@@ -532,7 +593,8 @@ public static class PluginEdit
                 foreach (var c in pass)
                 {
                     var d = oldIds.Decode(c.Rec.FormId);
-                    if (d.File != null && seen.TryGetValue((d.File.ToLowerInvariant(), d.Local), out var own) && own.Contains(c.Local))
+                    if (d.File != null && broken.Contains((d.File.ToLowerInvariant(), d.Local))) doubt.Add((c.Rec, c.Field, c.At));
+                    else if (d.File != null && seen.TryGetValue((d.File.ToLowerInvariant(), d.Local), out var own) && own.Contains(c.Local))
                     {
                         confirmed.Add((c.Rec.Offset, c.Field, c.At));
                         hits++;
@@ -541,8 +603,15 @@ public static class PluginEdit
                         throw new EditRefusedException(
                             $"The links of {c.Rec.Sig} {c.Rec.FormId:X8} can't be told apart from other values: Mutagen reads the value at byte {c.At} of its field {c.Field + 1} as a link of another record.",
                             Keep);
+                    else others.Add((c.Rec, c.Field, c.At));
                 }
                 Log.Write($"edit: drop-master {Name}: probe pass {ProbePasses}: {pass.Count} candidate windows, {hits} read by Mutagen as links");
+            }
+            foreach (var g in others.Where(c => !HiddenNumbers.ReadWhole(c.Rec.Sig)).GroupBy(c => c.Rec.Offset))
+            {
+                var fields = Subrecords.Parse(Body(input, g.First().Rec), out _);
+                doubt.AddRange(g.Where(c => !Enumerable.Range(c.At - 3, 7).Any(at => confirmed.Contains((g.Key, c.Field, at)))
+                    && oldIds.Decode(LinkPlaces.U32(fields[c.Field].Data, c.At)) is var u && namesRecord(u.File!, u.Local)));
             }
             Log.Write($"edit: drop-master {Name}: {all.Count} candidate windows in {ProbePasses} probe pass{(ProbePasses == 1 ? "" : "es")}, {confirmed.Count - known} are links, {sw.Elapsed.TotalSeconds:F1} s");
         }
@@ -602,8 +671,7 @@ public static class PluginEdit
             {
                 var p = masterPath?.Invoke(file);
                 if (p == null || !File.Exists(p))
-                    throw new EditRefusedException($"{file} can't be found, so a stored value that may be one of its FormIDs can't be checked before it is renumbered.",
-                        "Put the master in the Data folder or name its folder with --masters-dir, then run the edit again.");
+                    throw MasterMissing(file);
                 known[file] = m = MasterRecords(file, p, masterStyle);
                 Log.Write($"edit: drop-master: read {m.Own.Count} record IDs of {file} ({p}) for the payload scan");
             }
@@ -709,9 +777,28 @@ public static class PluginEdit
                 + (counted.Count == 0 ? "" : $" {(atLeast != "" ? "At least " : "")}{(counted.Count == 1 ? (atLeast != "" ? "one value sits" : "One value sits") : $"{counted.Count} values sit")} in bytes Mutagen keeps raw or doesn't read: {Where(input, counted)}."),
                 "Keep the master: a use one reader can't see is still a use. If you are sure, remove the master in xEdit and check the plugin there.");
 
+        // 0.37.0: a value that Mutagen reads as data can still be a link (a condition's parameter under the alias flag, for one)
+        var answers = new Dictionary<long, LinksInDoubt.Known>();
+        IReadOnlyDictionary<long, LinksInDoubt.Known> Ask(List<RawRecord> about)
+        {
+            if (about.Where(r => !answers.ContainsKey(r.Offset)).ToList() is { Count: > 0 } open)
+                foreach (var (offset, its) in LinksInDoubt.Ask(input, inputPath, ids, records, open, h.Masters, masterPath)) answers[offset] = its;
+            return answers;
+        }
+        var alike = hits.Select(x => x.Rec).Where(r => !HiddenNumbers.ReadWhole(r.Sig)).DistinctBy(r => r.Offset).ToList();
+        if (alike.Count > 0)
+        {
+            var its = Ask(alike);
+            var named = alike.SelectMany(r => its[r.Offset].Links.Concat(its[r.Offset].Unsure).Where(p => p.Field >= 0 && ids.Decode(p.Number).File == master).Select(p => (Rec: r, p.Field, p.At))).ToList();
+            Log.Write($"edit: drop-master {master}: asked about {alike.Count} records with values that look like its FormIDs: {named.Count} links that Mutagen doesn't list");
+            if (named.Count > 0)
+                throw new EditRefusedException($"{master} is still used: {(named.Count == 1 ? "1 value" : $"{named.Count} values")} that Mutagen doesn't list as a link name{(named.Count == 1 ? "s" : "")} its records: {Where(input, named)}.",
+                    "Keep the master, or remove what points at it first in the Creation Kit or xEdit.");
+        }
+
         var newIds = new IdMap(selfName, h.Style, h.Masters.Where((_, i) => i != k).Select(m => (m, masterStyle(m) ?? Style.Full)));
-        var drop = new Drop(master, k, ds, ids, newIds, links, NamesRecord);
-        // 3. the probe read (0.28.0): which candidate windows Mutagen reads as links
+        var drop = new Drop(master, k, ds, ids, newIds, links, NamesRecord, Ask);
+        // 3. the probe read (0.28.0): which candidate windows Mutagen reads as links, and LinkPlaces for those in doubt
         drop.Probe(input, input.AsSpan(0, 24 + (int)h.Size).ToArray(), records, selfName, styles);
         return drop;
     }

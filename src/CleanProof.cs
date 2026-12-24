@@ -89,6 +89,7 @@ public static class CleanProof
         }
         foreach (var a in udr?.OnamAdded ?? []) allow.OnamAdded.Add(Key(a));
         foreach (var m in mast.Dropped) allow.MastersRemoved.Add(m);
+        allow.HiddenLinks.UnionWith(mast.HiddenLinks);
         return new CleanClaims
         {
             Diff = allow, Remap = mast.Remap, ItmsMayRemain = itm.MoreRemain || itm.Unplaced.Count > 0, DeletedDrop = drop,

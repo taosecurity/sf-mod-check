@@ -85,6 +85,8 @@ public sealed class DiffAllowance
     /// <summary>Records the new file's ONAM lists and the input's doesn't (clean, fix 2: undeleted temporary refs). Each
     /// must be listed once; the rest of ONAM must read as the input's.</summary>
     public HashSet<RecKey> OnamAdded { get; } = [];
+    /// <summary>With a removed master: the records with a new number in a link that Mutagen doesn't list. They are compared in the files (HiddenProblem).</summary>
+    public HashSet<RecKey> HiddenLinks { get; } = [];
     /// <summary>What the messages call a change ("edit" or "fix"), as in "no edit touches it".</summary>
     public string Word { get; init; } = "edit";
 
@@ -95,6 +97,7 @@ public sealed class DiffAllowance
             NumbersMoved = result.Masters?.Moves == true, MasterOrder = result.Masters?.NewMasters, ReproveChanged = result.Redirect is { } redirect ? (_, file, _) => redirect.Problem(file, result.Texts) : result.Masters == null ? null : (_, _, _) => null };
         foreach (var r in result.Removal?.Removed ?? []) a.Removed[result.Removal!.DiffKey(r.Rec)] = RecordRemoval.Option;
         if (plan.DropMaster != null) a.MastersRemoved.Add(plan.DropMaster);
+        a.HiddenLinks.UnionWith(result.HiddenLinks);
         return result.Masters?.Allow(a) ?? result.Redirect?.Allow(a) ?? a;
     }
 }
@@ -336,13 +339,14 @@ public static class EditProof
         var oldBytes = File.ReadAllBytes(inFull);
         var newBytes = File.ReadAllBytes(tmp);
         if (HeaderFieldProblem(oldBytes, oldIx, newBytes, newIx, allow) is { } hp) return new("diff", false, hp);
-        if (HiddenProblem(oldBytes, oldIx, newBytes, newIx, allow, targets, out var hidden) is { } vp) return new("diff", false, vp);
+        if (HiddenProblem(oldBytes, oldIx, newBytes, newIx, allow, targets, find, out var hidden, out var whole) is { } vp) return new("diff", false, vp);
         var seen = new HashSet<RecKey>();
         var seenChanged = new HashSet<RecKey>();
         foreach (var c in d.Changed.Concat(d.Noise))
         {
             var isNoise = d.Noise.Contains(c);
             if (allow.Changed.ContainsKey(c.Key)) { seenChanged.Add(c.Key); continue; }   // re-proved below
+            if (whole.Contains(c.Key)) continue;   // compared byte for byte in the files above
             if (hidden.Contains(c.Key))   // those fields were compared in the files above; a new text or name is looked at below
             {
                 if (c.NotCompared != null) return new("diff", false, $"{Shown(c.Key, c.New, self)}: {c.NotCompared}");
@@ -409,11 +413,13 @@ public static class EditProof
 
     /// <summary>A removed master moves the numbers in some fields that Mutagen reads wrongly (HiddenNumbers): a line's voice file number, snap links and a
     /// spline's references. So these records are compared in the files: each such number must be the new one, and nothing else but the numbers of links
-    /// may differ. Mutagen then compares their other fields.</summary>
+    /// may differ. Mutagen then compares their other fields. In a record with another link that Mutagen doesn't list (DiffAllowance.HiddenLinks), LinkPlaces
+    /// says again where the links are: each must have its new number, and every other byte must be the same.</summary>
     /// <param name="moved">the records with such a number</param>
-    static string? HiddenProblem(byte[] oldFile, RecordIndex oldIx, byte[] newFile, RecordIndex newIx, DiffAllowance allow, Dictionary<RecKey, List<TextTarget>> targets, out HashSet<RecKey> moved)
+    /// <param name="whole">the records compared byte for byte</param>
+    static string? HiddenProblem(byte[] oldFile, RecordIndex oldIx, byte[] newFile, RecordIndex newIx, DiffAllowance allow, Dictionary<RecKey, List<TextTarget>> targets, Func<string, string?> find, out HashSet<RecKey> moved, out HashSet<RecKey> whole)
     {
-        moved = [];
+        (moved, whole) = ([], []);
         if (allow.MastersRemoved.Count == 0) return null;
         // the plugin's own numbers come after the last master of their form, so its name ("" here) at the end of each list gives them, as in CopyProof.Renumbered
         var now = new IdMap("", newIx.Header.Style, newIx.Header.Masters.Select(m => (m, newIx.MasterStyles[m])).Concat(Enum.GetValues<Style>().Select(form => ("", form))));
@@ -421,12 +427,35 @@ public static class EditProof
         uint Voice(uint number) => CopyProof.VoiceIn(newIx.Ids, number, oldIx.Ids);
         bool Moves(string sig, string field, byte[] data) => HiddenNumbers.HasVoice(sig, field, data) ? LinkPlaces.U32(data, HiddenNumbers.VoiceAt) is var number && Voice(number) != number
             : HiddenNumbers.Links(sig, field, data)?.Any(at => recode.Moves(LinkPlaces.U32(data, at))) == true;
+        string Line(RecKey key, RecInfo n) => $"{Shown(key, n, Path.GetFileName(oldIx.Path))}'s fields don't line up with the input's";
+        var named = allow.HiddenLinks.Where(k => !allow.Changed.ContainsKey(k) && oldIx.Records.ContainsKey(k)).ToDictionary(k => oldIx.Records[k].Offset);
+        if (named.Count > 0)
+        {
+            var (_, masters, _, all) = PluginEdit.Layout(oldFile);
+            var ids = new IdMap(Path.GetFileName(oldIx.Path), oldIx.Header.Style, masters.Select(m => (m, oldIx.MasterStyles[m])));   // the index has no name for the plugin
+            foreach (var (offset, its) in LinksInDoubt.Ask(oldFile, oldIx.Path, ids, all, all.Where(r => named.ContainsKey(r.Offset)).ToList(), masters, find))
+            {
+                var (key, o) = (named[offset], oldIx.Records[named[offset]]);
+                if (!newIx.Records.TryGetValue(key, out var n) || Fields(oldFile, offset) is not { } a || Fields(newFile, n.Offset) is not { } b || a.Count != b.Count) return Line(key, o);
+                var seen = new Dictionary<string, int>();
+                for (int i = 0; i < a.Count; i++)
+                {
+                    int nth = seen[a[i].Type] = seen.GetValueOrDefault(a[i].Type, -1) + 1;
+                    if (targets.GetValueOrDefault(key)?.Any(t => t.Field == a[i].Type && t.Index == nth) == true) continue;
+                    var due = a[i].Data.ToArray();
+                    foreach (var p in its.Links.Where(p => p.Field == i && !recode.PastEnd(p.Number))) BitConverter.GetBytes(recode.Recode(p.Number) ?? p.Number).CopyTo(due, p.At);
+                    if (HiddenNumbers.HasVoice(o.Sig, a[i].Type, due)) BitConverter.GetBytes(Voice(LinkPlaces.U32(due, HiddenNumbers.VoiceAt))).CopyTo(due, HiddenNumbers.VoiceAt);
+                    if (a[i].Type != b[i].Type || !due.AsSpan().SequenceEqual(b[i].Data)) return $"{Shown(key, n, Path.GetFileName(oldIx.Path))}'s {SafeText.OneLine(a[i].Type)} field doesn't have just the new numbers of its links";
+                }
+                whole.Add(key);
+            }
+        }
         foreach (var (key, o) in oldIx.Records.Where(r => r.Value.Sig is "INFO" or "REFR"))
         {
-            if (!newIx.Records.TryGetValue(key, out var n) || Fields(oldFile, o.Offset) is not { } a) continue;
+            if (whole.Contains(key) || !newIx.Records.TryGetValue(key, out var n) || Fields(oldFile, o.Offset) is not { } a) continue;
             if (!a.Any(f => Moves(o.Sig, f.Type, f.Data))) continue;
             moved.Add(key);
-            if (Fields(newFile, n.Offset) is not { } b || a.Count != b.Count) return $"{Shown(key, n, Path.GetFileName(oldIx.Path))}'s fields don't line up with the input's";
+            if (Fields(newFile, n.Offset) is not { } b || a.Count != b.Count) return Line(key, n);
             var seen = new Dictionary<string, int>();
             for (int i = 0; i < a.Count; i++)
             {
