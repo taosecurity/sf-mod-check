@@ -28,7 +28,7 @@ public sealed class EditOutcome
     public List<string> Warnings { get; init; } = [];
     /// <summary>Every warning of the run.</summary>
     public IEnumerable<string> AllWarnings =>
-        [.. Warnings, .. Edit.Links.Select(l => l.ToString()), .. Edit.Removal?.LossWarning() is { } loss ? [loss] : Array.Empty<string>(), .. Edit.Removal?.Unread.Select(u => u.ToString()) ?? []];
+        [.. Warnings, .. Edit.Links.Select(l => l.ToString()), .. Edit.IdWarnings, .. Edit.Removal?.LossWarning() is { } loss ? [loss] : Array.Empty<string>(), .. Edit.Removal?.Unread.Select(u => u.ToString()) ?? []];
     /// <summary>The first proof that failed, or null.</summary>
     public ProofResult? Failed => Proof.FirstOrDefault(p => !p.Passed);
 }
@@ -51,6 +51,9 @@ public sealed class DiffAllowance
     public bool NumbersMoved { get; init; }
     /// <summary>(edit --add-master and --sort-masters) The new file's master list, in its order; null when the order must stay.</summary>
     public IReadOnlyList<string>? MasterOrder { get; init; }
+    /// <summary>(edit --compact and --renumber) The new local IDs of the plugin's own records, and the header's next free ID after them.</summary>
+    public IReadOnlyDictionary<uint, uint>? NewIds { get; init; }
+    public uint? NextId { get; init; }
     /// <summary>(copy --into) Records the new file holds besides the input's: exactly these. The header's count of interior
     /// cells may change with them (the copies proof checks it).</summary>
     public HashSet<RecKey> Added { get; } = [];
@@ -60,7 +63,7 @@ public sealed class DiffAllowance
     public Dictionary<RecKey, string> Removed { get; } = [];
     /// <summary>(edit --remove) Interior cells are among the removed records, so INCC must count those left.</summary>
     public bool InteriorsRemoved { get; init; }
-    /// <summary>HEDR's record count and next object ID may change (clean, fix 4; edit --remove): the count must then be the new
+    /// <summary>HEDR's record count and next object ID may change (clean, fix 4; edit --remove, --compact and --renumber): the count must then be the new
     /// file's records plus groups, and a changed next ID must be raised (its top byte kept).</summary>
     public bool HeaderCounts { get; init; }
     /// <summary>Re-proves the Removed records from the input's own bytes with a second reader (clean: the ITM compare
@@ -85,10 +88,10 @@ public sealed class DiffAllowance
     /// <summary>What the messages call a change ("edit" or "fix"), as in "no edit touches it".</summary>
     public string Word { get; init; } = "edit";
 
-    /// <summary>edit's rules: --set-light, --drop-master, the --set-text targets, the new EditorIDs, the records of --remove and the new master list.</summary>
+    /// <summary>edit's rules: --set-light, --drop-master, the --set-text targets, the new EditorIDs, the records of --remove, the new master list and the new IDs.</summary>
     public static DiffAllowance ForEdit(EditPlan plan, EditResult result)
     {
-        var a = new DiffAllowance { SetLight = plan.SetLight, Texts = result.Texts, HeaderCounts = result.Removal != null, InteriorsRemoved = result.Removal?.TakesInteriors == true,
+        var a = new DiffAllowance { SetLight = plan.SetLight, Texts = result.Texts, HeaderCounts = result.Removal != null || result.Masters?.NewNextId != null, NewIds = result.Masters?.NewIds, NextId = result.Masters?.NewNextId, InteriorsRemoved = result.Removal?.TakesInteriors == true,
             NumbersMoved = result.Masters?.Moves == true, MasterOrder = result.Masters?.NewMasters, ReproveChanged = result.Masters == null ? null : (_, _, _) => null };
         foreach (var r in result.Removal?.Removed ?? []) a.Removed[result.Removal!.DiffKey(r.Rec)] = RecordRemoval.Option;
         if (plan.DropMaster != null) a.MastersRemoved.Add(plan.DropMaster);
@@ -288,7 +291,7 @@ public static class EditProof
         RawHeader? Header(string m) => find(m) is { } p ? RawHeader.Read(p) : null;
         var self = Path.GetFileName(inFull);
         var oldIx = RecordIndex.Build(inFull, Header, out var e1) ?? throw new InvalidDataException(e1);
-        var newIx = RecordIndex.Build(tmp, Header, out var e2);
+        var newIx = RecordIndex.Build(tmp, Header, out var e2, allow.NewIds);
         if (newIx == null) return new("diff", false, $"the new file can't be read back: {e2}");
         var d = PluginDiff.Compare(oldIx, newIx);
         DiffFields.Apply(d, self, allow.Masked, allow.MaskedOld, find);
@@ -483,6 +486,11 @@ public static class EditProof
                 uint count = BitConverter.ToUInt32(b[i].Data, 4), items = (uint)Clean.CountItems(newFile, 24 + BitConverter.ToUInt32(newFile, 4));
                 if (count != items) return $"the header's HEDR record count is {count}, but the new file holds {items} records and groups";
                 uint on = BitConverter.ToUInt32(a[i].Data, 8), nn = BitConverter.ToUInt32(b[i].Data, 8);
+                if (allow.NextId is { } next)
+                {
+                    if (nn != next) return $"the header's HEDR next object ID is {nn:X8}, not {next:X8}, the one after the plugin's last record";
+                    continue;
+                }
                 if (nn != on && ((nn & 0xFF000000) != (on & 0xFF000000) || (nn & 0xFFFFFF) <= (on & 0xFFFFFF)))
                     return $"the header's HEDR next object ID went from {on:X8} to {nn:X8}, which isn't a raise";
                 continue;
@@ -493,6 +501,13 @@ public static class EditProof
                 using var f = new RawFile(newFile, "the new file");
                 var cells = Clean.Interiors(f);
                 if (!b[i].Data.AsSpan().SequenceEqual(BitConverter.GetBytes((uint)cells))) return $"the header's INCC doesn't count the {cells} interior cells the new file holds";
+                continue;
+            }
+            if (a[i].Type == "TNAM" && allow.NumbersMoved && a[i].Data.Length == b[i].Data.Length)   // a record type, then FormIDs
+            {
+                for (int j = 0; j + 4 <= a[i].Data.Length; j += 4)
+                    if (BitConverter.ToUInt32(a[i].Data, j) is var ov && BitConverter.ToUInt32(b[i].Data, j) is var nv && (j == 0 ? ov != nv : oldIx.KeyOf(ov, out _) != newIx.KeyOf(nv, out _)))
+                        return $"the header's TNAM names other records in the new file ({ov:X8} -> {nv:X8})";
                 continue;
             }
             if (a[i].Type == "ONAM")

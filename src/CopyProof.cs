@@ -89,10 +89,10 @@ static class CopyProof
     {
         var now = File.ReadAllBytes(tmp);
         var (style, masters, _, records) = PluginEdit.Layout(now);
-        // the target's own records come after the last master of their form, so its name at the end of the list gives their numbers. A light
-        // or medium plugin can use the full form too, for some or for all of them
-        var ids = new IdMap("", style, masters.Select(m => (m, styleOf(m))).Concat(new[] { target.Style, Style.Full }.Distinct().Select(form => (target.Name, form))));
-        var recode = new IdRecode(target.Source.Ids, ids, styleOf);
+        // the target's own records come after the last master of their form, so its name at the end of each list gives their numbers. A light
+        // or medium plugin can use the full form too, for some or for all of them, and a full one that was light before the light form
+        var ids = new IdMap("", style, masters.Select(m => (m, styleOf(m))).Concat(Enum.GetValues<Style>().Select(form => (target.Name, form))));
+        var recode = new IdRecode(target.Source.Ids, ids, styleOf, newIds: target.NewIds);
         var byId = records.GroupBy(r => r.FormId).ToDictionary(g => g.Key, g => g.First());
         var (oldGroups, newGroups, read) = (Groups(target.FilePath), Groups(tmp), target.Reader(target.Name));
         foreach (var rec in target.Records)
@@ -100,8 +100,12 @@ static class CopyProof
             if (recode.Recode(rec.FormId) is not { } id || !byId.TryGetValue(id, out var r) || r.Sig != rec.Sig) return $"{target.Shown(rec)} isn't in the new file";
             // a light plugin's labels can have another form than its records
             var (from, to) = (oldGroups[rec.Offset], newGroups[r.Offset]);
+            // an interior cell with a new ID is in another block, with all that belongs to it
+            var cell = rec.Sig == "CELL" ? target.KeyOf(rec) : from.Where(g => g.Type is 6 or 8 or 9).Select(g => target.KeyOf(g.Label)).FirstOrDefault();
+            uint Block((int Type, uint Label) g) => target.NewKey(cell) is var key && key != cell ? CopyRecords.BlockOf(key.ID, g.Type) : g.Label;
             if (from.Count != to.Count || !from.Zip(to).All(g => g.First.Type == g.Second.Type
-                    && (PluginEdit.FormIdGroups.Contains(g.First.Type) ? target.KeyOf(g.First.Label) == read(g.Second.Label) : g.First.Label == g.Second.Label)))
+                    && (PluginEdit.FormIdGroups.Contains(g.First.Type) ? target.NewKey(target.KeyOf(g.First.Label)) == read(g.Second.Label)
+                        : (g.First.Type is 2 or 3 ? Block(g.First) : g.First.Label) == g.Second.Label)))
                 return $"{target.Shown(rec)} isn't in the same groups";
             var (a, b) = (Subrecords.Parse(PluginEdit.Body(target.Bytes, rec), out _), Subrecords.Parse(PluginEdit.Body(now, r), out _));
             if (a.Count != b.Count) return $"{target.Shown(rec)} has {b.Count} fields, not {a.Count}";

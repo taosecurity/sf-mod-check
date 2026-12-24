@@ -511,16 +511,21 @@ static class LinkPlaces
                 }
             // Mutagen keeps the end of a navmesh map entry as bytes. The numbers in it can be in the full form where the plugin stores its
             // records in the light or medium one, so a search for its own numbers can't find them.
+            int unknown = 0;   // where the part begins that nobody can read
             if (record.Sig == "NAVI" && sig == "NVMI")
             {
                 var places = new List<int>();
                 if (Navmeshes.ReadNvmi(data, new(source.Ids, new Dictionary<string, (ModKey, Style)>()), n, 0, places).Fits)
+                {
+                    // Mutagen finds the entry's other links, so only the values after the parent, its last link, are left
+                    if (mutagens is not null) unknown = places[^1] + 4;
                     foreach (var at in places.Where(at => U32(data, at) != 0))
                     {
                         var (file, local) = source.Decode(U32(data, at));
                         found.Links.Add(new(i, at, U32(data, at), file, local, Unlisted: true));
                         taken.AsSpan(at, 4).Fill(true);
                     }
+                }
             }
 
             // the numbers a writer changed as it changes a link, but for those that overlap a link found before
@@ -536,6 +541,8 @@ static class LinkPlaces
                     var p = new Place(i, s, number, file, local, Unlisted: written == right);
                     if (numbers(file, local) == U32(written, s) && which(p)) hits.Add(p);
                 }
+                // of two readings of one change, one that names a record counts before one that names none
+                hits = hits.Where(p => !hits.Any(q => q.At != p.At && Math.Abs(q.At - p.At) < 4 && source.Exists(q.File, q.Local) && !source.Exists(p.File, p.Local))).ToList();
                 for (int h = 0; h < hits.Count; h++)
                 {
                     // two readings of one change
@@ -550,7 +557,7 @@ static class LinkPlaces
             Take(right, p => p.Local >= FirstModId);
             if (mutagens is null) Take(right, _ => true, sure: false);
             if (right is null && (!navmesh || mutagens is null))
-                for (int s = 0; s + 4 <= data.Length; s++)
+                for (int s = unknown; s + 4 <= data.Length; s++)
                     if (!taken.AsSpan(s, 4).Contains(true) && (source.MayBeLink(U32(data, s)) || both.Unsure.Contains(U32(data, s))))
                     {
                         var (file, local) = source.Decode(U32(data, s));

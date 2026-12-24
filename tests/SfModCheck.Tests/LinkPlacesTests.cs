@@ -75,6 +75,19 @@ public class LinkPlacesTests
         Assert.Empty(unplaced);
     }
 
+    /// <summary>The bytes 40 01 08 00 FD hold the medium plugin's own 000801 and, from one byte earlier, Base.esm's 080140, which changes in the
+    /// same way. Only the first is a record's.</summary>
+    [Fact]
+    public void Of_two_readings_the_one_with_a_record_counts()
+    {
+        using var game = new Game();
+        byte[] Ctda(uint link) { var d = new byte[32]; BitConverter.GetBytes(1f).CopyTo(d, 4); (d[8], d[9], d[10], d[11]) = (0xC1, 3, 0xF6, 0x40); Id(link).CopyTo(d, 12); return d; }
+        game.Mod("Mod.esm", PluginStyle.Medium, b => { b.Fill(4); b.Top<ConstructibleObject>("B_Recipe").Description = "Changed"; }, null, ("B_Recipe", "CTDA", _ => Ctda(0xFD000801)));
+        var (links, unplaced) = Find(game, "Mod.esm", "B_Recipe");
+        Assert.Contains("CTDA 12: Mod.esm 000801", links);
+        Assert.Empty(unplaced);
+    }
+
     /// <summary>RecordCopy takes a scene and a branch only under their quest.</summary>
     [Fact]
     public void Scenes_and_branches_are_written_by_RecordCopy_too()

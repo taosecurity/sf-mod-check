@@ -90,6 +90,7 @@ public static class DiffFields
             foreach (var rec in mod.EnumerateMajorRecords())
             {
                 var k = KeyOf(rec.FormKey, mod.ModKey);
+                if (k.Own) k = k with { Local = ix.OldId(k.Local) };
                 if (wanted.Contains(k)) found.TryAdd(k, rec);   // the first of two with one key, as the index keeps it
             }
         }
@@ -107,7 +108,7 @@ public static class DiffFields
 
     /// <summary>The top-level fields where a and b differ. A field that can't be read counts as different
     /// ("Name (unreadable)"). The record flags are compared without the compressed bit; the partial-form bit counts.</summary>
-    public static List<string> Differ(IMajorRecordGetter a, IMajorRecordGetter b)
+    public static List<string> Differ(IMajorRecordGetter a, IMajorRecordGetter b, DeepCompare? by = null)
     {
         var l = new List<string>();
         if (a.GetType() != b.GetType()) { l.Add("(record type)"); return l; }
@@ -117,7 +118,7 @@ public static class DiffFields
             {
                 object? va = p.GetValue(a), vb = p.GetValue(b);
                 if (p.Name == "MajorRecordFlagsRaw" && va is int fa && vb is int fb) { if ((fa & ~CompressedFlag) != (fb & ~CompressedFlag)) l.Add(p.Name); continue; }
-                if (!DeepCompare.DiffIgnoringPadding.Eq(va, vb, 0)) l.Add(p.Name);
+                if (!(by ?? DeepCompare.DiffIgnoringPadding).Eq(va, vb, 0)) l.Add(p.Name);
             }
             catch (Exception e) when (Fatal.Recoverable(e)) { l.Add($"{p.Name} (unreadable)"); }
         }
@@ -315,6 +316,10 @@ public static class DiffFields
             var keep = new List<ChangedRecord>();
             var oldFile = Stored(d.Old, olds!, d.Changed.Select(c => (c.Key, c.Old)), oldMaster ?? newMaster);
             var newFile = Stored(d.New, news!, d.Changed.Select(c => (c.Key, c.New)), newMaster);
+            // (edit --compact and --renumber) a link to a renumbered record must have its new ID
+            var self = ModKey.FromFileName(Path.GetFileName(d.New.Path));
+            var moved = d.New.NewIds?.ToDictionary(p => new FormKey(self, p.Key), p => new FormKey(self, p.Value));
+            var by = moved == null ? null : DeepCompare.DiffWith(moved);
             foreach (var c in d.Changed)
             {
                 if (c.SameBytes || hidden.Contains(c)) { keep.Add(c); continue; }
@@ -324,7 +329,7 @@ public static class DiffFields
                     keep.Add(c);
                     continue;
                 }
-                c.Fields.AddRange(Differ(a, b));
+                c.Fields.AddRange(Differ(a, b, by));
                 List<(string Sig, string From, string To)> stored = [];
                 try { stored = ItmFields.Between(a, oldFile, b, newFile); }
                 catch (Exception e) when (Fatal.Recoverable(e))

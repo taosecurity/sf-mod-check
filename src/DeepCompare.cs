@@ -8,6 +8,7 @@
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Reflection;
+using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Starfield;
 using Mutagen.Bethesda.Strings;
 
@@ -82,6 +83,10 @@ public sealed class DeepCompare
     /// compare tells only whether a value Mutagen reads as data (text, a number, a link) changed.</summary>
     public bool BlobsAlwaysEqual { get; init; }
 
+    /// <summary>Rule 10 (edit --compact and --renumber, 0.37.0). The new keys of records that were renumbered: a link in the first value is equal
+    /// to one in the second that has the new key, and not to one that kept the old. Not with EqualsFirst, which would see only the old.</summary>
+    public IReadOnlyDictionary<FormKey, FormKey>? NewKeys { get; init; }
+
     /// <summary>Whether a member's list is matched by name (rule 8); holder: the type that holds the member.</summary>
     static bool NamedList(Type holder, string member) => member is "Scripts" or "Properties"
         || (member == "Members" && typeof(IScriptEntryStructsGetter).IsAssignableFrom(holder));
@@ -102,7 +107,8 @@ public sealed class DeepCompare
     /// Greedy matching is enough because Eq is an equivalence (equal values are interchangeable). In a name group of
     /// several entries, only entries with the same Hash are compared (equal values hash alike under the walking
     /// options rule 8 runs with), so many entries sharing one name cost one hash each instead of a compare per pair;
-    /// an entry whose hash is 2 (a part couldn't be read) is compared with every free entry of its name.</summary>
+    /// an entry whose hash is 2 (a part couldn't be read) is compared with every free entry of its name, and so is every
+    /// entry with new keys (rule 10), which the hash doesn't know.</summary>
     bool NamedEq(List<object?> la, List<object?> lb, int depth)
     {
         var free = new Dictionary<string, List<(object? Value, int? Hash)>>(StringComparer.Ordinal);
@@ -116,7 +122,7 @@ public sealed class DeepCompare
             {
                 for (int k = 0; k < c.Count; k++) c[k] = (c[k].Value, c[k].Hash ?? Hash(c[k].Value, depth + 1));
                 int hx = Hash(x, depth + 1);
-                i = c.FindIndex(y => (hx == 2 || y.Hash == 2 || y.Hash == hx) && Eq(x, y.Value, depth + 1));
+                i = c.FindIndex(y => (NewKeys != null || hx == 2 || y.Hash == 2 || y.Hash == hx) && Eq(x, y.Value, depth + 1));
             }
             if (i < 0) return false;
             c.RemoveAt(i);
@@ -140,6 +146,17 @@ public sealed class DeepCompare
     /// list rule 8 matches by name (<see cref="NamedList"/>).</summary>
     bool Eq(object? a, object? b, int depth, bool named)
     {
+        if (NewKeys != null)
+        {
+            if (a is IFormLinkGetter la0 && b is IFormLinkGetter lb0)
+                return la0.FormKeyNullable is { } from ? NewKeys.GetValueOrDefault(from, from) == lb0.FormKeyNullable : lb0.FormKeyNullable is null;
+            // a condition's parameter that is a link gives the number as its index too
+            if (ConditionWalker.Param(a) is { Kind: ConditionWalker.Kind.Link } pa && ConditionWalker.Param(b) is { Kind: ConditionWalker.Kind.Link } pb)
+                return NewKeys.GetValueOrDefault(pa.Key, pa.Key) == pb.Key;
+            // an entry of a dictionary (a package's data) is a value type, so its own Equals would answer for the links in it
+            if (a?.GetType() is { IsGenericType: true } pair && pair.GetGenericTypeDefinition() == typeof(KeyValuePair<,>) && b?.GetType() == pair)
+                return Properties(pair).All(p => Eq(p.GetValue(a), p.GetValue(b), depth + 1));
+        }
         if (EqualsFirst && Equals(a, b)) return true;
         if (a is null || b is null) return a is null && b is null;
         if (EqualsFirst && depth > MaxDepth) return false;
@@ -240,6 +257,13 @@ public sealed class DeepCompare
     public static readonly DeepCompare DiffIgnoringPadding = new()
     {
         EqualsFirst = true, WalkValueTypeLists = true, TypesByEquals = false, EmptyByEquals = false, IgnorePadding = true, ScriptsByName = true,
+        SelectProperties = SfModCheck.Conflict.FieldCompare.NestedProperties,
+    };
+
+    /// <summary>The same for a version whose records have these new keys. Without EqualsFirst, an object with nothing to walk is asked itself.</summary>
+    public static DeepCompare DiffWith(IReadOnlyDictionary<FormKey, FormKey> newKeys) => new()
+    {
+        EqualsFirst = false, WalkValueTypeLists = true, TypesByEquals = true, EmptyByEquals = true, IgnorePadding = true, ScriptsByName = true, NewKeys = newKeys,
         SelectProperties = SfModCheck.Conflict.FieldCompare.NestedProperties,
     };
 

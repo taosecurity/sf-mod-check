@@ -8,7 +8,8 @@ namespace SfModCheck;
 
 /// <summary>Re-encodes FormIDs stored in one file (a master) for another file's master list (the plugin).</summary>
 /// <param name="copies">copy --as-new: the new number of each record (its file in lower case, its local ID) whose copy a link must name</param>
-internal sealed class IdRecode(IdMap from, IdMap to, Func<string, Style> fileStyle, IReadOnlyDictionary<(string File, uint Local), uint>? copies = null)
+internal sealed class IdRecode(IdMap from, IdMap to, Func<string, Style> fileStyle, IReadOnlyDictionary<(string File, uint Local), uint>? copies = null,
+    IReadOnlyDictionary<uint, uint>? newIds = null)
 {
     /// <summary>The plugin's style list a file is in (null when the plugin doesn't list it). A file in more than one, which only the plugin itself
     /// can be (CopyProof.Renumbered), keeps the form its number is written in.</summary>
@@ -38,6 +39,7 @@ internal sealed class IdRecode(IdMap from, IdMap to, Func<string, Style> fileSty
         if (Names(v) is not var (file, local)) return null;
         if (copies != null && copies.TryGetValue((file.ToLowerInvariant(), local), out var copy)) return copy;
         if (ListOf(file, from.Decode(v).Written) is not { } written) return null;
+        if (newIds != null && file == from.Self) local = newIds.GetValueOrDefault(local, local);
         var list = to.List(written);
         int idx = -1;
         for (int i = 0; i < list.Count; i++)
@@ -161,24 +163,18 @@ internal static class CleanRenumber
     public static bool OnlyRenumbered(byte[] master, byte[] now, IdRecode? recode)
     {
         if (master.Length != now.Length) return false;
-        for (int i = 0; i < master.Length; i++)
+        if (master.AsSpan().SequenceEqual(now)) return true;
+        if (recode == null) return false;
+        // from the end: whether what follows byte i can be explained. Two windows can explain one byte, and only one of them the next.
+        var fine = new bool[master.Length + 1];
+        fine[master.Length] = true;
+        for (int i = master.Length - 1; i >= 0; i--)
         {
-            if (master[i] == now[i]) continue;
-            if (recode == null) return false;
-            bool explained = false;
-            for (int s = Math.Max(0, i - 3); s <= i && s + 4 <= master.Length; s++)
-            {
-                if (!master.AsSpan(s, i - s).SequenceEqual(now.AsSpan(s, i - s))) continue;
-                var v = BinaryPrimitives.ReadUInt32LittleEndian(master.AsSpan(s));
-                if (recode.Recode(v) is { } n && n != v && n == BinaryPrimitives.ReadUInt32LittleEndian(now.AsSpan(s)))
-                {
-                    i = s + 3;
-                    explained = true;
-                    break;
-                }
-            }
-            if (!explained) return false;
+            fine[i] = master[i] == now[i] && fine[i + 1];
+            if (fine[i] || i + 4 > master.Length || !fine[i + 4]) continue;
+            var (v, n) = (BinaryPrimitives.ReadUInt32LittleEndian(master.AsSpan(i)), BinaryPrimitives.ReadUInt32LittleEndian(now.AsSpan(i)));
+            fine[i] = v != n && recode.Recode(v) == n;
         }
-        return true;
+        return fine[0];
     }
 }

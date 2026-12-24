@@ -46,6 +46,9 @@ public sealed class EditPlan
     /// <summary>`--add-master` and `--sort-masters` (0.37.0; MasterList.cs).</summary>
     public List<string> AddMasters = new();
     public bool SortMasters;
+    /// <summary>`--compact light|medium` and `--renumber <from>` (0.37.0; FormIdChange.cs), or null.</summary>
+    public Style? Compact;
+    public uint? RenumberFrom;
 }
 
 /// <summary>What one edit changed, for the report: the edit ("set-light", "set-text"), the record it touched (a
@@ -56,6 +59,8 @@ public sealed record EditChange(string Edit, string? Record, string What)
     public (string Type, string Old, string New)? Renamed { get; init; }
     /// <summary>--remove: the record's type and name, and whether it is an override whose master keeps the record.</summary>
     public (string Type, string? EditorId, bool Override)? Removed { get; init; }
+    /// <summary>--compact and --renumber: the record's type and name, and its new FormKey (Record has the old one).</summary>
+    public (string Type, string? EditorId, string NewRecord)? Moved { get; init; }
 }
 
 /// <summary>One --set-text or new EditorID as made, for the proof: the record's stored FormID in the output, its type, the
@@ -72,11 +77,13 @@ public sealed record EditResult(byte[] Output, List<EditChange> Changes)
     public Func<uint, uint>? Remap { get; init; }
     /// <summary>--rename-editorids: the records among them that something finds by EditorID, each a WARNING.</summary>
     public List<NameLink> Links { get; init; } = [];
-    /// <summary>--rename-editorids: a gap or check message of the input with the new names in it (null without it).</summary>
+    /// <summary>--rename-editorids, --compact and --renumber: a gap or check message of the input with the new names and IDs in it (null without them).</summary>
     public Func<string, string>? NewNames { get; init; }
     /// <summary>--remove: what goes, or null.</summary>
     internal RecordRemoval? Removal { get; init; }
-    /// <summary>--add-master and --sort-masters: the plugin under its new master list, or null.</summary>
+    /// <summary>--compact and --renumber: what uses the old IDs and isn't changed, each a WARNING.</summary>
+    public List<string> IdWarnings { get; init; } = [];
+    /// <summary>--add-master, --sort-masters, --compact and --renumber: the plugin under its new master list or with its new IDs, or null.</summary>
     internal RemasteredPlugin? Masters { get; init; }
 }
 
@@ -107,12 +114,12 @@ public static class PluginEdit
     /// <summary>Applies the plan to a plugin's bytes. selfName is the plugin's file name (what FormKeys name it by);
     /// masterStyle gives a master's style by name (null = not found, taken as full). --drop-master also needs
     /// inputPath (the same bytes on disk, which Mutagen reads for the FormLink use check) and masterPath (a master's
-    /// file by name, null = not found). --remove, --add-master and --sort-masters need both too, and the folders with the masters. Throws EditRefusedException.</summary>
+    /// file by name, null = not found). --remove and the edits that renumber need both too, and the folders with the masters. Throws EditRefusedException.</summary>
     public static EditResult Apply(byte[] input, string selfName, Func<string, Style?> masterStyle, EditPlan plan,
         string? inputPath = null, Func<string, string?>? masterPath = null, IReadOnlyList<string>? folders = null)
     {
-        if (!plan.SetLight && plan.Texts.Count == 0 && plan.DropMaster == null && plan.Rename == null && plan.Remove.Count == 0 && plan.AddMasters.Count == 0 && !plan.SortMasters)
-            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --add-master, --sort-masters, --set-light, --set-text, --rename-editorids or --remove.");
+        if (!plan.SetLight && plan.Texts.Count == 0 && plan.DropMaster == null && plan.Rename == null && plan.Remove.Count == 0 && plan.AddMasters.Count == 0 && !plan.SortMasters && plan.Compact == null && plan.RenumberFrom == null)
+            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --add-master, --sort-masters, --compact, --renumber, --set-light, --set-text, --rename-editorids or --remove.");
         var h = ReadHeader(input);
         var ids = new IdMap(selfName, h.Style, h.Masters.Select(m => (m, masterStyle(m) ?? Style.Full)));
         var records = Index(input, h.Size);
@@ -134,7 +141,9 @@ public static class PluginEdit
         }
 
         Drop? drop = plan.DropMaster == null ? null : PrepareDrop(input, h, ids, records, selfName, masterStyle, plan.DropMaster, inputPath, masterPath, plan.StopAtFirstUse);
-        var remastered = plan.AddMasters.Count == 0 && !plan.SortMasters ? null : MasterList.Plan(inputPath!, plan.AddMasters, plan.SortMasters, masterPath!, folders!);
+        var newIds = plan.Compact != null || plan.RenumberFrom != null;
+        var remastered = newIds ? FormIdChange.Plan(inputPath!, plan.Compact, plan.RenumberFrom, masterPath!, folders!)
+            : plan.AddMasters.Count == 0 && !plan.SortMasters ? null : MasterList.Plan(inputPath!, plan.AddMasters, plan.SortMasters, masterPath!, folders!);
         Func<uint, uint>? remap = drop != null ? drop.Remap : remastered != null ? remastered.Move : null;
         uint Remapped(uint number) => remap?.Invoke(number) ?? number;
 
@@ -144,13 +153,13 @@ public static class PluginEdit
                 throw new EditRefusedException($"{selfName} is already a {h.Style.ToString().ToLowerInvariant()} plugin.",
                     "--set-light only turns a full plugin into a light one; leave it out.");
             // 0.36.0 (Round 6 A1): a record stored past the end of the master list is the plugin's own too (DecodeAsRead)
-            var outside = records.Where(r => ids.DecodeAsRead(r.FormId) is var d && d.File == selfName && d.Local is < 0x800 or > 0xFFF).ToList();
+            var outside = records.Where(r => ids.DecodeAsRead(r.FormId) is var d && d.File == selfName && (remastered?.NewIds.GetValueOrDefault(d.Local, d.Local) ?? d.Local) is < 0x800 or > 0xFFF).ToList();
             if (outside.Count > 0)
             {
                 var first = outside[0];
                 throw new EditRefusedException(
                     $"{selfName} has {outside.Count} own record{(outside.Count == 1 ? "" : "s")} with an ID outside 000800 to 000FFF (the first is {first.Sig} {ids.DecodeAsRead(first.FormId).Local:X6}), and a light plugin can only hold those.",
-                    "Keep it a full plugin, or renumber its records into 000800 to 000FFF in the Creation Kit or xEdit (Compact FormIDs for ESL) first.");
+                    newIds ? $"Keep it a full plugin, or use {FormIdChange.Compact} light, which puts every own record there." : $"Keep it a full plugin, or add {FormIdChange.Compact} light, which renumbers those records in the same run.");
             }
             flags |= Flags.Light;
             changes.Add(new("set-light", null, "type: full -> light"));
@@ -266,7 +275,8 @@ public static class PluginEdit
             return n;
         };
         var output = Rewrite(input, outHeader, onRecord, onLabel);
-        if (removal != null) RecordRemoval.SetCount(output);
+        if (newIds) output = remastered!.PlaceCells(output, outHeader.Length);
+        if (removal != null || newIds) RecordRemoval.SetCount(output);
         if (drop != null)
         {
             changes.Insert(0, new("drop-master", null,
@@ -274,8 +284,10 @@ public static class PluginEdit
                 (drop.LookAlikes > 0 ? $"; left {drop.LookAlikes} look-alike value{(drop.LookAlikes == 1 ? "" : "s")} alone" : "")));
             Log.Write($"edit: drop-master {drop.Name}: {changes[0].What}");
         }
-        if (remastered != null) changes.InsertRange(0, MasterList.Changes(remastered, plan.SortMasters));
-        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = EditorIdRenamer.InMessages(renamed), Removal = removal, Masters = remastered };
+        if (remastered != null) changes.InsertRange(0, newIds ? FormIdChange.Changes(remastered, plan.Compact, plan.SetLight) : MasterList.Changes(remastered, plan.SortMasters));
+        var newNames = EditorIdRenamer.InMessages(renamed);
+        if (newIds) newNames = FormIdChange.InMessages(remastered!) is var withIds && newNames is { } names ? m => names(withIds(m)) : withIds;
+        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], Removal = removal, Masters = remastered };
     }
 
     /// <summary>The files of these masters and of their masters, to any depth, each once. One that isn't found is left out: the

@@ -415,13 +415,14 @@ static class CopyRecords
     /// left them in those of the cells they were copied from.</summary>
     /// <param name="start">where the groups start</param>
     /// <param name="cells">the new cells' local IDs, by their stored FormIDs</param>
-    static byte[] PlaceCells(byte[] plugin, int start, Dictionary<uint, uint> cells)
+    internal static byte[] PlaceCells(byte[] plugin, int start, Dictionary<uint, uint> cells)
     {
         uint At(int at) => BinaryPrimitives.ReadUInt32LittleEndian(plugin.AsSpan(at));
         int End(int at) => at + (int)At(at + 4) + (Is(at, "GRUP"u8) ? 0 : 24);
         bool Is(int at, ReadOnlySpan<byte> sig) => plugin.AsSpan(at, 4).SequenceEqual(sig);
         var top = start;
-        while (!(Is(top, "GRUP"u8) && Is(top + 8, "CELL"u8))) top = End(top);
+        while (top < plugin.Length && !(Is(top, "GRUP"u8) && Is(top + 8, "CELL"u8))) top = End(top);
+        if (top >= plugin.Length) return plugin;   // all the cells are in worldspaces
 
         // blocks and sub-blocks by number, each with the header it had and what it holds
         var blocks = new SortedDictionary<uint, (byte[] Header, SortedDictionary<uint, (byte[] Header, MemoryStream Items)> Subs)>();

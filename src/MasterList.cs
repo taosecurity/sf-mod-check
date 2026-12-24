@@ -1,7 +1,7 @@
-// A plugin under another master list (0.37.0). Starfield counts full, medium and light masters apart, so a FormID changes when a
+// A plugin under another master list, or with new IDs for its own records (0.37.0). Starfield counts full, medium and light masters apart, so a FormID changes when a
 // master of its own kind goes in front of the file it names, or in front of the plugin's own records.
 // RemasteredPlugin gives every number, link, group label and ONAM entry of the plugin its new value, through LinkPlaces. It is
-// what `edit --add-master` and `edit --sort-masters` write (MasterList), and `copy --into` when its new masters move the numbers of the
+// what `edit --add-master` and `edit --sort-masters` write (MasterList), `edit --compact` and `edit --renumber` (FormIdChange), and `copy --into` when its new masters move the numbers of the
 // plugin the copies go into (CopyTarget). CopyProof.Renumbered reads the result again.
 // Design: NOTES.md, "0.37.0", "Step 13".
 using System.Text;
@@ -11,7 +11,7 @@ using SfModCheck.Conflict;
 
 namespace SfModCheck;
 
-/// <summary>A plugin that gets another master list.</summary>
+/// <summary>A plugin that gets another master list, or new IDs for its own records.</summary>
 class RemasteredPlugin
 {
     readonly Dictionary<FormKey, RawRecord> byKey = [];
@@ -29,6 +29,8 @@ class RemasteredPlugin
     public List<string> Masters { get; }
     /// <summary>The master list of the new file.</summary>
     public List<string> NewMasters { get; private set; }
+    /// <summary>The new local IDs of its own records, by their old ones. Those that stay aren't in it.</summary>
+    public IReadOnlyDictionary<uint, uint> NewIds { get; private set; } = new Dictionary<uint, uint>();
     public List<RawRecord> Records { get; }
     public LinkPlaces.Source Source { get; }
     /// <summary>The links of its records, by their numbers in it; empty when every number stays.</summary>
@@ -55,13 +57,16 @@ class RemasteredPlugin
         now = new(Name, Style, masters.Select(m => (m, StyleOf(m))));
     }
 
-    /// <summary>Whether its own records get new numbers.</summary>
+    /// <summary>Gives records of its own these new local IDs.</summary>
+    public void SetIds(IReadOnlyDictionary<uint, uint> ids) => NewIds = ids;
+
+    /// <summary>Whether a new master moves its own records' numbers.</summary>
     public bool Renumbered => Count(OwnForm) != Source.Ids.List(OwnForm).Count;
-    /// <summary>Whether a number can change: that of a master's record, of its own, or one of its own in the full form, which a light plugin
-    /// can have too.</summary>
-    public bool Moves => new[] { Style.Full, Style.Medium, Style.Light }.Any(s =>
+    /// <summary>Whether a number can change: that of a master's record, or one of its own, which can be in any form (a full plugin that was a
+    /// light one before can have links in the light form).</summary>
+    public bool Moves => NewIds.Count > 0 || new[] { Style.Full, Style.Medium, Style.Light }.Any(s =>
         !Source.Ids.List(s).SequenceEqual(now.List(s).Take(Source.Ids.List(s).Count), StringComparer.OrdinalIgnoreCase)
-        || (s == Style.Full || s == Style) && Count(s) != Source.Ids.List(s).Count);
+        || Count(s) != Source.Ids.List(s).Count);
 
     protected int Count(Style form) => now.List(form).Count;
 
@@ -74,6 +79,8 @@ class RemasteredPlugin
 
     public FormKey KeyOf(RawRecord r) => KeyOf(r.FormId);
     public FormKey KeyOf(uint number) => Source.Decode(number) is var (file, local) ? new(ModKey.FromFileName(file), local) : default;
+    /// <summary>The key a record has in the new file.</summary>
+    public FormKey NewKey(FormKey key) => key.ModKey.FileName == Name && NewIds.TryGetValue(key.ID, out var id) ? new(key.ModKey, id) : key;
     public bool Holds(FormKey key) => byKey.ContainsKey(key);
 
     /// <summary>The first number of a file: its style, and its place among the masters of that style.</summary>
@@ -86,15 +93,15 @@ class RemasteredPlugin
 
     /// <summary>A number of this plugin as the new file has it. It keeps its form.</summary>
     public uint Move(uint number) =>
-        Source.Ids.Decode(number) is (string file, var local, var form) ? PluginEdit.Encode(now, file, local, form) ?? number : number;
+        Source.Ids.Decode(number) is (string file, var local, var form) ? PluginEdit.Encode(now, file, file == Name ? NewIds.GetValueOrDefault(local, local) : local, form) ?? number : number;
 
-    public string Shown(RawRecord r)
+    public string? EditorId(RawRecord r)
     {
-        string? edid = null;
-        try { edid = RecordIndex.EditorId(PluginEdit.Body(Bytes, r)); }
-        catch (Exception e) when (Fatal.Recoverable(e)) { }   // the key names a damaged record
-        return CopyRecords.Shown(r.Sig, edid, KeyOf(r));
+        try { return RecordIndex.EditorId(PluginEdit.Body(Bytes, r)) is { Length: > 0 } name ? name : null; }
+        catch (Exception e) when (Fatal.Recoverable(e)) { return null; }   // the key names a damaged record
     }
+
+    public string Shown(RawRecord r) => CopyRecords.Shown(r.Sig, EditorId(r), KeyOf(r));
 
     /// <summary>The links of a record whose numbers change, with the new ones.</summary>
     public List<(LinkPlaces.Place Place, uint New)> MovedLinks(RawRecord r) =>
@@ -125,7 +132,20 @@ class RemasteredPlugin
         Log.Write($"{command}: {Name}: its numbers change, {Records.Sum(r => MovedLinks(r).Count)} links to renumber");
     }
 
-    /// <summary>The header's fields with the new master list, and with the ONAM entries as the new file has them.</summary>
+    /// <summary>The same, with a work folder of its own.</summary>
+    public void FindLinks(IReadOnlyList<string> folders, string command, string why, string fix)
+    {
+        var work = Directory.CreateTempSubdirectory($"sf-mod-check-{command}-").FullName;
+        try { FindLinks(folders, work, command, why, fix); }
+        finally
+        {
+            try { Directory.Delete(work, true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"{command}: {work} can't be deleted: {e.Message}"); }
+        }
+    }
+
+    /// <summary>The header's fields with the new master list, and with the ONAM and TNAM entries as the new file has them. (The Creation Kit
+    /// lists scenes, and topics, in TNAM: a record type, then FormIDs.)</summary>
     protected List<(string Type, byte[] Data)> HeaderFields()
     {
         var fields = Subrecords.Parse(Bytes.AsSpan(24, (int)headerSize), out _);
@@ -143,9 +163,14 @@ class RemasteredPlugin
         fields.InsertRange(first, NewMasters.SelectMany(m => Masters.FindIndex(x => x.Equals(m, StringComparison.OrdinalIgnoreCase)) is >= 0 and var i
             ? blocks[i] : [("MAST", [.. Encoding.UTF8.GetBytes(m), 0])]));
         for (int i = 0; i < fields.Count; i++)
-            if (fields[i].Type == "ONAM")
+            if (fields[i].Type is "ONAM" or "TNAM" && fields[i].Data.Length % 4 == 0)
             {
                 var old = Enumerable.Range(0, fields[i].Data.Length / 4).Select(n => LinkPlaces.U32(fields[i].Data, n * 4)).ToList();
+                if (fields[i].Type == "TNAM")
+                {
+                    fields[i] = ("TNAM", old.Take(1).Concat(old.Skip(1).Select(Move)).SelectMany(BitConverter.GetBytes).ToArray());
+                    continue;
+                }
                 var moved = old.Select(Move);
                 if (old.Zip(old.Skip(1)).All(p => p.First <= p.Second)) moved = moved.Order();   // in order, as it was
                 fields[i] = ("ONAM", moved.SelectMany(BitConverter.GetBytes).ToArray());
@@ -153,7 +178,22 @@ class RemasteredPlugin
         return fields;
     }
 
-    public byte[] Header() => Clean.PackHeader(Bytes.AsSpan(0, 24).ToArray(), HeaderFields());
+    /// <summary>The header of the new file. With new IDs, the next free one comes after the last.</summary>
+    public byte[] Header()
+    {
+        var header = Clean.PackHeader(Bytes.AsSpan(0, 24).ToArray(), HeaderFields());
+        if (NewNextId is { } next) BitConverter.GetBytes(next).CopyTo(header, 24 + 6 + 8);   // HEDR comes first
+        return header;
+    }
+
+    /// <summary>The header's next free ID after new IDs, with the top byte it had; null when none are given.</summary>
+    public uint? NewNextId => NewIds.Count == 0 ? null
+        : LinkPlaces.U32(Bytes, 24 + 6 + 8) & 0xFF000000 | Records.Select(KeyOf).Where(k => k.ModKey.FileName == Name).Max(k => NewKey(k).ID) + 1;
+
+    /// <summary>Puts the interior cells with a new ID into the block that ID asks for, in the new file's bytes.</summary>
+    public byte[] PlaceCells(byte[] output, int start) =>
+        Records.Where(r => r.Sig == "CELL" && NewKey(KeyOf(r)) != KeyOf(r)).ToDictionary(r => Move(r.FormId), r => NewKey(KeyOf(r)).ID) is { Count: > 0 } cells
+            ? CopyRecords.PlaceCells(output, start, cells) : output;
 
     /// <summary>What Rewrite does with a record: its own number and its links as the new file has them; null when it stays as it is.</summary>
     public PluginEdit.RecordChange? Change(RawRecord rec) => !Moves ? null
@@ -183,11 +223,7 @@ static class MasterList
         var name = Path.GetFileName(inputPath);
         var self = SafeText.OneLine(name);
         var masters = PluginEdit.Layout(File.ReadAllBytes(inputPath)).Masters;
-        if (masters.GroupBy(m => m, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1) is { } twice)
-            throw new EditRefusedException($"{self} lists its master {SafeText.OneLine(twice.Key)} twice, so its FormIDs can be read two ways.", "Take one of the two out in xEdit first.");
-        if (masters.Find(m => find(m) == null) is { } missing)
-            throw new EditRefusedException($"{self}'s master {SafeText.OneLine(missing)} isn't found, so its FormIDs can't be renumbered.",
-                "Give the folder that holds it with --masters-dir, or --data for the game's Data folder.");
+        RefuseUnreadable(self, masters, find);
         var list = masters.ToList();
         foreach (var m in add)
         {
@@ -211,17 +247,18 @@ static class MasterList
 
         var plugin = new RemasteredPlugin(inputPath, folders, find);
         plugin.SetMasters(list);
-        var work = Directory.CreateTempSubdirectory("sf-mod-check-edit-").FullName;
-        try
-        {
-            plugin.FindLinks(folders, work, "edit", $"the new master list changes FormIDs of {self}", "Change the master list in the Creation Kit or xEdit instead, and check the plugin there.");
-        }
-        finally
-        {
-            try { Directory.Delete(work, true); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"edit: {work} can't be deleted: {e.Message}"); }
-        }
+        plugin.FindLinks(folders, "edit", $"the new master list changes FormIDs of {self}", "Change the master list in the Creation Kit or xEdit instead, and check the plugin there.");
         return plugin;
+    }
+
+    /// <summary>Refuses a plugin whose numbers can't be read: a master listed twice, or one that isn't found.</summary>
+    internal static void RefuseUnreadable(string self, List<string> masters, Func<string, string?> find)
+    {
+        if (masters.GroupBy(m => m, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1) is { } twice)
+            throw new EditRefusedException($"{self} lists its master {SafeText.OneLine(twice.Key)} twice, so its FormIDs can be read two ways.", "Take one of the two out in xEdit first.");
+        if (masters.Find(m => find(m) == null) is { } missing)
+            throw new EditRefusedException($"{self}'s master {SafeText.OneLine(missing)} isn't found, so its FormIDs can't be renumbered.",
+                "Give the folder that holds it with --masters-dir, or --data for the game's Data folder.");
     }
 
     /// <summary>What the report says: each new master, the sorted list, and how many numbers changed with it.</summary>

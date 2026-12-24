@@ -77,6 +77,21 @@ public class EditMastersTests
         return game;
     }
 
+    /// <summary>A full plugin that was a light one can still have own links in the light form, and a new light master takes the number they have.</summary>
+    [Fact]
+    public void An_own_link_in_the_light_form_makes_room_for_a_light_master()
+    {
+        using var game = Mod(PluginStyle.Full, "Small.esm");
+        var bytes = File.ReadAllBytes(Input(game));
+        int at = bytes.AsSpan().IndexOf((byte[])[.. "KWDA"u8, 12, 0]) + 6 + 4;
+        Assert.Equal(0x01000801u, BitConverter.ToUInt32(bytes, at));
+        Id(0xFE001801).CopyTo(bytes, at);
+        File.WriteAllBytes(Input(game), bytes);
+        Ok(game, "--add-master", "Small2.esm");
+        Assert.Equal("Base.esm 000801, own 000801, Small.esm 000802", Meant(game, New(game), "B_Misc", "KWDA"));
+        Assert.Equal(0xFE002801u, BitConverter.ToUInt32(Record(New(game), "B_Misc").Subrecords().Single(s => s.Sig == "KWDA").Data, 4));
+    }
+
     static uint[] Stream(string path) =>
         [.. PerkActivityLinks.Places(Record(path, "M_Perk").Subrecords().Single(s => s.Sig == "ATAV").Data).Select(p => p.Number)];
 

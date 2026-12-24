@@ -1,6 +1,6 @@
 // `sf-mod-check edit` (0.25.0), plan step 5: the command line, the text report and --json around EditProof.Run
 // (EditCommand.cs). Design: NOTES.md, "## 0.25.0 (SmcDialogue)", "Step 1 design".
-//   sf-mod-check edit <plugin> --out <new.esm> [--drop-master <name>] [--add-master <name>]... [--sort-masters] [--set-light]
+//   sf-mod-check edit <plugin> --out <new.esm> [--drop-master <name>] [--add-master <name>]... [--sort-masters] [--compact light|medium] [--renumber <from>] [--set-light]
 //                     [--set-text <record> --text "<text>" [--response N]]... [--rename-editorids <old>=<new>] [--remove <record>]... [--with-children] [--data <dir>] [--masters-dir <dir>]...
 //                     [--json] [--quiet] [--verbose|--log <file>]
 // Exit 0 = kept, 1 = a proof failed (the new file deleted), 2 = refused or couldn't run.
@@ -28,7 +28,7 @@ public static class EditCommand
 {
     public const string Usage =
         "usage: sf-mod-check edit <plugin> --out <new plugin> [--drop-master <master>] [--set-light]\n" +
-        "                         [--add-master <master>]... [--sort-masters]\n" +
+        "                         [--add-master <master>]... [--sort-masters] [--compact light|medium] [--renumber <from>]\n" +
         "                         [--set-text <INFO or MESG> --text \"<new text>\" [--response <n>]]... [--rename-editorids <old>=<new>]\n" +
         "                         [--remove <record>]... [--with-children]\n" +
         "                         [--data <Data folder>] [--masters-dir <folder>]... [--json] [--quiet] [--verbose] [--log <file>]\n" +
@@ -50,6 +50,13 @@ public static class EditCommand
         "                 one after its own masters. This is the order `check` asks for; the game itself goes by your load order.\n" +
         "                 With --add-master, the new masters are sorted too. FormIDs that change are renumbered, and a link that\n" +
         "                 would change where edit can't place it is refused. Neither goes in one run with --drop-master or --remove.\n" +
+        "  --compact      light or medium: give the plugin's own records outside that type's range (000800 to 000FFF, or to 00FFFF) the\n" +
+        "                 lowest free IDs in it. The others keep theirs, and so do overrides. Every link in the plugin follows. It doesn't\n" +
+        "                 set the flag: --compact light --set-light in one run makes a light plugin.\n" +
+        "  --renumber     give all the plugin's own records new IDs from this one on (hex, 000800 or more), in the order they have.\n" +
+        "                 A save, another plugin or a script that uses an old ID loses the record after either one, and a WARNING says so,\n" +
+        "                 with the files that need a new name too. Neither goes in one run with the other options that change the\n" +
+        "                 master list or remove records. A link that would change where edit can't place it is refused.\n" +
         "  --set-light    set the light flag; refused unless the plugin is full and its own records are 000800 to 000FFF\n" +
         "  --set-text     replace one line's text: an INFO's response text (NAM1) or a MESG's description (DESC), named by\n" +
         "                 EditorID, FormKey (000801:MyMod.esm) or console FormID. Give the new text with --text after it,\n" +
@@ -83,21 +90,30 @@ public static class EditCommand
 
     public static readonly CommandSpec Spec = new("edit", "Make a few safe changes to a finished plugin, in a new file.")
     {
-        Help = "Removes an unused master, adds or sorts masters, sets the light flag, replaces the text of dialogue lines and messages, renames the plugin's own records, or removes records. " +
-               "Give at least one of --drop-master, --add-master, --sort-masters, --set-light, --set-text, --rename-editorids and --remove. The new file is kept only when three proofs pass on it, and the plugin itself is never changed.",
+        Help = "Removes an unused master, adds or sorts masters, gives the plugin's own records new FormIDs, sets the light flag, replaces the text of dialogue lines and messages, renames the plugin's own records, or removes records. " +
+               "Give at least one of --drop-master, --add-master, --sort-masters, --compact, --renumber, --set-light, --set-text, --rename-editorids and --remove. The new file is kept only when three proofs pass on it, and the plugin itself is never changed.",
         Arguments = [new("plugin", "The plugin to read. It is never changed.", Accepts.Plugin) { Required = true }],
         Options =
         [
             new("--out", "The new plugin file. It must not exist yet, its folder must exist, and it can't have the name of one of the plugin's masters.", Accepts.Plugin)
                 { What = "the new plugin's file name", Example = "MyMod-fixed.esm", ValueName = "new plugin", Required = true, Output = true },
             new("--drop-master", "Remove this master, given by its file name. It is refused when the plugin still uses anything from it.", Accepts.Text)
-                { What = "the master's file name", Example = "UnusedMaster.esm", ValueName = "master's file name", Excludes = [MasterList.Add, MasterList.Sort, RecordRemoval.Option] },
+                { What = "the master's file name", Example = "UnusedMaster.esm", ValueName = "master's file name", Excludes = [MasterList.Add, MasterList.Sort, FormIdChange.Compact, FormIdChange.Renumber, RecordRemoval.Option] },
             new(MasterList.Add, "Put this plugin at the end of the master list, given by its file name. The FormIDs that change are renumbered. " +
                 "It is refused when it isn't found, is a master already, or needs the plugin itself.", Accepts.Text)
-                { What = "the new master's file name", Example = "OtherMod.esm", ValueName = "master's file name", Repeatable = true, Excludes = ["--drop-master", RecordRemoval.Option] },
+                { What = "the new master's file name", Example = "OtherMod.esm", ValueName = "master's file name", Repeatable = true, Excludes = ["--drop-master", FormIdChange.Compact, FormIdChange.Renumber, RecordRemoval.Option] },
             new(MasterList.Sort, "Put the master list in order: the files the game always loads first, then the others as they are, with each one after its own masters. " +
                 "The FormIDs that change are renumbered. It is refused when the list is in order already.", Accepts.Switch)
-                { Excludes = ["--drop-master", RecordRemoval.Option] },
+                { Excludes = ["--drop-master", FormIdChange.Compact, FormIdChange.Renumber, RecordRemoval.Option] },
+            new(FormIdChange.Compact, "Give the plugin's own records outside the range of a light or medium plugin the lowest free IDs in it. The others keep theirs, and every link in the plugin follows. " +
+                "It doesn't set the flag; --set-light can do that in the same run. A save, another plugin or a script that uses an old ID loses the record.", Accepts.Choice)
+            {
+                What = "light or medium", Example = "light", Excludes = ["--drop-master", MasterList.Add, MasterList.Sort, FormIdChange.Renumber, RecordRemoval.Option],
+                Choices = [new("light", "IDs 000800 to 000FFF, up to 2,048 records."), new("medium", "IDs 000800 to 00FFFF, up to 63,488 records.")],
+            },
+            new(FormIdChange.Renumber, "Give all the plugin's own records new IDs from this one on, in the order they have. The ID is in hex, 000800 or more. Every link in the plugin follows. " +
+                "A save, another plugin or a script that uses an old ID loses the record.", Accepts.Text)
+                { What = "the first new ID in hex", Example = "001000", ValueName = "from", Excludes = ["--drop-master", MasterList.Add, MasterList.Sort, FormIdChange.Compact, RecordRemoval.Option] },
             new("--set-light", "Set the light flag. It is refused unless the plugin is a full one and its own records are 000800 to 000FFF.", Accepts.Switch),
             new("--set-text", "Replace the text of this dialogue line (INFO) or message (MESG). A localized plugin is refused.", Accepts.Record)
             {
@@ -113,7 +129,7 @@ public static class EditCommand
                 { What = "<old>=<new>, or =<prefix>", Example = "Old_=New_", ValueName = "old=new" },
             new(RecordRemoval.Option, "Take this record out of the plugin, a new one or an override. It is refused while a record that stays links to a new record that would go. " +
                 "A save or another plugin that uses a removed new record loses it.", Accepts.Record)
-                { What = "a record to remove (EditorID, FormKey or console FormID)", Example = "MyMod_OldSword", Repeatable = true, Excludes = ["--drop-master", MasterList.Add, MasterList.Sort] },
+                { What = "a record to remove (EditorID, FormKey or console FormID)", Example = "MyMod_OldSword", Repeatable = true, Excludes = ["--drop-master", MasterList.Add, MasterList.Sort, FormIdChange.Compact, FormIdChange.Renumber] },
             new(RecordRemoval.WithChildren, "Also remove everything that belongs to a removed cell, worldspace, quest or topic: its placed objects and navmeshes, its cells, its topics, lines, scenes and branches.", Accepts.Switch)
                 { Needs = [RecordRemoval.Option] },
             CommonOptions.Data with { Help = "The game's Data folder, for the masters. Without it, Steam's usual folder is used, or the plugin's own folder when Steam's has no Starfield.esm." },
@@ -165,6 +181,18 @@ public static class EditCommand
         });
         reader.Value(MasterList.Add, v => o.Plan.AddMasters.Add(v.Trim()));
         reader.Switch(MasterList.Sort, () => o.Plan.SortMasters = true);
+        reader.Value(FormIdChange.Compact, v =>
+        {
+            if (o.Plan.Compact != null) return new($"give {FormIdChange.Compact} once: light or medium.");
+            o.Plan.Compact = v.Trim().ToLowerInvariant() switch { "light" => Style.Light, "medium" => Style.Medium, _ => null };
+            return o.Plan.Compact == null ? new($"{FormIdChange.Compact} takes light or medium, not \"{SafeText.OneLine(v)}\".") : null;
+        });
+        reader.Value(FormIdChange.Renumber, v =>
+        {
+            if (o.Plan.RenumberFrom != null) return new($"give {FormIdChange.Renumber} once: the first new ID.");
+            o.Plan.RenumberFrom = FormIdChange.ParseFrom(v, out var wrong);
+            return o.Plan.RenumberFrom == null ? new(wrong) : null;
+        });
         reader.Switch("--set-light", () => o.Plan.SetLight = true);
         reader.Value("--set-text", v =>
         {
@@ -226,6 +254,13 @@ public static class EditCommand
         {
             var option = o.Plan.AddMasters.Count > 0 ? MasterList.Add : MasterList.Sort;
             var other = o.Plan.DropMaster != null ? "--drop-master" : o.Plan.Remove.Count > 0 ? RecordRemoval.Option : null;
+            if (other != null) { error = $"{other} and {option} don't go in one run: run edit with {other} first, then again on the new file with {option}."; return null; }
+        }
+        if (o.Plan.Compact != null && o.Plan.RenumberFrom != null) { error = $"{FormIdChange.Compact} and {FormIdChange.Renumber} don't go in one run: both give new IDs, so use the one you want."; return null; }
+        if (o.Plan.Compact != null || o.Plan.RenumberFrom != null)
+        {
+            var option = o.Plan.Compact != null ? FormIdChange.Compact : FormIdChange.Renumber;
+            var other = o.Plan.DropMaster != null ? "--drop-master" : o.Plan.Remove.Count > 0 ? RecordRemoval.Option : o.Plan.AddMasters.Count > 0 ? MasterList.Add : o.Plan.SortMasters ? MasterList.Sort : null;
             if (other != null) { error = $"{other} and {option} don't go in one run: run edit with {other} first, then again on the new file with {option}."; return null; }
         }
         o.Input = input;
@@ -378,7 +413,7 @@ public static class EditCommand
                 $"can't use --data {SafeFullPath(o.DataDir)}: that folder doesn't exist. Give the game's Data folder, the one that holds Starfield.esm (a path with spaces needs quotes around it).");
         var (dataDir, dataWhy) = DataFor(o.Input, o.DataDir, o.DataGiven);
         Log.Write($"Data folder: {SafeFullPath(dataDir)}: {dataWhy}");
-        Log.Write($"edits asked for: {(o.Plan.DropMaster != null ? $"drop-master {o.Plan.DropMaster}; " : "")}{string.Concat(o.Plan.AddMasters.Select(m => $"add-master {m}; "))}{(o.Plan.SortMasters ? "sort-masters; " : "")}{(o.Plan.SetLight ? "set-light; " : "")}{o.Plan.Texts.Count} set-text{(o.Plan.Rename != null ? $"; rename-editorids {o.Plan.Rename}" : "")}{(o.Plan.Remove.Count > 0 ? $"; {o.Plan.Remove.Count} remove{(o.Plan.WithChildren ? " with children" : "")}" : "")}");
+        Log.Write($"edits asked for: {(o.Plan.DropMaster != null ? $"drop-master {o.Plan.DropMaster}; " : "")}{string.Concat(o.Plan.AddMasters.Select(m => $"add-master {m}; "))}{(o.Plan.SortMasters ? "sort-masters; " : "")}{(o.Plan.Compact is { } to ? $"compact {to}; " : "")}{(o.Plan.RenumberFrom is { } first ? $"renumber {first:X6}; " : "")}{(o.Plan.SetLight ? "set-light; " : "")}{o.Plan.Texts.Count} set-text{(o.Plan.Rename != null ? $"; rename-editorids {o.Plan.Rename}" : "")}{(o.Plan.Remove.Count > 0 ? $"; {o.Plan.Remove.Count} remove{(o.Plan.WithChildren ? " with children" : "")}" : "")}");
 
         var sw = System.Diagnostics.Stopwatch.StartNew();
         EditOutcome outcome;
@@ -402,8 +437,11 @@ public static class EditCommand
     {
         var sb = new StringBuilder();
         sb.AppendLine($"sf-mod-check {version} edit: {SafeText.OneLine(Path.GetFileName(o.Input))} -> {SafeText.OneLine(Path.GetFileName(o.Out))}");
-        foreach (var c in o.Edit.Changes.Where(c => c.Renamed == null && c.Removed == null))
+        foreach (var c in o.Edit.Changes.Where(c => c.Renamed == null && c.Removed == null && c.Moved == null))
             sb.AppendLine($"edit {c.Edit}{(c.Record != null ? " " + SafeText.OneLine(c.Record) : "")}: {SafeText.OneLine(c.What)}");
+        var moved = o.Edit.Changes.Where(c => c.Moved != null).ToList();
+        LongList.Write(sb, "edit", moved, c => $"edit new ID: {SafeText.OneLine(c.What)}", c => c.Moved!.Value.Type, (type, some) => $"edit new IDs for {some.Count} {type}",
+            c => $"{(c.Moved!.Value.EditorId is { } name ? SafeText.OneLine(name) + " " : "")}{c.Record![..6]} -> {c.Moved.Value.NewRecord[..6]}");
         var renamed = o.Edit.Changes.Where(c => c.Renamed != null).ToList();
         LongList.Write(sb, "edit", renamed, c => $"renamed {SafeText.OneLine(c.What)} [{SafeText.OneLine(c.Record)}]", c => c.Renamed!.Value.Type,
             (type, some) => $"renamed {some.Count} {type}", c => SafeText.OneLine($"{c.Renamed!.Value.Old} -> {c.Renamed.Value.New}"));
@@ -414,11 +452,12 @@ public static class EditCommand
             sb.AppendLine($"proof {p.Name}: {(p.Passed ? "passed" : "FAILED")}: {SafeText.OneLine(p.Reason)}");
         foreach (var w in o.Warnings) sb.AppendLine($"WARNING: {SafeText.OneLine(w)}");
         LongList.Write(sb, "edit", o.Edit.Links, l => $"WARNING: {l}", l => l.Sig, (type, some) => $"WARNING: {some.Count} {type}, for each: {some[0].Why}", l => SafeText.OneLine(l.Name));
+        foreach (var w in o.Edit.IdWarnings) sb.AppendLine($"WARNING: {SafeText.OneLine(w)}");
         var (loss, unread) = (o.Edit.Removal?.LossWarning(), o.Edit.Removal?.Unread ?? []);
         if (loss != null) sb.AppendLine($"WARNING: {loss}");
         LongList.Write(sb, "edit", unread, u => $"WARNING: {u}", u => u.Sig, (type, some) => $"WARNING: {some.Count} places in {type} records, for each: {UnreadPlace.Why}", u => u.Name);
         static string Warned(int n, string about) => n == 0 ? "" : $"{n} warning{(n == 1 ? "" : "s")} about {about}; ";
-        var warned = (renamed.Count == 0 ? "" : $"{renamed.Count} record{(renamed.Count == 1 ? "" : "s")} renamed; ")
+        var warned = (moved.Count == 0 ? "" : $"{moved.Count} record{(moved.Count == 1 ? "" : "s")} renumbered; ") + Warned(o.Edit.IdWarnings.Count, "the old IDs") + (renamed.Count == 0 ? "" : $"{renamed.Count} record{(renamed.Count == 1 ? "" : "s")} renamed; ")
             + (removed.Count == 0 ? "" : $"{removed.Count} record{(removed.Count == 1 ? "" : "s")} removed; ") + Warned((loss != null ? 1 : 0) + unread.Count, "the removed records")
             + Warned(o.Warnings.Count, "the new name") + Warned(o.Edit.Links.Count, "records found by their EditorID");
         if (o.Kept)
@@ -438,7 +477,7 @@ public static class EditCommand
     static string FailedText(ProofResult? f) => f == null ? "a proof didn't run" : $"the {f.Name} proof failed: {SafeText.OneLine(f.Reason)}";
 
     /// <summary>The --json report: tool, version, input, out, edits (each with what it changed), proof (diff, gap and
-    /// check, each with passed and reason), warnings (0.29.0: what the new name loses; 0.37.0: records found by their EditorID, and what a removal loses), kept, and result ("kept" or "not kept", with error naming the failed proof).</summary>
+    /// check, each with passed and reason), warnings (0.29.0: what the new name loses; 0.37.0: records found by their EditorID, what a removal loses, and what uses old IDs), kept, and result ("kept" or "not kept", with error naming the failed proof).</summary>
     public static string Json(string version, EditOutcome o)
     {
         var proof = new JsonObject();
@@ -454,6 +493,7 @@ public static class EditCommand
                 var edit = new JsonObject { ["edit"] = c.Edit, ["record"] = c.Record, ["changed"] = c.What };
                 if (c.Renamed is { } r) (edit["type"], edit["oldEditorId"], edit["newEditorId"]) = (r.Type, r.Old, r.New);
                 if (c.Removed is { } gone) (edit["type"], edit["editorId"], edit["override"]) = (gone.Type, gone.EditorId, gone.Override);
+                if (c.Moved is { } m) (edit["type"], edit["editorId"], edit["newRecord"]) = (m.Type, m.EditorId, m.NewRecord);
                 return (JsonNode)edit;
             }).ToArray()),
             ["proof"] = proof,

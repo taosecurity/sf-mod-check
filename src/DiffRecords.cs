@@ -54,6 +54,14 @@ public sealed class RecordIndex
     public int Unpackable;
     public int Walked;
     IdMap ids = null!;
+    /// <summary>(edit --compact and --renumber, 0.37.0) The new IDs of the plugin's own records, by those of the version it is compared with.
+    /// The keys then have the old IDs, so the two versions' records pair up.</summary>
+    public IReadOnlyDictionary<uint, uint>? NewIds { get; private init; }
+    Dictionary<uint, uint>? oldIds;
+
+    /// <summary>The ID the older version has for an own record. An ID that went to another record and has no new owner is no record's.</summary>
+    internal uint OldId(uint local) => NewIds == null ? local : (oldIds ??= NewIds.ToDictionary(p => p.Value, p => p.Key)).TryGetValue(local, out var old) ? old
+        : NewIds.ContainsKey(local) ? local | 0x80000000 : local;
 
     /// <summary>The key of a FormID as this plugin stores it: the master it names in the master list of its style, or
     /// the plugin itself (""). pastEnd: the index names no master, so the key is the stored FormID under "(no ... master)".</summary>
@@ -62,7 +70,7 @@ public sealed class RecordIndex
         var (file, local, written) = ids.Decode(storedFormId);
         pastEnd = file == null;
         if (file == null) return PastEndKey(written, storedFormId);
-        if (file.Length == 0) return new("", IdMap.Mask(local, Header.Style));
+        if (file.Length == 0) return new("", OldId(IdMap.Mask(local, Header.Style)));
         return new(file.ToLowerInvariant(), IdMap.Mask(local, MasterStyles[file]));
     }
 
@@ -76,12 +84,12 @@ public sealed class RecordIndex
 
     /// <summary>Indexes one plugin. masterHeader finds a master's header by name (null = not found). Returns null and
     /// the reason when the file can't be read as a plugin.</summary>
-    public static RecordIndex? Build(string path, Func<string, RawHeader?> masterHeader, out string? error)
+    public static RecordIndex? Build(string path, Func<string, RawHeader?> masterHeader, out string? error, IReadOnlyDictionary<uint, uint>? newIds = null)
     {
         error = null;
         var h = RawHeader.Read(path);
         if (h == null) { error = $"{path} is not a plugin: it doesn't start with a TES4 header. Check that it is a Starfield plugin; if it is, the download is damaged, so download that version again."; return null; }
-        var ix = new RecordIndex { Path = path, Header = h };
+        var ix = new RecordIndex { Path = path, Header = h, NewIds = newIds is { Count: > 0 } ? newIds : null };
         foreach (var m in h.Masters)
         {
             if (ix.MasterStyles.ContainsKey(m)) continue;
