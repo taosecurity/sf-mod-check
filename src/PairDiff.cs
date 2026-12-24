@@ -27,7 +27,11 @@ namespace SfModCheck;
 public sealed record PairSide(FormKey Key, List<(PluginInfo Plugin, IMajorRecordGetter Rec)> Copies);
 
 /// <summary>The two records, and how a link is named (FindCommand.LinkText with the load order's names).</summary>
-public sealed record PairSettings(PairSide First, PairSide Second, Func<IFormLinkGetter, string> Link);
+public sealed record PairSettings(PairSide First, PairSide Second, Func<IFormLinkGetter, string> Link)
+{
+    /// <summary>The field that is left out, because ListCompare compares it entry by entry; else null.</summary>
+    public string? Skip { get; init; }
+}
 
 /// <summary>One difference. First and Second are the values, "" when the kind says which side has none.</summary>
 public sealed record PairChange(string Path, string Kind, string First, string Second)
@@ -45,6 +49,8 @@ public sealed class PairResult
     public required FormKey First, Second;
     public string? FirstEditorId, SecondEditorId;
     public required string FirstPlugin, SecondPlugin;
+    /// <summary>The field that was left out (PairSettings.Skip), or null.</summary>
+    public string? Skipped;
     /// <summary>Fields equal with a value in at least one record, and fields empty in both.</summary>
     public int Same, Empty;
     public List<(string Field, List<PairChange> Changes)> Differ = [];
@@ -238,6 +244,7 @@ public static class PairDiff
             First = s.First.Key, Second = s.Second.Key, FirstPlugin = a.Plugin.FileName, SecondPlugin = b.Plugin.FileName,
             Type = TypeOf(a.Rec), SecondType = TypeOf(b.Rec),
             FirstEditorId = FindCommand.GameEditorId(s.First.Copies), SecondEditorId = FindCommand.GameEditorId(s.Second.Copies),
+            Skipped = s.Skip,
             HasChildren = a.Rec is IQuestGetter or ICellGetter or IWorldspaceGetter or IDialogTopicGetter,
         };
         if (r.TypesDiffer) return r;
@@ -252,7 +259,7 @@ public static class PairDiff
         var type = a.Rec.GetType();
         foreach (var p in DiffFields.Compared(type))
         {
-            if (p.Name == "EditorID") continue;   // it always differs between two records
+            if (p.Name == "EditorID" || p.Name == s.Skip) continue;   // the EditorID always differs between two records
             var na = ba.Read(p.Name, () => FindCommand.GameValue(s.First.Copies, p, null), type, 0);
             var nb = bb.Read(p.Name, () => FindCommand.GameValue(s.Second.Copies, p, null), type, 0);
             var walk = new Walker(r);
@@ -534,7 +541,7 @@ public static class PairDiff
     /// <summary>The report. max: the differences printed at most (0 = all); a longer list says how to see the rest.</summary>
     public static IEnumerable<string> Lines(PairResult r, int max)
     {
-        yield return "compare (first -> second):";
+        yield return $"compare{(r.Skipped != null ? $" the fields other than {r.Skipped}" : "")} (first -> second):";
         yield return $"  first:  {r.Type} {Name(r.FirstEditorId, r.First, r.FirstPlugin)}";
         yield return $"  second: {r.SecondType} {Name(r.SecondEditorId, r.Second, r.SecondPlugin)}";
         if (r.TypesDiffer) { yield return "  the records have different types, so they aren't compared"; yield break; }

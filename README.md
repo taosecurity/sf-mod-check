@@ -41,7 +41,7 @@ commands:
   (`--stage-checks`), what a leveled list can give (`--odds`), where an NPC's or a ship's name comes from
   (`--template-chain`, `--npc-names`), and many records in one run (`--from`).
   Since 0.37.1 it also [compares two records](#compare-two-records-find---compare---template-and---versions---real-only-0371)
-  field by field (`--compare`), or by their subrecords (`--layout --template`), and `--versions --real-only` hides the
+  field by field, or two item lists entry by entry (`--compare`), or by their subrecords (`--layout --template`), and `--versions --real-only` hides the
   changes that change nothing in the game.
 - [`lines`](#dialogue-lines-of-one-npc-sf-mod-check-lines) lists every dialogue line an NPC can speak, by type, and
   [`voice-lines`](#a-plugins-voiced-lines-as-a-list-sf-mod-check-voice-lines) writes a plugin's voiced lines as a list
@@ -1104,12 +1104,13 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
 
     sf-mod-check find <EditorID | FormKey | FormID> [--type <SIG>] [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]]
                       [--data <Data folder>] [--extra-data <folder or archive>] [--full] [--versions] [--refs [--max <n>]]
-                      [--layout] [--raw-diff] [--navmesh] [--stages] [--versions --real-only] [--compare <record> [--max <n>]]
+                      [--layout] [--raw-diff] [--navmesh] [--stages] [--versions --real-only]
+                      [--compare <record | plugin> [--field <list field>] [--max <n>]]
                       [--layout --template <record> [--max <n>]] [--json] [--quiet] [--verbose] [--log <file>]
     sf-mod-check find [<record>] --plugin <plugin file or archive> [--masters-dir <folder>]... [--max <n>] [--type <SIG>]
                       [--data <Data folder>] [--full] [--versions] [--refs] [--layout] [--raw-diff] [--navmesh]
-                      [--stages] [--versions --real-only] [--compare <record>] [--layout --template <record>]
-                      [--json] [--quiet] [--verbose] [--log <file>]
+                      [--stages] [--versions --real-only] [--compare <record | plugin> [--field <list field>]]
+                      [--layout --template <record>] [--json] [--quiet] [--verbose] [--log <file>]
 
 - The record: an exact **EditorID** (letter case doesn't matter; there is no partial or fuzzy search), a **FormKey**
   (`01295A:Starfield.esm`, the form `conflict` and `patch` print), or a **FormID** of 8 hex digits as the console
@@ -1597,7 +1598,44 @@ From made-up plugins:
         note: the records under these two (dialogue, scenes, placed objects) are records of their own and aren't compared
     RESULT: FOUND 1 record; DIFFERENT: 3 fields differ, 5 the same (1 s)
 
-The RESULT line says `DIFFERENT`, `THE SAME`, `NOT COMPARED` (two record types) or `NOT COMPARED IN FULL`. The exit code
+**Two item lists are compared entry by entry.** When both records are form lists, containers, leveled lists or outfits,
+in any mix, `--compare` lists the entries only one of them has, and the entries both have with another count, level,
+chance or condition, all by name. It says which entries moved, or that only the order differs. When the two are of one
+type, their other fields follow, compared as above.
+
+    sf-mod-check find MyLootSmall --compare MyLootLarge
+
+From a made-up plugin:
+
+    MyLootSmall [000804:MyBase.esm] LVLI
+      defined in: MyBase.esm
+      winner: MyBase.esm
+      compare lists (first -> second):
+        first:  LVLI MyLootSmall [000804:MyBase.esm], Entries in MyBase.esm: 3 entries
+        second: LVLI MyLootLarge [000805:MyBase.esm], Entries in MyBase.esm: 3 entries
+        only in the first list (1):
+          entry 3: MISC MyMug [000802:MyBase.esm] "Mug", Level 1, Count 1
+        only in the second list (1):
+          entry 3: MISC MyKey [000803:MyBase.esm] "Old Key", Level 20, Count 1
+        in both with other values, first -> second (1):
+          entry 1: MISC MyCoin [000800:MyBase.esm] "Coin": Count 5 -> 50
+        the same in both: 1 entry (--json lists them)
+      compare the fields other than Entries (first -> second):
+        first:  LVLI MyLootSmall [000804:MyBase.esm] (from MyBase.esm)
+        second: LVLI MyLootLarge [000805:MyBase.esm] (from MyBase.esm)
+        fields: 6 the same, 0 different, 16 empty in both
+    RESULT: FOUND 1 record; LISTS DIFFERENT: 1 only in the first list, 1 only in the second, 1 in both with other values, 1 the same; other fields: THE SAME: no field differs apart from the EditorID (6 fields compared) (1 s)
+
+- `--compare <plugin>`: give a plugin's file name, such as `MyPatch.esm`, to compare the list in that plugin's copy of the
+  record with the winning one.
+- `--field <list field>`: compare another list field, such as `Keywords`, entry by entry. The two records can then be of any
+  type, and it goes with a plugin's name too.
+- Every entry is printed. With `--max` each part stops after that many and says how many more there are.
+- `--json`: the lists are under `lists` in `compare`, the entries that are the same included.
+
+The RESULT line says `DIFFERENT`, `THE SAME`, `NOT COMPARED` (two record types) or `NOT COMPARED IN FULL`. For lists it
+says `LISTS DIFFERENT`, `LISTS IN ANOTHER ORDER`, `LISTS THE SAME`, `LISTS NOT COMPARED` (the plugin has no copy, or the
+record has no such list field; the line says which) or `LISTS NOT COMPARED IN FULL`. The exit code
 is 0 when the two were compared, the same or not; 1 when one of them isn't found; and 2 when something couldn't be
 compared, or an EditorID names several records. `--compare` doesn't go with the other views of a record.
 
@@ -1617,6 +1655,12 @@ of a struct in a script's struct array. A new order of conditions, packages, sta
 What they can't do:
 
 - `--compare` doesn't compare child records (a quest's dialogue and scenes, a cell's objects). The report says so.
+- A list inside a list isn't opened: the entry is compared as that one record. Another form list can add its entries to a
+  form list in the game (Add To List), and a script can add entries too. The report names such form lists, but doesn't count
+  their entries. Scripts aren't read for this.
+- A form list's conditional entries are a field of their own: `--field ConditionalEntries` compares them.
+- List entries that name no record (conditions, texts) are matched by their whole value, so a changed one shows once on each
+  side. Two lists that repeat the same records too often (more than a million pairs to look at) are refused.
 - `--compare` compares texts in English. Numbers closer to 0 than 0.00000001 count as 0, and paths ignore letter case.
 - `--real-only` can't sort changes past `--versions`' limit of 200 for each copy; the report says so. A text that is empty
   on both sides stays when the plugin is localized, because it can mean a text that the strings file lacks.

@@ -84,7 +84,7 @@ public class FindFromTests
         Assert.Equal("cannot run", JsonDocument.Parse(stdout).RootElement.GetProperty("result").GetString());
         var list = g.List("FF_Misc");
         foreach (var extra in new string[][] { ["FF_Misc"], ["--editorid-match", "x"], ["--max", "3"], ["--refs"], ["--versions"], ["--layout"], ["--stages"],
-                     ["--stage-effects", "all"], ["--stage-checks", "all"], ["--odds", "5"], ["--template-chain"], ["--npc-names"], ["--compare", "FF_Misc"], ["--layout", "--template", "FF_Misc"], ["--versions", "--real-only"], ["--from", list] })
+                     ["--stage-effects", "all"], ["--stage-checks", "all"], ["--odds", "5"], ["--template-chain"], ["--npc-names"], ["--compare", "FF_Misc"], ["--compare", "FF_Misc", "--field", "Keywords"], ["--layout", "--template", "FF_Misc"], ["--versions", "--real-only"], ["--from", list] })
             Assert.Equal(2, g.Find(["--from", list, .. extra]).Code);
         // the log never goes over the list
         Assert.Equal(2, g.Find("--from", list, "--log", list).Code);

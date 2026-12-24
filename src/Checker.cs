@@ -86,17 +86,17 @@ public sealed class Result
 public static class Checker
 {
     /// <summary>Records the engine makes at run time (data\engine-forms.txt, from xEdit's hardcoded list): they count
-    /// as Starfield.esm records, so links to them are found and type-checked.</summary>
-    static readonly Lazy<Dictionary<(string, uint), string>> EngineForms = new(() =>
+    /// as Starfield.esm records, so links to them are found and type-checked. EditorId is "" when the list has none.</summary>
+    internal static readonly Lazy<Dictionary<(string, uint), (string Sig, string EditorId)>> EngineForms = new(() =>
     {
         using var s = typeof(Checker).Assembly.GetManifestResourceStream("engine-forms.txt")!;
         using var rd = new StreamReader(s);
-        var d = new Dictionary<(string, uint), string>();
+        var d = new Dictionary<(string, uint), (string, string)>();
         while (rd.ReadLine() is { } line)
         {
             if (line.StartsWith('#') || line.Length < 11) continue;
             var parts = line.Split(' ');
-            d[("starfield.esm", Convert.ToUInt32(parts[0], 16))] = parts[1];
+            d[("starfield.esm", Convert.ToUInt32(parts[0], 16))] = (parts[1], line.Length > 12 ? line[12..].Trim() : "");
         }
         return d;
     });
@@ -529,7 +529,7 @@ public static class Checker
 
         // 2. which of those records exist, raw headers only: masters in load order, then the plugin
         var found = new Dictionary<(string, uint), Target>();
-        foreach (var (key, sig) in EngineForms.Value)
+        foreach (var (key, (sig, _)) in EngineForms.Value)
             if (targets.Contains(key)) found[key] = new Target { Sig = sig, DefinedIn = "the engine" };
         var files = game.LoadOrder.Select(m => (Name: m.ModKey.FileName.String, Path: game.Locate(m.ModKey.FileName)!)).ToList();
         files.Add((self, o.Plugin));
@@ -895,7 +895,7 @@ public static class Checker
                 },
             }.Walk();
         }
-        foreach (var (k, sig) in EngineForms.Value) index.TryAdd(((ulong)fileIdx["Starfield.esm"] << 32) | k.Item2, sig);
+        foreach (var (k, (sig, _)) in EngineForms.Value) index.TryAdd(((ulong)fileIdx["Starfield.esm"] << 32) | k.Item2, sig);
         Console.WriteLine($"indexed {index.Count} records in {files.Count} masters ({sw.Elapsed.TotalSeconds:F0} s)");
 
         // Each record's own fields (LinkFields.cs): a container's child records have their own turn. Where the count

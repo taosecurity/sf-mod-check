@@ -1056,6 +1056,9 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
 45. Compare a record with another one, or see only the real changes between versions (0.37.1):
 
         sf-mod-check find MyQuest --compare MyQuestCopy --json
+        sf-mod-check find MyLootSmall --compare MyLootLarge --json
+        sf-mod-check find MyLootSmall --compare MyPatch.esm --json
+        sf-mod-check find MyNpc --compare MyOtherNpc --field Keywords --json
         sf-mod-check find --plugin MyMod.esm --type AVIF --layout --template 0002C2:Starfield.esm --json
         sf-mod-check find 01C075:Starfield.esm --versions --real-only --json
 
@@ -1065,12 +1068,21 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     `complete`, `equal`, `fieldsSame`, `fieldsEmpty`, `fieldsDiffer`, `changes` (`field`, `path`, `kind`, `first`,
     `second`), `scripts` (`path`, `first`, `second`, `same`, `differ`, `onlyFirst`, `onlySecond`), `orderOnly`,
     `notCompared`, `childRecords`. Dialogue, scenes and placed objects aren't compared.
+    Two form lists, containers, leveled lists or outfits, in any mix, are compared entry by entry. So is a list and its copy
+    in a plugin (`--compare <plugin file name>`), and any list field with `--field` (records of any type). JSON: `lists` in
+    `compare`: `problem`, `first` and `second` (`name`, `type`, `plugin`, `listFrom`, `source`, `field`, `entries`,
+    `repeats`), `orderOnly`, `onlyFirst`, `onlySecond`, `changed`, `moved`, `same`, `unsure`, `skipped`, `gone`, `notes`,
+    `notChecked`. `compared`, `complete` and `equal` then speak for the lists too, and another order isn't equal. The
+    field keys (`fieldsSame`, `changes` and the rest) are there only when the two are of one type, without `--field` and
+    without a plugin; `fieldsDiffer` never has the list itself. RESULT: `LISTS DIFFERENT`, `LISTS IN ANOTHER ORDER`,
+    `LISTS THE SAME`, `LISTS NOT COMPARED` or `LISTS NOT COMPARED IN FULL` (the last two exit 2).
     `--template` needs `--layout`, and with a whole plugin `--type`. It compares subrecords, their order and sizes, never
     values. JSON: `layoutTemplate` (`formKey`, `plugin`, `same`, `sameShape`, `formVersion`, `flags`, `changes` with `kind`
     `added`, `missing`, `moved` or `size`, and `problem`). Exit 2 = a record couldn't be compared.
     `--real-only` needs `--versions`. Each copy gets `hidden`: `order`, `padding`, `translation`, `empty`, `repeated`
     (counts) and `paths`. A new order of conditions, packages or stages is never hidden.
-    `--max` limits the differences shown for each record (default 100, 0 = all); `--json` lists them all.
+    `--max` limits the differences shown for each record (default 100, 0 = all); `--json` lists them all. List entries are
+    all printed unless `--max` is given.
 
 ## 6. Inputs and outputs
 

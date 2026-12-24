@@ -758,6 +758,7 @@ public class PairDiffTests
             Assert.Contains("RESULT: CANNOT CHECK (", stdout);
         }
         Refused("--real-only works on what --versions lists: add --versions", "PB_One", "--real-only");
+        Refused("--field works on what --compare lists: add --compare, or leave --field out. To print fields of many records, use --fields.", "PB_One", "--field", "Keywords");
         Refused("--template works on what --layout lists: add --layout", "PB_One", "--template", "PB_Two");
         foreach (var o in FindCommand.Spec.Option("--compare")!.Excludes)
             Refused($"--compare shows two records side by side, so it doesn't go with {o}",
