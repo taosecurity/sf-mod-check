@@ -51,6 +51,8 @@ public sealed class EditPlan
     public uint? RenumberFrom;
     /// <summary>`--redirect <old>=<new>` (0.37.0; LinkRedirect.cs).</summary>
     public List<RedirectNames> Redirects = new();
+    /// <summary>`--fix-lists` (0.37.0; FormListFix.cs) and `--restore-names` (NameRestore.cs).</summary>
+    public bool FixLists, RestoreNames;
 }
 
 /// <summary>What one edit changed, for the report: the edit ("set-light", "set-text"), the record it touched (a
@@ -65,16 +67,20 @@ public sealed record EditChange(string Edit, string? Record, string What)
     public (string Type, string? EditorId, string NewRecord)? Moved { get; init; }
     /// <summary>--redirect: the type and name of the record that links, the field, how many links in it change, and the FormKeys they name before and after.</summary>
     public (string Type, string? EditorId, string Field, int Links, string From, string To)? Redirected { get; init; }
+    /// <summary>--fix-lists: the list's name, which entry goes (from 1) and the FormKey it named.</summary>
+    public (string? EditorId, int Entry, string Target)? Dropped { get; init; }
+    /// <summary>--restore-names: the record's type and EditorID, its two names, and the master the new one comes from.</summary>
+    public (string Type, string? EditorId, string Old, string New, string Master)? Named { get; init; }
 }
 
 /// <summary>One --set-text or new EditorID as made, for the proof: the record's stored FormID in the output, its type, the
-/// field (NAM1, DESC or EDID) and which of them (from 0), and the bytes written there. --remove adds a topic's list of lines
+/// field (NAM1, DESC, EDID or FULL) and which of them (from 0), and the bytes written there. --remove adds a topic's list of lines
 /// (TIFL) and its count (TIFC).</summary>
 public sealed record TextTarget(uint OutFormId, string Sig, string Field, int Index, byte[] Bytes);
 
 public sealed record EditResult(byte[] Output, List<EditChange> Changes)
 {
-    /// <summary>The --set-text and --rename-editorids edits as made (empty without them).</summary>
+    /// <summary>The --set-text, --rename-editorids and --restore-names edits as made (empty without them).</summary>
     public List<TextTarget> Texts { get; init; } = [];
     /// <summary>A stored FormID of the input as the output stores it (null when the master list stays). The
     /// proof uses it to match the input's gap and check messages, which name stored FormIDs, to the output's.</summary>
@@ -91,6 +97,10 @@ public sealed record EditResult(byte[] Output, List<EditChange> Changes)
     internal RemasteredPlugin? Masters { get; init; }
     /// <summary>--redirect: the links that change, or null.</summary>
     internal LinkRedirect? Redirect { get; init; }
+    /// <summary>--fix-lists: the lists that change, or null.</summary>
+    internal FormListFix? Lists { get; init; }
+    /// <summary>--restore-names: the names that change, or null.</summary>
+    internal NameRestore? Names { get; init; }
     /// <summary>--drop-master: the records with a new number in a link that Mutagen doesn't list. The diff proof compares them in the files.</summary>
     public IReadOnlySet<RecKey> HiddenLinks { get; init; } = new HashSet<RecKey>();
 }
@@ -123,11 +133,12 @@ public static class PluginEdit
     /// masterStyle gives a master's style by name (null = not found, taken as full). --drop-master also needs
     /// inputPath (the same bytes on disk, which Mutagen reads for the FormLink use check) and masterPath (a master's
     /// file by name, null = not found). --remove, --redirect and the edits that renumber need both too, and the folders with the masters. Throws EditRefusedException.</summary>
+    /// <param name="broken">--fix-lists: the broken links `check` reports for the plugin</param>
     public static EditResult Apply(byte[] input, string selfName, Func<string, Style?> masterStyle, EditPlan plan,
-        string? inputPath = null, Func<string, string?>? masterPath = null, IReadOnlyList<string>? folders = null)
+        string? inputPath = null, Func<string, string?>? masterPath = null, IReadOnlyList<string>? folders = null, IReadOnlyList<BrokenLink>? broken = null)
     {
-        if (!plan.SetLight && plan.Texts.Count == 0 && plan.DropMaster == null && plan.Rename == null && plan.Remove.Count == 0 && plan.AddMasters.Count == 0 && !plan.SortMasters && plan.Compact == null && plan.RenumberFrom == null && plan.Redirects.Count == 0)
-            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --add-master, --sort-masters, --compact, --renumber, --set-light, --set-text, --rename-editorids, --redirect or --remove.");
+        if (!plan.SetLight && plan.Texts.Count == 0 && plan.DropMaster == null && plan.Rename == null && plan.Remove.Count == 0 && plan.AddMasters.Count == 0 && !plan.SortMasters && plan.Compact == null && plan.RenumberFrom == null && plan.Redirects.Count == 0 && !plan.FixLists && !plan.RestoreNames)
+            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --add-master, --sort-masters, --compact, --renumber, --set-light, --set-text, --rename-editorids, --restore-names, --fix-lists, --redirect or --remove.");
         var h = ReadHeader(input);
         var ids = new IdMap(selfName, h.Style, h.Masters.Select(m => (m, masterStyle(m) ?? Style.Full)));
         var records = Index(input, h.Size);
@@ -154,6 +165,8 @@ public static class PluginEdit
             : plan.AddMasters.Count == 0 && !plan.SortMasters ? null : MasterList.Plan(inputPath!, plan.AddMasters, plan.SortMasters, masterPath!, folders!);
         var redirect = plan.Redirects.Count == 0 ? null : LinkRedirect.Plan(input, records, ids, plan.Redirects, inputPath!, masterPath!, masterStyle, folders!);
         if (redirect != null) changes.AddRange(redirect.Changes);
+        var lists = !plan.FixLists ? null : FormListFix.Plan(input, records, ids, broken!);
+        if (lists != null) changes.AddRange(lists.Changes);
         Func<uint, uint>? remap = drop != null ? drop.Remap : remastered != null ? remastered.Move : null;
         uint Remapped(uint number) => remap?.Invoke(number) ?? number;
 
@@ -178,12 +191,7 @@ public static class PluginEdit
 
         if (plan.Texts.Count > 0)
         {
-            if ((h.Flags & Flags.Localized) != 0)
-            {
-                var stem = Path.GetFileNameWithoutExtension(selfName);
-                throw new EditRefusedException($"{selfName} is localized: its text lives in Strings\\{stem}_<language>.STRINGS, .DLSTRINGS and .ILSTRINGS, not in the plugin.",
-                    "Edit the line in those string files (for example with xEdit or a strings editor) instead.");
-            }
+            RefuseLocalized(h, selfName, "Edit the line");
             foreach (var t in plan.Texts)
             {
                 var rec = FindTarget(input, records, ids, selfName, t.Record);
@@ -217,6 +225,16 @@ public static class PluginEdit
             changes.Add(new(EditorIdRename.Option[2..], r.Key, $"{r.Rec.Sig} {r.Old} -> {r.New}") { Renamed = (r.Rec.Sig, r.Old, r.New) });
         }
         if (plan.Rename != null) Log.Write($"edit: rename-editorids {plan.Rename}: {renamed.Count} records");
+
+        if (plan.RestoreNames) RefuseLocalized(h, selfName, "Change the names");
+        var names = !plan.RestoreNames ? null : NameRestore.Plan(input, records, ids, h.Masters, masterPath!, masterStyle);
+        foreach (var (rec, t) in names?.Records.Zip(names.Targets) ?? [])
+        {
+            var before = recordEdits.TryGetValue(rec.Offset, out var c) ? c.Body : null;
+            recordEdits[rec.Offset] = new(rec.FormId, b => ReplaceField(before == null ? b : before(b), t.Field, t.Index, t.Bytes));
+            texts.Add(t);
+        }
+        if (names != null) changes.AddRange(names.Changes);
 
         foreach (var (topic, lines) in removal?.ShorterTopics ?? [])
         {
@@ -266,7 +284,7 @@ public static class PluginEdit
             ? (rec, _) =>
             {
                 RecordChange? edit = recordEdits.TryGetValue(rec.Offset, out var c) ? c : null;
-                if ((remastered?.Change(rec) ?? redirect?.Change(rec)) is not { } moved) return edit;
+                if ((remastered?.Change(rec) ?? redirect?.Change(rec) ?? lists?.Change(rec)) is not { } moved) return edit;
                 if (edit?.Body is not { } text) return moved;
                 return moved with { Body = b => text(moved.Body?.Invoke(b) ?? b) };   // the links' places are those of the old body
             }
@@ -297,8 +315,16 @@ public static class PluginEdit
         }
         if (remastered != null) changes.InsertRange(0, newIds ? FormIdChange.Changes(remastered, plan.Compact, plan.SetLight) : MasterList.Changes(remastered, plan.SortMasters));
         var newNames = EditorIdRenamer.InMessages(renamed);
-        if (newIds) newNames = FormIdChange.InMessages(remastered!) is var withIds && newNames is { } names ? m => names(withIds(m)) : withIds;
-        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], Removal = removal, Masters = remastered, Redirect = redirect, HiddenLinks = drop?.Hidden ?? [] };
+        if (newIds) newNames = FormIdChange.InMessages(remastered!) is var withIds && newNames is { } renames ? m => renames(withIds(m)) : withIds;
+        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], Removal = removal, Masters = remastered, Redirect = redirect, Lists = lists, Names = names, HiddenLinks = drop?.Hidden ?? [] };
+    }
+
+    /// <summary>Refuses an edit of text in a localized plugin.</summary>
+    static void RefuseLocalized(Header h, string selfName, string what)
+    {
+        if ((h.Flags & Flags.Localized) == 0) return;
+        throw new EditRefusedException($"{selfName} is localized: its text lives in Strings\\{Path.GetFileNameWithoutExtension(selfName)}_<language>.STRINGS, .DLSTRINGS and .ILSTRINGS, not in the plugin.",
+            $"{what} in those string files (for example with xEdit or a strings editor) instead.");
     }
 
     /// <summary>The files of these masters and of their masters, to any depth, each once. One that isn't found is left out: the
@@ -991,6 +1017,15 @@ public static class PluginEdit
         return (own, head.Style);
     }
 
+    /// <summary>Goes through a master's records, each with the map of its own FormIDs.</summary>
+    internal static void WalkMaster(string master, string path, Func<string, Style?> masterStyle, Action<IdMap, RawFile, RawRecord> onRecord)
+    {
+        var head = RawHeader.Read(path)!;
+        var its = new IdMap(master, head.Style, head.Masters.Select(m => (m, masterStyle(m) ?? Style.Full)));
+        using var f = new RawFile(path);
+        new RawWalker(f, deep: false, (_, _, _) => { }) { OnRecord = r => onRecord(its, f, r) }.Walk();
+    }
+
     /// <summary>Copies every group and record after the header. onRecord returns null to copy the record as is;
     /// onLabel (optional) renumbers the label of a FormID group (types 1, 6, 7, 8, 9 and 10). A group that held
     /// something in the input and holds nothing after the copy is left out; a group that was already empty in the input
@@ -1094,6 +1129,13 @@ public static class PluginEdit
         if ((rec.Flags & Flags.Compressed) == 0) return stored.ToArray();
         return Subrecords.Decompress(stored, out var why)
             ?? throw new EditRefusedException($"{rec.Sig} {rec.FormId:X8} is compressed but {why}.", "Run `sf-mod-check check` on the plugin; the record is damaged.");
+    }
+
+    /// <summary>The same for a record of an open file; empty when it can't be unpacked.</summary>
+    internal static byte[] Body(RawFile f, RawRecord rec)
+    {
+        var stored = f.Span(rec.Offset + 24, (int)rec.Size);
+        return (rec.Flags & Flags.Compressed) == 0 ? stored.ToArray() : Subrecords.Decompress(stored, out _) ?? [];
     }
 
     /// <summary>zlib with the uncompressed size first, as plugins store compressed records.</summary>

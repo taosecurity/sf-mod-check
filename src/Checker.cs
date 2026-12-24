@@ -65,6 +65,8 @@ public sealed class Result
     public string LinksText => $"{Links} links" + (LinksOfAnyType == 0 ? "" : $", {LinksOfAnyType} with no type to test");
     public TimeSpan Elapsed;
     public bool CannotCheckLinks;
+    /// <summary>0.37.0: the links reported as broken, for `edit --fix-lists`.</summary>
+    public readonly List<BrokenLink> BrokenLinks = new();
     /// <summary>Official scenes in the plugin the scenes rule skipped because no quirk list covers their master
     /// (the master isn't in the Data folder), and why.</summary>
     public int ScenesNotChecked;
@@ -573,6 +575,7 @@ public static class Checker
                 // FFFFFFFF in the file means "none"; low IDs vanilla also "links" to are values, not links.
                 if (l.FormKey.ID == 0xFFFFFF || (l.FormKey.ID < 0x800 && SeenInKind(l.Type, "~" + l.FormKey.ID.ToString("X6")))) continue;
                 add("ERROR", "links", $"{Name(from)} links to {l.FormKey}, which doesn't exist (expects {TypeName(l.Type)})");
+                r.BrokenLinks.Add(new(from.FormKey, l.FormKey));
                 continue;
             }
             var allowed = AllowedSigs(l.Type);

@@ -261,12 +261,13 @@ static class MasterList
     }
 
     /// <summary>Refuses a plugin whose numbers can't be read: a master listed twice, or one that isn't found.</summary>
-    internal static void RefuseUnreadable(string self, List<string> masters, Func<string, string?> find)
+    /// <param name="so">what can't be done without it</param>
+    internal static void RefuseUnreadable(string self, List<string> masters, Func<string, string?> find, string so = "its FormIDs can't be renumbered")
     {
         if (masters.GroupBy(m => m, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1) is { } twice)
             throw new EditRefusedException($"{self} lists its master {SafeText.OneLine(twice.Key)} twice, so its FormIDs can be read two ways.", "Take one of the two out in xEdit first.");
         if (masters.Find(m => find(m) == null) is { } missing)
-            throw new EditRefusedException($"{self}'s master {SafeText.OneLine(missing)} isn't found, so its FormIDs can't be renumbered.",
+            throw new EditRefusedException($"{self}'s master {SafeText.OneLine(missing)} isn't found, so {so}.",
                 "Give the folder that holds it with --masters-dir, or --data for the game's Data folder.");
     }
 

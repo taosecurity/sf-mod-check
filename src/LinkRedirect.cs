@@ -158,18 +158,10 @@ sealed class LinkRedirect
         {
             var path = masterPath(master)!;
             if (!EditorIds.Of(path).Contains(name.ToLowerInvariant())) continue;
-            var head = RawHeader.Read(path)!;
-            var its = new IdMap(master, head.Style, head.Masters.Select(m => (m, masterStyle(m) ?? Style.Full)));
-            using var f = new RawFile(path);
-            new RawWalker(f, deep: false, (_, _, _) => { })
+            PluginEdit.WalkMaster(master, path, masterStyle, (its, f, r) =>
             {
-                OnRecord = r =>
-                {
-                    var body = f.Span(r.Offset + 24, (int)r.Size);
-                    if ((r.Flags & Flags.Compressed) != 0) body = Subrecords.Decompress(body, out _);
-                    if (RecordIndex.EditorId(body) is { } edid && edid.Equals(name, StringComparison.OrdinalIgnoreCase)) found.Add(new(PluginEdit.KeyFor(its, r.FormId), r.Sig, edid));
-                },
-            }.Walk();
+                if (RecordIndex.EditorId(PluginEdit.Body(f, r)) is { } edid && edid.Equals(name, StringComparison.OrdinalIgnoreCase)) found.Add(new(PluginEdit.KeyFor(its, r.FormId), r.Sig, edid));
+            });
         }
         return found.DistinctBy(t => t.Key).ToList();
     }

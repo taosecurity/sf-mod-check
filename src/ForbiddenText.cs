@@ -83,7 +83,7 @@ public static class ForbiddenText
 
     // ---- text ----
 
-    static readonly Encoding Cp1252 = CodePagesEncodingProvider.Instance.GetEncoding(1252)!;
+    internal static readonly Encoding Cp1252 = CodePagesEncodingProvider.Instance.GetEncoding(1252)!;
 
     /// <summary>Bytes as text: each valid UTF-8 sequence as its character, any other byte as its Windows-1252 character,
     /// so one text can hold both and no byte is lost.</summary>

@@ -28,7 +28,7 @@ public sealed class EditOutcome
     public List<string> Warnings { get; init; } = [];
     /// <summary>Every warning of the run.</summary>
     public IEnumerable<string> AllWarnings =>
-        [.. Warnings, .. Edit.Links.Select(l => l.ToString()), .. Edit.IdWarnings, .. Edit.Removal?.LossWarning() is { } loss ? [loss] : Array.Empty<string>(), .. Edit.Removal?.Unread.Select(u => u.ToString()) ?? [], .. Edit.Redirect?.Left.Select(l => l.ToString()) ?? []];
+        [.. Warnings, .. Edit.Links.Select(l => l.ToString()), .. Edit.IdWarnings, .. Edit.Removal?.LossWarning() is { } loss ? [loss] : Array.Empty<string>(), .. Edit.Removal?.Unread.Select(u => u.ToString()) ?? [], .. Edit.Redirect?.Left.Select(l => l.ToString()) ?? [], .. Edit.Names?.Left.Select(l => l.ToString()) ?? []];
     /// <summary>The first proof that failed, or null.</summary>
     public ProofResult? Failed => Proof.FirstOrDefault(p => !p.Passed);
 }
@@ -57,7 +57,7 @@ public sealed class DiffAllowance
     /// <summary>(copy --into) Records the new file holds besides the input's: exactly these. The header's count of interior
     /// cells may change with them (the copies proof checks it).</summary>
     public HashSet<RecKey> Added { get; } = [];
-    /// <summary>edit --set-text and --rename-editorids: the records whose text field or EditorID changes, as written.</summary>
+    /// <summary>edit --set-text, --rename-editorids and --restore-names: the records whose text field, EditorID or name changes, as written.</summary>
     public IReadOnlyList<TextTarget> Texts { get; init; } = [];
     /// <summary>Records removed, each with why (clean: "ITM", edit: "--remove"). The records the new file lacks must be exactly these.</summary>
     public Dictionary<RecKey, string> Removed { get; } = [];
@@ -76,6 +76,8 @@ public sealed class DiffAllowance
     /// <summary>Re-proves the Changed records with a second reader, given them and the new file's path; returns the first
     /// problem, or null (clean: each undeleted ref against its master version).</summary>
     public Func<IReadOnlyDictionary<RecKey, string>, string, RecordIndex, string?>? ReproveChanged { get; init; }
+    /// <summary>(edit --fix-lists) Those among them that get fewer fields: ReproveChanged also looks at their Texts.</summary>
+    public HashSet<RecKey> TextsReproved { get; } = [];
     /// <summary>(clean) Records Mutagen can't read, by type and stored FormID: hidden from the field compare's reads
     /// (DiffFields.Apply); one that changed is never compared, so it stays a change no fix makes.</summary>
     public IReadOnlySet<(string Sig, uint FormId)>? Masked { get; init; }
@@ -90,15 +92,15 @@ public sealed class DiffAllowance
     /// <summary>What the messages call a change ("edit" or "fix"), as in "no edit touches it".</summary>
     public string Word { get; init; } = "edit";
 
-    /// <summary>edit's rules: --set-light, --drop-master, the --set-text targets, the new EditorIDs, the records of --remove, the new master list, the new IDs and the links of --redirect.</summary>
-    public static DiffAllowance ForEdit(EditPlan plan, EditResult result)
+    /// <summary>edit's rules: --set-light, --drop-master, the --set-text targets, the new EditorIDs, the records of --remove, the new master list, the new IDs, the links of --redirect and the lists of --fix-lists.</summary>
+    public static DiffAllowance ForEdit(EditPlan plan, EditResult result, Func<string, Style?> masterStyle)
     {
         var a = new DiffAllowance { SetLight = plan.SetLight, Texts = result.Texts, HeaderCounts = result.Removal != null || result.Masters?.NewNextId != null, NewIds = result.Masters?.NewIds, NextId = result.Masters?.NewNextId, InteriorsRemoved = result.Removal?.TakesInteriors == true,
-            NumbersMoved = result.Masters?.Moves == true, MasterOrder = result.Masters?.NewMasters, ReproveChanged = result.Redirect is { } redirect ? (_, file, _) => redirect.Problem(file, result.Texts) : result.Masters == null ? null : (_, _, _) => null };
+            NumbersMoved = result.Masters?.Moves == true, MasterOrder = result.Masters?.NewMasters, ReproveChanged = result.Redirect is { } redirect ? (_, file, _) => redirect.Problem(file, result.Texts) : result.Lists is { } lists ? (_, file, _) => lists.Problem(file, result.Texts, masterStyle) : result.Masters == null ? null : (_, _, _) => null };
         foreach (var r in result.Removal?.Removed ?? []) a.Removed[result.Removal!.DiffKey(r.Rec)] = RecordRemoval.Option;
         if (plan.DropMaster != null) a.MastersRemoved.Add(plan.DropMaster);
         a.HiddenLinks.UnionWith(result.HiddenLinks);
-        return result.Masters?.Allow(a) ?? result.Redirect?.Allow(a) ?? a;
+        return result.Masters?.Allow(a) ?? result.Redirect?.Allow(a) ?? result.Lists?.Allow(a) ?? a;
     }
 }
 
@@ -221,18 +223,22 @@ public static class EditProof
         var dirs = MasterDirs(readFrom, mastersDirs, pluginDir);
         var find = MasterFinder(dirs);
         var bytes = File.ReadAllBytes(readFrom);
-        var result = PluginEdit.Apply(bytes, name, m => find(m) is { } p ? RawHeader.Read(p)?.Style : null, plan, readFrom, find, dirs);
-
-        // the input's side of gap and check first: if they can't run, nothing is written
+        Style? StyleOf(string master) => find(master) is { } p ? RawHeader.Read(p)?.Style : null;
         // check searches these before the Data folder (it adds the Data folder itself)
         var masterOnly = mastersDirs.Count > 0 ? mastersDirs.Select(Path.GetFullPath).ToList() : [Path.GetDirectoryName(readFrom)!];
+        var found = plan.FixLists ? CheckRun(readFrom, dataDir, masterOnly, dataIsOwnFolder) : null;
+        if (found?.CannotCheckLinks == true)
+            throw new EditRefusedException($"{SafeText.OneLine(name)}'s links can't be checked, so its broken list entries aren't known: {found.Findings.Last(f => f.Severity == "ERROR").Text}.", "Give the folder that holds its masters with --masters-dir, or --data for the game's Data folder.");
+        var result = PluginEdit.Apply(bytes, name, StyleOf, plan, readFrom, find, dirs, found?.BrokenLinks);
+
+        // the input's side of gap and check first: if they can't run, nothing is written
         GapCheck.Result gapIn;
         try { gapIn = GapCheck.Check(readFrom, dirs); }
         catch (GapCheck.MasterNotFoundException e)
         {
             throw new EditRefusedException($"The proof can't run: {e.Message}.", "Give the folder that holds it with --masters-dir, or --data for the game's Data folder.");
         }
-        var checkIn = CheckErrors(readFrom, dataDir, masterOnly, dataIsOwnFolder);
+        var checkIn = found != null ? ErrorsOf(found) : CheckErrors(readFrom, dataDir, masterOnly, dataIsOwnFolder);
 
         var written = CorruptForTest?.Invoke((byte[])result.Output.Clone()) ?? result.Output;
         var outcome = new EditOutcome { Input = inFull, Out = outFull, Edit = result, Warnings = NameWarnings(readFrom, outName) };
@@ -245,10 +251,15 @@ public static class EditProof
             // temporary copy under the input's name (its own new folder), deleted as soon as the diff is done
             outcome.Proof.Add(Guard("diff", () =>
             {
-                var allow = DiffAllowance.ForEdit(plan, result);
+                var allow = DiffAllowance.ForEdit(plan, result, StyleOf);
                 ProofResult Diff(string file)
                 {
                     var diff = DiffProof(readFrom, file, allow, find);
+                    if (diff.Passed && result.Names is { } names)
+                    {
+                        using var game = DataFolder.MastersFor(pluginDir, masterOnly);
+                        if (names.Problem(file, game) is { } other) return new("diff", false, other);
+                    }
                     return diff.Passed && result.Masters is { Moves: true } m && CopyProof.Renumbered(m, file, x => RawHeader.Read(find(x)!)!.Style, result.Texts) is { } wrong ? new("diff", false, wrong) : diff;
                 }
                 if (outName.Equals(name, PathCase)) return Diff(tmp);
@@ -256,7 +267,7 @@ public static class EditProof
                 try { return Diff(asInput); }
                 finally { PluginEdit.DeleteTemp(asInput); }
             }));
-            outcome.Proof.Add(Guard("gap", () => GapProof(gapIn, tmp, dirs, name, outName, result.Remap, newNames: result.NewNames, compareWith: result.Masters?.Masters)));
+            outcome.Proof.Add(Guard("gap", () => GapProof(gapIn, tmp, dirs, name, outName, result.Remap, result.Lists is { } lists ? w => lists.Intended(w, gapIn.Warnings) : null, newNames: result.NewNames, compareWith: result.Masters?.Masters)));
             outcome.Proof.Add(Guard("check", () => CheckProof(checkIn, tmp, dataDir, dataIsOwnFolder, masterOnly, name, outName, result.Remap, newNames: result.NewNames)));
             foreach (var p in outcome.Proof) Log.Write($"edit: proof {p.Name}: {(p.Passed ? "passed" : "FAILED")}: {p.Reason}");
             if (outcome.Failed == null)
@@ -283,14 +294,15 @@ public static class EditProof
     }
 
     /// <summary>What Mutagen calls the field of a target.</summary>
-    internal static string MutagenName(TextTarget t) => t.Field switch { "EDID" => "EditorID", "NAM1" => "Responses", "TIFL" => "TopicInfoList", "TIFC" => "TIFC", _ => "Description" };
+    internal static string MutagenName(TextTarget t) => t.Field switch { "EDID" => "EditorID", "NAM1" => "Responses", "TIFL" => "TopicInfoList", "TIFC" => "TIFC",
+        "FULL" => t.Sig switch { "REFR" => "MapMarker", "GBFM" or "PNDT" or "STDT" => "Components", _ => "Name" }, _ => "Description" };
 
     static string Shown(RecKey k, RecInfo r, string self) =>
         $"{r.Sig} {(r.EditorId is { Length: > 0 } e ? SafeText.OneLine(e) + " " : "")}[{k.Local:X6}:{(k.Own ? self : k.File)}]";
 
     /// <summary>diff: the header changes only as the allowance says, no record is added or renumbered, the records
     /// removed are exactly the allowance's (each re-proved from the input's bytes), and the only records whose fields
-    /// change are the --set-text targets and the renamed ones, in that one field. Records whose bytes change but whose fields are all equal
+    /// change are the --set-text targets, the renamed ones and those with a restored name, in that one field. Records whose bytes change but whose fields are all equal
     /// (noise) are allowed only with a removed master (its renumbering), and for a --set-text target.</summary>
     internal static ProofResult DiffProof(string inFull, string tmp, DiffAllowance allow, Func<string, string?> find)
     {
@@ -374,7 +386,7 @@ public static class EditProof
         // code review round 3: a --set-text target the diff saw no change in must already hold the new text (a new EditorID the same)
         foreach (var (key, t) in targets)
         {
-            if (seen.Contains(key)) continue;
+            if (seen.Contains(key) || allow.TextsReproved.Contains(key)) continue;
             if (!newIx.Records.TryGetValue(key, out var n) || !oldIx.Records.TryGetValue(key, out var o))
                 return new("diff", false, $"the {(t[0].Field == "EDID" ? "renamed record" : "--set-text target")} {t[0].Sig} {t[0].OutFormId:X8} isn't in the new file");
             if (RawTextProblem(oldBytes, o, newBytes, n, t, allow.Renumbering || allow.Changed.ContainsKey(key)) is { } why)
@@ -719,9 +731,12 @@ public static class EditProof
                                 (intended > 0 ? $"all in the input too but {intended} the fixes make on purpose)" : "all in the input too)"));
     }
 
-    internal static List<string> CheckErrors(string plugin, string dataDir, List<string> mastersDirs, bool own) =>
-        Checker.Run(new Options { Plugin = plugin, DataDir = dataDir, DataIsOwnFolder = own, MastersDirs = mastersDirs, NoAssets = true, MaxPerCheck = int.MaxValue })
-            .Findings.Where(f => f.Severity == "ERROR").Select(f => f.Check + ": " + f.Text).ToList();
+    internal static List<string> CheckErrors(string plugin, string dataDir, List<string> mastersDirs, bool own) => ErrorsOf(CheckRun(plugin, dataDir, mastersDirs, own));
+
+    static Result CheckRun(string plugin, string dataDir, List<string> mastersDirs, bool own) =>
+        Checker.Run(new Options { Plugin = plugin, DataDir = dataDir, DataIsOwnFolder = own, MastersDirs = mastersDirs, NoAssets = true, MaxPerCheck = int.MaxValue });
+
+    static List<string> ErrorsOf(Result r) => r.Findings.Where(f => f.Severity == "ERROR").Select(f => f.Check + ": " + f.Text).ToList();
 
     internal static ProofResult CheckProof(List<string> before, string tmp, string dataDir, bool own, List<string> mastersDirs, string name, string outName, Func<uint, uint>? remap, Func<string, bool>? alsoKnown = null, Func<string, string>? newNames = null)
     {
