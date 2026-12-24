@@ -211,6 +211,18 @@ public class TextTableTests
         Assert.DoesNotContain("WARNING", stdout);
     }
 
+    /// <summary>Some texts have the same bytes in Windows-1252 as other letters have in UTF-8 (an accented capital before three dots). The proof
+    /// compares the bytes, so such a translation is kept.</summary>
+    [Theory]
+    [InlineData("TERMINÉ…")]
+    [InlineData("Spaß…")]
+    public void A_text_whose_bytes_are_also_utf8_is_kept(string text)
+    {
+        using var game = Rock(Utf8("Rock"));
+        Ok(game, "--import-text", Write(game, ("000800:Mod.esm", "FULL", 1, "Rock", text), ("000801:Mod.esm", "FULL", 1, "Leaf", "Blatt")));
+        Assert.Equal([.. Windows.GetBytes(text), 0], Held(New(game), "M_Rock", "FULL").Single());
+    }
+
     /// <summary>One letter that Windows-1252 doesn't have makes every new text UTF-8, so that the plugin doesn't mix the two, with a WARNING.</summary>
     [Fact]
     public void A_letter_windows_1252_lacks_makes_the_new_texts_utf8()

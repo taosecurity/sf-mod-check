@@ -17,7 +17,7 @@ sealed class TextImport
     /// <summary>The rows without a translation, and those whose translation is the original.</summary>
     int empty, same;
     readonly string file;
-    Dictionary<(FormKey, string, int), string> due = [];   // every text of the changed records as it must be in the new file
+    Dictionary<(FormKey, string, int), byte[]> due = [];   // every text of the changed records as it must be stored in the new file
 
     TextImport(string table) => file = SafeText.OneLine(Path.GetFileName(table));
 
@@ -115,12 +115,12 @@ sealed class TextImport
     {
         var windows = changes.All(c => Fits(c.Text));
         if (!windows) Warning = AsUtf8(changes.Count(c => !Fits(c.Text)));
-        due = places.ToDictionary(p => p.Key, p => p.Value.Text);
+        due = places.ToDictionary(p => p.Key, p => p.Value.Data);
         Changes.Add(new(Option[2..], null, $"{changes.Count} text{(changes.Count == 1 ? "" : "s")} from {file}; {empty} row{(empty == 1 ? "" : "s")} without a translation, {same} with one that is the original"));
         foreach (var (place, text) in changes)
         {
             byte[] bytes = [.. (windows ? Windows : Encoding.UTF8).GetBytes(text), 0];
-            due[place.Id] = text;
+            due[place.Id] = bytes;
             Targets.Add(new(place.Rec.FormId, place.Rec.Sig, place.Field, place.Number - 1, bytes) { Members = place.Members });
             Records.Add(place.Rec);
             Changes.Add(new(Option[2..], place.Key.ToString(), $"{place.Shown} {place.Field} {place.Number}: \"{SafeText.OneLine(place.Text)}\" -> \"{SafeText.OneLine(text)}\"")
@@ -135,12 +135,13 @@ sealed class TextImport
     public string? Problem(string path, MasterSet game, Func<string, Style?> masterStyle)
     {
         var keys = due.Keys.Select(k => k.Item1).ToHashSet();
-        var now = TextPlaces.Find(path, File.ReadAllBytes(path), game, masterStyle, (_, key) => keys.Contains(key)).Sure.ToDictionary(p => p.Id, p => p.Text);
-        foreach (var (id, text) in due)
+        var now = TextPlaces.Find(path, File.ReadAllBytes(path), game, masterStyle, (_, key) => keys.Contains(key)).Sure.ToDictionary(p => p.Id);
+        foreach (var (id, bytes) in due)
         {
             var name = $"{SafeText.OneLine(id.Item1.ToString())} {id.Item2} {id.Item3}";
             if (!now.TryGetValue(id, out var its)) return $"the text of {name} isn't found in the new file";
-            if (its != text) return $"the text of {name} reads {Quoted(its)} in the new file, not {Quoted(text)}";
+            // the bytes, because some are a text in Windows-1252 and another one in UTF-8 (an accented capital before three dots)
+            if (!its.Data.AsSpan().SequenceEqual(bytes)) return $"the text of {name} reads {Quoted(its.Text)} in the new file, not {Quoted(TextPlaces.Decode(bytes))}";
         }
         Log.Write($"edit: import-text: second reader: {due.Count} texts of {keys.Count} records are as they should be");
         return null;
