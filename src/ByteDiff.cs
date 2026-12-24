@@ -88,8 +88,6 @@ public static class ByteDiff
 {
     const int Batch = 2000;
     public const int MaxChanges = 20;
-    /// <summary>--max when it isn't given: rows of each list.</summary>
-    public const int DefaultMax = 20;
 
     public static ByteDiffResult Run(ByteDiffSettings s)
     {

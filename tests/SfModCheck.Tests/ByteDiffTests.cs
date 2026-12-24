@@ -473,11 +473,13 @@ public class ByteDiffTests
         var b = f.Write("b", "BdMod.esm", 1, ["BdLib.esm"], Top("FLST", List(0x00000800, "L", 0xFE000801, 0x00000800)));
         var r = Diff(f, a, b, "--raw");
         Assert.Equal((0, "RESULT: NO DIFFERENCES (1 record compared, 1 with no difference found, 0 differ)"), (r.Code, ExeTests.ResultLine(r.Out)));
+        // with the new build's master for both, the old build's links name other records
+        Assert.True(ByteDiff.Run(new(a, b, m => RawHeader.Read(Path.Combine(Path.GetDirectoryName(b)!, m)))).ContentDiffers);
     }
 
     [Theory]
     [InlineData("--copies goes with --raw", "--copies")]
-    [InlineData("--max goes with --raw", "--max", "5")]
+    [InlineData("--max goes with --raw or --renamed", "--max", "5")]
     [InlineData("--prefix goes with --copies", "--raw", "--prefix", "New_")]
     [InlineData("--only-pairs compares only the records given with --pair", "--raw", "--copies", "--only-pairs")]
     [InlineData("--pair needs an original and its copy, as OLD=NEW", "--raw", "--copies", "--pair", "Thing")]
