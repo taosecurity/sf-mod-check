@@ -29,7 +29,7 @@ public sealed record PIns(byte Op, PV[] Args, PV[]? Extra = null)
 public sealed record PFn(string Name, string Ret = "None", (string Name, string Type)[]? Params = null,
                          (string Name, string Type)[]? Locals = null, PIns[]? Code = null, byte Flags = 0);
 
-public sealed record PProp(string Name, string Type, string? AutoVar = null, PFn? Get = null, PFn? Set = null);
+public sealed record PProp(string Name, string Type, string? AutoVar = null, PFn? Get = null, PFn? Set = null, bool Mandatory = false);
 
 public sealed record PObj(string Name, string Parent = "", (string Name, string Type, PV Value)[]? Vars = null,
                           PProp[]? Props = null, (string State, PFn[] Fns)[]? States = null,
@@ -83,7 +83,10 @@ public static class PexBytes
             foreach (var (o, s, f) in fns) { S(o); S(s); S(f); w.Write((byte)0); w.Write((ushort)1); w.Write((ushort)7); }
             w.Write((ushort)0); w.Write((ushort)0);
         }
-        w.Write((ushort)1); S("hidden"); w.Write((byte)0);   // one user flag
+        // one user flag, and the Mandatory one (the game's bit, 5) when a property has it
+        var mandatory = objects.Any(o => (o.Props ?? []).Any(p => p.Mandatory));
+        w.Write((ushort)(mandatory ? 2 : 1)); S("hidden"); w.Write((byte)0);
+        if (mandatory) { S("mandatory"); w.Write((byte)5); }
         w.Write((ushort)objects.Length);
         foreach (var o in objects)
         {
@@ -104,7 +107,7 @@ public static class PexBytes
             var props = o.Props ?? []; w.Write((ushort)props.Length);
             foreach (var p in props)
             {
-                S(p.Name); S(p.Type); S(""); w.Write(0u);
+                S(p.Name); S(p.Type); S(""); w.Write(p.Mandatory ? 1u << 5 : 0u);
                 byte fl = (byte)(p.AutoVar != null ? 7 : (p.Get != null ? 1 : 0) | (p.Set != null ? 2 : 0));
                 w.Write(fl);
                 if (p.AutoVar != null) S(p.AutoVar);

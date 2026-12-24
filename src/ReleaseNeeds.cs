@@ -13,7 +13,7 @@
 //                      as the earlier Python check maps them.
 //   3. plugin-check    Checker.Run on every zip plugin, the zips' plugin folders searched for masters first, without
 //                      the assets check (step 1 does it with the right folders, so no script is reported twice).
-//                      quest-fragment-cast runs here too (0.36.0), on the scripts step 1 finds.
+//                      quest-fragment-cast (0.36.0) and script-property (0.37.0) run here too, on the scripts step 1 finds.
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -63,7 +63,7 @@ public static class ReleaseNeeds
     /// paths already reported missing (not reported again by DMMDeps).</summary>
     internal sealed record PluginScripts(HashSet<string> Names, HashSet<string> Reported)
     {
-        /// <summary>Reads a compiled script for the plugin check's quest-fragment-cast (0.36.0). Null when step 1 stopped
+        /// <summary>Reads a compiled script for the plugin check's quest-fragment-cast and script-property. Null when step 1 stopped
         /// before the archives were known, which has its own finding.</summary>
         public Func<string, (PexFile? Pex, string? Problem)>? Read { get; set; }
     }

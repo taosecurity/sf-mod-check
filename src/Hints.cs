@@ -86,6 +86,13 @@ public static class Hints
             "open the quest's Scripts tab and add the script the fragment expects, or give the quest its own fragments " +
             "that use the script it has, and compile them. A WARNING means the fragment tests the cast first or never " +
             "calls through it. A NOTE names quests that weren't checked because a script couldn't be found or read.",
+        ["script-property"] =
+            "A record gives its script a value the script can't use, or leaves out one it needs. The compiled script (.pex) " +
+            "decides, so first make sure it is the current one. CK: open the record, select the script and click " +
+            "Properties, then fill the property again with the right kind of form (an alias must exist in the quest). xEdit: " +
+            "a value for a property the script no longer has can be removed from the script's entry in the record's VMAD. " +
+            "An ERROR means the script uses a property that stays empty. A Mandatory property with no value is empty (None, 0 or False) in the game. A NOTE " +
+            "names records that weren't fully checked because a script couldn't be found or read.",
         ["topic-info-list"] =
             "A topic's list of lines names lines that sit under another topic. This happens when a tool or script copies a " +
             "topic and keeps the original's list. Every topic in Starfield.esm lists only its own lines. If a tool wrote the " +

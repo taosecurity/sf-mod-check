@@ -24,7 +24,10 @@ plugin that was OK in 0.35.1, with exit code 1: `quest-fragment-cast` (a stage f
 doesn't carry: ERROR; a WARNING when the fragment tests the cast first or never calls through it; a NOTE when a script
 couldn't be read), `topic-info-list` (ERROR: a dialogue topic's list of lines names another topic's lines) and, as a WARNING
 that leaves exit code 0, `topic-group-shared` (a group header with lines of its own still links a master's shared
-line). It is a command-line cousin of part of
+line). Since 0.37.0 `script-property` compares the values a record gives its scripts' properties with the compiled
+scripts: a value of the wrong type is an ERROR (a WARNING when the script doesn't use the property), so a plugin that
+was OK in 0.36.1 can FAIL; a value for a property the script doesn't have and an unfilled Mandatory property are
+WARNINGs, and a script that couldn't be read is a NOTE. It is a command-line cousin of part of
 xEdit's "Check for Errors".
 
 Use it when someone has made or changed a mod and wants to know whether the plugin is sound before they play it or
@@ -38,8 +41,8 @@ building it). Use it when mods may be fighting over the same records, or after a
 Its third command, `sf-mod-check release <zip>`, checks the release zip a mod author is about to upload (Nexus, Bethesda
 Creations or a friend) and prints OK or FAIL: plugin names the game drops, scripts and files the mod needs that the zip
 lacks, sound files packed so the game plays them silent, and the `check` checks on every plugin in the zip. Use it as
-the last step before an upload. Since 0.36.0 it runs `quest-fragment-cast` too, so a zip that passed in 0.35.1 can now
-FAIL; the two quest-stage WARNING rules still run only in `check`. The same goes for `triage`, where an ERROR is a LOOK.
+the last step before an upload. Since 0.36.0 it runs `quest-fragment-cast` too, and since 0.37.0 `script-property`, so a zip that passed before can
+now FAIL; the two quest-stage WARNING rules still run only in `check`. The same goes for `triage`, where an ERROR is a LOOK.
 
 Its fourth command, `sf-mod-check triage <mod>`, looks over someone else's mod (a downloaded .zip, .7z or .rar, a
 folder, or one plugin) before it is installed or rebuilt, and writes one report (HTML, text and JSON): every file with

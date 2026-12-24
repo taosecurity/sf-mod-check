@@ -37,7 +37,7 @@ public sealed class Options
     /// <summary>Skip the assets check (0.6.0; package-check passes it: it checks staged scripts itself, and its
     /// masters folder holds plugins only, not their archives).</summary>
     public bool NoAssets;
-    /// <summary>With NoAssets, where the caller (release, triage) finds compiled scripts, so quest-fragment-cast still runs
+    /// <summary>With NoAssets, where the caller (release, triage) finds compiled scripts, so quest-fragment-cast and script-property still run
     /// (0.36.0): the script, or null with the reason. Null = the check is skipped with the assets.</summary>
     public Func<string, (PexFile? Pex, string? Problem)>? Scripts;
     /// <summary>INI files read after Starfield.ini and StarfieldCustom.ini for the archive lists (--ini).</summary>
@@ -403,6 +403,7 @@ public static class Checker
                     }
                 }
                 foreach (var l in own) { links.Add((rec, l)); targets.Add(K(l.FormKey)); }
+                foreach (var l in ScriptStructLinks.Of(rec)) targets.Add(K(l.FormKey));   // 0.37.0: for the script-property check, which names them itself
             }
         }
         catch (Exception e) when (Fatal.Recoverable(e)) { add("ERROR", "read", $"Mutagen stopped reading the plugin: {e.GetType().Name}: {e.Message}"); }
@@ -691,12 +692,37 @@ public static class Checker
         Stage($"itm: {itms.Count} of {overrides.Count} overrides identical to master{(IsOfficial(self) ? " (official plugin: count only)" : "")}");
         if (Environment.GetEnvironmentVariable("SFMODCHECK_TIMING") == "1") Console.Error.WriteLine($"itm: {overrides.Count} overrides, {itms.Count} ITM, {itmSw.Elapsed.TotalSeconds:F2} s");
 
+        // 7c. (0.37.0) the values the records give their scripts' properties (ScriptProperties.cs)
+        void CheckScriptProperties(Func<string, (PexFile? Pex, string? Problem)> read)
+        {
+            try
+            {
+                var own = new Dictionary<FormKey, IMajorRecordGetter>();
+                foreach (var rec in records) own.TryAdd(rec.FormKey, rec);
+                IEnumerable<IMajorRecordGetter> Copies(IMajorRecordGetter rec) =>
+                    game.LinkCache.ResolveAll(rec.FormKey, rec.Registration.GetterType).Where(c => !ReferenceEquals(c, rec));
+                new ScriptProperties(new(
+                    fk => found.GetValueOrDefault(K(fk))?.Sig, QuestOf, Copies,
+                    // a master's placed objects aren't looked up: finding one makes Mutagen index every such record of the game
+                    fk => own.GetValueOrDefault(fk) ?? (found.GetValueOrDefault(K(fk))?.Sig is { } sig && sig is not ("REFR" or "ACHR") && GetterOf(sig) is { } type
+                        && game.LinkCache.TryResolve(fk, type, out var theirs) ? theirs : null)), read)
+                    .Check(records, IsOfficial(self), Name, add);
+            }
+            catch (Exception e) when (Fatal.Recoverable(e))
+            {
+                add("WARNING", "script-property", $"the check of the script properties stopped ({e.GetType().Name}: {SafeText.OneLine(e.Message)}), so they were not checked or only partly checked");
+                Log.Write($"script properties: stopped ({e})");
+            }
+            Stage("script properties");
+        }
+
         // 6. assets (0.6.0): attached scripts and model paths must be a loose file or in an archive that loads (the
         // plugin's and its masters' "<name> - *.ba2", and the INIs' archive lists)
         if (o.NoAssets)
         {
             Log.Write("assets: skipped (--no-assets)");
             Log.Write("quest stages: skipped (--no-assets: the check reads the plugin's scripts)");
+            if (o.Scripts is { } readScript) CheckScriptProperties(readScript);
             if (o.Scripts is { } scripts && mod is IStarfieldModGetter castMod)
                 try { QuestFragmentCasts.Check(castMod, fk => game.LinkCache.ResolveAll<IQuestGetter>(fk), scripts, Name, add); }
                 catch (Exception e) when (Fatal.Recoverable(e))
@@ -746,11 +772,12 @@ public static class Checker
             // 7b. (0.36.0) stage fragments that cast the quest to a script it doesn't carry (QuestFragmentCasts.cs)
             QuestFragmentCasts.Check(questMod, fk => game.LinkCache.ResolveAll<IQuestGetter>(fk), source.Get, Name, add);
             Stage("quest fragment casts");
+            CheckScriptProperties(source.Get);
         }
         catch (Exception e) when (Fatal.Recoverable(e))
         {
             var why = $"{e.GetType().Name}: {SafeText.OneLine(e.Message)}";
-            add("WARNING", "quest-stage-unset", $"the quest-stage check stopped ({why}), so quest stages and stage fragments were not checked or only partly checked");
+            add("WARNING", "quest-stage-unset", $"the quest-stage check stopped ({why}), so quest stages, stage fragments and script properties were not checked or only partly checked");
             Log.Write($"quest stages: stopped ({e})");
         }
     }
@@ -956,6 +983,17 @@ public static class Checker
         if (t.IsAssignableFrom(typeof(IStarfieldMajorRecordGetter))) return null;
         var derived = t.Assembly.GetTypes().Where(x => x.IsInterface && t.IsAssignableFrom(x)).SelectMany(x => SigsOf(x) ?? []).ToHashSet();
         return derived.Count > 0 ? derived : null;
+    }
+
+    static readonly Dictionary<string, Type?> getterCache = new();
+
+    /// <summary>Mutagen's type for a record type: the broadest one with only that signature, or null.</summary>
+    static Type? GetterOf(string sig)
+    {
+        lock (getterCache)
+            return getterCache.TryGetValue(sig, out var t) ? t : getterCache[sig] = typeof(IStarfieldModGetter).Assembly.GetTypes()
+                .Where(x => x.IsInterface && x.Name.EndsWith("Getter", StringComparison.Ordinal) && typeof(IStarfieldMajorRecordGetter).IsAssignableFrom(x) && SigsOf(x) is { Count: 1 } s && s.Contains(sig))
+                .MinBy(x => x.GetInterfaces().Length);
     }
 
     internal static HashSet<string>? SigsOf(Type t)

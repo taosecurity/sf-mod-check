@@ -4,7 +4,7 @@
 //               against the flag's limit, record counts, text that isn't valid UTF-8 (raw read, no Mutagen)
 //   records     added, overridden and deleted, by record type and by the plugin each override's record comes from (raw)
 //   check       sfmodcheck's own checks (Checker.Run without the assets step): ITMs (Overrides.FindItms), links, ids...,
-//               and quest-fragment-cast on the mod's scripts and the game's (0.36.0)
+//               and quest-fragment-cast (0.36.0) and script-property (0.37.0) on the mod's scripts and the game's
 //               ERRORs become LOOK lines and WARNINGs NOTE lines, one per check with a count; every line in a table
 //   comparison  the official masters plus the mod in one load order, ConflictAnalyzer limited to the mod's records:
 //               official changes the mod undoes (a later official master changed a record the mod overrides from an
@@ -987,7 +987,7 @@ public static class TriagePlugins
         return (have, pex => have.ContainsKey(pex) ? null : AssetIndex.ConsoleOnly(console.Where(x => x.Names.Contains(pex)).Select(x => x.Archive)));
     }
 
-    /// <summary>Reads a compiled script for quest-fragment-cast (0.36.0): the mod's own copy, else the game's archives'.
+    /// <summary>Reads a compiled script for quest-fragment-cast and script-property: the mod's own copy, else the game's archives'.
     /// Each script is read once, and nothing is listed until the first one is asked for.</summary>
     static Func<string, (PexFile? Pex, string? Problem)> ScriptReader(TriageContext c, List<Facts> facts)
     {

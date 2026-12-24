@@ -158,6 +158,29 @@ public class TriagePluginsTests
         Assert.DoesNotContain(CastRun(game, "SFM:Base", loose), x => x.Text.Contains("quest-fragment-cast"));
     }
 
+    /// <summary>0.37.0: script-property runs here too, on the mod's own scripts.</summary>
+    [Fact]
+    public void A_script_property_with_a_value_of_the_wrong_type_is_a_look()
+    {
+        using var game = new Game();
+        game.Mod("TrProp.esm", (m, _) =>
+        {
+            var item = m.MiscItems.AddNew("TrP_Item");
+            var value = new ScriptObjectProperty { Name = "Prop" };
+            value.Object.SetTo(m.Globals.AddNew("TrP_Glob").FormKey);
+            var script = new ScriptEntry { Name = "SFM:Prop" };
+            script.Properties.Add(value);
+            item.VirtualMachineAdapter = new VirtualMachineAdapter();
+            item.VirtualMachineAdapter.Scripts.Add(script);
+        });
+        var dir = Path.Combine(game.ModDir, "Scripts", "SFM");
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir, "Prop.pex"), PexBytes.Build([new PObj("SFM:Prop", "MiscObject",
+            Props: [new PProp("Prop", "Keyword", AutoVar: "::Prop_var")], States: [("", [new PFn("Run", Code: [PIns.Return(PV.Id("::Prop_var"))])])])]));
+        var look = One(Run(game.Context()), TriageLevel.Look, "trprop.esm", "1 error in its script-property check");
+        Assert.Contains("Prop is declared Keyword, but the value is ", look.Text);
+    }
+
     [Fact]
     public void A_fragment_script_found_nowhere_is_noted_as_not_checked()
     {

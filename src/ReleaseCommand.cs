@@ -145,8 +145,8 @@ public static class ReleaseCommand
         "  so the sound is silent; sound-bank-manifest-missing (WARNING) a bank of the mod's own has no <bank id>.json beside\n" +
         "  it; sound-bank-name and music-track-silent (NOTE). --accept takes sound-event-missing and\n" +
         "  sound-bank-manifest-missing (the detail is the event's GUID in braces, or the bank's path under Data).\n" +
-        "  Plugin rules: an ERROR of the check command's rules is a PROBLEM, quest-fragment-cast included (0.36.0); the two\n" +
-        "  quest-stage WARNING rules run only in check.";
+        "  Plugin rules: an ERROR of the check command's rules is a PROBLEM, quest-fragment-cast (0.36.0) and\n" +
+        "  script-property (0.37.0) included; the two quest-stage WARNING rules run only in check.";
 
     public static readonly CommandSpec Spec = new("release", "Check a mod's release zip before you upload it.")
     {

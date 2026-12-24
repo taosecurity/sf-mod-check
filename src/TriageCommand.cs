@@ -291,8 +291,8 @@ public static class TriageCommand
         "  --fail-on-replaced <text file>  fail (exit 1) when the mod replaces one of the game's own files and this text\n" +
         "            file, such as the mod's description, doesn't name it, or when something couldn't be compared. A script\n" +
         "            is named by its name, any other file by its file name. It also writes <mod>-triage-replaced.json.\n" +
-        "  An ERROR of the check command's rules is a LOOK, quest-fragment-cast included (0.36.0); the two quest-stage\n" +
-        "  WARNING rules run only in check.";
+        "  An ERROR of the check command's rules is a LOOK, quest-fragment-cast (0.36.0) and script-property\n" +
+        "  (0.37.0) included; the two quest-stage WARNING rules run only in check.";
 
     /// <summary>The file name endings KindOf knows: what triage, diff and release --moved-since take besides a folder.</summary>
     public static readonly string[] InputExtensions = [".esm", ".esp", ".esl", ".zip", ".7z", ".rar"];

@@ -12,14 +12,17 @@ static class ScriptStructLinks
     /// <summary>Every non-null link held in a struct member of the record's scripts (record, fragment and alias scripts). Every
     /// script-holding record type counts: plain scripted records, quests, dialogue lines, scenes, packages, perks and
     /// terminal menus each have their own adapter type, all of them an IAVirtualMachineAdapterGetter.</summary>
-    public static IEnumerable<IFormLinkGetter> Of(IMajorRecordGetter rec)
+    public static IEnumerable<IFormLinkGetter> Of(IMajorRecordGetter rec) => Entries(rec).SelectMany(e => InScript(e.Entry));
+
+    /// <summary>Every script of a record with where it is: "" for an attached one, "fragments", or "alias 5".</summary>
+    public static IEnumerable<(IScriptEntryGetter Entry, string Place)> Entries(IMajorRecordGetter rec)
     {
         if (rec is not IHaveVirtualMachineAdapterGetter { VirtualMachineAdapter: { } vm }) yield break;
-        foreach (var s in vm.Scripts) foreach (var l in InScript(s)) yield return l;
+        foreach (var s in vm.Scripts) yield return (s, "");
         // the fragment script (QF_, TIF_, SF_, PF_, PRKF_, TMF_ ...) has its own properties
-        if (Fragment(vm) is { } frag) foreach (var l in InScript(frag)) yield return l;
+        if (Fragment(vm) is { } frag) yield return (frag, "fragments");
         if (vm is IQuestAdapterGetter q)
-            foreach (var a in q.Aliases) foreach (var s in a.Scripts) foreach (var l in InScript(s)) yield return l;
+            foreach (var a in q.Aliases) foreach (var s in a.Scripts) yield return (s, $"alias {a.Property.Alias}");
     }
 
     static IScriptEntryGetter? Fragment(IAVirtualMachineAdapterGetter vm) => vm switch
