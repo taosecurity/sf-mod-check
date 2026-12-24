@@ -124,11 +124,7 @@ sealed class FormListFix
             var shown = PluginEdit.KeyFor(ids, rec.FormId).ToString();
             if (made[(rec.Sig, rec.FormId)].ToList() is not [var r]) return $"the list {shown} isn't in the new file once";
             if (!input.AsSpan((int)rec.Offset + 8, 16).SequenceEqual(now.AsSpan((int)r.Offset + 8, 16))) return $"the list {shown}'s record header changed";
-            var due = Without(Subrecords.Parse(PluginEdit.Body(input, rec), out _), gone);
-            foreach (var t in edited.Where(t => t.OutFormId == rec.FormId))   // a list has one name and one EditorID
-                if (due.FindIndex(f => f.Type == t.Field) is >= 0 and var i) due[i] = (t.Field, t.Bytes);
-            var has = Subrecords.Parse(PluginEdit.Body(now, r), out _);
-            if (due.Count != has.Count || due.Zip(has).Any(p => p.First.Type != p.Second.Type || !p.First.Data.AsSpan().SequenceEqual(p.Second.Data))) return $"the list {shown} differs in more than its broken entries";
+            if (!PluginEdit.Holds(now, r, Without(Subrecords.Parse(PluginEdit.Body(input, rec), out _), gone), edited)) return $"the list {shown} differs in more than its broken entries";
         }
 
         var read = new BinaryReadParameters { MasterFlagsLookup = PluginEdit.MutagenStyles(PluginEdit.Layout(input).Masters, masterStyle) };

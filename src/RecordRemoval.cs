@@ -80,15 +80,7 @@ sealed class RecordRemoval
     {
         var self = SafeText.OneLine(ids.Self);
         var named = new HashSet<long>();
-        foreach (var name in names)
-        {
-            var hits = PluginEdit.Named(input, records, ids, ids.Self, name, Option, out var what);
-            if (hits.Count == 0)
-                throw new EditRefusedException($"{self} holds no {what}.", $"Check the name with `sf-mod-check find <record> --plugin <plugin>`; {Option} takes only records stored in the plugin itself.");
-            if (hits.Count > 1)
-                throw new EditRefusedException($"{self} holds {hits.Count} records for {what}.", "Name the record by its FormKey (six hex digits, a colon and the plugin's file name).");
-            named.Add(hits[0].Offset);
-        }
+        foreach (var name in names) named.Add(PluginEdit.TheOne(input, records, ids, name, Option).Offset);
 
         var going = new List<RawRecord>();
         var under = new List<(RawRecord Rec, RawRecord Parent)>();   // what stands under a named record and isn't named itself

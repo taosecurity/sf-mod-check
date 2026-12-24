@@ -28,7 +28,7 @@ public sealed class EditOutcome
     public List<string> Warnings { get; init; } = [];
     /// <summary>Every warning of the run.</summary>
     public IEnumerable<string> AllWarnings =>
-        [.. Warnings, .. Edit.Links.Select(l => l.ToString()), .. Edit.IdWarnings, .. Edit.Removal?.LossWarning() is { } loss ? [loss] : Array.Empty<string>(), .. Edit.Removal?.Unread.Select(u => u.ToString()) ?? [], .. Edit.Redirect?.Left.Select(l => l.ToString()) ?? [], .. Edit.Names?.Left.Select(l => l.ToString()) ?? []];
+        [.. Warnings, .. Edit.Links.Select(l => l.ToString()), .. Edit.IdWarnings, .. Edit.Removal?.LossWarning() is { } loss ? [loss] : Array.Empty<string>(), .. Edit.Removal?.Unread.Select(u => u.ToString()) ?? [], .. Edit.Redirect?.Left.Select(l => l.ToString()) ?? [], .. Edit.Names?.Left.Select(l => l.ToString()) ?? [], .. Edit.Persistent?.Left.Select(l => l.ToString()) ?? []];
     /// <summary>The first proof that failed, or null.</summary>
     public ProofResult? Failed => Proof.FirstOrDefault(p => !p.Passed);
 }
@@ -87,20 +87,22 @@ public sealed class DiffAllowance
     /// <summary>Records the new file's ONAM lists and the input's doesn't (clean, fix 2: undeleted temporary refs). Each
     /// must be listed once; the rest of ONAM must read as the input's.</summary>
     public HashSet<RecKey> OnamAdded { get; } = [];
+    /// <summary>(edit --persistent) Records the new file's ONAM no longer lists although they stay.</summary>
+    public HashSet<RecKey> OnamRemoved { get; } = [];
     /// <summary>With a removed master: the records with a new number in a link that Mutagen doesn't list. They are compared in the files (HiddenProblem).</summary>
     public HashSet<RecKey> HiddenLinks { get; } = [];
     /// <summary>What the messages call a change ("edit" or "fix"), as in "no edit touches it".</summary>
     public string Word { get; init; } = "edit";
 
-    /// <summary>edit's rules: --set-light, --drop-master, the --set-text targets, the new EditorIDs, the records of --remove, the new master list, the new IDs, the links of --redirect and the lists of --fix-lists.</summary>
+    /// <summary>edit's rules: --set-light, --drop-master, the --set-text targets, the new EditorIDs, the records of --remove, the new master list, the new IDs, the links of --redirect, the lists of --fix-lists and the references of --persistent.</summary>
     public static DiffAllowance ForEdit(EditPlan plan, EditResult result, Func<string, Style?> masterStyle)
     {
-        var a = new DiffAllowance { SetLight = plan.SetLight, Texts = result.Texts, HeaderCounts = result.Removal != null || result.Masters?.NewNextId != null, NewIds = result.Masters?.NewIds, NextId = result.Masters?.NewNextId, InteriorsRemoved = result.Removal?.TakesInteriors == true,
-            NumbersMoved = result.Masters?.Moves == true, MasterOrder = result.Masters?.NewMasters, ReproveChanged = result.Redirect is { } redirect ? (_, file, _) => redirect.Problem(file, result.Texts) : result.Lists is { } lists ? (_, file, _) => lists.Problem(file, result.Texts, masterStyle) : result.Masters == null ? null : (_, _, _) => null };
+        var a = new DiffAllowance { SetLight = plan.SetLight, Texts = result.Texts, HeaderCounts = result.Removal != null || result.Masters?.NewNextId != null || result.Persistent != null, NewIds = result.Masters?.NewIds, NextId = result.Masters?.NewNextId, InteriorsRemoved = result.Removal?.TakesInteriors == true,
+            NumbersMoved = result.Masters?.Moves == true, MasterOrder = result.Masters?.NewMasters, ReproveChanged = result.Redirect is { } redirect ? (_, file, _) => redirect.Problem(file, result.Texts) : result.Lists is { } lists ? (_, file, _) => lists.Problem(file, result.Texts, masterStyle) : result.Masters == null && result.Persistent == null ? null : (_, _, _) => null };   // Diff in EditProof.Run looks at those two again
         foreach (var r in result.Removal?.Removed ?? []) a.Removed[result.Removal!.DiffKey(r.Rec)] = RecordRemoval.Option;
         if (plan.DropMaster != null) a.MastersRemoved.Add(plan.DropMaster);
         a.HiddenLinks.UnionWith(result.HiddenLinks);
-        return result.Masters?.Allow(a) ?? result.Redirect?.Allow(a) ?? result.Lists?.Allow(a) ?? a;
+        return result.Masters?.Allow(a) ?? result.Redirect?.Allow(a) ?? result.Lists?.Allow(a) ?? result.Persistent?.Allow(a) ?? a;
     }
 }
 
@@ -255,10 +257,10 @@ public static class EditProof
                 ProofResult Diff(string file)
                 {
                     var diff = DiffProof(readFrom, file, allow, find);
-                    if (diff.Passed && result.Names is { } names)
+                    if (diff.Passed && (result.Names != null || result.Persistent != null))
                     {
                         using var game = DataFolder.MastersFor(pluginDir, masterOnly);
-                        if (names.Problem(file, game) is { } other) return new("diff", false, other);
+                        if ((result.Names?.Problem(file, game) ?? result.Persistent?.Problem(file, result.Texts, game)) is { } other) return new("diff", false, other);
                     }
                     return diff.Passed && result.Masters is { Moves: true } m && CopyProof.Renumbered(m, file, x => RawHeader.Read(find(x)!)!.Style, result.Texts) is { } wrong ? new("diff", false, wrong) : diff;
                 }
@@ -531,14 +533,14 @@ public static class EditProof
         var b = Fields(newFile);
         if (a == null || b == null) return "the header's fields can't be read";
         // the input's ONAM as it should read once the removed records are gone
-        if (allow.Removed.Count > 0)
+        if (allow.Removed.Count > 0 || allow.OnamRemoved.Count > 0)
             for (int i = 0; i < a.Count; i++)
             {
                 if (a[i].Type != "ONAM") continue;
                 var d = a[i].Data;
                 var kept = new MemoryStream(d.Length);
                 for (int j = 0; j + 4 <= d.Length; j += 4)
-                    if (!allow.Removed.ContainsKey(oldIx.KeyOf(BitConverter.ToUInt32(d, j), out _))) kept.Write(d, j, 4);
+                    if (oldIx.KeyOf(BitConverter.ToUInt32(d, j), out _) is var k && !allow.Removed.ContainsKey(k) && !allow.OnamRemoved.Contains(k)) kept.Write(d, j, 4);
                 if (d.Length % 4 != 0) kept.Write(d, d.Length - d.Length % 4, d.Length % 4);
                 if (kept.Length == d.Length) continue;
                 if (kept.Length == 0) { a.RemoveAt(i); i--; }

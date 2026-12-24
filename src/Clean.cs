@@ -918,7 +918,7 @@ public static class Clean
         result.Output = PluginEdit.Rewrite(input, header, (rec, _) => changes.TryGetValue(rec.Offset, out var c) ? c : null);
         if (moves.Count > 0)
         {
-            result.Output = MoveToCells(result.Output, moves);
+            result.Output = MoveToCells(result.Output, moves.ToDictionary(m => m.Key, m => (m.Value, 9)));
             Log.Write($"clean: undelete: {moves.Count} temporary ref(s) moved into the cell their master version sits in, e.g. {string.Join(", ", result.CellMoved.Take(3))}");
         }
         Log.Write($"clean: undelete: {result.Undeleted.Count} ref(s) undeleted and disabled ({string.Join(", ", result.Undeleted.GroupBy(u => u.Sig).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => $"{g.Count()} {g.Key}"))}), {result.Undeleted.Count(u => u.Persistent)} persistent; {result.Skipped.Count} left deleted" +
@@ -967,12 +967,12 @@ public static class Clean
         return new(recs, cells);
     }
 
-    /// <summary>Moves placed refs (by stored FormID) into the temporary-children group (type 9) of another cell the
+    /// <summary>Moves placed refs (by stored FormID) into the persistent-children (type 8) or temporary-children group (type 9) of a cell the
     /// plugin holds (by the cell's stored FormID): each ref leaves its group (a group it leaves empty goes, as
-    /// PluginEdit.Rewrite does) and is added at the end of the cell's type 9 group, which is made when the cell has none
+    /// PluginEdit.Rewrite does) and is added at the end of the cell's group of that type, which is made when the cell has none
     /// (before a type 10 group), with the cell's type 6 children group right after the cell record when that is missing
-    /// too. A new group copies its stamp from the group around it.</summary>
-    internal static byte[] MoveToCells(byte[] buf, Dictionary<uint, uint> moves)
+    /// too. A new group copies its stamp from the group around it. Shared by clean and edit --persistent.</summary>
+    internal static byte[] MoveToCells(byte[] buf, Dictionary<uint, (uint Cell, int Group)> moves)
     {
         var hsize = (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(4));
         var taken = new List<(uint Id, byte[] Bytes)>();
@@ -984,12 +984,7 @@ public static class Clean
             return PluginEdit.RecordChange.Dropped(rec.FormId);
         });
         if (taken.Count != moves.Count) throw new PluginEdit.WriterPlanException($"internal error: {moves.Count - taken.Count} ref(s) to move not found");
-        var into = new Dictionary<uint, List<byte[]>>();
-        foreach (var (id, bytes) in taken)
-        {
-            if (!into.TryGetValue(moves[id], out var l)) into[moves[id]] = l = [];
-            l.Add(bytes);
-        }
+        var into = taken.GroupBy(t => moves[t.Id].Cell).ToDictionary(g => g.Key, g => g.Select(t => (moves[t.Id].Group, t.Bytes)).ToList());
         var o = new MemoryStream(without.Length + taken.Sum(t => t.Bytes.Length) + 48 * into.Count);
         o.Write(without.AsSpan(0, 24 + hsize));
         InsertInto(without, 24 + hsize, without.Length, o, into, null);
@@ -997,9 +992,33 @@ public static class Clean
         return o.ToArray();
     }
 
-    static void InsertInto(byte[] b, long pos, long end, MemoryStream o, Dictionary<uint, List<byte[]>> into, byte[]? around)
+    /// <summary>Puts a cell record first under a worldspace (by its stored FormID), which is where the world's persistent cell stands.</summary>
+    internal static byte[] AddWorldCell(byte[] buf, uint world, byte[] cell)
     {
-        List<byte[]>? pending = null;   // the refs for the CELL record just copied, until its children group
+        long top = 24 + System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan(4));
+        for (long pos = top, topEnd = 0; pos + 24 <= buf.Length;)
+        {
+            var size = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan((int)pos + 4));
+            if (!buf.AsSpan((int)pos, 4).SequenceEqual("GRUP"u8)) { pos += 24 + size; continue; }
+            var type = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan((int)pos + 12));
+            if (type == 0 && pos >= topEnd)
+            {
+                (top, topEnd) = (pos, pos + size);
+                pos += buf.AsSpan((int)pos + 8, 4).SequenceEqual("WRLD"u8) ? 24 : size;
+                continue;
+            }
+            if (type != 1 || System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan((int)pos + 8)) != world) { pos += size; continue; }
+            byte[] made = [.. buf.AsSpan(0, (int)pos + 24), .. cell, .. buf.AsSpan((int)pos + 24)];
+            foreach (var group in new[] { top, pos })
+                BitConverter.GetBytes(System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(buf.AsSpan((int)group + 4)) + (uint)cell.Length).CopyTo(made, group + 4);
+            return made;
+        }
+        throw new PluginEdit.WriterPlanException($"internal error: the worldspace {world:X8} to put a cell under has no group");
+    }
+
+    static void InsertInto(byte[] b, long pos, long end, MemoryStream o, Dictionary<uint, List<(int Group, byte[] Bytes)>> into, byte[]? around)
+    {
+        List<(int Group, byte[] Bytes)>? pending = null;   // the refs for the CELL record just copied, until its children group
         uint pendingCell = 0;
         while (pos + 24 <= end)
         {
@@ -1008,15 +1027,14 @@ public static class Clean
             {
                 var type = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan((int)pos + 12));
                 var hdr = b.AsSpan((int)pos, 24).ToArray();
-                if (pending != null && type != 6) { NewGroup(o, pendingCell, 6, around, g => NewGroup(g, pendingCell, 9, around, x => Refs(x, pending))); pending = null; }
+                if (pending != null && type != 6) { NewGroup(o, pendingCell, 6, around, g => NewGroups(g, pendingCell, pending, around)); pending = null; }
                 var start = o.Position;
                 o.Write(hdr);
                 if (pending != null)
                 {
-                    // the cell's children: add to its type 9 group, or make one before a type 10 group or at the end
+                    // the cell's children: add to its groups, or make them before a type 10 group or at the end
                     var refs = pending;
                     pending = null;
-                    bool done = false;
                     long p = pos + 24, e = pos + size;
                     while (p + 24 <= e)
                     {
@@ -1024,26 +1042,26 @@ public static class Clean
                         bool grp = b.AsSpan((int)p, 4).SequenceEqual("GRUP"u8);
                         var t = grp ? System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan((int)p + 12)) : 0;
                         long len = grp ? s : 24 + s;
-                        if (!done && grp && t == 10) { NewGroup(o, pendingCell, 9, hdr, x => Refs(x, refs)); done = true; }
-                        if (!done && grp && t == 9)
+                        if (grp && t == 10) { NewGroups(o, pendingCell, refs, hdr); refs = []; }
+                        if (grp && refs.Any(r => r.Group == t))
                         {
                             var gs = o.Position;
                             o.Write(b, (int)p, (int)len);
-                            Refs(o, refs);
+                            foreach (var r in refs.Where(r => r.Group == t)) o.Write(r.Bytes);
                             Size(o, gs);
-                            done = true;
+                            refs = refs.Where(r => r.Group != t).ToList();
                         }
                         else o.Write(b, (int)p, (int)len);
                         p += len;
                     }
-                    if (!done) NewGroup(o, pendingCell, 9, hdr, x => Refs(x, refs));
+                    NewGroups(o, pendingCell, refs, hdr);
                 }
                 else InsertInto(b, pos + 24, pos + size, o, into, hdr);
                 Size(o, start);
                 pos += size;
                 continue;
             }
-            if (pending != null) { NewGroup(o, pendingCell, 6, around, g => NewGroup(g, pendingCell, 9, around, x => Refs(x, pending))); pending = null; }
+            if (pending != null) { NewGroup(o, pendingCell, 6, around, g => NewGroups(g, pendingCell, pending, around)); pending = null; }
             o.Write(b, (int)pos, 24 + (int)size);
             if (b.AsSpan((int)pos, 4).SequenceEqual("CELL"u8))
             {
@@ -1052,9 +1070,12 @@ public static class Clean
             }
             pos += 24 + size;
         }
-        if (pending != null) NewGroup(o, pendingCell, 6, around, g => NewGroup(g, pendingCell, 9, around, x => Refs(x, pending)));
+        if (pending != null) NewGroup(o, pendingCell, 6, around, g => NewGroups(g, pendingCell, pending, around));
 
-        static void Refs(MemoryStream o, List<byte[]> refs) { foreach (var r in refs) o.Write(r); }
+        static void NewGroups(MemoryStream o, uint cell, List<(int Group, byte[] Bytes)> refs, byte[]? around)
+        {
+            foreach (var g in refs.GroupBy(r => r.Group)) NewGroup(o, cell, g.Key, around, x => { foreach (var r in g) x.Write(r.Bytes); });
+        }
         static void NewGroup(MemoryStream o, uint label, int type, byte[]? around, Action<MemoryStream> body)
         {
             var start = o.Position;

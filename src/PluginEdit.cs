@@ -53,6 +53,8 @@ public sealed class EditPlan
     public List<RedirectNames> Redirects = new();
     /// <summary>`--fix-lists` (0.37.0; FormListFix.cs) and `--restore-names` (NameRestore.cs).</summary>
     public bool FixLists, RestoreNames;
+    /// <summary>`--persistent on|off <reference>` (0.37.0; PersistentFlag.cs).</summary>
+    public List<PersistentEdit> Persistent = new();
 }
 
 /// <summary>What one edit changed, for the report: the edit ("set-light", "set-text"), the record it touched (a
@@ -71,6 +73,8 @@ public sealed record EditChange(string Edit, string? Record, string What)
     public (string? EditorId, int Entry, string Target)? Dropped { get; init; }
     /// <summary>--restore-names: the record's type and EditorID, its two names, and the master the new one comes from.</summary>
     public (string Type, string? EditorId, string Old, string New, string Master)? Named { get; init; }
+    /// <summary>--persistent: the reference's type and name, its new flag, and the FormKeys of the cells it stands under before and after.</summary>
+    public (string Type, string? EditorId, bool Persistent, string OldCell, string NewCell)? Placed { get; init; }
 }
 
 /// <summary>One --set-text or new EditorID as made, for the proof: the record's stored FormID in the output, its type, the
@@ -101,6 +105,8 @@ public sealed record EditResult(byte[] Output, List<EditChange> Changes)
     internal FormListFix? Lists { get; init; }
     /// <summary>--restore-names: the names that change, or null.</summary>
     internal NameRestore? Names { get; init; }
+    /// <summary>--persistent: the references that change, or null.</summary>
+    internal PersistentFlag? Persistent { get; init; }
     /// <summary>--drop-master: the records with a new number in a link that Mutagen doesn't list. The diff proof compares them in the files.</summary>
     public IReadOnlySet<RecKey> HiddenLinks { get; init; } = new HashSet<RecKey>();
 }
@@ -137,8 +143,8 @@ public static class PluginEdit
     public static EditResult Apply(byte[] input, string selfName, Func<string, Style?> masterStyle, EditPlan plan,
         string? inputPath = null, Func<string, string?>? masterPath = null, IReadOnlyList<string>? folders = null, IReadOnlyList<BrokenLink>? broken = null)
     {
-        if (!plan.SetLight && plan.Texts.Count == 0 && plan.DropMaster == null && plan.Rename == null && plan.Remove.Count == 0 && plan.AddMasters.Count == 0 && !plan.SortMasters && plan.Compact == null && plan.RenumberFrom == null && plan.Redirects.Count == 0 && !plan.FixLists && !plan.RestoreNames)
-            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --add-master, --sort-masters, --compact, --renumber, --set-light, --set-text, --rename-editorids, --restore-names, --fix-lists, --redirect or --remove.");
+        if (!plan.SetLight && plan.Texts.Count == 0 && plan.DropMaster == null && plan.Rename == null && plan.Remove.Count == 0 && plan.AddMasters.Count == 0 && !plan.SortMasters && plan.Compact == null && plan.RenumberFrom == null && plan.Redirects.Count == 0 && !plan.FixLists && !plan.RestoreNames && plan.Persistent.Count == 0)
+            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --add-master, --sort-masters, --compact, --renumber, --set-light, --set-text, --rename-editorids, --restore-names, --fix-lists, --persistent, --redirect or --remove.");
         var h = ReadHeader(input);
         var ids = new IdMap(selfName, h.Style, h.Masters.Select(m => (m, masterStyle(m) ?? Style.Full)));
         var records = Index(input, h.Size);
@@ -167,6 +173,8 @@ public static class PluginEdit
         if (redirect != null) changes.AddRange(redirect.Changes);
         var lists = !plan.FixLists ? null : FormListFix.Plan(input, records, ids, broken!);
         if (lists != null) changes.AddRange(lists.Changes);
+        var persistent = plan.Persistent.Count == 0 ? null : PersistentFlag.Plan(input, records, ids, plan.Persistent, h.Masters, inputPath!, masterPath!, masterStyle, folders!);
+        if (persistent != null) changes.AddRange(persistent.Changes);
         Func<uint, uint>? remap = drop != null ? drop.Remap : remastered != null ? remastered.Move : null;
         uint Remapped(uint number) => remap?.Invoke(number) ?? number;
 
@@ -245,7 +253,7 @@ public static class PluginEdit
         foreach (var r in removal?.Removed ?? []) recordEdits[r.Rec.Offset] = RecordChange.Dropped(r.Rec.FormId);
 
         byte[] outHeader;
-        if (drop == null) outHeader = removal?.NewHeader() ?? remastered?.Header() ?? input.AsSpan(0, 24 + (int)h.Size).ToArray();
+        if (drop == null) outHeader = removal?.NewHeader() ?? remastered?.Header() ?? persistent?.Header() ?? input.AsSpan(0, 24 + (int)h.Size).ToArray();
         else
         {
             // the header without the dropped MAST (and the DATA right after it), its ONAM renumbered
@@ -284,7 +292,7 @@ public static class PluginEdit
             ? (rec, _) =>
             {
                 RecordChange? edit = recordEdits.TryGetValue(rec.Offset, out var c) ? c : null;
-                if ((remastered?.Change(rec) ?? redirect?.Change(rec) ?? lists?.Change(rec)) is not { } moved) return edit;
+                if ((remastered?.Change(rec) ?? redirect?.Change(rec) ?? lists?.Change(rec) ?? persistent?.Change(rec)) is not { } moved) return edit;
                 if (edit?.Body is not { } text) return moved;
                 return moved with { Body = b => text(moved.Body?.Invoke(b) ?? b) };   // the links' places are those of the old body
             }
@@ -305,6 +313,7 @@ public static class PluginEdit
         var output = Rewrite(input, outHeader, onRecord, onLabel);
         if (newIds) output = remastered!.PlaceCells(output, outHeader.Length);
         if (removal != null || newIds) RecordRemoval.SetCount(output);
+        if (persistent != null) output = persistent.Move(output);
         if (drop != null)
         {
             changes.Insert(0, new("drop-master", null,
@@ -316,7 +325,7 @@ public static class PluginEdit
         if (remastered != null) changes.InsertRange(0, newIds ? FormIdChange.Changes(remastered, plan.Compact, plan.SetLight) : MasterList.Changes(remastered, plan.SortMasters));
         var newNames = EditorIdRenamer.InMessages(renamed);
         if (newIds) newNames = FormIdChange.InMessages(remastered!) is var withIds && newNames is { } renames ? m => renames(withIds(m)) : withIds;
-        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], Removal = removal, Masters = remastered, Redirect = redirect, Lists = lists, Names = names, HiddenLinks = drop?.Hidden ?? [] };
+        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], Removal = removal, Masters = remastered, Redirect = redirect, Lists = lists, Names = names, Persistent = persistent, HiddenLinks = drop?.Hidden ?? [] };
     }
 
     /// <summary>Refuses an edit of text in a localized plugin.</summary>
@@ -1018,12 +1027,18 @@ public static class PluginEdit
     }
 
     /// <summary>Goes through a master's records, each with the map of its own FormIDs.</summary>
-    internal static void WalkMaster(string master, string path, Func<string, Style?> masterStyle, Action<IdMap, RawFile, RawRecord> onRecord)
+    internal static void WalkMaster(string master, string path, Func<string, Style?> masterStyle, Action<IdMap, RawFile, RawRecord> onRecord) =>
+        WalkMaster(master, path, masterStyle, (its, f, r, _) => onRecord(its, f, r));
+
+    /// <summary>The same with the walker, which knows the groups a record stands in.</summary>
+    internal static void WalkMaster(string master, string path, Func<string, Style?> masterStyle, Action<IdMap, RawFile, RawRecord, RawWalker> onRecord)
     {
         var head = RawHeader.Read(path)!;
         var its = new IdMap(master, head.Style, head.Masters.Select(m => (m, masterStyle(m) ?? Style.Full)));
         using var f = new RawFile(path);
-        new RawWalker(f, deep: false, (_, _, _) => { }) { OnRecord = r => onRecord(its, f, r) }.Walk();
+        var walker = new RawWalker(f, deep: false, (_, _, _) => { });
+        walker.OnRecord = r => onRecord(its, f, r, walker);
+        walker.Walk();
     }
 
     /// <summary>Copies every group and record after the header. onRecord returns null to copy the record as is;
@@ -1266,6 +1281,27 @@ public static class PluginEdit
         }
         what = $"EditorID {SafeText.OneLine(q)}";
         return records.Where(r => string.Equals(RecordIndex.EditorId(Body(buf, r)), q, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+
+    /// <summary>The one record a name means. Throws EditRefusedException when there is none or more than one.</summary>
+    internal static RawRecord TheOne(byte[] buf, List<RawRecord> records, IdMap ids, string spec, string option)
+    {
+        var self = SafeText.OneLine(ids.Self);
+        var hits = Named(buf, records, ids, ids.Self, spec, option, out var what);
+        if (hits.Count == 0)
+            throw new EditRefusedException($"{self} holds no {what}.", $"Check the name with `sf-mod-check find <record> --plugin <plugin>`; {option} takes only records stored in the plugin itself.");
+        if (hits.Count > 1)
+            throw new EditRefusedException($"{self} holds {hits.Count} records for {what}.", "Name the record by its FormKey (six hex digits, a colon and the plugin's file name).");
+        return hits[0];
+    }
+
+    /// <summary>Whether a record of a new file has just these fields, with the new texts that other edits of the run gave it.</summary>
+    internal static bool Holds(byte[] file, RawRecord rec, List<(string Type, byte[] Data)> due, IEnumerable<TextTarget> edited)
+    {
+        foreach (var t in edited.Where(t => t.OutFormId == rec.FormId))   // these records have one EditorID and one name
+            if (due.FindIndex(f => f.Type == t.Field) is >= 0 and var i) due[i] = (t.Field, t.Bytes);
+        var has = Subrecords.Parse(Body(file, rec), out _);
+        return due.Count == has.Count && due.Zip(has).All(p => p.First.Type == p.Second.Type && p.First.Data.AsSpan().SequenceEqual(p.Second.Data));
     }
 
     /// <summary>The one INFO or MESG a --set-text names.</summary>
