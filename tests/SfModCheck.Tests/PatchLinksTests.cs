@@ -258,8 +258,9 @@ public class PatchLinksTests
         Assert.Equal("Base.esm 000001", game.Link("B_FarRef", "XSL1"));   // the count is still 1
     }
 
-    /// <summary>0.37.0: the Creation Kit writes some links to a light or medium plugin's own records in the full form. The patch kept that number,
-    /// which is another plugin's there, also when the plugin's other numbers stay the same.</summary>
+    /// <summary>0.37.0: a light or medium plugin's links to its own records can be in the full form (seen in a plugin that a tool converted to
+    /// medium; the game's own plugins don't have them). The patch kept that number, which is another plugin's there, also when the plugin's
+    /// other numbers stay the same.</summary>
     [Theory]
     [InlineData(PluginStyle.Medium, true)]
     [InlineData(PluginStyle.Light, true)]

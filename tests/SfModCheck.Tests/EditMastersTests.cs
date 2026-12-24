@@ -203,8 +203,8 @@ public class EditMastersTests
         Assert.Equal([0x02000802u, 0x801u, 0x02000800u, 0x02000801u, 0x02000803u], Numbers(New(game)));
     }
 
-    /// <summary>The Creation Kit also writes a snap link to the plugin's own object in the full form. Mutagen doesn't list it, and RecordCopy knows only
-    /// the form of the plugin's records.</summary>
+    /// <summary>A snap link to the plugin's own object can be in the full form (seen in a plugin that a tool converted to medium; the game's own
+    /// plugins don't have them). Mutagen doesn't list it, and RecordCopy knows only the form of the plugin's records.</summary>
     [Theory]
     [InlineData(PluginStyle.Medium)]
     [InlineData(PluginStyle.Light)]

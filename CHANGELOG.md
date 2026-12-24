@@ -1,5 +1,102 @@
 # Changelog
 
+## 0.37.0 (unreleased)
+
+A new command, `copy`, that puts records into a new plugin; ten new things `edit` can do; translation tables; a check of script property values; and fixes for links that Mutagen, the library sf-mod-check writes with, misreads or doesn't list.
+
+**Rebuild your merged patches.** A patch made with 0.36.1 or older can name the wrong record in a placed object's spline or snap link, or hold a cleared traversal flag or a changed light layer (the first three items under Fixes). `patch check` doesn't report these. Run `patch` again with 0.37.0.
+
+**Check the plugins that lost a master.** `clean` and `edit --drop-master` in 0.36.1 could remove a master that a condition still named. Compare such a plugin with its original.
+
+**A plugin that was OK in 0.36.1 can now FAIL.** `check`, `release` and `triage` compare the script properties that records fill with the compiled scripts, and a value of the wrong type is an ERROR when the script uses the property.
+
+### Example
+
+Each block is part of the real output of a run on made-up plugins (`--data Data` left out).
+
+`copy Mod.esm --record B_Misc --record M_Sword --out Copy.esm`:
+
+    copied MISC B_Misc [000800:Base.esm]: 3 links renumbered for the new masters
+    copied MISC M_Sword [000804:Mod.esm]
+    RESULT: KEPT (2 records copied; 3 proofs passed; Copy.esm; 1.5 s)
+
+`copy Mod.esm --record M_Sword --as-new --prefix Abc_ --out AsNew.esm`:
+
+    copied MISC M_Sword [000804:Mod.esm] as Abc_M_Sword [000800:AsNew.esm]
+
+`edit Mod.esm --rename-editorids =Abc_ --out Out.esm`:
+
+    renamed KYWD Mod_K0 -> Abc_Mod_K0 [000800:Mod.esm]
+    RESULT: KEPT (3 proofs passed; Out.esm; 6 records renamed; 1.3 s)
+
+`edit Mod.esm --remove M_Sword --out Out.esm`:
+
+    MISC M_Sword [000804:Mod.esm] removed
+    RESULT: KEPT (3 proofs passed; Out.esm; 1 record removed; 1 warning about the removed records; 1.3 s)
+
+`edit Mod.esm --add-master Full2.esm --out Out.esm`:
+
+    edit add-master: master Full2.esm added; renumbered 6 record IDs and 5 links
+
+`edit Mod.esm --compact light --set-light --out Out.esm`:
+
+    edit compact: 2 of the plugin's own records have new IDs, 000801 to 000803; 7 links renumbered
+    edit set-light: type: full -> light
+    RESULT: KEPT (3 proofs passed; Out.esm; 2 records renumbered; 1 warning about the old IDs; 1.8 s)
+
+`edit Mod.esm --redirect Mod_K0=Mod_K2 --out Out.esm`:
+
+    redirected MISC M_Sword [000804:Mod.esm] (KWDA, 2 links)
+    RESULT: KEPT (3 proofs passed; Out.esm; 2 links in 1 record redirected; 1.5 s)
+
+`edit Mod.esm --fix-lists --out Out.esm`:
+
+    fixed list: FLST M_List [000804:Mod.esm]: entry 4 of 5 dropped, 0009FF:Base.esm, which doesn't exist
+    RESULT: KEPT (3 proofs passed; Out.esm; 2 entries dropped from 1 list; 1.2 s)
+
+`edit Mod.esm --restore-names --out Out.esm`:
+
+    restored name: MESG B_Msg [000807:Base.esm]: "Titel" -> "Title" (from Base.esm)
+
+`edit Mod.esm --persistent on M_T1 --out Out.esm`:
+
+    edit persistent 000804:Mod.esm: REFR M_T1 [000804:Mod.esm] is persistent now, in CELL M_Both [000807:Mod.esm]
+
+`text Mod.esm --export t.tsv`, then `edit Mod.esm --import-text t.tsv --out Out.esm` after one translation was filled in:
+
+    RESULT: text: exported 13 texts in 5 records of Mod.esm
+    edit import-text: 1 text from t.tsv; 13 rows without a translation, 0 with one that is the original
+
+`check wrong.esm`:
+
+    WARNING [script-property] SFM:Main on SFM_Wrong [MISC:000808:wrong.esm]: Prop is declared Keyword, but the value is 000802:TestFull.esm (GLOB), so it stays empty (nothing in the script uses it)
+
+### What's new
+
+- **New command `copy`: records from a plugin into a new one.** `copy <plugin> --record <record> --out <new plugin>` writes overrides, as the plugin stores them, into a new full plugin. A record that belongs to a cell, worldspace, quest or topic brings that one along, and `--with-children` takes what belongs to it. `--as-new --prefix <prefix>` makes new records with new FormIDs instead. `--into <plugin>` starts the new file from an existing plugin, with all its records. `--records-from` reads the records from a file, and `--json` prints every fact of the report. The new file is kept only when its proofs pass. A record that can't be copied whole is left out and named, and the run ends `RESULT: INCOMPLETE` with exit code 2.
+- **`edit --rename-editorids <old>=<new>` or `=<prefix>`** renames the plugin's own records.
+- **`edit --remove <record>`**, with `--with-children`, takes records out. Without an override, the game uses the master's record again.
+- **`edit --add-master <plugin>` and `--sort-masters`** add a master and put the master list in order, and renumber the FormIDs that move.
+- **`edit --compact light|medium` and `--renumber <from>`** give the plugin's own records new FormIDs, and every link in the plugin follows. `--compact` doesn't set the light flag (`--set-light` in the same run does). The refusal of `--set-light` and `clean`'s light-slot report now point to `--compact light`.
+- **`edit --redirect <old>=<new>`** makes what links to one record link to another of the same type.
+- **`edit --fix-lists`** takes entries whose record doesn't exist out of form lists. **`edit --restore-names`** gives overrides the names their masters have.
+- **`edit --persistent on|off <reference>`** sets or clears a placed reference's persistent flag and moves it to the group and cell that go with it.
+- **`text --export <table>` and `edit --import-text <table>`** write a plugin's texts to a table for translation and put the filled table into a new plugin. A localized plugin is refused.
+- **`check` reads what a record puts into its script properties** (rule `script-property`) and compares it with the compiled script. A value of the wrong type is an ERROR when the script uses the property, and a WARNING when nothing does. A property the script doesn't have, and an unfilled Mandatory property, are WARNINGs.
+- **Links that Mutagen doesn't list, or misreads, are now read** by `edit`, `copy`, `patch`, `clean` and their proofs: spline references, snap links, the links in conditions and topics, a line's voice file number, and the navmesh map's traversals. In a few layouts that no official plugin has, a command stops and names the record and the field.
+
+### Fixes
+
+- **`patch` renumbers a placed object's spline references (XNSE) and a line's voice file number** for the patch's masters. 0.36.1 left the spline references with the mod's numbers, so they could name another mod's record, with `RESULT: OK`. That was run; older versions, which took placed objects from 0.13.0 on, weren't. The plugin's place in the voice file number was left too (read in the code, not run; what the game does with it isn't known). Build every merged patch again. Reported by Krawphish37.
+- **`patch` renumbers a snap link to a light or medium plugin's own record that is stored in the full form.** 0.36.1 kept the number, which names another plugin's record in the patch. That was run; older versions weren't. Such links were seen in a plugin that a tool had converted to medium; the game's own plugins don't have them. Build every merged patch again.
+- **`patch` and `clean` see traversal flags 1 and 2 (XTV2) and the light layer (XLLD) on placed objects.** A patch made with 0.36.1 or older can hold a cleared flag or a changed light layer. `patch check` doesn't report it, and `gap` on the patch does (the light layer since 0.37.0, as a WARNING). `patch` now refuses a record when two copies it is made from differ only in such a value (`NOT KEPT`), and `clean` keeps an override that changes only one.
+- **`diff`, the proofs of `edit` and `clean`, and `find --versions` compare in the plugin files what Mutagen doesn't read.** `find --versions` called a copy that changed only such a field "an identical copy" in 0.36.1 and older. `summary` and `find --versions` show a stored field over 64 bytes by its size and first differing bytes.
+- **`clean` and `edit --drop-master` no longer remove a master that a condition still names.** When the only link into a master was a condition's parameter under the alias or package flag, or its run-on reference, 0.36.1 removed the master with `RESULT: KEPT` or `CLEANED`, and the number then named another plugin's record. 0.36.1 was run; the check that has this fault is from 0.31.0. Reported by Krawphish37.
+- **`edit --drop-master`, and `clean` when it drops an unused master, renumber voice file numbers**, which 0.25.0 to 0.36.1 left. `clean` no longer changes a snap link's count when it restores a deleted object. `check` no longer reports a water count (XWCN) as a broken link. Reported by Krawphish37.
+- **`clean` can now drop masters that 0.36.1 kept,** because bytes that only look like a link no longer hold them. On a very large plugin with a master that looks unused this takes minutes (664 seconds on a 94 MB mod, where 0.36.1 took 131). `edit --drop-master` also accepts some plugins it refused before: a number in a text, or two numbers that overlap, no longer counts as a link.
+- **`clean` stops on an out-of-date copy,** as `edit` does. With `SFMODCHECK_MIRROR` set, 0.36.1 and older could clean an older copy of the plugin with only a warning about the mirror. If you saw that warning, run `clean` again.
+- **`patch` removes the work folders that stopped runs left** (`patch-tmp-*`). `edit`'s message about an out-of-date copy now also says to close the program that has the plugin open.
+
 ## 0.36.1 (2026-12-23)
 
 Ten new looks into a mod (what is near a spot, what skipped quest stages miss, who checks a stage, leveled list odds, name templates, many records at once, text slips, replaced game files, record flags and forbidden words), and fixes to `patch`, `check` and `release`.

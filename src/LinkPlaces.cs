@@ -169,7 +169,8 @@ static class LinkPlaces
         }
 
         /// <summary>The numbers in a record that may name records of the plugin's own in the full form, in a light or medium plugin that stores
-        /// its records in its own form. The Creation Kit writes some links so (snap links, the navmesh map).</summary>
+        /// its records in its own form. Seen in plugins that a tool converted to medium or light (snap links, the navmesh
+        /// map); the game's own plugins don't have such snap links.</summary>
         public HashSet<uint> InFullForm(Stored record)
         {
             var found = new HashSet<uint>();
