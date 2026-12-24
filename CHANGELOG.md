@@ -14,6 +14,10 @@
 - **See all of a long record.** `find` with `--max 0` cuts nothing: every list entry, line and value, also with `--full`, `--versions`, `--layout`, `--raw-diff`, `--navmesh`, `--compare` and `--where`, in the text and in `--json`. Before, `--max` was refused for one record. Wherever `find` still stops, it now says how much is left out and how to see it, and in `--json` such a record has `cutShort`.
 - **See all of a long difference.** `diff` with `--max 0` cuts nothing: every row, detail line and value, in the text and in `--json`. `--all` and `--json` list every row, but still stopped at 200 detail lines of a record and cut long values. Wherever `diff` still stops, it now says how much is left out and how to see it, and in `--json` such a record has `cut_short`.
 
+### Docs
+
+- **How to add new records to a finished plugin.** The README and AGENTS.md now show how `copy --as-new --into` puts records from a small plugin into one made by hand, and how `edit --redirect` and `--drop-master` finish the job when a new record links to one of that plugin's older ones. The plugin's other records stay byte for byte. 0.37.0 can do this too.
+
 ### Fixes
 
 - **`find` left things out without saying so.** `--json` listed 50 entries of a list and no more, a cut value ended only in `...`, and `--where`, `--fields` and `--tsv` dropped the entries after the 20th in a list inside another value, such as the conditions of a message's button. A `--where` on such a value could miss a record for that reason. A byte field in `--tsv` and in the `--json` of `--fields` stopped at 64 bytes, although those give every value uncut. 0.37.0 was run.

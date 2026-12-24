@@ -2913,6 +2913,28 @@ Example, on made-up plugins (`--data` left out):
 `reason`), `masters` (each with `name` and `reason`), `proof`, `warnings`, `kept`, `result` (`kept`, `incomplete`,
 `not kept`, `refused` or `cannot run`) and `exitCode`. `error` and `fix` come only with a refusal or a failure.
 
+**Add new records to a finished plugin.** A plugin made by hand can get new records without a rebuild. Make them in a
+small plugin of their own, here a quest whose script names a message, and leave the start of their names to `--prefix`:
+
+    sf-mod-check copy Donor.esm --record Setup --record Ready --as-new --prefix My_ --into MyMod.esm --out new\MyMod.esm
+    copied QUST Setup [000801:Donor.esm] as My_Setup [000804:MyMod.esm]: 1 link to other copies
+    copied MESG Ready [000800:Donor.esm] as My_Ready [000805:MyMod.esm]
+    RESULT: KEPT (2 records copied, 2 of them as new; 4 proofs passed; MyMod.esm; 1.7 s)
+
+`diff MyMod.esm new\MyMod.esm` then says `2 added, 0 removed, 0 changed`. Name every new record that another one links to:
+one that isn't copied makes the donor a master, and so does leaving out `--as-new`. If a script looks a record up by its
+ID, read the new ID in the report.
+
+New records that link to the plugin's own older ones can't come from a plugin that has it as a master. Make them in a copy
+of it under another name, and send those links home after the copy, with one `--redirect` for each older record:
+
+    sf-mod-check copy MyModBuild.esm --record Setup --as-new --prefix My_ --into MyMod.esm --out step1\MyMod.esm
+    sf-mod-check edit step1\MyMod.esm --redirect 000803:MyModBuild.esm=000803:MyMod.esm --out step2\MyMod.esm
+    sf-mod-check edit step2\MyMod.esm --drop-master MyModBuild.esm --out new\MyMod.esm
+
+`--drop-master` refuses while a link to the copy is left. If the copy isn't in the Data folder, give its folder to all three
+with `--masters-dir`.
+
 **What copy can't do:**
 
 - **Starfield.esm, and most official plugins, can't be copied from.** They are localized (their text is in `.STRINGS`

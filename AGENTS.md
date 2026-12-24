@@ -1052,6 +1052,15 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     `result` and `exitCode`; `error` and `fix` come only with a refusal or failure. A master nothing uses is left out,
     and the new plugin is a full one with an empty description (`edit --set-light` makes it light).
 
+    To add new records to a finished plugin, put them in a small donor plugin and copy them all in one run:
+
+        sf-mod-check copy Donor.esm --record Setup --record Ready --as-new --prefix My_ --into MyMod.esm --out new/MyMod.esm
+
+    Without `--as-new`, or when a new record links to a donor record that isn't copied, the donor becomes a master. The
+    new IDs are in the report. A donor that has MyMod.esm as a master is refused: for links to MyMod.esm's own records,
+    make the donor a renamed copy of it, then run `edit --redirect 000803:MyModBuild.esm=000803:MyMod.esm` for each such
+    record, and then `edit --drop-master MyModBuild.esm`.
+
 44. Translate a plugin's text (0.37.0):
 
         sf-mod-check text MyMod.esm --export MyMod.tsv

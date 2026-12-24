@@ -214,6 +214,85 @@ public class CopyIntoTests
         Assert.Equal("New.esm 000802", Links(game, "T_Misc", "DSDL"));
     }
 
+    /// <summary>A quest whose script names these records, each in a property of that name.</summary>
+    static void Scripted(PatchLinksTests.Builder b, string edid, params (string Name, string Key)[] properties) => b.Mod.Quests.AddNew(edid).VirtualMachineAdapter = new QuestAdapter
+    {
+        Scripts = { new ScriptEntry { Name = "My_SetupScript", Properties = [.. properties.Select(p => new ScriptObjectProperty { Name = p.Name, Object = new FormLink<IStarfieldMajorRecordGetter>(FormKey.Factory(p.Key)) })] } },
+    };
+
+    /// <summary>Mine.esm with new records in place of the one before it: every record it had keeps its bytes, its masters stay, both compares show only what was
+    /// added, and the quest's script names these records.</summary>
+    static void OnlyAdded(Game game, string made, string[] added, string quest, params string[] names)
+    {
+        var (was, now) = (Bytes(Mine(game)), Bytes(made));
+        Assert.All(was, r => Assert.Equal(r.Value, now[r.Key]));
+        Assert.Equal(added, now.Keys.Except(was.Keys).Order(StringComparer.Ordinal));
+        Assert.Equal(GameData.HeaderMasters(Mine(game)), GameData.HeaderMasters(made));
+        foreach (var (raw, result) in new[] { (Array.Empty<string>(), $"records: {added.Length} added, 0 removed, 0 changed, 0 renumbered, 0 noise)"), (["--raw"], $" 0 differ; {added.Length} added; ") })
+        {
+            var (code, stdout, stderr) = ExeTests.RunSplit(["diff", Mine(game), made, "--data", game.Data, .. raw]);
+            Assert.True(code == 1, stdout + stderr);
+            Assert.Contains(result, ExeTests.ResultLine(stdout));
+        }
+        File.Copy(made, Mine(game), true);
+        using var data = new GameData(game.Data);
+        var script = data.Open("Mine.esm").Quests.Single(q => q.EditorID == quest).VirtualMachineAdapter!.Scripts.Single();
+        Assert.Equal(names, script.Properties.Cast<IScriptObjectPropertyGetter>().Select(p => $"{p.Name} {p.Object.FormKey}"));
+    }
+
+    /// <summary>The whole case (PMT catalog M2-8): records made in a small plugin, a quest whose script names a message, go into a plugin made by hand.</summary>
+    [Theory]
+    [InlineData(PluginStyle.Full)]
+    [InlineData(PluginStyle.Medium)]
+    [InlineData(PluginStyle.Light)]
+    public void New_records_from_a_small_plugin_go_into_a_hand_made_one(PluginStyle style)
+    {
+        using var game = new Game();
+        Target(game, style);
+        game.Mod("Donor.esm", PluginStyle.Full, b =>
+        {
+            b.Mod.Messages.AddNew("Ready").Description = "Ready to uninstall.";
+            Scripted(b, "Setup", ("Marker", "000801:Base.esm"), ("ReadyMessage", "000800:Donor.esm"));
+        });
+        var made = Path.Combine(game.Sub("out"), "Mine.esm");
+        var (code, stdout, stderr) = ExeTests.RunSplit(["copy", Path.Combine(game.Data, "Donor.esm"), "--record", "Setup", "--record", "Ready", "--as-new", "--prefix", "My_",
+            "--into", Mine(game), "--out", made, "--data", game.Data]);
+        Assert.True(code == 0, stdout + stderr);
+        Assert.StartsWith("RESULT: KEPT (2 records copied, 2 of them as new; 4 proofs passed; Mine.esm; ", ExeTests.ResultLine(stdout));
+        OnlyAdded(game, made, ["My_Ready", "My_Setup"], "My_Setup", "Marker 000801:Base.esm", "ReadyMessage 000805:Mine.esm");
+    }
+
+    /// <summary>New records that name the plugin's own older ones are made in a copy of it under another name. That copy is a master of the new file until
+    /// `edit --redirect` sends those links home.</summary>
+    [Theory]
+    [InlineData(PluginStyle.Full)]
+    [InlineData(PluginStyle.Medium)]
+    [InlineData(PluginStyle.Light)]
+    public void New_records_can_name_the_hand_made_plugins_own(PluginStyle style)
+    {
+        using var game = new Game();
+        Target(game, style);
+        game.Mod("Build.esm", style, b =>
+        {
+            b.Fill(3);
+            b.Mod.MiscItems.AddNew("T_Misc");
+            Scripted(b, "Setup", ("Item", "000803:Build.esm"));
+        });
+        string made = Path.Combine(game.Sub("a"), "Mine.esm"), redirected = Path.Combine(game.Sub("b"), "Mine.esm"), done = Path.Combine(game.Sub("c"), "Mine.esm");
+        foreach (var run in new string[][]
+        {
+            ["copy", Path.Combine(game.Data, "Build.esm"), "--record", "Setup", "--as-new", "--prefix", "My_", "--into", Mine(game), "--out", made],
+            ["edit", made, "--redirect", "000803:Build.esm=000803:Mine.esm", "--out", redirected],
+            ["edit", redirected, "--drop-master", "Build.esm", "--out", done],
+        })
+        {
+            var (code, stdout, stderr) = ExeTests.RunSplit([.. run, "--data", game.Data]);
+            Assert.True(code == 0, stdout + stderr);
+        }
+        Assert.Equal(["Base.esm", "Build.esm"], GameData.HeaderMasters(made));
+        OnlyAdded(game, done, ["My_Setup"], "My_Setup", "Item 000803:Mine.esm");
+    }
+
     /// <summary>A light target with a record at the end of its range still has the IDs below, until those are taken too.</summary>
     [Theory]
     [InlineData(3, true)]
