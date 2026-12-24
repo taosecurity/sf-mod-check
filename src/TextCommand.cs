@@ -414,8 +414,11 @@ public static class TextCommand
                     read.Add(r);
                 }
                 foreach (var w in wanted.Where(w => !targets.Any(t => t.FileName.Equals(w, StringComparison.OrdinalIgnoreCase)))) read.Add(Languages.NotOpened(w, "can't be opened"));
-                code = read.Max(r => r.ExitCode);
-                result = string.Join(" | ", read.OrderByDescending(r => r.ExitCode).Select(Languages.Summary));   // the worst first: it gave the exit code
+                // the plugin that gave the exit code comes first: one not read, then one that lacks a string; for an ID, one that holds it
+                int Rank(Languages.Result r) => stringId != null && r.ExitCode < 2 ? 1 - r.ExitCode : r.ExitCode;
+                var ordered = read.OrderByDescending(Rank).ToList();
+                code = ordered[0].ExitCode;
+                result = string.Join(" | ", ordered.Select(Languages.Summary));
                 body = json ? LanguagesJson(version, read, code, result, lo) : LanguagesBody(version, lo.OrderSource, read, max ?? DefaultMax, quiet && outFile == null);
             }
             else if (lint)

@@ -612,6 +612,7 @@ public static class ByteDiff
         static JsonObject Raw(RawChange c) => new()
         {
             ["kind"] = c.Kind, ["signature"] = c.Sig, ["old_offset"] = c.OldOffset, ["new_offset"] = c.NewOffset, ["old_size"] = c.OldSize, ["new_size"] = c.NewSize,
+            ["first_difference"] = c.Kind == "changed" ? c.FirstDifference : null,
         };
         static JsonObject Rec((string Sig, string Key, string? EditorId) x) => new() { ["type"] = x.Sig, ["form_key"] = x.Key, ["editor_id"] = x.EditorId };
         var o = new JsonObject { ["old"] = r.Old, ["new"] = r.New, ["mode"] = r.Copies ? "copies" : "builds", ["complete"] = r.Complete, ["error"] = r.Error };
@@ -624,8 +625,8 @@ public static class ByteDiff
         o["differ"] = r.Differ;
         o["header"] = List(r.Header, h => new JsonObject { ["text"] = h.Text, ["real"] = h.Real });
         o["header_bytes"] = List(r.HeaderBytes, Raw);
-        o[r.Copies ? "noOriginal" : "added"] = List(r.OnlyNew, Rec);
-        o[r.Copies ? "noCopy" : "removed"] = List(r.OnlyOld, Rec);
+        o[r.Copies ? "no_original" : "added"] = List(r.OnlyNew, Rec);
+        o[r.Copies ? "no_copy" : "removed"] = List(r.OnlyOld, Rec);
         o["renumbered"] = List(r.Renumbered, x => new JsonObject { ["type"] = x.Sig, ["old"] = x.Old, ["new"] = x.New, ["editor_id"] = x.EditorId });
         o["records"] = List(r.Records, x => new JsonObject
         {

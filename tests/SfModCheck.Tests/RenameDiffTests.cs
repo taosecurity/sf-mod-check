@@ -353,6 +353,8 @@ public class RenameDiffTests
         List<RenameChange> Changes(string b) => Assert.Single(f.Run(a, b).Records).Changes;
         Assert.Equal(new RenameChange("Items", "same entries, other order", null, null), Assert.Single(Changes(Build("b", 3, 1, 2))));
         Assert.Equal(new RenameChange("Items[0]", "removed", "000801:Mod.esm M1", null), Assert.Single(Changes(Build("c", 2, 3))));
+        // the kept entries moved and one came: not "the same entries"
+        Assert.Equal([new RenameChange("Items[3]", "added", null, "000804:Mod.esm M4"), new RenameChange("Items", "kept entries, other order", null, null)], Changes(Build("f", 3, 1, 2, 4)));
         Assert.Equal(new RenameChange("Items[3]", "added", null, "000804:Mod.esm M4"), Assert.Single(Changes(Build("d", 1, 2, 3, 4))));
         Assert.Equal(new RenameChange("Items[1]", "changed", "000802:Mod.esm M2", "000804:Mod.esm M4"), Assert.Single(Changes(Build("e", 1, 4, 3))));
     }

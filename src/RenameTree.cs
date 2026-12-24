@@ -286,7 +286,7 @@ sealed class RenameTreeDiff(RenameDiffRecord rec, Func<RecKey, RecKey, bool> gue
         for (int i = 0; i < la.Count; i++) if (to[i] < 0) Add($"{path}[{Label(la[i], i)}]", "removed", la[i], null);
         foreach (var j in free.Order()) Add($"{path}[{Label(lb[j], j)}]", "added", null, lb[j]);
         var order = to.Where(j => j >= 0).ToList();
-        if (!named && order.Zip(order.Skip(1)).Any(x => x.First > x.Second)) rec.Changes.Add(new(path, "same entries, other order", null, null));
+        if (!named && order.Zip(order.Skip(1)).Any(x => x.First > x.Second)) rec.Changes.Add(new(path, to.Contains(-1) || free.Count > 0 ? TriageDetail.Moved : TriageDetail.Reordered, null, null));
     }
 
     static bool NotRead(RenameNode n) => n is { Shape: NodeShape.Leaf, Unread: true };

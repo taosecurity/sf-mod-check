@@ -416,7 +416,7 @@ public class ByteDiffTests
         var rec = JsonShape.Exactly(o.GetProperty("records")[0], "record", "type:string", "old:string", "new:string", "old_editor_id:string", "new_editor_id:string",
             "differs:bool", "header:array", "changes:array", "not_mapped:array");
         JsonShape.Exactly(rec.GetProperty("changes")[0], "change", "kind:string", "signature:string", "old_offset:number", "new_offset:number", "old_size:number",
-            "new_size:number", "links:array", "other_bytes:number", "look_alikes:number", "not_mapped:string?");
+            "new_size:number", "first_difference:number", "links:array", "other_bytes:number", "look_alikes:number", "not_mapped:string?");
     }
 
     // ---- the command line ----
@@ -470,6 +470,8 @@ public class ByteDiffTests
         Assert.Equal((2, true), (r.Code, ExeTests.ResultLine(r.Out).StartsWith("RESULT: NOT COMPLETE (")));
         r = Diff(f, o, n, "--raw", "--copies", "--prefix", "Nwe_");
         Assert.Equal((2, "RESULT: CANNOT DIFF (no copied record was found)"), (r.Code, ExeTests.ResultLine(r.Out)));
+        using (var doc = JsonDocument.Parse(Diff(f, o, n, "--raw", "--copies", "--prefix", "New_", "--json").Out.Split("RESULT:")[0]))
+            Assert.Equal((1, 1), (doc.RootElement.GetProperty("no_original").GetArrayLength(), doc.RootElement.GetProperty("no_copy").GetArrayLength()));
         Assert.Contains("Check --prefix", r.Err);
         r = Diff(f, o, n, "--raw", "--type", "WEAP");
         Assert.Equal((2, "RESULT: CANNOT DIFF (no WEAP record)"), (r.Code, ExeTests.ResultLine(r.Out)));

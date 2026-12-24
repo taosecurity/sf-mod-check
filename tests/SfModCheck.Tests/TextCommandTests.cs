@@ -751,6 +751,19 @@ public class TextCommandTests
         (code, stdout, _) = Text("--languages");
         Assert.Equal(2, code);
         Assert.Contains("RESULT: NOT CHECKED: Mod.esm has no string table for \"en\": it has de, es, fr, it, ja, pl, ptbr, zhhans (--lang takes one of them)", stdout);
+
+        // an archive with two plugins: the ID was found when one of them holds it
+        var other = Plugin.New("Another.esm", PluginStyle.Full, "test", "made-up plugin without the string", localized: true);
+        other.Keywords.AddNew("A_Key");
+        var folder = Path.GetDirectoryName(mod)!;
+        using (var g = new GameData(data, [folder])) PluginWriter.Write(other, folder, g, NoGap);
+        foreach (var kind in new[] { "strings", "dlstrings", "ilstrings" }) File.WriteAllBytes(Path.Combine(folder, "Strings", "Another_en." + kind), new byte[8]);
+        var zip = Path.Combine(s.Dir, "Two.zip");
+        ZipFile.CreateFromDirectory(folder, zip);
+        (code, stdout, stderr) = ExeTests.RunSplit("text", zip, "--data", data, "--string-id", $"0x{id:x}");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.StartsWith($"RESULT: ID 0x{id:X8} is in .strings of Mod.esm, 8 languages | NOT FOUND: no table of Another.esm", ExeTests.ResultLine(stdout));
+        Assert.Equal(1, ExeTests.RunSplit("text", zip, "--data", data, "--string-id", "0x7FFFFFFF").Code);
     }
 
     [Theory]

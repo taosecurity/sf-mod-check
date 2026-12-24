@@ -361,6 +361,38 @@ public class PatchProofTests
         Assert.Empty(Assert.Single(g.With(lo => PatchProof.Run(new(lo, Patch)), Base, Third, Second, Patch).Overrides).NotChecked);
     }
 
+    /// <summary>A link that Mutagen keeps as bytes. Early.esm is master 01 in its own file and 02 in the patch, where 01 is Extra.esm: with
+    /// the number it has in Early.esm, the patch's link names Extra.esm's record, and neither a field nor a byte differs.</summary>
+    [Theory]
+    [InlineData("B_Ref", "XSAD", 0x01000801u, 0x01000801u, "XSAD: changed: 000801:Early.esm -> 000801:Extra.esm")]
+    [InlineData("B_Misc", "DSDL", 0x01000801u, 0x01000801u, "DSDL: changed: 000801:Early.esm -> 000801:Extra.esm")]
+    [InlineData("B_Misc", "DSDL", 0x00000801u, 0x00000801u, null)]   // Base.esm is 00 in both
+    [InlineData("B_Misc", "DSDL", 0x01000FFFu, 0x01000FFFu, null)]   // no record has this number
+    public void Exe_a_link_kept_as_bytes_that_names_another_record_is_unexpected(string record, string sig, uint inEarly, uint inPatch, string? line)
+    {
+        using var game = new PatchLinksTests.Game();
+        byte[] Link(uint id) => sig == "XSAD" ? [.. BitConverter.GetBytes(id), .. new byte[13]] : BitConverter.GetBytes(id);
+        void Record(PatchLinksTests.Builder b) { if (sig == "XSAD") b.Ref(); else b.Top<MiscItem>(record); }
+        game.Mod("Extra.esm", PluginStyle.Full, b => b.Fill(4));
+        game.Mod("Early.esm", PluginStyle.Full, b => { b.Fill(4); Record(b); }, null, (record, sig, _ => Link(inEarly)));
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(1); Record(b); }, ["Extra.esm", "Early.esm"], (record, sig, _ => Link(inPatch)));
+        (int Code, string Out, string Err) Proof(params string[] more) => ExeTests.RunSplit(["patch", "proof", Path.Combine(game.Data, "Late.esm"), "--data", game.Data, .. more]);
+        var file = Path.Combine(game.Dir, "expect.json");
+        File.WriteAllText(file, $$"""{"format": 1, "patch": "Late.esm", "records": [{"record": "{{record}}"}{{(sig == "XSAD" ? ", {\"record\": \"B_Cell\"}" : "")}}], "newRecords": [{"record": "Late_K0"}]}""");
+        var (code, stdout, stderr) = Proof("--expect", file);
+        Assert.True(code == (line == null ? 0 : 1), stdout + stderr);
+        if (line == null) return;
+        Assert.Matches(@"UNEXPECTED   \w{4} [0-9A-F]{6}:Base\.esm " + record + ": " + line, stdout);
+        Assert.Contains("1 unexpected change)", ExeTests.ResultLine(stdout));
+
+        // the starter file holds the link by the record it names
+        var starter = Path.Combine(game.Dir, "starter.json");
+        Assert.Equal(0, Proof("--write-expect", starter).Code);
+        Assert.Contains("\"000801:Extra.esm\"", File.ReadAllText(starter));
+        (code, stdout, stderr) = Proof("--expect", starter);
+        Assert.True(code == 0, stdout + stderr);
+    }
+
     // ---- what a review found: ways a wrong patch could pass, or a right one fail ----
 
     static IEnumerable<IFormLinkGetter<IStarfieldMajorRecordGetter>> Links(params FormKey[] keys) => keys.Select(k => k.ToLink<IStarfieldMajorRecordGetter>());

@@ -55,7 +55,7 @@ public sealed record ChangedEditorId(string Sig, string Key, string? Old, string
     public bool Kept => Old == New;
 }
 
-/// <summary>One value that differs. Kind: changed, added, removed, or "same entries, other order".
+/// <summary>One value that differs. Kind: changed, added, removed, or one of TriageDetail's two for a list in another order.
 /// ToGuess: a link to a record that is only a guessed pair of the one it named before.</summary>
 public sealed record RenameChange(string Path, string Kind, string? Old, string? New, bool ToGuess = false);
 

@@ -132,7 +132,19 @@ static class ItmFields
         }
         foreach (var sig in ReadInPart.Except(unknown))
             if (InPart(sig, Of(was, sig), Of(has, sig)) is { } part) changed.Add(part);
-        if (!bytesLinks) return changed;
+        if (bytesLinks) changed.AddRange(OtherRecords(old, oldFile, now, newFile, copies, unknown));
+        return changed;
+    }
+
+    /// <summary>The fields in which a link that Mutagen keeps as bytes has one number for two records, because the two plugins number
+    /// their masters differently.</summary>
+    /// <param name="unknown">the fields Mutagen doesn't know, which this leaves out; null: found here</param>
+    internal static List<(string Sig, string From, string To)> OtherRecords(IMajorRecordGetter old, LinkPlaces.Source oldFile, IMajorRecordGetter now, LinkPlaces.Source newFile,
+        IReadOnlyDictionary<FormKey, FormKey>? copies = null, IReadOnlyCollection<string>? unknown = null)
+    {
+        var (was, has) = (oldFile.Records[old.FormKey], newFile.Records[now.FormKey]);
+        unknown ??= Unknown(old, oldFile).Union(Unknown(now, newFile)).ToList();
+        var changed = new List<(string Sig, string From, string To)>();
         var (listed, others) = (new Lazy<HashSet<(string, uint)>>(() => Listed(old)), new Lazy<HashSet<(string, uint)>>(() => Listed(now)));
         foreach (var sig in was.Fields.Select(f => f.Sig).Distinct().Except(unknown).Except(NoBytesLink))
         {

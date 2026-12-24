@@ -121,6 +121,8 @@ public static class PatchProof
         readonly Dictionary<FormKey, ProofRecord> records = [];
         /// <summary>The plugin whose copy the bytes are compared with: the newest one compared that isn't a partial form.</summary>
         readonly Dictionary<FormKey, PluginInfo> byteBase = [];
+        /// <summary>That copy and the patch's, as Mutagen reads them.</summary>
+        readonly Dictionary<FormKey, (IMajorRecordGetter From, IMajorRecordGetter Mine)> read = [];
 
         public void Read()
         {
@@ -218,8 +220,9 @@ public static class PatchProof
             if (typesDiffer) { o.TypeChanged = true; return; }
             if (deleted) { o.Changes.Add(new(Deleted, "deleted", "", null, null, null)); return; }   // what it keeps of its fields says nothing
 
-            var from = bases.FindLast(b => b.Plugin.FileName == o.Against && !FieldCompare.IsPartial(b.Rec)).Plugin ?? bases.FindLast(b => !FieldCompare.IsPartial(b.Rec)).Plugin;
-            if (from != null) byteBase[o.Key] = from;
+            var from = bases.FindLast(b => b.Plugin.FileName == o.Against && !FieldCompare.IsPartial(b.Rec));
+            if (from.Plugin == null) from = bases.FindLast(b => !FieldCompare.IsPartial(b.Rec));
+            if (from.Plugin != null) (byteBase[o.Key], read[o.Key]) = (from.Plugin, (from.Rec, mine.Rec));
             else o.NotChecked.Add("every master's copy is a partial form, so the bytes weren't compared");
 
             // a field that can't be read in a master's copy was compared with an older one, unless a newer copy gave it
@@ -318,6 +321,7 @@ public static class PatchProof
                 File($"the bytes of {keys.Count:N0} record(s) weren't all compared with {from.FileName}: {why}");
                 if (d.Error != null) return;
             }
+            SameNumber(from, keys);
             var differ = d.Records.ToDictionary(x => FormKey.Factory(x.New));
             foreach (var k in keys)
             {
@@ -333,6 +337,22 @@ public static class PatchProof
                 // ByteDiff's copies have an EditorID of their own, so it never reports one
                 if (o.Changes.Any(c => c.Path == "EditorID")) o.Subrecords.Add("EDID");
             }
+        }
+
+        /// <summary>Links that Mutagen keeps as bytes (a ship arrival's XSAD) and that kept the number they have in the master, where it
+        /// names another record: the fields and the bytes are the same, and the link is wrong.</summary>
+        void SameNumber(PluginInfo from, List<FormKey> keys)
+        {
+            var files = ItmFields.Sources(s.Order.Plugins, p => p.Index == from.Index || p.Index == patch.Index);
+            foreach (var f in files) f.Load(keys);
+            var (old, now) = (files.Single(f => f.Name == from.FileName), files.Single(f => f.Name == patch.FileName));
+            foreach (var k in keys)
+                try
+                {
+                    foreach (var (sig, was, has) in ItmFields.OtherRecords(read[k].From, old, read[k].Mine, now))
+                        records[k].Changes.Add(new(sig, "changed", was, has, null, null));
+                }
+                catch (Exception e) when (Fatal.Recoverable(e)) { records[k].NotChecked.Add($"the links Mutagen keeps as bytes can't be compared ({e.GetType().Name}: {SafeText.OneLine(e.Message)})"); }
         }
 
         static void Differ(ProofRecord o, PluginInfo from, IEnumerable<RawChange> changes, bool flags)
