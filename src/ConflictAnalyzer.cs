@@ -758,7 +758,7 @@ public static class Analyzer
                     try
                     {
                         string original;
-                        try { original = Impact.Describe(vals[o, f], Name); } catch (Exception err) when (Fatal.Recoverable(err)) { Mark(); original = "(could not describe)"; }
+                        try { original = Impact.Describe(Misread.Value(null, field, vals[o, f]), Name); } catch (Exception err) when (Fatal.Recoverable(err)) { Mark(); original = "(could not describe)"; }
                         lostByPair[(i, k)].Add(new(field, intended[k].Contains(f),
                             FieldCompare.Show(versions[i].Rec, field), FieldCompare.Show(versions[k].Rec, field),
                             Safe(() => Impact.Differences(field, vals[i, f], vals[k, f], Name, Mark)),

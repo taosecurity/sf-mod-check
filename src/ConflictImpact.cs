@@ -313,7 +313,7 @@ public static class Impact
         {
             if (!p.CanRead || p.GetIndexParameters().Length > 0 || p.Name is "StaticRegistration" or "Registration" || p.Name.StartsWith("Unknown")) continue;
             object? pv;
-            try { pv = p.GetValue(v); } catch (Exception err) when (Fatal.Recoverable(err)) { continue; }
+            try { pv = Misread.Get(p, v); } catch (Exception err) when (Fatal.Recoverable(err)) { continue; }
             if (FieldCompare.IsEmpty(pv)) continue;
             parts.Add($"{Words(p.Name)} {Describe(pv, name, depth + 1)}");
             if (parts.Count >= 5) break;
@@ -329,7 +329,7 @@ public static class Impact
         var res = new List<RawDiff>();
         var outer = SfModCheck.Overrides.OnUnreadable;
         SfModCheck.Overrides.OnUnreadable = unreadable ?? outer;
-        try { Walk(a, b, Noun(field).Replace(' ', '_'), 0, res, name); }
+        try { Walk(Misread.Value(null, field, a), Misread.Value(null, field, b), Noun(field).Replace(' ', '_'), 0, res, name); }
         finally { SfModCheck.Overrides.OnUnreadable = outer; }
         return res;
     }
@@ -418,7 +418,7 @@ public static class Impact
                 continue;
             }
             object? va, vb;
-            try { va = p.GetValue(a); vb = p.GetValue(b); } catch (Exception e) when (Fatal.Recoverable(e)) { SfModCheck.Overrides.OnUnreadable?.Invoke(); continue; }
+            try { va = Misread.Get(p, a); vb = Misread.Get(p, b); } catch (Exception e) when (Fatal.Recoverable(e)) { SfModCheck.Overrides.OnUnreadable?.Invoke(); continue; }
             Walk(va, vb, $"{path} {p.Name}", depth + 1, res, name);
         }
     }

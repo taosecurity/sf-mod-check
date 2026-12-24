@@ -1696,7 +1696,7 @@ public static class FindCommand
             string? text;
             try
             {
-                var v = get(p);
+                var v = Misread.Value(null, p.Name, get(p));
                 text = Value(v, link, 0);
                 if (text != null && IsList(v))
                 {
@@ -1754,7 +1754,7 @@ public static class FindCommand
         var or = c.Flags.HasFlag(Condition.Flag.OR) ? "OR " : "";
         var op = Ops.TryGetValue(c.CompareOperator, out var o) ? o : c.CompareOperator.ToString();
         var runOn = d.RunOnType == Condition.RunOnType.Reference && !d.Reference.IsNull
-            ? $"Reference: {link(d.Reference)}" : d.RunOnType.ToString();
+            ? $"Reference: {link(d.Reference)}" : Misread.Value(d, nameof(d.RunOnType), d.RunOnType)!.ToString();
         return $"{or}{d.Function}({string.Join(", ", ps)}) {op} {value} (run on {runOn})";
     }
 
@@ -1806,7 +1806,7 @@ public static class FindCommand
         foreach (var p in FieldCompare.NestedProperties(t))
         {
             string? part;
-            try { part = Value(p.GetValue(v), link, depth + 1); }
+            try { part = Value(Misread.Get(p, v), link, depth + 1); }
             catch (Exception e) when (Fatal.Recoverable(e)) { part = $"(unreadable: {e.GetType().Name})"; }
             if (part != null) parts.Add($"{p.Name}={part}");
         }

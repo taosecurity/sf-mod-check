@@ -70,6 +70,7 @@ public sealed class TriageDetail
     public (List<DetailLine> Lines, int NotShown) Field(string field, object? before, object? after, string? translations, bool knownEqual = false)
     {
         translationKind = translations;
+        (before, after) = (Misread.Value(null, field, before), Misread.Value(null, field, after));
         int start = lines.Count, trStart = trLines.Count, hidden = NotShown, startReal = real;
         try
         {
@@ -143,7 +144,7 @@ public sealed class TriageDetail
         if (!leaf && a is IEnumerable ea && b is IEnumerable eb) Lists(path, ea.Cast<object?>().ToList(), eb.Cast<object?>().ToList(), equal, depth);
         else if (!leaf && !t.IsValueType)
         {
-            foreach (var p in cmp.Properties(t)) Walk($"{path}.{p.Name}", p.GetValue(a), p.GetValue(b), depth + 1, inner);
+            foreach (var p in cmp.Properties(t)) Walk($"{path}.{p.Name}", Misread.Get(p, a), Misread.Get(p, b), depth + 1, inner);
             foreach (var f in cmp.Fields(t)) Walk($"{path}.{f.Name}", f.GetValue(a), f.GetValue(b), depth + 1, inner);
         }
         // a difference the walk couldn't place below this value (a simple value, or one only its own Equals tells apart);

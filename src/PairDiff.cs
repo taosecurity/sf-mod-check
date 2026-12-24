@@ -156,7 +156,7 @@ public static class PairDiff
                 return Leaf(name, text, t.IsPrimitive ? Number(v) : t.IsValueType && !t.IsEnum ? Struct(v, t) : text);
             }
             var node = new Node { Name = name, Kids = [] };
-            foreach (var p in DeepCompare.DiffIgnoringPadding.Properties(t)) node.Kids.Add(Read(p.Name, () => p.GetValue(v), t, depth + 1));
+            foreach (var p in DeepCompare.DiffIgnoringPadding.Properties(t)) node.Kids.Add(Read(p.Name, () => Misread.Get(p, v), t, depth + 1));
             foreach (var f in DeepCompare.DiffIgnoringPadding.Fields(t)) node.Kids.Add(Read(f.Name, () => f.GetValue(v), t, depth + 1));
             node.Script = v is IScriptEntryGetter;
             if (v is IQuestFragmentAliasGetter qa) node.Id = $"alias {qa.Property.Alias}";
@@ -260,8 +260,8 @@ public static class PairDiff
         foreach (var p in DiffFields.Compared(type))
         {
             if (p.Name == "EditorID" || p.Name == s.Skip) continue;   // the EditorID always differs between two records
-            var na = ba.Read(p.Name, () => FindCommand.GameValue(s.First.Copies, p, null), type, 0);
-            var nb = bb.Read(p.Name, () => FindCommand.GameValue(s.Second.Copies, p, null), type, 0);
+            var na = ba.Read(p.Name, () => Misread.Value(null, p.Name, FindCommand.GameValue(s.First.Copies, p, null)), type, 0);
+            var nb = bb.Read(p.Name, () => Misread.Value(null, p.Name, FindCommand.GameValue(s.Second.Copies, p, null)), type, 0);
             var walk = new Walker(r);
             walk.Diff(p.Name, na, nb);
             var bad = na.Unread != null ? $"the first record's {p.Name}{Join(na.Unread)}" : nb.Unread != null ? $"the second record's {p.Name}{Join(nb.Unread)}" : null;

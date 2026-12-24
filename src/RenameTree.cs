@@ -108,7 +108,7 @@ sealed class RenameTree
         foreach (var p in FieldCompare.Fields(t))
         {
             if (p.Name == "EditorID" || DeepCompare.IsPadding(t, p.Name)) continue;
-            Member(root, t, p.Name, () => p.Name == "MajorRecordFlagsRaw" && p.GetValue(rec) is int flags ? flags & ~CompressedFlag : p.GetValue(rec), p.Name, 0);
+            Member(root, t, p.Name, () => p.Name == "MajorRecordFlagsRaw" && p.GetValue(rec) is int flags ? flags & ~CompressedFlag : Misread.Get(p, rec), p.Name, 0);
         }
         return root.Done();
     }
@@ -213,7 +213,7 @@ sealed class RenameTree
             foreach (var f in t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)) Member(o, t, f.Name.TrimStart('_', '<').Replace(">k__BackingField", ""), () => f.GetValue(v), $"{path}.{f.Name}", depth + 1);
             return o.Done();
         }
-        foreach (var p in DeepCompare.DiffIgnoringPadding.Properties(t)) Member(o, t, p.Name, () => p.GetValue(v), $"{path}.{p.Name}", depth + 1);
+        foreach (var p in DeepCompare.DiffIgnoringPadding.Properties(t)) Member(o, t, p.Name, () => Misread.Get(p, v), $"{path}.{p.Name}", depth + 1);
         foreach (var f in DeepCompare.DiffIgnoringPadding.Fields(t)) Member(o, t, f.Name, () => f.GetValue(v), $"{path}.{f.Name}", depth + 1);
         return o.Done();
 

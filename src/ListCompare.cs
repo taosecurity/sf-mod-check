@@ -393,7 +393,7 @@ public static class ListCompare
                 || (p == links[0] || p.Name is "Reference" or "CurveTable") && p.GetValue(v) is IFormLinkGetter { IsNull: false });
             if (link?.GetValue(v) is IFormLinkGetter to)
                 return new Entry(index, Key(to.FormKey) + (typed ? " " + Kind(t) : "") + (link != links[0] ? " " + link.Name : ""), to.FormKey, null,
-                    props.Where(p => p != link && !DeepCompare.IsPadding(t, p.Name)).Select(p => Value(p.Name, () => p.GetValue(v))).ToList());
+                    props.Where(p => p != link && !DeepCompare.IsPadding(t, p.Name)).Select(p => Value(p.Name, () => Misread.Get(p, v))).ToList());
         }
         return new Entry(index, "=" + Deep.Hash(v, 0).ToString(CultureInfo.InvariantCulture), null, v, []);
     }
@@ -473,7 +473,7 @@ public static class ListCompare
                 if (v is IEnumerable e) return "[" + string.Join("; ", e.Cast<object?>().Select(x => Text(x, depth + 1))) + "]";
                 var t = v!.GetType();
                 return Kind(t) + " {" + string.Join(", ", FieldCompare.NestedProperties(t).Where(x => !DeepCompare.IsPadding(t, x.Name))
-                    .Select(x => (x.Name, Value: x.GetValue(v))).Where(x => !Blank(x.Value)).Select(x => $"{x.Name} {Text(x.Value, depth + 1)}")) + "}";
+                    .Select(x => (x.Name, Value: Misread.Get(x, v))).Where(x => !Blank(x.Value)).Select(x => $"{x.Name} {Text(x.Value, depth + 1)}")) + "}";
             }
             catch (Exception e) when (Fatal.Recoverable(e)) { return $"(unreadable: {(e.InnerException ?? e).GetType().Name})"; }
         }

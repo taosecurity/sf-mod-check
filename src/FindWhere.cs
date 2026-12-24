@@ -618,7 +618,7 @@ internal static class FindWhere
             catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"where: {r.FormKey}'s {p.Name} in {copies[i].Plugin.FileName} can't be read ({e.GetType().Name})"); top = null; break; }
             top = null;
         }
-        var now = new List<object?> { top };
+        var now = new List<object?> { Misread.Value(null, f.Path[0], top) };
         foreach (var part in f.Path.Skip(1))
         {
             var next = new List<object?>();
@@ -631,7 +631,7 @@ internal static class FindWhere
                 foreach (var x in items)
                 {
                     if (x == null || Prop(x.GetType(), part, false) is not { } p) continue;
-                    try { next.Add(p.GetValue(x)); }
+                    try { next.Add(Misread.Get(p, x)); }
                     catch (Exception e) when (Fatal.Recoverable(e)) { }
                 }
             }

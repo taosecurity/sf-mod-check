@@ -12,6 +12,10 @@
 - **See only the real changes between versions.** `find --versions` with `--real-only` hides changes that change nothing in the game, such as another order of keywords, padding or dropped translations, and says how many it hid. A new order of conditions, packages or stages is always shown.
 - **A plugin's text in every language.** `text` with `--languages` reads a localized plugin's string files in every language, loose or in its archives, and lists the strings that one language has and another lacks. `--lang fr` shows each record's text in French, or says that it is missing. `--string-id 0xDF62` finds one string ID: which file holds it, what it says in each language and, with `--used-by`, which records use it.
 
+### Fixes
+
+- **Some numbers were shown wrongly, because Mutagen reads the field as another kind of number.** An effect's `Area` of 30 was shown as 1106247680. Now `find`, `--where`, `--fields`, `diff`, `summary`, `conflict` and `triage` show and compare what the plugin file holds, for these fields: an effect's `Area`, the `Radius` of a package's or vendor's location, `DirtinessScale` (1 was shown as 25%), the `Chance` of a leveled list's filter keywords (100 was shown as 0%) and a worldspace's `ObjectBoundsMin` and `ObjectBoundsMax` (in the file's own units; they were shown divided by 4096). A condition's run-on `MyKiller` was shown as `EventCameraRef`, and `CommandTarget` as 8; number 11, which was shown as `MyKiller`, has no name now. A `--where` filter with one of the old numbers or names has to be changed. No plugin that `patch`, `clean` or `edit` wrote is affected. 0.37.0 was run. Reported by Krawphish37.
+
 ## 0.37.0 (2026-12-24)
 
 A new command, `copy`, that puts records into a new plugin; ten new things `edit` can do; translation tables; a check of script property values; and fixes for links that Mutagen, the library sf-mod-check writes with, misreads or doesn't list.

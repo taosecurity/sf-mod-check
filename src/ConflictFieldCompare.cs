@@ -215,7 +215,7 @@ public static class FieldCompare
         try
         {
             var p = rec.GetType().GetProperty(field);
-            var s = p is null ? "?" : Dump(Get(p, rec)).Replace("\n", " ").Replace("|", "/");
+            var s = p is null ? "?" : Dump(Misread.Value(null, field, Get(p, rec))).Replace("\n", " ").Replace("|", "/");
             return s.Length > max ? s[..max] + "…" : s;
         }
         catch (Exception e) when (Fatal.Recoverable(e)) { SfModCheck.Overrides.OnUnreadable?.Invoke(); return $"(unreadable: {e.GetType().Name})"; }
@@ -233,6 +233,6 @@ public static class FieldCompare
             return "[" + string.Join("; ", e.Cast<object?>().Take(take).Select(x => Dump(x, depth + 1, take))) + "]";
         if (v is string || t.IsPrimitive || t.IsEnum || depth > 3 || t.Namespace?.StartsWith("Mutagen") != true) return v.ToString() ?? "";
         return t.Name.Replace("BinaryOverlay", "") + "{" + string.Join(", ", t.GetProperties().Where(p => p.CanRead && p.GetIndexParameters().Length == 0 && !SkipNested(t, p))
-            .Select(p => p.Name + "=" + Dump(p.GetValue(v), depth + 1, take))) + "}";
+            .Select(p => p.Name + "=" + Dump(Misread.Get(p, v), depth + 1, take))) + "}";
     }
 }

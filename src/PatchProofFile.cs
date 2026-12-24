@@ -153,7 +153,7 @@ public static class PatchValues
 
     /// <summary>The value at a path below a field's value, or null when the path leads nowhere.</summary>
     public static FoundValue? Find(string field, object? value, string path) =>
-        path.StartsWith(field, StringComparison.Ordinal) ? Find(value, path, field.Length, null) : null;
+        path.StartsWith(field, StringComparison.Ordinal) ? Find(Misread.Value(null, field, value), path, field.Length, null) : null;
 
     static FoundValue? Find(object? v, string path, int at, string? list)
     {
@@ -162,8 +162,8 @@ public static class PatchValues
         if (path[at] == '.')
         {
             var t = v.GetType();
-            foreach (var (name, get) in Walk.Properties(t).Select(p => (p.Name, (Func<object?, object?>)p.GetValue))
-                         .Concat(Walk.Fields(t).Select(f => (f.Name, (Func<object?, object?>)f.GetValue))))
+            foreach (var (name, get) in Walk.Properties(t).Select(p => (p.Name, (Func<object, object?>)(x => Misread.Get(p, x))))
+                         .Concat(Walk.Fields(t).Select(f => (f.Name, (Func<object, object?>)f.GetValue))))
             {
                 int end = at + 1 + name.Length;
                 if (string.CompareOrdinal(path, at + 1, name, 0, name.Length) != 0 || end > path.Length || end < path.Length && path[end] is not ('.' or '[')) continue;
@@ -241,7 +241,7 @@ public static class PatchValues
         if (t.IsValueType || depth > DeepCompare.MaxDepth || ps.Length + fs.Length == 0) { sb.Append(v); return; }
         sb.Append(t.Name.Replace("BinaryOverlay", "")).Append('{');
         bool any = false;
-        foreach (var (name, x) in ps.Select(p => (p.Name, p.GetValue(v))).Concat(fs.Select(f => (f.Name, f.GetValue(v)))))
+        foreach (var (name, x) in ps.Select(p => (p.Name, Misread.Get(p, v))).Concat(fs.Select(f => (f.Name, f.GetValue(v)))))
         {
             if (x is null) continue;
             if (any) sb.Append(", ");
