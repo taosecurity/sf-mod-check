@@ -167,12 +167,8 @@ sealed class CopyTarget
     /// <summary>How many interior cells it holds.</summary>
     public int Interiors()
     {
-        int n = 0;
         using var f = new RawFile(FilePath);
-        var walker = new RawWalker(f, deep: false, (_, _, _) => { });
-        walker.OnRecord = r => { if (r.Sig == "CELL" && walker.CurrentGroupType == 3) n++; };
-        walker.Walk();
-        return n;
+        return Clean.Interiors(f);
     }
 }
 

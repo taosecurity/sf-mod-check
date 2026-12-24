@@ -26,6 +26,9 @@ public sealed class EditOutcome
     /// <summary>0.29.0: what the new file's name loses (the input's string tables or archives), one line each; empty
     /// when --out keeps the input's name or the plugin has neither.</summary>
     public List<string> Warnings { get; init; } = [];
+    /// <summary>Every warning of the run.</summary>
+    public IEnumerable<string> AllWarnings =>
+        [.. Warnings, .. Edit.Links.Select(l => l.ToString()), .. Edit.Removal?.LossWarning() is { } loss ? [loss] : Array.Empty<string>(), .. Edit.Removal?.Unread.Select(u => u.ToString()) ?? []];
     /// <summary>The first proof that failed, or null.</summary>
     public ProofResult? Failed => Proof.FirstOrDefault(p => !p.Passed);
 }
@@ -51,9 +54,11 @@ public sealed class DiffAllowance
     public HashSet<RecKey> Added { get; } = [];
     /// <summary>edit --set-text and --rename-editorids: the records whose text field or EditorID changes, as written.</summary>
     public IReadOnlyList<TextTarget> Texts { get; init; } = [];
-    /// <summary>Records removed, each with why (clean: "ITM"). The records the new file lacks must be exactly these.</summary>
+    /// <summary>Records removed, each with why (clean: "ITM", edit: "--remove"). The records the new file lacks must be exactly these.</summary>
     public Dictionary<RecKey, string> Removed { get; } = [];
-    /// <summary>HEDR's record count and next object ID may change (clean, fix 4): the count must then be the new
+    /// <summary>(edit --remove) Interior cells are among the removed records, so INCC must count those left.</summary>
+    public bool InteriorsRemoved { get; init; }
+    /// <summary>HEDR's record count and next object ID may change (clean, fix 4; edit --remove): the count must then be the new
     /// file's records plus groups, and a changed next ID must be raised (its top byte kept).</summary>
     public bool HeaderCounts { get; init; }
     /// <summary>Re-proves the Removed records from the input's own bytes with a second reader (clean: the ITM compare
@@ -78,10 +83,11 @@ public sealed class DiffAllowance
     /// <summary>What the messages call a change ("edit" or "fix"), as in "no edit touches it".</summary>
     public string Word { get; init; } = "edit";
 
-    /// <summary>edit's rules: --set-light, --drop-master, the --set-text targets and the new EditorIDs, nothing removed.</summary>
+    /// <summary>edit's rules: --set-light, --drop-master, the --set-text targets, the new EditorIDs and the records of --remove.</summary>
     public static DiffAllowance ForEdit(EditPlan plan, EditResult result)
     {
-        var a = new DiffAllowance { SetLight = plan.SetLight, Texts = result.Texts };
+        var a = new DiffAllowance { SetLight = plan.SetLight, Texts = result.Texts, HeaderCounts = result.Removal != null, InteriorsRemoved = result.Removal?.TakesInteriors == true };
+        foreach (var r in result.Removal?.Removed ?? []) a.Removed[result.Removal!.DiffKey(r.Rec)] = RecordRemoval.Option;
         if (plan.DropMaster != null) a.MastersRemoved.Add(plan.DropMaster);
         return a;
     }
@@ -206,7 +212,7 @@ public static class EditProof
         var dirs = MasterDirs(readFrom, mastersDirs, pluginDir);
         var find = MasterFinder(dirs);
         var bytes = File.ReadAllBytes(readFrom);
-        var result = PluginEdit.Apply(bytes, name, m => find(m) is { } p ? RawHeader.Read(p)?.Style : null, plan, readFrom, find);
+        var result = PluginEdit.Apply(bytes, name, m => find(m) is { } p ? RawHeader.Read(p)?.Style : null, plan, readFrom, find, dirs);
 
         // the input's side of gap and check first: if they can't run, nothing is written
         // check searches these before the Data folder (it adds the Data folder itself)
@@ -221,7 +227,7 @@ public static class EditProof
 
         var written = CorruptForTest?.Invoke((byte[])result.Output.Clone()) ?? result.Output;
         var outcome = new EditOutcome { Input = inFull, Out = outFull, Edit = result, Warnings = NameWarnings(readFrom, outName) };
-        foreach (var nw in outcome.Warnings.Concat(result.Links.Select(l => l.ToString()))) Log.Write($"edit: WARNING: {nw}");
+        foreach (var nw in outcome.AllWarnings) Log.Write($"edit: WARNING: {nw}");
         // 0.28.0: the temporary file has --out's name, so gap and check prove the file under the name it is kept as
         var tmp = PluginEdit.WriteTemp(outFull, outName, written);
         try
@@ -300,8 +306,9 @@ public static class EditProof
             return new("diff", false, newIx.Records.TryGetValue(kept, out var still)
                 ? $"{Shown(kept, still, self)} was to be removed ({allow.Removed[kept]}) but is still in the new file"
                 : $"{kept.Show(self)} was to be removed ({allow.Removed[kept]}) but the input doesn't hold it");
-        if (newIx.PastEnd != oldIx.PastEnd || newIx.Duplicates != oldIx.Duplicates || newIx.Unpackable != oldIx.Unpackable || newIx.Walked != oldIx.Walked - allow.Removed.Count + allow.Added.Count)
-            return new("diff", false, $"the new file's records don't line up with the input's ({newIx.Walked} records walked, {oldIx.Walked} in the input{(allow.Removed.Count > 0 ? $" less {allow.Removed.Count} removed" : "")}{(allow.Added.Count > 0 ? $" and {allow.Added.Count} added" : "")}; past the master list {newIx.PastEnd} and {oldIx.PastEnd}; duplicates {newIx.Duplicates} and {oldIx.Duplicates}; compressed records that don't unpack {newIx.Unpackable} and {oldIx.Unpackable})");
+        int pastEnd = oldIx.PastEnd - allow.Removed.Keys.Count(k => k.File.StartsWith(RecordIndex.PastEndFile, StringComparison.Ordinal));
+        if (newIx.PastEnd != pastEnd || newIx.Duplicates != oldIx.Duplicates || newIx.Unpackable != oldIx.Unpackable || newIx.Walked != oldIx.Walked - allow.Removed.Count + allow.Added.Count)
+            return new("diff", false, $"the new file's records don't line up with the input's ({newIx.Walked} records walked, {oldIx.Walked} in the input{(allow.Removed.Count > 0 ? $" less {allow.Removed.Count} removed" : "")}{(allow.Added.Count > 0 ? $" and {allow.Added.Count} added" : "")}; past the master list {newIx.PastEnd} and {pastEnd}; duplicates {newIx.Duplicates} and {oldIx.Duplicates}; compressed records that don't unpack {newIx.Unpackable} and {oldIx.Unpackable})");
         if (d.Added.FirstOrDefault(r => !allow.Added.Contains(r.Key)) is { Rec.Sig: not null } extra) return new("diff", false, $"the new file has a record the input doesn't: {Shown(extra.Key, extra.Rec, self)}");
         if (d.Added.Count != allow.Added.Count) return new("diff", false, $"{d.Added.Count} records were added, not {allow.Added.Count}");
         if (d.Renumbered.Count > 0) return new("diff", false, $"a record has a new FormID: {Shown(d.Renumbered[0].OldKey, d.Renumbered[0].Old, self)} -> {d.Renumbered[0].NewKey.Local:X6}");
@@ -322,9 +329,9 @@ public static class EditProof
             {
                 seen.Add(c.Key);
                 if (c.NotCompared != null) return new("diff", false, $"{Shown(c.Key, c.New, self)}: {c.NotCompared}");
-                var allowed = t.Select(x => x.Field switch { "EDID" => "EditorID", "NAM1" => "Responses", _ => "Description" }).ToList();
+                var allowed = t.Select(x => x.Field switch { "EDID" => "EditorID", "NAM1" => "Responses", "TIFL" => "TopicInfoList", "TIFC" => "TIFC", _ => "Description" }).ToList();
                 if (c.Fields.FirstOrDefault(f => !allowed.Contains(f)) is { } other)
-                    return new("diff", false, $"{Shown(c.Key, c.New, self)} changed in {other}, not only its {(allowed is ["EditorID"] ? "EditorID" : "text")}");
+                    return new("diff", false, $"{Shown(c.Key, c.New, self)} changed in {other}, not only its {(allowed is ["EditorID"] ? "EditorID" : allowed.Contains("TIFC") ? "list of lines" : "text")}");
                 if (RawTextProblem(oldBytes, c.Old, newBytes, c.New, t, allow.Renumbering) is { } why)
                     return new("diff", false, $"{Shown(c.Key, c.New, self)}: {why}");
                 continue;
@@ -355,7 +362,7 @@ public static class EditProof
         }
         var counts = d.Total(true); var ovr = d.Total(false);
         return new("diff", true, $"only the intended changes: {d.Header.Count} header change{(d.Header.Count == 1 ? "" : "s")}, " +
-                                 (allow.Removed.Count > 0 ? $"{allow.Removed.Count} record{(allow.Removed.Count == 1 ? "" : "s")} removed (each re-proved), " : "") +
+                                 (allow.Removed.Count > 0 ? $"{allow.Removed.Count} record{(allow.Removed.Count == 1 ? "" : "s")} removed{(allow.Reprove != null ? " (each re-proved)" : "")}, " : "") +
                                  (allow.Added.Count > 0 ? $"{allow.Added.Count} record{(allow.Added.Count == 1 ? "" : "s")} added, " : "") +
                                  (allow.Changed.Count > 0 ? $"{allow.Changed.Count} record{(allow.Changed.Count == 1 ? "" : "s")} {allow.Changed.Values.First()} (each re-proved), " : "") +
                                  $"{d.Changed.Count} changed record{(d.Changed.Count == 1 ? "" : "s")}, {d.Noise.Count} renumbered without a change in meaning, " +
@@ -386,7 +393,7 @@ public static class EditProof
             if (a[i].Type != b[i].Type) return $"field {i + 1} is {b[i].Type}, the input's {a[i].Type}";
             if (targets.Find(x => x.Field == b[i].Type) is { } t && seen[t.Field]++ == t.Index)
             {
-                if (!b[i].Data.AsSpan().SequenceEqual(t.Bytes)) return $"its {t.Field} doesn't hold the new text as written";
+                if (!b[i].Data.AsSpan().SequenceEqual(t.Bytes)) return $"its {t.Field} doesn't hold the {(t.Field.StartsWith("TIF", StringComparison.Ordinal) ? "lines that stay" : "new text as written")}";
                 continue;
             }
             if (a[i].Data.AsSpan().SequenceEqual(b[i].Data)) continue;
@@ -470,6 +477,13 @@ public static class EditProof
                 continue;
             }
             if (a[i].Type == "INCC" && allow.Added.Count > 0) continue;
+            if (a[i].Type == "INCC" && allow.InteriorsRemoved)
+            {
+                using var f = new RawFile(newFile, "the new file");
+                var cells = Clean.Interiors(f);
+                if (!b[i].Data.AsSpan().SequenceEqual(BitConverter.GetBytes((uint)cells))) return $"the header's INCC doesn't count the {cells} interior cells the new file holds";
+                continue;
+            }
             if (a[i].Type == "ONAM")
             {
                 if (a[i].Data.Length != b[i].Data.Length) return "the header's ONAM list has a different length";

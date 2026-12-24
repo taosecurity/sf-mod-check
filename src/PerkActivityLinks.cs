@@ -49,7 +49,7 @@ static class PerkActivityLinks
         return (f & Flags.Light) != 0 ? Style.Light : (f & Flags.Medium) != 0 ? Style.Medium : Style.Full;
     }
 
-    static List<uint> StreamIds(string? text)
+    internal static List<uint> StreamIds(string? text)
     {
         var ids = new List<uint>();
         if (string.IsNullOrWhiteSpace(text)) return ids;

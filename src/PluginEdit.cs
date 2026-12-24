@@ -40,6 +40,9 @@ public sealed class EditPlan
     public List<TextEdit> Texts = new();
     /// <summary>`--rename-editorids` (0.37.0; EditorIdRename.cs), or null.</summary>
     public EditorIdRename? Rename;
+    /// <summary>`--remove` (0.37.0; RecordRemoval.cs): the records as named, and whether what belongs to them goes too.</summary>
+    public List<string> Remove = new();
+    public bool WithChildren;
 }
 
 /// <summary>What one edit changed, for the report: the edit ("set-light", "set-text"), the record it touched (a
@@ -48,10 +51,13 @@ public sealed record EditChange(string Edit, string? Record, string What)
 {
     /// <summary>--rename-editorids: the record's type and its two names.</summary>
     public (string Type, string Old, string New)? Renamed { get; init; }
+    /// <summary>--remove: the record's type and name, and whether it is an override whose master keeps the record.</summary>
+    public (string Type, string? EditorId, bool Override)? Removed { get; init; }
 }
 
 /// <summary>One --set-text or new EditorID as made, for the proof: the record's stored FormID in the output, its type, the
-/// field (NAM1, DESC or EDID) and which of them (from 0), and the bytes written there.</summary>
+/// field (NAM1, DESC or EDID) and which of them (from 0), and the bytes written there. --remove adds a topic's list of lines
+/// (TIFL) and its count (TIFC).</summary>
 public sealed record TextTarget(uint OutFormId, string Sig, string Field, int Index, byte[] Bytes);
 
 public sealed record EditResult(byte[] Output, List<EditChange> Changes)
@@ -65,6 +71,8 @@ public sealed record EditResult(byte[] Output, List<EditChange> Changes)
     public List<NameLink> Links { get; init; } = [];
     /// <summary>--rename-editorids: a gap or check message of the input with the new names in it (null without it).</summary>
     public Func<string, string>? NewNames { get; init; }
+    /// <summary>--remove: what goes, or null.</summary>
+    internal RecordRemoval? Removal { get; init; }
 }
 
 public static class PluginEdit
@@ -94,12 +102,12 @@ public static class PluginEdit
     /// <summary>Applies the plan to a plugin's bytes. selfName is the plugin's file name (what FormKeys name it by);
     /// masterStyle gives a master's style by name (null = not found, taken as full). --drop-master also needs
     /// inputPath (the same bytes on disk, which Mutagen reads for the FormLink use check) and masterPath (a master's
-    /// file by name, null = not found). Throws EditRefusedException.</summary>
+    /// file by name, null = not found). --remove needs both too, and the folders with the masters. Throws EditRefusedException.</summary>
     public static EditResult Apply(byte[] input, string selfName, Func<string, Style?> masterStyle, EditPlan plan,
-        string? inputPath = null, Func<string, string?>? masterPath = null)
+        string? inputPath = null, Func<string, string?>? masterPath = null, IReadOnlyList<string>? folders = null)
     {
-        if (!plan.SetLight && plan.Texts.Count == 0 && plan.DropMaster == null && plan.Rename == null)
-            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --set-light, --set-text or --rename-editorids.");
+        if (!plan.SetLight && plan.Texts.Count == 0 && plan.DropMaster == null && plan.Rename == null && plan.Remove.Count == 0)
+            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --set-light, --set-text, --rename-editorids or --remove.");
         var h = ReadHeader(input);
         var ids = new IdMap(selfName, h.Style, h.Masters.Select(m => (m, masterStyle(m) ?? Style.Full)));
         var records = Index(input, h.Size);
@@ -108,6 +116,17 @@ public static class PluginEdit
         var recordEdits = new Dictionary<long, RecordChange>();
         var texts = new List<TextTarget>();
         var flags = h.Flags;
+
+        // the other edits see only the records that stay
+        var removal = plan.Remove.Count == 0 ? null : RecordRemoval.Plan(input, records, ids, plan.Remove, plan.WithChildren, inputPath!, masterPath!, masterStyle, folders!);
+        if (removal != null)
+        {
+            records = removal.Staying;
+            foreach (var r in removal.Removed)
+                changes.Add(new(RecordRemoval.Option[2..], SafeText.OneLine(r.Key.ToString()), $"{r.Shown} removed") { Removed = (r.Rec.Sig, r.EditorId, r.MasterStays) });
+            if (removal.ShorterTopics.Count is > 0 and var n)
+                changes.Add(new(RecordRemoval.Option[2..], null, $"removed lines taken out of the list of lines (TIFL) of {n} topic{(n == 1 ? "" : "s")}"));
+        }
 
         Drop? drop = plan.DropMaster == null ? null : PrepareDrop(input, h, ids, records, selfName, masterStyle, plan.DropMaster, inputPath, masterPath, plan.StopAtFirstUse);
 
@@ -172,8 +191,16 @@ public static class PluginEdit
         }
         if (plan.Rename != null) Log.Write($"edit: rename-editorids {plan.Rename}: {renamed.Count} records");
 
+        foreach (var (topic, lines) in removal?.ShorterTopics ?? [])
+        {
+            var before = recordEdits.TryGetValue(topic.Offset, out var c) ? c.Body : null;
+            recordEdits[topic.Offset] = new(topic.FormId, b => RecordRemoval.WithLines(before == null ? b : before(b), lines));
+            texts.AddRange(RecordRemoval.LineTargets(topic.FormId, lines));
+        }
+        foreach (var r in removal?.Removed ?? []) recordEdits[r.Rec.Offset] = RecordChange.Dropped(r.Rec.FormId);
+
         byte[] outHeader;
-        if (drop == null) outHeader = input.AsSpan(0, 24 + (int)h.Size).ToArray();
+        if (drop == null) outHeader = removal?.NewHeader() ?? input.AsSpan(0, 24 + (int)h.Size).ToArray();
         else
         {
             // the header without the dropped MAST (and the DATA right after it), its ONAM renumbered
@@ -225,6 +252,7 @@ public static class PluginEdit
             return n;
         };
         var output = Rewrite(input, outHeader, onRecord, onLabel);
+        if (removal != null) RecordRemoval.SetCount(output);
         if (drop != null)
         {
             changes.Insert(0, new("drop-master", null,
@@ -232,7 +260,7 @@ public static class PluginEdit
                 (drop.LookAlikes > 0 ? $"; left {drop.LookAlikes} look-alike value{(drop.LookAlikes == 1 ? "" : "s")} alone" : "")));
             Log.Write($"edit: drop-master {drop.Name}: {changes[0].What}");
         }
-        return new(output, changes) { Texts = texts, Remap = drop == null ? null : drop.Remap, Links = nameLinks, NewNames = EditorIdRenamer.InMessages(renamed) };
+        return new(output, changes) { Texts = texts, Remap = drop == null ? null : drop.Remap, Links = nameLinks, NewNames = EditorIdRenamer.InMessages(renamed), Removal = removal };
     }
 
     /// <summary>The files of these masters and of their masters, to any depth, each once. One that isn't found is left out: the
@@ -468,6 +496,10 @@ public static class PluginEdit
 
     static MasterStyle MutagenStyle(Style s) => s switch { Style.Light => MasterStyle.Small, Style.Medium => MasterStyle.Medium, _ => MasterStyle.Full };
 
+    /// <summary>The masters' styles as Mutagen wants them.</summary>
+    internal static LoadOrder<IModMasterStyledGetter> MutagenStyles(IEnumerable<string> masters, Func<string, Style?> masterStyle) => new(masters.Select(m =>
+        (IModMasterStyledGetter)new KeyedMasterStyle(ModKey.FromFileName(m), MutagenStyle(masterStyle(m) ?? Style.Full))));
+
     /// <summary>The --drop-master checks: the name is a master, its file is there, and neither Mutagen (FormLinks and
     /// record keys) nor the raw scan (record IDs, FormID group labels, ONAM, field windows that name a record the
     /// master holds) finds a use. Builds the link set for the renumbering.</summary>
@@ -516,8 +548,7 @@ public static class PluginEdit
         try
         {
             // inside the try: a master name Mutagen can't take (no plugin extension, listed twice) is a refusal (0.28.0 code review round 1)
-            styles = new LoadOrder<IModMasterStyledGetter>(h.Masters.Select(m =>
-                (IModMasterStyledGetter)new KeyedMasterStyle(ModKey.FromFileName(m), MutagenStyle(masterStyle(m) ?? Style.Full))));
+            styles = MutagenStyles(h.Masters, masterStyle);
             using var mod = DataFolder.Open(inputPath, new BinaryReadParameters { MasterFlagsLookup = styles });   // 0.33.0: a mirror copy's text from its Data folder
             void Add(FormKey fk)
             {
@@ -626,9 +657,9 @@ public static class PluginEdit
     /// byte blobs Mutagen keeps for the record (found by their bytes in the field) count. A record whose two reads of
     /// the original don't compare equal (a part that can't be read, or past the compare's depth limit), or one that
     /// can't be matched to Mutagen's records, keeps all its values counted; a record whose changed copy Mutagen can't
-    /// read is data (its bytes are structure: sizes, counts, types). Only run when Mutagen finds no use, so no value
-    /// here is a link Mutagen reads.</summary>
-    static List<(RawRecord Rec, int Field, int At)> UnreadHits(byte[] input, byte[] header, List<(RawRecord Rec, int Field, int At)> hits,
+    /// read is data (its bytes are structure: sizes, counts, types). Only run on values that aren't links Mutagen
+    /// reads (--drop-master finds none, and --remove takes them out before).</summary>
+    internal static List<(RawRecord Rec, int Field, int At)> UnreadHits(byte[] input, byte[] header, List<(RawRecord Rec, int Field, int At)> hits,
         Func<RawRecord, (string, uint)?> keyOf, string selfName, LoadOrder<IModMasterStyledGetter> styles, bool stopAtFirst, out bool stopped)
     {
         stopped = false;
@@ -719,7 +750,7 @@ public static class PluginEdit
             }
             catch (Exception e) when (Fatal.Recoverable(e))
             {
-                Log.Write($"edit: drop-master: unread-value pass {UnreadPasses}: Mutagen stopped reading the changed copy ({e.GetType().Name}: {SafeText.OneLine(e.Message)}); the records it didn't reach keep their values counted");
+                Log.Write($"edit: unread-value pass {UnreadPasses}: Mutagen stopped reading the changed copy ({e.GetType().Name}: {SafeText.OneLine(e.Message)}); the records it didn't reach keep their values counted");
             }
             foreach (var (k, f) in probed)
             {
@@ -738,7 +769,7 @@ public static class PluginEdit
                 counted.AddRange(f.Where(x => inBlob[x.At] && inBlob[x.At + 1] && inBlob[x.At + 2] && inBlob[x.At + 3]));
             }
         }
-        Log.Write($"edit: drop-master: {hits.Count} field values look like the master's FormIDs; {UnreadPasses} probe pass{(UnreadPasses == 1 ? "" : "es")}: {counted.Count} sit in bytes Mutagen keeps raw or doesn't read, {sw.Elapsed.TotalSeconds:F1} s");
+        Log.Write($"edit: {hits.Count} field values look like FormIDs; {UnreadPasses} probe pass{(UnreadPasses == 1 ? "" : "es")}: {counted.Count} sit in bytes Mutagen keeps raw or doesn't read, {sw.Elapsed.TotalSeconds:F1} s");
         return counted.OrderBy(x => x.Rec.Offset).ThenBy(x => x.Field).ThenBy(x => x.At).ToList();
     }
 
@@ -1034,7 +1065,7 @@ public static class PluginEdit
         return rec;
     }
 
-    static Style StyleOf(IdMap ids, string file)
+    internal static Style StyleOf(IdMap ids, string file)
     {
         foreach (var s in new[] { Style.Full, Style.Medium, Style.Light })
             if (ids.List(s).Any(m => m.Equals(file, StringComparison.OrdinalIgnoreCase))) return s;

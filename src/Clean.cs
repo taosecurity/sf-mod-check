@@ -638,26 +638,10 @@ public static class Clean
         }
 
         // ONAM: entries whose record left the plugin
-        for (int i = 0; i < fields.Count; i++)
+        foreach (var v in TakeOutOfOnam(fields, v => Key(ids, v) is { } k && gone.Contains(k)))
         {
-            if (fields[i].Type != "ONAM") continue;
-            var d = fields[i].Data;
-            var kept = new MemoryStream(d.Length);
-            for (int j = 0; j + 4 <= d.Length; j += 4)
-            {
-                var v = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(j));
-                if (Key(ids, v) is { } k && gone.Contains(k))
-                {
-                    result.OnamRemoved.Add($"{k.Item2:X6}:{ids.Decode(v).File}");
-                    continue;
-                }
-                kept.Write(d, j, 4);
-            }
-            if (d.Length % 4 != 0) kept.Write(d, d.Length - d.Length % 4, d.Length % 4);   // a stray tail stays as found
-            if (kept.Length == d.Length) continue;
+            result.OnamRemoved.Add($"{Key(ids, v)!.Value.Item2:X6}:{ids.Decode(v).File}");
             changed = true;
-            if (kept.Length == 0) { fields.RemoveAt(i); i--; }
-            else fields[i] = ("ONAM", kept.ToArray());
         }
         if (result.OnamRemoved.Count > 0)
             Log.Write($"clean: header: {result.OnamRemoved.Count} ONAM entr{(result.OnamRemoved.Count == 1 ? "y" : "ies")} removed (their records left the plugin), e.g. {string.Join(", ", result.OnamRemoved.Take(3))}");
@@ -1553,6 +1537,29 @@ public static class Clean
         header.Insert(at < 0 ? header.Count : at + 1, ("ONAM", data));
     }
 
+    /// <summary>Takes FormIDs out of a header's ONAM, which goes when nothing is left in it, and returns them. Shared by clean and edit --remove.</summary>
+    internal static List<uint> TakeOutOfOnam(List<(string Type, byte[] Data)> fields, Func<uint, bool> gone)
+    {
+        var taken = new List<uint>();
+        for (int i = 0; i < fields.Count; i++)
+        {
+            if (fields[i].Type != "ONAM") continue;
+            var d = fields[i].Data;
+            var kept = new MemoryStream(d.Length);
+            for (int j = 0; j + 4 <= d.Length; j += 4)
+            {
+                var v = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(j));
+                if (gone(v)) taken.Add(v);
+                else kept.Write(d, j, 4);
+            }
+            if (d.Length % 4 != 0) kept.Write(d, d.Length - d.Length % 4, d.Length % 4);   // a stray tail stays as found
+            if (kept.Length == d.Length) continue;
+            if (kept.Length == 0) { fields.RemoveAt(i); i--; }
+            else fields[i] = ("ONAM", kept.ToArray());
+        }
+        return taken;
+    }
+
     /// <summary>A header record with these fields in place of its own.</summary>
     internal static byte[] PackHeader(byte[] header, List<(string Type, byte[] Data)> fields)
     {
@@ -1562,6 +1569,16 @@ public static class Clean
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(packed.AsSpan(4), (uint)body.Length);
         body.CopyTo(packed, 24);
         return packed;
+    }
+
+    /// <summary>How many interior cells a plugin holds (what INCC counts).</summary>
+    internal static int Interiors(RawFile f)
+    {
+        int n = 0;
+        var walker = new RawWalker(f, deep: false, (_, _, _) => { });
+        walker.OnRecord = r => { if (r.Sig == "CELL" && walker.CurrentGroupType == 3) n++; };
+        walker.Walk();
+        return n;
     }
 
     /// <summary>The records plus groups from pos to the end (what HEDR's count holds in every mod plugin surveyed).</summary>

@@ -61,10 +61,13 @@ public sealed class RecordIndex
     {
         var (file, local, written) = ids.Decode(storedFormId);
         pastEnd = file == null;
-        if (file == null) return new($"(no {written.ToString().ToLowerInvariant()} master)", storedFormId);
+        if (file == null) return PastEndKey(written, storedFormId);
         if (file.Length == 0) return new("", IdMap.Mask(local, Header.Style));
         return new(file.ToLowerInvariant(), IdMap.Mask(local, MasterStyles[file]));
     }
+
+    internal static RecKey PastEndKey(Style written, uint storedFormId) => new($"{PastEndFile}{written.ToString().ToLowerInvariant()} master)", storedFormId);
+    internal const string PastEndFile = "(no ";
 
     /// <summary>(0.29.0 code-review round 2) The local ID of a stored FormID past the end of its master list as xEdit and
     /// Mutagen read it (the plugin's own, IdMap.DecodeAsRead), masked as this plugin's own keys are: an FE or FD ID keeps
