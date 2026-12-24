@@ -100,7 +100,7 @@ static class FormIdChange
     {
         var edit = (compact != null ? Compact : Renumber)[2..];
         var moved = Moved(plugin).ToList();
-        int links = plugin.Records.Sum(r => plugin.MovedLinks(r).Count);
+        int links = plugin.Moved().Links;
         var flag = compact == null || plugin.Style != Style.Full || setLight ? ""
             : compact == Style.Light ? "; the plugin is still a full one (--set-light makes it light)" : "; the plugin is still a full one (set the medium flag in the Creation Kit or xEdit)";
         var all = new EditChange(edit, null, $"{Many(moved.Count)} of the plugin's own records {(moved.Count == 1 ? "has a new ID" : "have new IDs")}, {moved.Min(m => m.New.ID):X6} to {moved.Max(m => m.New.ID):X6}; {Many(links)} link{(links == 1 ? "" : "s")} renumbered{flag}");

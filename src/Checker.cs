@@ -331,9 +331,12 @@ public static class Checker
     /// <summary>Whether what Mutagen reads as a snap link's linked reference is such a number; find --refs asks too.</summary>
     internal static bool IsSnapNumber(FormKey linked) => linked.ID < 0x800;
 
-    static bool OnlySnapNumber(IMajorRecordGetter from, IFormLinkGetter l) =>
-        IsSnapNumber(l.FormKey) && l.Type == typeof(IPlacedObjectGetter)
-        && LinkFields.Of(from, l.Type, l.FormKey) is { Count: > 0 } fields && fields.All(f => f == SnapNumber);
+    // and a placed object's number of water rows (XWCN) as a link to a static
+    const string WaterCount = "REFR.XWCN";
+
+    static bool OnlyNumber(IMajorRecordGetter from, IFormLinkGetter l) =>
+        IsSnapNumber(l.FormKey) && (l.Type == typeof(IPlacedObjectGetter) || l.Type == typeof(IStaticGetter) && from is IPlacedObjectGetter)
+        && LinkFields.Of(from, l.Type, l.FormKey) is { Count: > 0 } fields && fields.All(f => f is SnapNumber or WaterCount);
 
     static void LinkPass(Options o, MasterSet game, string self, Dictionary<string, Style> styleOf, Dictionary<string, RawHeader?> headers, Result r, Action<string, string, string> add,
         List<(string Rec, string What, uint Fid, (string, uint)? Key)> navKeys, Stopwatch sw)
@@ -563,7 +566,7 @@ public static class Checker
         var tested = new HashSet<(Type, FormKey)>();   // of the record at hand
         foreach (var (from, l) in links)
         {
-            if (OnlySnapNumber(from, l)) continue;
+            if (OnlyNumber(from, l)) continue;
             var key = K(l.FormKey);
             if (!found.TryGetValue(key, out var t))
             {

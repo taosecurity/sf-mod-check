@@ -257,7 +257,7 @@ public static class CleanProof
             bool persistent = (inRec.MajorRecordFlagsRaw & (int)SfModCheck.Clean.PersistentFlag) != 0;
 
             // fields
-            var differ = DiffFields.Differ(outRec, mv.Rec).Where(f => !UndeleteFields.Contains(f)).ToList();
+            var differ = DiffFields.Differ(outRec, mv.Rec).Where(f => !UndeleteFields.Contains(f) && !ReadRaw.Contains(f)).ToList();
             if (differ.Count > 0) return $"{shown} was undeleted, but it differs from its version in {mv.Master} in {string.Join(", ", differ)}";
             if (Placed(outRec) is not { } o || Placed(mv.Rec) is not { } m) return $"{shown} was undeleted, but it isn't a placed reference";
             if (o.EnableParent is not { } ep || ep.Flags != EnableParent.Flag.SetEnableStateToOppositeOfParent
@@ -328,6 +328,10 @@ public static class CleanProof
 
     /// <summary>The fields an undeleted ref may differ in from its master version (checked one by one after).</summary>
     static readonly HashSet<string> UndeleteFields = new(StringComparer.Ordinal) { "MajorRecordFlagsRaw", "EnableParent", "TeleportDestination", "Position" };
+
+    /// <summary>The fields whose links and counts Mutagen reads wrongly (HiddenNumbers), so two right copies can differ to it. The raw check
+    /// looks at every number in them.</summary>
+    static readonly HashSet<string> ReadRaw = new(StringComparer.Ordinal) { "SnapLinks", "XNSE", "XWCN" };
 
     sealed record PlacedParts(IEnableParentGetter? EnableParent, Noggog.P3Float Position, Noggog.P3Float Rotation);
 
@@ -402,6 +406,14 @@ public static class CleanProof
                 if (!ra[i].Data.AsSpan(0, 8).SequenceEqual(rb[i].Data.AsSpan(0, 8)) || !ra[i].Data.AsSpan(12).SequenceEqual(rb[i].Data.AsSpan(12)))
                     return "its DATA changed in more than Z";
                 if (System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(rb[i].Data.AsSpan(8)) != SfModCheck.Clean.HiddenZ) return "its DATA's Z isn't -30000";
+                continue;
+            }
+            if (ra[i].Type is "XSL1" or "XNSE" or "XWCN")
+            {
+                var want = ra[i].Data.ToArray();
+                foreach (var at in HiddenNumbers.Links("REFR", ra[i].Type, want) ?? [])
+                    if (LinkPlaces.U32(want, at) != 0 && recode?.Recode(LinkPlaces.U32(want, at)) is { } number) BitConverter.GetBytes(number).CopyTo(want, at);
+                if (!want.AsSpan().SequenceEqual(rb[i].Data)) return $"its {ra[i].Type} field doesn't hold the master's links and counts";
                 continue;
             }
             if (!CleanRenumber.OnlyRenumbered(ra[i].Data, rb[i].Data, recode)) return $"its {ra[i].Type} field changed{(recode == null ? "" : " (more than a FormID renumbered for the plugin's master list)")}";

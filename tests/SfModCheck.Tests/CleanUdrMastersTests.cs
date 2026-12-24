@@ -173,6 +173,62 @@ public class CleanUdrMastersTests
         Assert.Equal(new P3Float(1, 2, Clean.HiddenZ), r.Position);
     }
 
+    /// <summary>0.37.0: Mutagen takes a snap link's count for a link into the first master, and doesn't list a snap link in the full form or a
+    /// navmesh spline's references. With the masters the other way round in the plugin every number of S_Ref moves, and the counts stay.</summary>
+    [Theory]
+    [InlineData(PluginStyle.Full)]
+    [InlineData(PluginStyle.Medium)]
+    [InlineData(PluginStyle.Light)]
+    public void Undelete_RenumbersTheLinksMutagenMissesAndNoCount(PluginStyle style)
+    {
+        using var w = new World();
+        BaseMaster(w);
+        SecondMaster(w, style);
+        var second = Path.Combine(w.Dir, Second);
+        var raw = RawPlugin.Read(second);
+        var of = raw.Records().Single(r => r.Type == "REFR");
+        var misc = 0x01000000u | raw.Records().Single(r => r.Type == "MISC").FormId & 0xFFF;
+        var subs = of.Subrecords();
+        subs.Insert(1, ("XSL1", [.. BitConverter.GetBytes(1), .. BitConverter.GetBytes(misc), .. BitConverter.GetBytes(1), .. BitConverter.GetBytes(9), .. BitConverter.GetBytes(8)]));
+        subs.Insert(1, ("XNSE", HiddenLinksTests.Spline(("Start", misc), ("End", 0x800))));
+        raw.Splice(new Dictionary<uint, BuildKit.RawRecord> { [of.FormId] = of.WithSubrecords(subs) });
+        raw.Write(second);
+        string[] two = [Second, Base];
+        var (path, ids) = MakePlugin(w, "hidden-" + style, two, (g, mod) => [(Cell)g.Open(Second).EnumerateMajorRecords<ICellGetter>().Single().DeepCopy()]);
+        var (o, udr, keep) = CleanAndProve(w, path, two);
+        Assert.True(o.Failed == null, Shown(o) + string.Join("\n", udr.Skipped));
+        var bytes = File.ReadAllBytes(keep);
+        var fields = Subrecords.Parse(PluginEdit.Body(bytes, PluginEdit.Layout(bytes).Records.Single(x => x.FormId == ids["S_Ref"])), out _);
+        var (now, master) = (misc & 0xFFF | style switch { PluginStyle.Light => 0xFE000000u, PluginStyle.Medium => 0xFD000000u, _ => 0u }, style == PluginStyle.Full ? 0x01000800u : 0x800u);
+        Assert.Equal([1, now, 1, 9, 8], Enumerable.Range(0, 5).Select(i => BitConverter.ToUInt32(fields.Single(f => f.Type == "XSL1").Data, i * 4)));
+        Assert.Equal(HiddenLinksTests.Spline(("Start", now), ("End", master)), fields.Single(f => f.Type == "XNSE").Data);
+    }
+
+    /// <summary>0.37.0: a line's voice file number has its plugin's place in the master list, which moves when an unused master goes.</summary>
+    [Fact]
+    public void A_dropped_master_moves_the_place_in_a_voice_file_number()
+    {
+        using var w = new World();
+        BaseMaster(w);
+        SecondMaster(w, PluginStyle.Full);
+        using (var g = new GameData(w.Dir))
+        {
+            foreach (var m in new[] { Base, Second }) g.Open(m);
+            var mod = Plugin.New(Self, PluginStyle.Full, "test", "a line and an unused master");
+            var quest = mod.Quests.AddNew("Q");
+            var topic = new DialogTopic(mod) { EditorID = "T", Quest = quest.ToLink<IQuestGetter>() };
+            quest.DialogTopics.Add(topic);
+            topic.Responses.Add(new DialogResponses(mod) { EditorID = "L", Responses = { new DialogResponse { ResponseText = "Words.", WEMFile = 0x02ABCDEF } } });
+            PluginWriter.Write(mod, w.Sub("in"), g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName(Base), ModKey.FromFileName(Second)] });
+        }
+        var path = Path.Combine(w.Dir, Self);
+        File.Copy(Path.Combine(w.Dir, "in", Self), path);
+        var (o, _, keep) = CleanAndProve(w, path, [Base, Second]);
+        Assert.True(o.Failed == null, Shown(o));
+        Assert.Empty(GameData.HeaderMasters(keep));   // it uses neither
+        Assert.Equal(0x00ABCDEFu, BitConverter.ToUInt32(RawPlugin.Read(keep).Records().Single(r => r.Type == "INFO").Subrecords().Single(f => f.Sig == "TRDA").Data, 4));
+    }
+
     // 2. a deleted ref of the second master, whose NAME is one of that master's own records. A full second master writes
     // its IDs as the plugin does (index 1 here and there): S_Ref is undeleted with S_Misc as its base, and kept. A light or
     // medium one writes its own records as index 01 in its own file, which the plugin reads as itself. 0.34.0 left S_Ref

@@ -54,6 +54,7 @@ public sealed class RecordIndex
     public int Unpackable;
     public int Walked;
     IdMap ids = null!;
+    internal IdMap Ids => ids;
     /// <summary>(edit --compact and --renumber, 0.37.0) The new IDs of the plugin's own records, by those of the version it is compared with.
     /// The keys then have the old IDs, so the two versions' records pair up.</summary>
     public IReadOnlyDictionary<uint, uint>? NewIds { get; private init; }

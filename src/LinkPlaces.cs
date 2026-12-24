@@ -182,6 +182,10 @@ static class LinkPlaces
             return found;
         }
 
+        /// <summary>Whether a line of a light or medium plugin has a voice file number that names the plugin by its place among the full masters.</summary>
+        public bool OwnVoice(Stored record) => ids.SelfStyle != Style.Full && record.Fields.Any(f =>
+            HiddenNumbers.HasVoice(record.Sig, f.Sig, f.Data) && HiddenNumbers.VoiceOf(U32(f.Data, HiddenNumbers.VoiceAt), ids) == ids.Self);
+
         public void Load(List<FormKey> keys)
         {
             var want = keys.ToLookup(k => k.ID);
@@ -213,8 +217,8 @@ static class LinkPlaces
     }
 
     /// <summary>A record written under another master list: its fields as Mutagen writes them and as RecordCopy does (null when that
-    /// one can't take the record), and the links Mutagen lists in it. Unsure: numbers in the full form that RecordCopy can't tell from a link.</summary>
-    internal sealed record Both(List<(string Sig, byte[] Data)>? Mutagens, List<(string Sig, byte[] Data)>? Right, HashSet<FormKey> Listed)
+    /// one can't take the record, or can't place the links of a field), and the links Mutagen lists in it. Unsure: numbers in the full form that RecordCopy can't tell from a link.</summary>
+    internal sealed record Both(List<(string Sig, byte[] Data)>? Mutagens, List<(string Sig, byte[]? Data)>? Right, HashSet<FormKey> Listed)
     {
         public HashSet<uint> Unsure { get; init; } = [];
     }
@@ -257,7 +261,8 @@ static class LinkPlaces
                     var right = found[k].Right!.ToList();
                     for (int i = 0; i < stored.Count; i++)
                     {
-                        var (was, now, data) = (stored[i].Data, fields[i].Data, right[i].Data.ToArray());
+                        if (right[i].Data is not { } its) continue;
+                        var (was, now, data) = (stored[i].Data, fields[i].Data, its.ToArray());
                         if (now.Length != was.Length || data.Length != was.Length) continue;
                         for (int s = 0; s + 4 <= was.Length; s++)
                             if (U32(was, s) is var number && own.Contains(number) && U32(now, s) != number && U32(data, s) == number && U32(now, s) == numbers(source.Name, source.Decode(number).Local))
@@ -315,7 +320,7 @@ static class LinkPlaces
                     var id = numbers(standIns[k].ModKey.FileName, standIns[k].ID)!.Value;
                     var r = b?[id].Subrecords();
                     if (r is not null && r.Count != source.Records[k].Fields.Count) throw new InvalidOperationException($"the copy of {k} has {r.Count} fields");
-                    found[k] = new(a[id].Subrecords(), r, listed.GetValueOrDefault(standIns[k]) ?? []);
+                    found[k] = new(a[id].Subrecords(), r?.Select((f, i) => (f.Sig, Corrected(source.Records[k], i, f.Data, numbers))).ToList(), listed.GetValueOrDefault(standIns[k]) ?? []);
                 }
             }
             catch (Exception e) when (Fatal.Recoverable(e))
@@ -334,6 +339,27 @@ static class LinkPlaces
                 }
                 else found[keys[0]] = new(null, null, []);
             }
+        }
+
+        /// <summary>RecordCopy's bytes of a field, with the numbers it doesn't know (HiddenNumbers) as they must be; null when nobody can place them.</summary>
+        byte[]? Corrected(Stored record, int i, byte[] copied, Func<string, uint, uint?> numbers)
+        {
+            var (sig, data) = record.Fields[i];
+            if (HiddenNumbers.Misfit(record.Sig, sig, data)) return null;
+            byte[] made;
+            if (HiddenNumbers.Links(record.Sig, sig, data) is { } links)
+            {
+                made = data.ToArray();
+                foreach (var at in links.Where(at => U32(data, at) != 0))
+                    if (source.Decode(U32(data, at)) is var (file, local) && numbers(file, local) is { } number) BinaryPrimitives.WriteUInt32LittleEndian(made.AsSpan(at), number);
+                return made;
+            }
+            if (!HiddenNumbers.HasVoice(record.Sig, sig, data)) return copied;
+            made = copied.ToArray();
+            var voice = U32(data, HiddenNumbers.VoiceAt);
+            BinaryPrimitives.WriteUInt32LittleEndian(made.AsSpan(HiddenNumbers.VoiceAt),
+                HiddenNumbers.VoiceOf(voice, source.Ids) is { } its && numbers(its, 0) is { } first ? HiddenNumbers.Voice(voice, first) : voice);
+            return made;
         }
 
         void Save(StarfieldMod mod, string folder) => PluginWriter.Write(mod, folder, game, new WriteOptions
@@ -446,8 +472,9 @@ static class LinkPlaces
     }
 
     /// <summary>A link in a record: its field (from 0, the EDID not counted; -1 when nothing shows where it is), its place in
-    /// it, its number, and the record it names. Unlisted: Mutagen doesn't know it. Text: how many bytes the number takes as text, 0 for a stored number.</summary>
-    internal readonly record struct Place(int Field, int At, uint Number, string File, uint Local, bool Unlisted = false, int Text = 0);
+    /// it, its number, and the record it names. Unlisted: Mutagen doesn't know it. Text: how many bytes the number takes as text, 0 for a stored number.
+    /// Voice: no link but a line's voice file number (HiddenNumbers), whose top byte is the place of File; File is "" when it names no plugin.</summary>
+    internal readonly record struct Place(int Field, int At, uint Number, string File, uint Local, bool Unlisted = false, int Text = 0, bool Voice = false);
 
     /// <param name="Links">the record's links</param>
     /// <param name="Unplaced">numbers that may be links: a copy that would have to change one can't be written</param>
@@ -494,6 +521,7 @@ static class LinkPlaces
         var found = new Found([], []);
         var nth = new Dictionary<string, int>();
         bool navmesh = record.Sig == "NAVM";
+        var counts = new HashSet<uint>();   // numbers Mutagen takes for links
         for (int i = 0; i < record.Fields.Count; i++)
         {
             var (sig, data) = record.Fields[i];
@@ -509,6 +537,23 @@ static class LinkPlaces
                     found.Links.Add(new(i, at, number, file, local, Unlisted: true, length));
                     taken.AsSpan(at, length).Fill(true);
                 }
+            if (HiddenNumbers.Links(record.Sig, sig, data) is { } only)
+            {
+                foreach (var at in only.Where(at => U32(data, at) != 0))
+                {
+                    var (file, local) = source.Decode(U32(data, at));
+                    // Mutagen reads some snap links by chance, where it expects the next one
+                    found.Links.Add(new(i, at, U32(data, at), file, local, Unlisted: mutagens is null || U32(mutagens, at) == U32(data, at)));
+                }
+                for (int s = 0; s + 4 <= data.Length; s += 4) if (!only.Contains(s)) counts.Add(U32(data, s));
+                continue;
+            }
+            if (HiddenNumbers.HasVoice(record.Sig, sig, data))
+            {
+                var voice = U32(data, HiddenNumbers.VoiceAt);
+                found.Links.Add(new(i, HiddenNumbers.VoiceAt, voice, HiddenNumbers.VoiceOf(voice, source.Ids) ?? "", voice & 0xFFFFFF, Unlisted: true, Voice: true));
+                taken.AsSpan(HiddenNumbers.VoiceAt, 4).Fill(true);
+            }
             // Mutagen keeps the end of a navmesh map entry as bytes. The numbers in it can be in the full form where the plugin stores its
             // records in the light or medium one, so a search for its own numbers can't find them.
             int unknown = 0;   // where the part begins that nobody can read
@@ -567,8 +612,8 @@ static class LinkPlaces
         foreach (var l in both.Listed)
         {
             var file = l.ModKey.FileName.String;
-            if (found.Links.Concat(found.Unplaced).Any(p => p.Local == l.ID && p.File.Equals(file, StringComparison.OrdinalIgnoreCase))) continue;
-            if (source.Number(file, l.ID) is { } number) found.Unplaced.Add(new(-1, 0, number, file, l.ID));
+            if (found.Links.Concat(found.Unplaced).Any(p => !p.Voice && p.Local == l.ID && p.File.Equals(file, StringComparison.OrdinalIgnoreCase))) continue;
+            if (source.Number(file, l.ID) is { } number && !(number < FirstModId && counts.Contains(number))) found.Unplaced.Add(new(-1, 0, number, file, l.ID));
         }
         return found;
     }

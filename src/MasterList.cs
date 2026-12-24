@@ -103,9 +103,15 @@ class RemasteredPlugin
 
     public string Shown(RawRecord r) => CopyRecords.Shown(r.Sig, EditorId(r), KeyOf(r));
 
-    /// <summary>The links of a record whose numbers change, with the new ones.</summary>
+    /// <summary>A line's voice file number as the new file has it: with the new place of the plugin it names.</summary>
+    uint MoveVoice(uint number) => HiddenNumbers.VoiceOf(number, Source.Ids) is { } file && PluginEdit.Encode(now, file, 0, Style.Full) is { } first ? HiddenNumbers.Voice(number, first) : number;
+
+    /// <summary>How many links of its records change, and how many voice file numbers.</summary>
+    public (int Links, int Voices) Moved() => Records.SelectMany(MovedLinks).ToLookup(p => p.Place.Voice) is var by ? (by[false].Count(), by[true].Count()) : default;
+
+    /// <summary>The links of a record whose numbers change, with the new ones, and its voice file numbers.</summary>
     public List<(LinkPlaces.Place Place, uint New)> MovedLinks(RawRecord r) =>
-        !Moves ? [] : Links[KeyOf(r)].Links.Select(p => (Place: p, New: Move(p.Number))).Where(p => p.New != p.Place.Number).ToList();
+        !Moves ? [] : Links[KeyOf(r)].Links.Select(p => (Place: p, New: p.Voice ? MoveVoice(p.Number) : Move(p.Number))).Where(p => p.New != p.Place.Number).ToList();
 
     /// <summary>Finds the links that have to be renumbered. Refuses when a record can't be.</summary>
     /// <param name="command">edit or copy, for the messages</param>
@@ -129,7 +135,8 @@ class RemasteredPlugin
             if (Links[key].Unplaced.FirstOrDefault(p => Move(p.Number) != p.Number) is { File: not null } stuck)
                 throw new EditRefusedException($"{why}, and {Shown(r)} {(stuck.Field < 0 ? $"links to one of them where {command} can't tell the place"
                     : $"seems to link to one of them in its {SafeText.OneLine(Source.Records[key].Fields[stuck.Field].Sig)} field, where {command} can't renumber links")}.", fix);
-        Log.Write($"{command}: {Name}: its numbers change, {Records.Sum(r => MovedLinks(r).Count)} links to renumber");
+        var (links, voices) = Moved();
+        Log.Write($"{command}: {Name}: its numbers change, {links} links and {voices} voice file numbers to renumber");
     }
 
     /// <summary>The same, with a work folder of its own.</summary>
@@ -203,8 +210,10 @@ class RemasteredPlugin
     public DiffAllowance Allow(DiffAllowance allow)
     {
         allow.MastersAdded.UnionWith(NewMasters.Except(Masters, StringComparer.OrdinalIgnoreCase));
-        // a link Mutagen doesn't know is a number or bytes to it, which rightly differ
-        foreach (var rec in Records.Where(r => MovedLinks(r).Any(p => p.Place.Unlisted)))
+        // a link Mutagen doesn't know is a number or bytes to it, which rightly differ; a count it takes for a link into the first master seems to
+        // name another record when that master is another one. CopyProof.Renumbered compares these records in the files
+        bool otherFirst = !string.Equals(Source.Ids.List(Style.Full).FirstOrDefault(), now.List(Style.Full).FirstOrDefault(), StringComparison.OrdinalIgnoreCase);
+        foreach (var rec in Records.Where(r => MovedLinks(r) is { Count: > 0 } moved && (moved.Any(p => p.Place.Unlisted) || otherFirst && HiddenNumbers.Counts(r.Sig, Source.Records[KeyOf(r)].Fields).Count > 0)))
             allow.Changed[KeyOf(rec) is var key && key.ModKey.FileName == Name ? new("", key.ID) : new(key.ModKey.FileName.String.ToLowerInvariant(), key.ID)] = "renumbered in a field Mutagen doesn't read as a link";
         return allow;
     }
@@ -266,10 +275,11 @@ static class MasterList
     {
         var added = plugin.NewMasters.Except(plugin.Masters, StringComparer.OrdinalIgnoreCase).ToList();
         int Moved(IEnumerable<uint> numbers) => numbers.Count(n => plugin.Move(n) != n);
-        int records = Moved(plugin.Records.Select(r => r.FormId)), links = plugin.Records.Sum(r => plugin.MovedLinks(r).Count);
+        int records = Moved(plugin.Records.Select(r => r.FormId));
+        var (links, voices) = plugin.Moved();
         var changes = added.Select(m => new EditChange(Add[2..], null, $"master {m} added")).ToList();
         if (sorted) changes.Add(new(Sort[2..], null, $"masters are now {string.Join(", ", plugin.NewMasters)}"));
-        changes[^1] = changes[^1] with { What = $"{changes[^1].What}; {(records + links == 0 ? "no FormID changes" : $"renumbered {records} record IDs and {links} links")}" };
+        changes[^1] = changes[^1] with { What = $"{changes[^1].What}; {(records + links == 0 ? "no FormID changes" : $"renumbered {records} record IDs and {links} links")}{(voices == 0 ? "" : $"; {voices} voice file number{(voices == 1 ? " has" : "s have")} the new place of {(voices == 1 ? "its" : "their")} plugin")}" };
         return changes;
     }
 

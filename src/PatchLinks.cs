@@ -60,8 +60,9 @@ static class PatchLinks
         {
             var source = new Source(p, lo, game);
             Load(source, Of(source.Name, records));
-            // a link in the full form to a record of a light or medium plugin's own is always another number in the patch
-            if (!source.MovesIn(inPatch) && !source.Records.Values.Any(r => source.InFullForm(r).Count > 0)) { source.Records.Clear(); unmoved.Add(source); continue; }
+            // a link in the full form to a record of a light or medium plugin's own is always another number in the patch, and so is the place
+            // such a plugin has in its own lines' voice file numbers
+            if (!source.MovesIn(inPatch) && !source.Records.Values.Any(r => source.InFullForm(r).Count > 0 || source.OwnVoice(r))) { source.Records.Clear(); unmoved.Add(source); continue; }
             var order = masters.Concat(source.Masters.Where(m => !masters.Contains(m, StringComparer.OrdinalIgnoreCase))).ToList();
             foreach (var m in order) game.Open(m);
             Log.Write($"patch: checking the links of {source.Records.Count} record(s) from {source.Name}, whose numbers change in the patch");
@@ -146,18 +147,33 @@ static class PatchLinks
                     // Mutagen reads these two of a navmesh number by number, so it knows every link in them; the rest is
                     // corners and triangles, and many of those look like a FormID
                     source.Records[k].Sig == "NAVM" && f.Sig is "NVNM" or "MNAM" ? new Field(source.Name, f.Sig, null, null, [])
-                    : Compare(f.Sig, f.Data, both.Mutagens, both.Right?[i].Data, both.Unsure, numbers)).ToList());
+                    : Compare(source.Records[k].Sig, f.Sig, f.Data, both.Mutagens, both.Right?[i].Data, both.Unsure, numbers)).ToList());
         }
         /// <summary>Which links of a field Mutagen left as they were, and the field as it must be.</summary>
-        Field Compare(string sig, byte[] data, List<(string Sig, byte[] Data)>? mutagens, byte[]? right, HashSet<uint> unsure, Func<string, uint, uint?> numbers)
+        Field Compare(string record, string sig, byte[] data, List<(string Sig, byte[] Data)>? mutagens, byte[]? right, HashSet<uint> unsure, Func<string, uint, uint?> numbers)
         {
             var written = mutagens?.Where(m => m.Sig == sig).Select(m => m.Data).ToList();
             if (written is { Count: 0 }) return new(source.Name, sig, null, right, []);   // Mutagen can't write it, so the patch has none
+            if (right is not null && HiddenNumbers.Links(record, sig, data) is { } links)
+            {
+                // Mutagen can miss its links and change its counts
+                var its = written?.FirstOrDefault(w => w.Length == data.Length);
+                var others = Enumerable.Range(0, data.Length / 4).Select(i => i * 4).Where(p => links.All(at => Math.Abs(at - p) >= 4));
+                return new(source.Name, sig, its, right, links.Concat(others).Where(p => U32(its ?? data, p) != U32(right, p))
+                    .Select(p => new Moved(p, U32(its ?? data, p), links.Contains(p) ? source.Decode(U32(data, p)).File : null)).ToList());
+            }
+            // the windows that overlap a voice file number, which isn't a FormID, are looked at by themselves
+            bool voiced = HiddenNumbers.HasVoice(record, sig, data);
+            bool InVoice(int s) => voiced && s is > HiddenNumbers.VoiceAt - 4 and < HiddenNumbers.VoiceAt + 4;
+            var voice = !voiced || HiddenNumbers.VoiceOf(U32(data, HiddenNumbers.VoiceAt), source.Ids) is not { } from ? null
+                : numbers(from, 0) is { } first && HiddenNumbers.Voice(U32(data, HiddenNumbers.VoiceAt), first) == U32(data, HiddenNumbers.VoiceAt) ? null
+                : (Moved?)new Moved(HiddenNumbers.VoiceAt, U32(data, HiddenNumbers.VoiceAt), from);
             if (right is not null)
             {
                 if (right.AsSpan().SequenceEqual(data)) return new(source.Name, sig, data, data, []);
                 if (written?.Any(w => w.AsSpan().SequenceEqual(right)) == true) return new(source.Name, sig, right, right, []);
-                var moved = Differences(data, right, numbers);
+                var moved = Differences(data, right, numbers, InVoice);
+                if (voice is { } placed) moved.Add(placed);
                 var mine = written?.FirstOrDefault(w => w.Length == data.Length && SameBut(w, data, moved)
                     && moved.All(m => U32(w, m.At) == m.Old || U32(w, m.At) == U32(right, m.At)));
                 return new(source.Name, sig, mine, right, mine is null ? moved : moved.Where(m => U32(mine, m.At) == m.Old).ToList());
@@ -166,21 +182,23 @@ static class PatchLinks
             var suspects = new List<Moved>();
             for (int s = 0; s + 4 <= data.Length; s++)
             {
+                if (InVoice(s)) continue;
                 var number = U32(data, s);
                 var (file, local) = source.Decode(number);
                 if (numbers(file, local) != number && (source.MayBeLink(number) || unsure.Contains(number))) suspects.Add(new(s, number, file));
             }
+            if (voice is { } unplaced) suspects.Add(unplaced);
             if (suspects.Count == 0) return new(source.Name, sig, null, null, []);
             var kept = written?.FirstOrDefault(w => w.Length == data.Length && SameBut(w, data, suspects));
             return new(source.Name, sig, kept, null, kept is null ? suspects : suspects.Where(m => U32(kept, m.At) == m.Old).ToList());
         }
 
-        List<Moved> Differences(byte[] data, byte[] right, Func<string, uint, uint?> numbers)
+        List<Moved> Differences(byte[] data, byte[] right, Func<string, uint, uint?> numbers, Func<int, bool> skip)
         {
             var moved = new List<Moved>();
             for (int s = 0; s + 4 <= data.Length; s++)
             {
-                if (U32(data, s) == U32(right, s)) continue;
+                if (skip(s) || U32(data, s) == U32(right, s)) continue;
                 var (file, local) = source.Decode(U32(data, s));
                 if (numbers(file, local) == U32(right, s)) moved.Add(new(s, U32(data, s), file));
             }

@@ -103,7 +103,7 @@ sealed class RecordUses
                 foreach (var (p, sure) in links.Select(p => (p, true)).Concat(unsure.Select(p => (p, false))))
                 {
                     var type = p.Field >= 0 ? types[at[p.Field]] : null;
-                    if (p.Text == 0 && Named(p.Number) is { } key && (type == null || skip?.Invoke(r.Sig, type) != true))
+                    if (p.Text == 0 && !p.Voice && Named(p.Number) is { } key && (type == null || skip?.Invoke(r.Sig, type) != true))
                         Uses.Add(new(r, key, !sure ? UseKind.Unsure : p.Unlisted ? UseKind.Unlisted : UseKind.Link, type, p));
                 }
                 var taken = links.Concat(unsure).Where(p => p.Field >= 0).Select(p => (at[p.Field], p.At)).ToHashSet();

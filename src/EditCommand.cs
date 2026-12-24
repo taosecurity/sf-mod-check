@@ -336,12 +336,14 @@ public static class EditProof
         var oldBytes = File.ReadAllBytes(inFull);
         var newBytes = File.ReadAllBytes(tmp);
         if (HeaderFieldProblem(oldBytes, oldIx, newBytes, newIx, allow) is { } hp) return new("diff", false, hp);
+        if (VoiceProblem(oldBytes, oldIx, newBytes, newIx, allow, targets, out var voices) is { } vp) return new("diff", false, vp);
         var seen = new HashSet<RecKey>();
         var seenChanged = new HashSet<RecKey>();
         foreach (var c in d.Changed.Concat(d.Noise))
         {
             var isNoise = d.Noise.Contains(c);
             if (allow.Changed.ContainsKey(c.Key)) { seenChanged.Add(c.Key); continue; }   // re-proved below
+            if (voices.Contains(c.Key)) continue;   // compared in the files above; a new text is looked at below
             if (targets.TryGetValue(c.Key, out var t))
             {
                 seen.Add(c.Key);
@@ -386,20 +388,48 @@ public static class EditProof
                                  $"{counts.Same + ovr.Same} the same");
     }
 
+    static List<(string Type, byte[] Data)>? Fields(byte[] file, long off)
+    {
+        var size = (int)BitConverter.ToUInt32(file, (int)off + 4);
+        var body = file.AsSpan((int)off + 24, size).ToArray();
+        if ((BitConverter.ToUInt32(file, (int)off + 8) & Flags.Compressed) != 0)
+            body = Subrecords.Decompress(body, out _) ?? [];
+        var f = Subrecords.Parse(body, out var why);
+        return why == null ? f : null;
+    }
+
+    /// <summary>A line's voice file number holds the place of a master, which a removed master moves (HiddenNumbers). Mutagen reads it as a plain
+    /// number, so these lines are compared in the files: each number must have its new place, and nothing else but the numbers of links may differ.</summary>
+    /// <param name="moved">the lines with such a number</param>
+    static string? VoiceProblem(byte[] oldFile, RecordIndex oldIx, byte[] newFile, RecordIndex newIx, DiffAllowance allow, Dictionary<RecKey, List<TextTarget>> targets, out HashSet<RecKey> moved)
+    {
+        moved = [];
+        if (allow.MastersRemoved.Count == 0) return null;
+        var recode = new IdRecode(oldIx.Ids, newIx.Ids, f => f == "" ? oldIx.Header.Style : oldIx.MasterStyles[f]);
+        uint Voice(uint number) => CopyProof.VoiceIn(newIx.Ids, number, oldIx.Ids);
+        foreach (var (key, o) in oldIx.Records.Where(r => r.Value.Sig == "INFO"))
+        {
+            if (!newIx.Records.TryGetValue(key, out var n) || Fields(oldFile, o.Offset) is not { } a) continue;
+            if (!a.Any(f => HiddenNumbers.HasVoice("INFO", f.Type, f.Data) && LinkPlaces.U32(f.Data, HiddenNumbers.VoiceAt) is var number && Voice(number) != number)) continue;
+            moved.Add(key);
+            if (Fields(newFile, n.Offset) is not { } b || a.Count != b.Count) return $"{Shown(key, n, Path.GetFileName(oldIx.Path))}'s fields don't line up with the input's";
+            var seen = new Dictionary<string, int>();
+            for (int i = 0; i < a.Count; i++)
+            {
+                int nth = seen[a[i].Type] = seen.GetValueOrDefault(a[i].Type, -1) + 1;
+                if (targets.GetValueOrDefault(key)?.Any(t => t.Field == a[i].Type && t.Index == nth) == true) continue;
+                if (a[i].Type != b[i].Type || !CopyProof.OnlyRenumbered("INFO", a[i], b[i], recode, Voice))
+                    return $"{Shown(key, n, Path.GetFileName(oldIx.Path))}'s {SafeText.OneLine(a[i].Type)} field changed in more than the numbers of its links and voice files";
+            }
+        }
+        return null;
+    }
+
     /// <summary>The raw check of a --set-text target or a renamed record (the new text is never compared through Mutagen as a
     /// string, which reads it as Windows-1252): each named field holds exactly the bytes asked for, and every other field is the same
     /// (byte for byte, or with --drop-master the same type and size, the renumbering's change).</summary>
     static string? RawTextProblem(byte[] oldFile, RecInfo o, byte[] newFile, RecInfo n, List<TextTarget> targets, bool dropped)
     {
-        static List<(string Type, byte[] Data)>? Fields(byte[] file, long off)
-        {
-            var size = (int)BitConverter.ToUInt32(file, (int)off + 4);
-            var body = file.AsSpan((int)off + 24, size).ToArray();
-            if ((BitConverter.ToUInt32(file, (int)off + 8) & Flags.Compressed) != 0)
-                body = Subrecords.Decompress(body, out _) ?? [];
-            var f = Subrecords.Parse(body, out var why);
-            return why == null ? f : null;
-        }
         var a = Fields(oldFile, o.Offset);
         var b = Fields(newFile, n.Offset);
         if (a == null || b == null) return "its fields can't be read";

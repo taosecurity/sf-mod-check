@@ -114,18 +114,44 @@ static class CopyProof
             {
                 int nth = seen[a[i].Type] = seen.GetValueOrDefault(a[i].Type, -1) + 1;
                 if (edited?.Any(t => t.OutFormId == id && t.Field == a[i].Type && t.Index == nth) == true) continue;
-                if (a[i].Type != b[i].Type || !OnlyRenumbered(a[i], b[i], recode)) return $"{target.Shown(rec)}'s {SafeText.OneLine(a[i].Type)} field changed in more than the numbers of its links";
+                if (a[i].Type != b[i].Type || !OnlyRenumbered(rec.Sig, a[i], b[i], recode, n => VoiceIn(ids, n, target.Source.Ids))) return $"{target.Shown(rec)}'s {SafeText.OneLine(a[i].Type)} field changed in more than the numbers of its links";
             }
             var fields = b.Where(f => f.Type != "EDID").ToList();
-            foreach (var p in target.Links[target.KeyOf(rec)].Links.Where(p => p.Text == 0))   // text was compared whole
+            foreach (var p in target.Links[target.KeyOf(rec)].Links.Where(p => p.Text == 0 && !p.Voice))   // text and voice file numbers were compared whole
                 if (recode.Recode(p.Number) != BitConverter.ToUInt32(fields[p.Field].Data, p.At)) return $"{target.Shown(rec)}'s {SafeText.OneLine(fields[p.Field].Type)} field links to another record in the new file";
         }
         return null;
     }
 
-    /// <summary>Whether a field differs only in the numbers of its links, those written as text included.</summary>
-    static bool OnlyRenumbered((string Type, byte[] Data) a, (string Type, byte[] Data) b, IdRecode recode) => a.Type == PerkActivityLinks.Field
-        ? PerkActivityLinks.Recoded(a.Data, recode).AsSpan().SequenceEqual(b.Data) : CleanRenumber.OnlyRenumbered(a.Data, b.Data, recode);
+    /// <summary>Whether a field differs only in the numbers of its links, those written as text included. A count that Mutagen takes for a link must
+    /// stay, and a line's voice file number must be the one asked for.</summary>
+    /// <param name="voice">the voice file number the new field must hold, from the old one</param>
+    internal static bool OnlyRenumbered(string record, (string Type, byte[] Data) a, (string Type, byte[] Data) b, IdRecode recode, Func<uint, uint> voice)
+    {
+        if (a.Type == PerkActivityLinks.Field) return PerkActivityLinks.Recoded(a.Data, recode).AsSpan().SequenceEqual(b.Data);
+        if (a.Data.Length != b.Data.Length) return false;
+        if (HiddenNumbers.Links(record, a.Type, a.Data) is { } links)
+            return Enumerable.Range(0, a.Data.Length).Where(i => !links.Any(at => i >= at && i < at + 4)).All(i => a.Data[i] == b.Data[i])
+                && links.All(at => (BitConverter.ToUInt32(a.Data, at), BitConverter.ToUInt32(b.Data, at)) is var (was, now) && (was == now || recode.Recode(was) == now));
+        if (!HiddenNumbers.HasVoice(record, a.Type, a.Data)) return CleanRenumber.OnlyRenumbered(a.Data, b.Data, recode);
+        if (BitConverter.ToUInt32(b.Data, HiddenNumbers.VoiceAt) != voice(BitConverter.ToUInt32(a.Data, HiddenNumbers.VoiceAt))) return false;
+        var rest = b.Data.ToArray();
+        a.Data.AsSpan(HiddenNumbers.VoiceAt, 4).CopyTo(rest.AsSpan(HiddenNumbers.VoiceAt));
+        return CleanRenumber.OnlyRenumbered(a.Data, rest, recode);
+    }
+
+    /// <summary>A voice file number of one plugin as another must store it: the same file, with the place its plugin has in the new master list.</summary>
+    internal static uint VoiceIn(IdMap now, uint number, IdMap was)
+    {
+        var place = number >> 24;
+        var full = was.List(Style.Full);
+        if (place > full.Count || place >= 0xFD) return number;   // it names no plugin
+        var file = place == full.Count ? was.Self : full[(int)place];
+        int At(Style style) => now.List(style).ToList().FindIndex(m => m.Equals(file, StringComparison.OrdinalIgnoreCase));
+        return number & 0xFFFFFF | (At(Style.Full) is >= 0 and var at ? (uint)at << 24 : file == now.Self ? (uint)now.List(Style.Full).Count << 24 : At(Style.Medium) >= 0 ? 0xFD000000 : At(Style.Light) >= 0 ? 0xFE000000 : place << 24);
+    }
+
+    static string? First(IdMap ids) => ids.List(Style.Full).FirstOrDefault();
 
     static FormKey NewKey(CopiedRecord c, string outName) => c.AsNew ? new(ModKey.FromFileName(outName), c.NewId) : c.Key;
 
@@ -168,7 +194,7 @@ static class CopyProof
                 a[name] = b[name];
             }
             for (int i = 0; i < a.Count; i++)
-                if (a[i].Type != b[i].Type || !OnlyRenumbered(a[i], b[i], recode))
+                if (a[i].Type != b[i].Type || !OnlyRenumbered(r.Sig, a[i], b[i], recode, n => c.AsNew ? n & 0xFFFFFF | id & 0xFF000000 : VoiceIn(ids, n, donor.Ids)))
                     return Bad($"{c.Shown}'s {SafeText.OneLine(a[i].Type)} field differs from the original in more than the numbers of its links");
         }
 
@@ -189,10 +215,13 @@ static class CopyProof
             if (!old.TryGetValue(c.Key, out var a) || !made.TryGetValue(New(c), out var b)) return Bad($"Mutagen doesn't find {c.Shown} in {(old.ContainsKey(c.Key) ? "the new file" : "the original")}");
             // a worldspace's RNAM lists objects; CopyOf leaves it out
             static List<FormKey> Links(IMajorRecordGetter r) => (r is IWorldspaceGetter ? PatchCommand.CopyOf(r) : r).EnumerateFormLinks(iterateNestedRecords: false).Select(l => l.FormKey).ToList();
-            if (!Links(a).Select(k => c.AsNew ? toNew.GetValueOrDefault(k, k) : k).SequenceEqual(Links(b))) return Bad($"{c.Shown} links to other records in the new file");
+            // a count Mutagen takes for a link into the first master names another record there when that master is another one
+            var counts = First(donor.Ids) == First(ids) ? [] : HiddenNumbers.Counts(c.Rec.Sig, donor.Records[c.Key].Fields);
+            List<FormKey> Real(List<FormKey> links, IdMap of) => links.Where(k => !(counts.Contains(k.ID) && k.ModKey.FileName == First(of))).ToList();
+            if (!Real(Links(a), donor.Ids).Select(k => c.AsNew ? toNew.GetValueOrDefault(k, k) : k).SequenceEqual(Real(Links(b), ids))) return Bad($"{c.Shown} links to other records in the new file");
             // a link Mutagen doesn't know is a number or bytes to it, which rightly differ
-            if (!c.Unlisted && (c.AsNew ? DiffFields.Differ(AsCopied(a, c, toNew), PatchCommand.CopyOf(b)).Where(f => f != "TitleString").ToList() : DiffFields.Differ(a, b)) is { Count: > 0 } fields) return Bad($"{c.Shown} reads otherwise in {string.Join(", ", fields)}");
-            foreach (var p in c.Links.Where(p => p.Text == 0))   // text was compared whole above
+            if (!c.Unlisted && counts.Count == 0 && (c.AsNew ? DiffFields.Differ(AsCopied(a, c, toNew), PatchCommand.CopyOf(b)).Where(f => f != "TitleString").ToList() : DiffFields.Differ(a, b)) is { Count: > 0 } fields) return Bad($"{c.Shown} reads otherwise in {string.Join(", ", fields)}");
+            foreach (var p in c.Links.Where(p => p.Text == 0 && !p.Voice))   // text and voice file numbers were compared whole above
             {
                 var (sig, data) = copy.Records[New(c)].Fields[p.Field];
                 if ((c.AsNew ? toCopies : plain).Recode(p.Number) != BitConverter.ToUInt32(data, p.At)) return Bad($"{c.Shown}'s {SafeText.OneLine(sig)} field links to another record in the new file");

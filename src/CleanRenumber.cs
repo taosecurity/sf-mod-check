@@ -102,7 +102,10 @@ internal static class CleanRenumber
             if (skip.Contains(fields[f].Type)) continue;
             var d = fields[f].Data;
             if (d.Length < 4) continue;
-            bool IsLink(int j) => recode.Names(BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(j))) is { } n && links.Contains((n.File.ToLowerInvariant(), n.Local));
+            // of snap links, a spline's references and a water count, the links are known, whatever Mutagen says
+            var only = HiddenNumbers.Links("REFR", fields[f].Type, d);
+            bool IsLink(int j) => recode.Names(BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(j))) is { } n
+                && (only != null ? only.Contains(j) && n.Local != 0 : links.Contains((n.File.ToLowerInvariant(), n.Local)));
             var isLink = new bool[d.Length - 3];
             for (int j = 0; j < isLink.Length; j++) isLink[j] = IsLink(j);
             bool OverlapsLink(int j)
@@ -117,7 +120,7 @@ internal static class CleanRenumber
             for (int j = 0; j < isLink.Length; j++)
             {
                 var v = BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(j));
-                if (!recode.Moves(v) && !isLink[j]) continue;
+                if (!recode.Moves(v) && !isLink[j] || only?.Contains(j) == false) continue;
                 if (!isLink[j])
                 {
                     // a value past the end of the master's list that isn't a link is a number (code review round 2):

@@ -79,6 +79,9 @@ sealed class CopyNumbers(string own, Func<string, uint, uint?> numbers, IEnumera
     public uint Of(CopiedRecord r) => (r.AsNew ? numbers(own, r.NewId) : numbers(r.Key.ModKey.FileName, r.Key.ID))!.Value;
     /// <summary>The number a record of the new plugin stores for a link that names this record in the donor.</summary>
     public uint? Link(CopiedRecord from, string file, uint local) => Follows(from, file, local) ? Of(CopyOf(file, local)!) : numbers(file, local);
+    /// <summary>The number of a place. A new line's voice files go into the new plugin's folder, so its voice file number names that plugin.</summary>
+    public uint? At(CopiedRecord from, LinkPlaces.Place p) => !p.Voice ? Link(from, p.File, p.Local)
+        : (from.AsNew ? Of(from) : p.File == "" ? p.Number : numbers(p.File, 0)) is { } formId ? HiddenNumbers.Voice(p.Number, formId) : null;
     public bool Follows(CopiedRecord from, string file, uint local) => from.AsNew && CopyOf(file, local) != null;
     /// <summary>The label of a record's group.</summary>
     public uint? Label(string file, uint local) => CopyOf(file, local) is { } copy ? Of(copy) : numbers(file, local);
@@ -358,7 +361,7 @@ static class CopyRecords
         var copies = copied.Where(r => r.AsNew).Select(r => r.Key).ToHashSet();
         foreach (var r in copied)
             foreach (var p in links[r.Key].Links.Concat(links[r.Key].Unplaced))
-                if (!(r.AsNew && copies.Contains(new FormKey(ModKey.FromFileName(p.File), p.Local)))) why.TryAdd(p.File, $"{r.Shown} links to it");
+                if (p.Voice ? !r.AsNew && p.File != "" : !(r.AsNew && copies.Contains(new FormKey(ModKey.FromFileName(p.File), p.Local)))) why.TryAdd(p.File, p.Voice ? $"{r.Shown} has a voice file of it" : $"{r.Shown} links to it");
         if (into == null && donorMasters.Find(m => m.Equals("Starfield.esm", StringComparison.OrdinalIgnoreCase)) is { } game) why.TryAdd(game, "the game's own plugin");
         var needed = donorMasters.Append(donorName).Where(why.ContainsKey).OrderBy(m => m.Equals("Starfield.esm", StringComparison.OrdinalIgnoreCase) ? 0 : 1).ToList();
         if (into == null) return needed.Select(m => (m, why[m])).ToList();
@@ -388,11 +391,11 @@ static class CopyRecords
             var id = numbers.Of(r);
             if (r.Held) return new(id, null);
             r.Links = links[r.Key].Links;
-            var moved = r.Links.Select(p => (Place: p, New: numbers.Link(r, p.File, p.Local)!.Value)).Where(p => p.New != p.Place.Number).ToList();
-            r.Followed = r.Links.Count(p => numbers.Follows(r, p.File, p.Local));
-            r.Renumbered = moved.Count(p => !numbers.Follows(r, p.Place.File, p.Place.Local));
+            var moved = r.Links.Select(p => (Place: p, New: numbers.At(r, p)!.Value)).Where(p => p.New != p.Place.Number).ToList();
+            r.Followed = r.Links.Count(p => !p.Voice && numbers.Follows(r, p.File, p.Local));
+            r.Renumbered = moved.Count(p => !p.Place.Voice && !numbers.Follows(r, p.Place.File, p.Place.Local));
             r.Unlisted = moved.Any(p => p.Place.Unlisted);
-            if (moved.Count > 0) Log.Write($"copy: {r.Shown}: {moved.Count} link(s) renumbered");
+            if (moved.Count > 0) Log.Write($"copy: {r.Shown}: {moved.Count(p => !p.Place.Voice)} link(s) and {moved.Count(p => p.Place.Voice)} voice file number(s) renumbered");
             var without = LeftOutOf(rec.Sig);
             return new(id, moved.Count == 0 && without == null && r.NewEditorId == null ? null : body => Renumber(body, moved, without, r.AsNew ? prefix : null));
         }

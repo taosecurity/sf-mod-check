@@ -289,6 +289,7 @@ public static class PluginEdit
         {
             changes.Insert(0, new("drop-master", null,
                 $"master {drop.Name} removed; renumbered {drop.RecordIds} record IDs, {drop.Labels} group labels, {drop.Onam} ONAM entries and {drop.Values} FormIDs in fields" +
+                (drop.Voices > 0 ? $"; {drop.Voices} voice file number{(drop.Voices == 1 ? " has" : "s have")} the new place of {(drop.Voices == 1 ? "its" : "their")} plugin" : "") +
                 (drop.LookAlikes > 0 ? $"; left {drop.LookAlikes} look-alike value{(drop.LookAlikes == 1 ? "" : "s")} alone" : "")));
             Log.Write($"edit: drop-master {drop.Name}: {changes[0].What}");
         }
@@ -327,7 +328,7 @@ public static class PluginEdit
     {
         public readonly string Name = name;
         public readonly int MastIndex = mastIndex;
-        public int RecordIds, Labels, Onam, Values, LookAlikes;
+        public int RecordIds, Labels, Onam, Values, LookAlikes, Voices;
         /// <summary>The candidate windows (record offset in the input, field number, byte) whose probe Mutagen read as a link.</summary>
         readonly HashSet<(long Rec, int Field, int At)> confirmed = [];
         const string Keep = "Keep the master. If you are sure it is unused, remove it in xEdit and check the plugin there.";
@@ -339,6 +340,15 @@ public static class PluginEdit
             var (file, local, written) = oldIds.Decode(v);
             if (file == null || file.Equals(Name, StringComparison.OrdinalIgnoreCase)) return v;
             return Encode(newIds, file, local, written) ?? v;
+        }
+
+        /// <summary>A line's voice file number with the new place of the plugin it names.</summary>
+        uint Voice(RawRecord rec, uint number)
+        {
+            if (HiddenNumbers.VoiceOf(number, oldIds) is not { } file) return number;
+            if (file.Equals(Name, StringComparison.OrdinalIgnoreCase))
+                throw new EditRefusedException($"{rec.Sig} {rec.FormId:X8}'s TRDA field names a voice file of {Name} ({number & 0xFFFFFF:X6}).", Keep);
+            return Encode(newIds, file, 0, Style.Full) is { } first ? HiddenNumbers.Voice(number, first) : number;
         }
 
         /// <summary>Whether a 4-byte value is one of the plugin's links as stored (decodes to a linked (file, ID)).</summary>
@@ -368,8 +378,10 @@ public static class PluginEdit
                         if (k != j && isLink[k]) return true;
                     return false;
                 }
+                bool voiced = HiddenNumbers.HasVoice(rec.Sig, fields[f].Type, d);   // a line's voice file number is no FormID: Payload moves it
                 for (int j = 0; j + 4 <= d.Length; j++)
                 {
+                    if (voiced && j is > HiddenNumbers.VoiceAt - 4 and < HiddenNumbers.VoiceAt + 4) continue;
                     var v = BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(j));
                     if (!isLink[j])
                     {
@@ -428,6 +440,16 @@ public static class PluginEdit
                 if (!copies.TryGetValue(f, out var copy)) copies[f] = copy = (byte[])fields[f].Data.Clone();
                 BinaryPrimitives.WriteUInt32LittleEndian(copy.AsSpan(j), Remap(v));
                 Values++;
+            }
+            for (int f = 0; f < fields.Count; f++)
+            {
+                if (!HiddenNumbers.HasVoice(rec.Sig, fields[f].Type, fields[f].Data)) continue;
+                var was = LinkPlaces.U32(fields[f].Data, HiddenNumbers.VoiceAt);
+                var now = Voice(rec, was);
+                if (now == was) continue;
+                if (!copies.TryGetValue(f, out var copy)) copies[f] = copy = (byte[])fields[f].Data.Clone();
+                BinaryPrimitives.WriteUInt32LittleEndian(copy.AsSpan(HiddenNumbers.VoiceAt), now);
+                Voices++;
             }
             foreach (var (f, copy) in copies) { fields[f] = (fields[f].Type, copy); changed = true; }
             return changed ? PackFields(fields) : body;
