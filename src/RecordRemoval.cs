@@ -179,8 +179,8 @@ sealed class RecordRemoval
                 }
                 for (int at = 0; at + 4 <= data.Length; at++)
                     if (Lost(LinkPlaces.U32(data, at)) != null) hits.Add((r, f, at));
-                if (type == "ATAV")
-                    foreach (var id in PerkActivityLinks.StreamIds(Encoding.UTF8.GetString(data).TrimEnd('\0')))
+                if (type == PerkActivityLinks.Field)
+                    foreach (var (_, _, id) in PerkActivityLinks.Places(data))
                         if (Lost(id) is { } form) uses.Add((r.Offset, $"{Shown(r)} names {form.Shown} in an activity's Stream text (ATAV)"));
                 if (r.Sig == "AVMD" && type == "VNAM")
                     foreach (var named in colors[Encoding.UTF8.GetString(data).TrimEnd('\0')])
@@ -225,7 +225,7 @@ sealed class RecordRemoval
                 var at = Enumerable.Range(0, types.Count).Where(i => types[i] != "EDID").ToList();   // LinkPlaces doesn't count the EDID
                 var (links, unsure) = found[KeyOf(r.FormId)];
                 foreach (var (p, sure) in links.Select(p => (p, true)).Concat(unsure.Select(p => (p, false))))
-                    if (lost(p.Number) is { } target && !(r.Sig == Topics && p.Field >= 0 && types[at[p.Field]] == LineList))
+                    if (p.Text == 0 && lost(p.Number) is { } target && !(r.Sig == Topics && p.Field >= 0 && types[at[p.Field]] == LineList))
                         uses.Add((r.Offset, $"{Shown(r)} {(sure ? "links" : "seems to link")} to {target.Shown}{(p.Field >= 0 ? $" ({SafeText.OneLine(types[at[p.Field]])})" : "")}"));
                 var taken = links.Concat(unsure).Where(p => p.Field >= 0).Select(p => (at[p.Field], p.At)).ToHashSet();
                 rest.AddRange(g.Where(h => !Enumerable.Range(h.At - 3, 7).Any(near => taken.Contains((h.Field, near)))));

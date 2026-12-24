@@ -168,6 +168,20 @@ static class LinkPlaces
             return local >= FirstModId && (file != Name || OwnFirsts.Contains(FirstOf(number))) && Exists(file, local);
         }
 
+        /// <summary>The numbers in a record that may name records of the plugin's own in the full form, in a light or medium plugin that stores
+        /// its records in its own form. The Creation Kit writes some links so (snap links, the navmesh map).</summary>
+        public HashSet<uint> InFullForm(Stored record)
+        {
+            var found = new HashSet<uint>();
+            if (ids.SelfStyle == Style.Full || OwnRecord is not { } own || ids.Decode(own).Written == Style.Full) return found;
+            uint first = (uint)ids.List(Style.Full).Count << 24;
+            foreach (var (_, data) in record.Fields)
+                for (int s = 0; s + 4 <= data.Length; s++)
+                    if (U32(data, s) is var number && FirstOf(number) == first && (number - first) is >= FirstModId and var local
+                        && IdMap.Mask(local, ids.SelfStyle) == local && !found.Contains(number) && Exists(Name, local)) found.Add(number);
+            return found;
+        }
+
         public void Load(List<FormKey> keys)
         {
             var want = keys.ToLookup(k => k.ID);
@@ -199,8 +213,11 @@ static class LinkPlaces
     }
 
     /// <summary>A record written under another master list: its fields as Mutagen writes them and as RecordCopy does (null when that
-    /// one can't take the record), and the links Mutagen lists in it.</summary>
-    internal sealed record Both(List<(string Sig, byte[] Data)>? Mutagens, List<(string Sig, byte[] Data)>? Right, HashSet<FormKey> Listed);
+    /// one can't take the record), and the links Mutagen lists in it. Unsure: numbers in the full form that RecordCopy can't tell from a link.</summary>
+    internal sealed record Both(List<(string Sig, byte[] Data)>? Mutagens, List<(string Sig, byte[] Data)>? Right, HashSet<FormKey> Listed)
+    {
+        public HashSet<uint> Unsure { get; init; } = [];
+    }
 
     /// <summary>The records of one plugin, written under another master list by RecordCopy and by Mutagen alone.</summary>
     /// <param name="order">the master list: every master of the plugin and the plugin itself are in it</param>
@@ -214,11 +231,53 @@ static class LinkPlaces
         public Dictionary<FormKey, Both> Run()
         {
             var found = new Dictionary<FormKey, Both>();
-            // RecordCopy takes no navmeshes and no worldspaces, so those go through Mutagen alone. So does a plugin with its own
+            // RecordCopy takes no navmeshes, navmesh maps or worldspaces, so those go through Mutagen alone. So does a plugin with its own
             // records under more than one index: RecordCopy knows one of them, and leaves a link with another as it was.
-            Write(source.Records.Where(r => r.Value.Sig is not ("NAVM" or "WRLD")).Select(r => r.Key).ToList(), source.OwnFirsts.Count <= 1, found);
-            Write(source.Records.Where(r => r.Value.Sig is "NAVM" or "WRLD").Select(r => r.Key).ToList(), false, found);
+            Write(source.Records.Where(r => r.Value.Sig is not ("NAVM" or "NAVI" or "WRLD")).Select(r => r.Key).ToList(), source.OwnFirsts.Count <= 1, found);
+            Write(source.Records.Where(r => r.Value.Sig is "NAVM" or "NAVI" or "WRLD").Select(r => r.Key).ToList(), false, found);
+            FullForm(found.Where(f => f.Value.Right != null && source.InFullForm(source.Records[f.Key]).Count > 0).Select(f => f.Key).ToList(), found);
             return found;
+        }
+
+        /// <summary>RecordCopy knows the form of the plugin's own numbers from one record of it, and leaves a link in the other form as it was. So
+        /// these records go through it again with that record in the full form, and the links it changes then are put into the first result.</summary>
+        void FullForm(List<FormKey> keys, Dictionary<FormKey, Both> found)
+        {
+            if (keys.Count == 0) return;
+            try
+            {
+                var (donor, standIns) = Donor(keys, inFullForm: true);
+                var written = Copies(donor, keys, standIns);
+                var (numbers, records) = (Numbers(written, game), RawPlugin.Read(written).ByFormId());
+                foreach (var k in keys)
+                {
+                    var (stored, own) = (source.Records[k].Fields, source.InFullForm(source.Records[k]));
+                    var fields = records[numbers(standIns[k].ModKey.FileName, standIns[k].ID)!.Value].Subrecords();
+                    if (fields.Count != stored.Count) throw new InvalidOperationException($"the copy of {k} has {fields.Count} fields");
+                    var right = found[k].Right!.ToList();
+                    for (int i = 0; i < stored.Count; i++)
+                    {
+                        var (was, now, data) = (stored[i].Data, fields[i].Data, right[i].Data.ToArray());
+                        if (now.Length != was.Length || data.Length != was.Length) continue;
+                        for (int s = 0; s + 4 <= was.Length; s++)
+                            if (U32(was, s) is var number && own.Contains(number) && U32(now, s) != number && U32(data, s) == number && U32(now, s) == numbers(source.Name, source.Decode(number).Local))
+                                now.AsSpan(s, 4).CopyTo(data.AsSpan(s));
+                        right[i] = (right[i].Sig, data);
+                    }
+                    found[k] = found[k] with { Right = right };
+                }
+            }
+            catch (Exception e) when (Fatal.Recoverable(e))
+            {
+                if (keys.Count > 1)
+                {
+                    FullForm(keys[..(keys.Count / 2)], found);
+                    FullForm(keys[(keys.Count / 2)..], found);
+                    return;
+                }
+                Log.Write($"{command}: {source.Name}'s copy of {keys[0]} can't be checked for links in the full form: {e.GetType().Name}: {SafeText.OneLine(e.Message)}");
+                found[keys[0]] = found[keys[0]] with { Right = null, Unsure = source.InFullForm(source.Records[keys[0]]) };
+            }
         }
 
         /// <summary>The numbers under the master list: any plugin written with it gives them.</summary>
@@ -268,7 +327,11 @@ static class LinkPlaces
                     return;
                 }
                 Log.Write($"{command}: {source.Name}'s copy of {keys[0]} can't be checked for links with {(copy ? "RecordCopy" : "Mutagen")}: {e.GetType().Name}: {SafeText.OneLine(e.Message)}");
-                if (copy) Write(keys, false, found);
+                if (copy)
+                {
+                    Write(keys, false, found);
+                    found[keys[0]] = found[keys[0]] with { Unsure = source.InFullForm(source.Records[keys[0]]) };
+                }
                 else found[keys[0]] = new(null, null, []);
             }
         }
@@ -324,8 +387,9 @@ static class LinkPlaces
         /// <summary>A small plugin with the source's name, masters and these records under stand-in FormIDs, without their
         /// EditorIDs: placed objects and navmeshes in one cell, topics, scenes and branches in one quest, lines in one topic. A record of the
         /// source's own shows RecordCopy how it stores those.</summary>
-        (string Path, Dictionary<FormKey, FormKey> StandIns) Donor(List<FormKey> keys)
+        (string Path, Dictionary<FormKey, FormKey> StandIns) Donor(List<FormKey> keys, bool inFullForm = false)
         {
+            var ownRecord = inFullForm && source.OwnRecord is { } number ? (uint)source.Ids.List(Style.Full).Count << 24 | source.Decode(number).Local : source.OwnRecord;
             var (file, first) = source.StandIns();
             var standIns = keys.Select((k, i) => (k, At: new FormKey(ModKey.FromFileName(file), FirstStandIn + 3 + (uint)i))).ToDictionary(x => x.k, x => x.At);
             byte[] Bytes(FormKey k) => Record(source.Records[k].Sig, first | standIns[k].ID, source.Records[k].FormVersion, source.Records[k].Fields);
@@ -344,9 +408,9 @@ static class LinkPlaces
                 ms.Write(Group("QUST"u8, 0, [.. All(s => s == "QUST"), .. Record("QUST", quest, 582, []),
                     .. Group(Label(quest), 10, [.. inQuest, .. Record("DIAL", topic, 582, []), .. Group(Label(topic), 7, lines)])]));
             var top = keys.Select(k => source.Records[k].Sig).Where(s => !InCell.Contains(s) && !InQuest.Contains(s) && s is not ("CELL" or "QUST" or "INFO"));
-            if (source.OwnRecord != null) top = top.Append("KYWD");
+            if (ownRecord != null) top = top.Append("KYWD");
             foreach (var sig in top.Distinct().ToList())
-                ms.Write(Group(Encoding.Latin1.GetBytes(sig), 0, [.. All(s => s == sig), .. sig == "KYWD" && source.OwnRecord is { } own ? Record("KYWD", own, 582, []) : []]));
+                ms.Write(Group(Encoding.Latin1.GetBytes(sig), 0, [.. All(s => s == sig), .. sig == "KYWD" && ownRecord is { } own ? Record("KYWD", own, 582, []) : []]));
             var path = Path.Combine(Folder(), source.Name);
             File.WriteAllBytes(path, ms.ToArray());
             return (path, standIns);
@@ -382,8 +446,8 @@ static class LinkPlaces
     }
 
     /// <summary>A link in a record: its field (from 0, the EDID not counted; -1 when nothing shows where it is), its place in
-    /// it, its number, and the record it names. Unlisted: only RecordCopy changed it, so Mutagen doesn't know it.</summary>
-    internal readonly record struct Place(int Field, int At, uint Number, string File, uint Local, bool Unlisted = false);
+    /// it, its number, and the record it names. Unlisted: Mutagen doesn't know it. Text: how many bytes the number takes as text, 0 for a stored number.</summary>
+    internal readonly record struct Place(int Field, int At, uint Number, string File, uint Local, bool Unlisted = false, int Text = 0);
 
     /// <param name="Links">the record's links</param>
     /// <param name="Unplaced">numbers that may be links: a copy that would have to change one can't be written</param>
@@ -438,6 +502,26 @@ static class LinkPlaces
             var mutagens = Whole(both.Mutagens?.Where(f => f.Sig == sig).Select(f => f.Data).ElementAtOrDefault(n - 1));
             var right = Whole(both.Right?[i].Data);
             var taken = new bool[data.Length];
+            if (sig == PerkActivityLinks.Field)
+                foreach (var (at, length, number) in PerkActivityLinks.Places(data))
+                {
+                    var (file, local) = source.Decode(number);
+                    found.Links.Add(new(i, at, number, file, local, Unlisted: true, length));
+                    taken.AsSpan(at, length).Fill(true);
+                }
+            // Mutagen keeps the end of a navmesh map entry as bytes. The numbers in it can be in the full form where the plugin stores its
+            // records in the light or medium one, so a search for its own numbers can't find them.
+            if (record.Sig == "NAVI" && sig == "NVMI")
+            {
+                var places = new List<int>();
+                if (Navmeshes.ReadNvmi(data, new(source.Ids, new Dictionary<string, (ModKey, Style)>()), n, 0, places).Fits)
+                    foreach (var at in places.Where(at => U32(data, at) != 0))
+                    {
+                        var (file, local) = source.Decode(U32(data, at));
+                        found.Links.Add(new(i, at, U32(data, at), file, local, Unlisted: true));
+                        taken.AsSpan(at, 4).Fill(true);
+                    }
+            }
 
             // the numbers a writer changed as it changes a link, but for those that overlap a link found before
             void Take(byte[]? written, Func<Place, bool> which, bool sure = true)
@@ -467,7 +551,7 @@ static class LinkPlaces
             if (mutagens is null) Take(right, _ => true, sure: false);
             if (right is null && (!navmesh || mutagens is null))
                 for (int s = 0; s + 4 <= data.Length; s++)
-                    if (!taken.AsSpan(s, 4).Contains(true) && source.MayBeLink(U32(data, s)))
+                    if (!taken.AsSpan(s, 4).Contains(true) && (source.MayBeLink(U32(data, s)) || both.Unsure.Contains(U32(data, s))))
                     {
                         var (file, local) = source.Decode(U32(data, s));
                         found.Unplaced.Add(new(i, s, U32(data, s), file, local));

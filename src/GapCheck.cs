@@ -368,7 +368,9 @@ public static class GapCheck
     /// <summary>The gap check on one plugin. Masters are looked up in masterDirs in order (the Python: --masters-dir,
     /// then the Data folder; give the Data folder last). Throws MasterNotFoundException when a master (of the plugin
     /// or of one of its masters) is in none of them.</summary>
-    public static Result Check(string plugin, IReadOnlyList<string> masterDirs)
+    /// <param name="compareWith">the masters whose copies the overrides are compared with, in their order; null for all the plugin has.
+    /// (`edit` with a changed master list: the last master that has a record can be another one then, which is no loss.)</param>
+    public static Result Check(string plugin, IReadOnlyList<string> masterDirs, IReadOnlyList<string>? compareWith = null)
     {
         var flagCache = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
         string MasterPath(string name) => Find(name, masterDirs) ?? throw new MasterNotFoundException(name, masterDirs);
@@ -407,7 +409,7 @@ public static class GapCheck
 
         // The copy each override replaces is the one in the LAST master (in master order) that has the record.
         var best = new Dictionary<(string, uint), (string Master, Rec Rec)>();
-        foreach (var mname in ph.Masters)
+        foreach (var mname in compareWith ?? ph.Masters)
         {
             var mh = ReadHeader(MasterPath(mname));
             var mm = MapOf(mname, mh.Flags, mh.Masters);

@@ -43,6 +43,9 @@ public sealed class EditPlan
     /// <summary>`--remove` (0.37.0; RecordRemoval.cs): the records as named, and whether what belongs to them goes too.</summary>
     public List<string> Remove = new();
     public bool WithChildren;
+    /// <summary>`--add-master` and `--sort-masters` (0.37.0; MasterList.cs).</summary>
+    public List<string> AddMasters = new();
+    public bool SortMasters;
 }
 
 /// <summary>What one edit changed, for the report: the edit ("set-light", "set-text"), the record it touched (a
@@ -64,7 +67,7 @@ public sealed record EditResult(byte[] Output, List<EditChange> Changes)
 {
     /// <summary>The --set-text and --rename-editorids edits as made (empty without them).</summary>
     public List<TextTarget> Texts { get; init; } = [];
-    /// <summary>--drop-master: a stored FormID of the input as the output stores it (null without --drop-master). The
+    /// <summary>A stored FormID of the input as the output stores it (null when the master list stays). The
     /// proof uses it to match the input's gap and check messages, which name stored FormIDs, to the output's.</summary>
     public Func<uint, uint>? Remap { get; init; }
     /// <summary>--rename-editorids: the records among them that something finds by EditorID, each a WARNING.</summary>
@@ -73,6 +76,8 @@ public sealed record EditResult(byte[] Output, List<EditChange> Changes)
     public Func<string, string>? NewNames { get; init; }
     /// <summary>--remove: what goes, or null.</summary>
     internal RecordRemoval? Removal { get; init; }
+    /// <summary>--add-master and --sort-masters: the plugin under its new master list, or null.</summary>
+    internal RemasteredPlugin? Masters { get; init; }
 }
 
 public static class PluginEdit
@@ -102,12 +107,12 @@ public static class PluginEdit
     /// <summary>Applies the plan to a plugin's bytes. selfName is the plugin's file name (what FormKeys name it by);
     /// masterStyle gives a master's style by name (null = not found, taken as full). --drop-master also needs
     /// inputPath (the same bytes on disk, which Mutagen reads for the FormLink use check) and masterPath (a master's
-    /// file by name, null = not found). --remove needs both too, and the folders with the masters. Throws EditRefusedException.</summary>
+    /// file by name, null = not found). --remove, --add-master and --sort-masters need both too, and the folders with the masters. Throws EditRefusedException.</summary>
     public static EditResult Apply(byte[] input, string selfName, Func<string, Style?> masterStyle, EditPlan plan,
         string? inputPath = null, Func<string, string?>? masterPath = null, IReadOnlyList<string>? folders = null)
     {
-        if (!plan.SetLight && plan.Texts.Count == 0 && plan.DropMaster == null && plan.Rename == null && plan.Remove.Count == 0)
-            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --set-light, --set-text, --rename-editorids or --remove.");
+        if (!plan.SetLight && plan.Texts.Count == 0 && plan.DropMaster == null && plan.Rename == null && plan.Remove.Count == 0 && plan.AddMasters.Count == 0 && !plan.SortMasters)
+            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --add-master, --sort-masters, --set-light, --set-text, --rename-editorids or --remove.");
         var h = ReadHeader(input);
         var ids = new IdMap(selfName, h.Style, h.Masters.Select(m => (m, masterStyle(m) ?? Style.Full)));
         var records = Index(input, h.Size);
@@ -129,6 +134,9 @@ public static class PluginEdit
         }
 
         Drop? drop = plan.DropMaster == null ? null : PrepareDrop(input, h, ids, records, selfName, masterStyle, plan.DropMaster, inputPath, masterPath, plan.StopAtFirstUse);
+        var remastered = plan.AddMasters.Count == 0 && !plan.SortMasters ? null : MasterList.Plan(inputPath!, plan.AddMasters, plan.SortMasters, masterPath!, folders!);
+        Func<uint, uint>? remap = drop != null ? drop.Remap : remastered != null ? remastered.Move : null;
+        uint Remapped(uint number) => remap?.Invoke(number) ?? number;
 
         if (plan.SetLight)
         {
@@ -174,19 +182,19 @@ public static class PluginEdit
                 var key = KeyOf(ids, rec.FormId);
                 var newBytes = Encoding.UTF8.GetBytes(t.Text + "\0");
                 recordEdits[rec.Offset] = new(rec.FormId, b => ReplaceField(b, field, index, newBytes));
-                texts.Add(new(drop?.Remap(rec.FormId) ?? rec.FormId, rec.Sig, field, index, newBytes));
+                texts.Add(new(Remapped(rec.FormId), rec.Sig, field, index, newBytes));
                 changes.Add(new("set-text", key, rec.Sig == "INFO" ? $"response {t.Response} text (NAM1)" : "description (DESC)"));
                 Log.Write($"edit: set-text on {rec.Sig} {key} at offset {rec.Offset}, {field} #{index + 1}, {newBytes.Length - 1} bytes of UTF-8");
             }
         }
 
         var (renamed, nameLinks) = plan.Rename == null ? ([], [])
-            : EditorIdRenamer.Plan(input, selfName, records, ids, plan.Rename, AllMasters(h.Masters.Where(m => !m.Equals(plan.DropMaster, StringComparison.OrdinalIgnoreCase)), masterPath));
+            : EditorIdRenamer.Plan(input, selfName, records, ids, plan.Rename, AllMasters((remastered?.NewMasters ?? h.Masters).Where(m => !m.Equals(plan.DropMaster, StringComparison.OrdinalIgnoreCase)), masterPath));
         foreach (var r in renamed)
         {
             var before = recordEdits.TryGetValue(r.Rec.Offset, out var c) ? c.Body : null;
             recordEdits[r.Rec.Offset] = new(r.Rec.FormId, b => ReplaceField(before == null ? b : before(b), "EDID", 0, r.Bytes));
-            texts.Add(new(drop?.Remap(r.Rec.FormId) ?? r.Rec.FormId, r.Rec.Sig, "EDID", 0, r.Bytes));
+            texts.Add(new(Remapped(r.Rec.FormId), r.Rec.Sig, "EDID", 0, r.Bytes));
             changes.Add(new(EditorIdRename.Option[2..], r.Key, $"{r.Rec.Sig} {r.Old} -> {r.New}") { Renamed = (r.Rec.Sig, r.Old, r.New) });
         }
         if (plan.Rename != null) Log.Write($"edit: rename-editorids {plan.Rename}: {renamed.Count} records");
@@ -200,7 +208,7 @@ public static class PluginEdit
         foreach (var r in removal?.Removed ?? []) recordEdits[r.Rec.Offset] = RecordChange.Dropped(r.Rec.FormId);
 
         byte[] outHeader;
-        if (drop == null) outHeader = removal?.NewHeader() ?? input.AsSpan(0, 24 + (int)h.Size).ToArray();
+        if (drop == null) outHeader = removal?.NewHeader() ?? remastered?.Header() ?? input.AsSpan(0, 24 + (int)h.Size).ToArray();
         else
         {
             // the header without the dropped MAST (and the DATA right after it), its ONAM renumbered
@@ -236,7 +244,13 @@ public static class PluginEdit
         BinaryPrimitives.WriteUInt32LittleEndian(outHeader.AsSpan(8), flags);
 
         Func<RawRecord, ReadOnlyMemory<byte>, RecordChange?> onRecord = drop == null
-            ? (rec, _) => recordEdits.TryGetValue(rec.Offset, out var c) ? c : null
+            ? (rec, _) =>
+            {
+                RecordChange? edit = recordEdits.TryGetValue(rec.Offset, out var c) ? c : null;
+                if (remastered?.Change(rec) is not { } moved) return edit;
+                if (edit?.Body is not { } text) return moved;
+                return moved with { Body = b => text(moved.Body?.Invoke(b) ?? b) };   // the links' places are those of the old body
+            }
             : (rec, _) =>
             {
                 // every record: its ID renumbered, then its payload (link windows), then a --set-text and a new name on top
@@ -245,7 +259,7 @@ public static class PluginEdit
                 if (nf != rec.FormId) drop.RecordIds++;
                 return new RecordChange(nf, b => { var r = drop.Payload(rec, b); return text == null ? r : text(r); });
             };
-        Func<uint, int, uint>? onLabel = drop == null ? null : (label, _) =>
+        Func<uint, int, uint>? onLabel = drop == null ? remastered == null ? null : (label, _) => remastered.Move(label) : (label, _) =>
         {
             var n = drop.Remap(label);
             if (n != label) drop.Labels++;
@@ -260,7 +274,8 @@ public static class PluginEdit
                 (drop.LookAlikes > 0 ? $"; left {drop.LookAlikes} look-alike value{(drop.LookAlikes == 1 ? "" : "s")} alone" : "")));
             Log.Write($"edit: drop-master {drop.Name}: {changes[0].What}");
         }
-        return new(output, changes) { Texts = texts, Remap = drop == null ? null : drop.Remap, Links = nameLinks, NewNames = EditorIdRenamer.InMessages(renamed), Removal = removal };
+        if (remastered != null) changes.InsertRange(0, MasterList.Changes(remastered, plan.SortMasters));
+        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = EditorIdRenamer.InMessages(renamed), Removal = removal, Masters = remastered };
     }
 
     /// <summary>The files of these masters and of their masters, to any depth, each once. One that isn't found is left out: the
@@ -480,7 +495,7 @@ public static class PluginEdit
     }
 
     /// <summary>A FormID in the given written style for the map's file list (null when the file isn't in it).</summary>
-    static uint? Encode(IdMap ids, string file, uint local, Style written)
+    internal static uint? Encode(IdMap ids, string file, uint local, Style written)
     {
         var list = ids.List(written);
         int idx = file.Equals(ids.Self, StringComparison.OrdinalIgnoreCase) ? list.Count

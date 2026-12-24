@@ -44,11 +44,13 @@ public sealed class DiffAllowance
     /// <summary>Masters the new file no longer lists ("master removed: X"); each is required. Records then read the
     /// same by their fields while their stored bytes differ (the renumbering), which is allowed.</summary>
     public HashSet<string> MastersRemoved { get; } = new(StringComparer.OrdinalIgnoreCase);
-    public bool Renumbering => MastersRemoved.Count > 0 || OwnMoved;
-    /// <summary>(copy --into) Masters the new file has besides the input's; each is required.</summary>
+    public bool Renumbering => MastersRemoved.Count > 0 || NumbersMoved;
+    /// <summary>(copy --into, edit --add-master) Masters the new file has besides the input's; each is required.</summary>
     public HashSet<string> MastersAdded { get; } = new(StringComparer.OrdinalIgnoreCase);
-    /// <summary>(copy --into) The new masters move the numbers of the input's own records.</summary>
-    public bool OwnMoved { get; init; }
+    /// <summary>(copy --into, edit --add-master and --sort-masters) The new master list changes numbers. CopyProof.Renumbered then reads each record again.</summary>
+    public bool NumbersMoved { get; init; }
+    /// <summary>(edit --add-master and --sort-masters) The new file's master list, in its order; null when the order must stay.</summary>
+    public IReadOnlyList<string>? MasterOrder { get; init; }
     /// <summary>(copy --into) Records the new file holds besides the input's: exactly these. The header's count of interior
     /// cells may change with them (the copies proof checks it).</summary>
     public HashSet<RecKey> Added { get; } = [];
@@ -83,13 +85,14 @@ public sealed class DiffAllowance
     /// <summary>What the messages call a change ("edit" or "fix"), as in "no edit touches it".</summary>
     public string Word { get; init; } = "edit";
 
-    /// <summary>edit's rules: --set-light, --drop-master, the --set-text targets, the new EditorIDs and the records of --remove.</summary>
+    /// <summary>edit's rules: --set-light, --drop-master, the --set-text targets, the new EditorIDs, the records of --remove and the new master list.</summary>
     public static DiffAllowance ForEdit(EditPlan plan, EditResult result)
     {
-        var a = new DiffAllowance { SetLight = plan.SetLight, Texts = result.Texts, HeaderCounts = result.Removal != null, InteriorsRemoved = result.Removal?.TakesInteriors == true };
+        var a = new DiffAllowance { SetLight = plan.SetLight, Texts = result.Texts, HeaderCounts = result.Removal != null, InteriorsRemoved = result.Removal?.TakesInteriors == true,
+            NumbersMoved = result.Masters?.Moves == true, MasterOrder = result.Masters?.NewMasters, ReproveChanged = result.Masters == null ? null : (_, _, _) => null };
         foreach (var r in result.Removal?.Removed ?? []) a.Removed[result.Removal!.DiffKey(r.Rec)] = RecordRemoval.Option;
         if (plan.DropMaster != null) a.MastersRemoved.Add(plan.DropMaster);
-        return a;
+        return result.Masters?.Allow(a) ?? a;
     }
 }
 
@@ -237,12 +240,17 @@ public static class EditProof
             outcome.Proof.Add(Guard("diff", () =>
             {
                 var allow = DiffAllowance.ForEdit(plan, result);
-                if (outName.Equals(name, PathCase)) return DiffProof(readFrom, tmp, allow, find);
+                ProofResult Diff(string file)
+                {
+                    var diff = DiffProof(readFrom, file, allow, find);
+                    return diff.Passed && result.Masters is { Moves: true } m && CopyProof.Renumbered(m, file, x => RawHeader.Read(find(x)!)!.Style, result.Texts) is { } wrong ? new("diff", false, wrong) : diff;
+                }
+                if (outName.Equals(name, PathCase)) return Diff(tmp);
                 var asInput = PluginEdit.WriteTemp(outFull, name, written);
-                try { return DiffProof(readFrom, asInput, allow, find); }
+                try { return Diff(asInput); }
                 finally { PluginEdit.DeleteTemp(asInput); }
             }));
-            outcome.Proof.Add(Guard("gap", () => GapProof(gapIn, tmp, dirs, name, outName, result.Remap, newNames: result.NewNames)));
+            outcome.Proof.Add(Guard("gap", () => GapProof(gapIn, tmp, dirs, name, outName, result.Remap, newNames: result.NewNames, compareWith: result.Masters?.Masters)));
             outcome.Proof.Add(Guard("check", () => CheckProof(checkIn, tmp, dataDir, dataIsOwnFolder, masterOnly, name, outName, result.Remap, newNames: result.NewNames)));
             foreach (var p in outcome.Proof) Log.Write($"edit: proof {p.Name}: {(p.Passed ? "passed" : "FAILED")}: {p.Reason}");
             if (outcome.Failed == null)
@@ -291,6 +299,7 @@ public static class EditProof
             bool ok = allow.SetLight && h.Text == "type: full -> light"
                 || allow.MastersRemoved.Any(m => h.Text.Equals("master removed: " + m, StringComparison.OrdinalIgnoreCase))
                 || allow.MastersAdded.Any(m => h.Text.Equals("master added: " + m, StringComparison.OrdinalIgnoreCase))
+                || allow.MasterOrder != null && h.Text.StartsWith("masters reordered: ", StringComparison.Ordinal)
                 || allow.HeaderCounts && !h.Real && (h.Text.StartsWith("HEDR record count: ", StringComparison.Ordinal) || h.Text.StartsWith("HEDR next object ID: ", StringComparison.Ordinal));
             if (!ok) return new("diff", false, $"the header changed in a way the {word}s don't make: {h.Text}");
         }
@@ -299,6 +308,8 @@ public static class EditProof
             if (!d.Header.Any(h => h.Text.Equals("master removed: " + m, StringComparison.OrdinalIgnoreCase))) return new("diff", false, $"{m} is still a master of the new file");
         foreach (var m in allow.MastersAdded)
             if (!newIx.Header.Masters.Contains(m, StringComparer.OrdinalIgnoreCase)) return new("diff", false, $"{m} isn't a master of the new file");
+        if (allow.MasterOrder?.SequenceEqual(newIx.Header.Masters, StringComparer.OrdinalIgnoreCase) == false)
+            return new("diff", false, $"the new file's masters are {string.Join(", ", newIx.Header.Masters.Select(SafeText.OneLine))}, not {string.Join(", ", allow.MasterOrder.Select(SafeText.OneLine))}");
         if (d.Removed.FirstOrDefault(r => !allow.Removed.ContainsKey(r.Key)) is { Rec.Sig: not null } gone)
             return new("diff", false, $"a record is gone from the new file{(allow.Removed.Count > 0 ? $" that no {word} removes" : "")}: {Shown(gone.Key, gone.Rec, self)}");
         var removedKeys = d.Removed.Select(r => r.Key).ToHashSet();
@@ -487,6 +498,12 @@ public static class EditProof
             if (a[i].Type == "ONAM")
             {
                 if (a[i].Data.Length != b[i].Data.Length) return "the header's ONAM list has a different length";
+                if (allow.MasterOrder != null)   // a sorted list is sorted again by the new numbers
+                {
+                    static IEnumerable<RecKey> Named(byte[] d, RecordIndex ix) => Enumerable.Range(0, d.Length / 4).Select(j => ix.KeyOf(BitConverter.ToUInt32(d, j * 4), out _)).OrderBy(k => k.File, StringComparer.Ordinal).ThenBy(k => k.Local);
+                    if (!Named(a[i].Data, oldIx).SequenceEqual(Named(b[i].Data, newIx))) return "the header's ONAM names other records in the new file";
+                    continue;
+                }
                 for (int j = 0; j + 4 <= a[i].Data.Length; j += 4)
                 {
                     var ov = BitConverter.ToUInt32(a[i].Data, j);
@@ -576,7 +593,7 @@ public static class EditProof
     static void CheckOutName(string inFull, string outName, EditPlan plan)
     {
         if (RawHeader.Read(inFull) is not { } head) return;   // not a plugin: Apply refuses it with its own message
-        var masters = head.Masters.Where(m => plan.DropMaster == null || !m.Equals(plan.DropMaster, PathCase));
+        var masters = head.Masters.Where(m => plan.DropMaster == null || !m.Equals(plan.DropMaster, PathCase)).Concat(plan.AddMasters);
         if (masters.Any(m => m.Equals(outName, PathCase)))
             throw new EditRefusedException($"--out {SafeText.OneLine(outName)} is the name of one of the new file's masters, and a plugin can't be its own master.",
                 "Give --out another file name, for example MyMod-fixed.esm.");
@@ -593,10 +610,11 @@ public static class EditProof
     }
 
     /// <summary>gap: no gap error or warning the input doesn't have. allowedWarning (clean, fix 2) names a new warning
-    /// that is an intended loss, and alsoKnown (copy --into) the messages of a second input.</summary>
-    internal static ProofResult GapProof(GapCheck.Result before, string tmp, IReadOnlyList<string> dirs, string name, string outName, Func<uint, uint>? remap, Func<string, bool>? allowedWarning = null, Func<string, bool>? alsoKnown = null, Func<string, string>? newNames = null)
+    /// that is an intended loss, and alsoKnown (copy --into) the messages of a second input. compareWith (edit with a changed master list): the
+    /// input's masters, so that both files are held against the same copies.</summary>
+    internal static ProofResult GapProof(GapCheck.Result before, string tmp, IReadOnlyList<string> dirs, string name, string outName, Func<uint, uint>? remap, Func<string, bool>? allowedWarning = null, Func<string, bool>? alsoKnown = null, Func<string, string>? newNames = null, IReadOnlyList<string>? compareWith = null)
     {
-        var after = GapCheck.Check(tmp, dirs);
+        var after = GapCheck.Check(tmp, dirs, compareWith);
         var known = KnownIn(before.Errors.Select(e => "E " + e).Concat(before.Warnings.Select(w => "W " + w)).ToList(), name, outName, remap, newNames);
         int intended = 0;
         foreach (var (sev, m) in after.Errors.Select(e => ("E", e)).Concat(after.Warnings.Select(w => ("W", w))))

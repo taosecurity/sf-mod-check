@@ -66,12 +66,7 @@ static class CopyProof
     {
         var index = RecordIndex.Build(tmp, m => find(m) is { } p ? RawHeader.Read(p) : null, out var error) ?? throw new InvalidDataException(error);
         // Renumbered, below, reads every record again when numbers move
-        var allow = new DiffAllowance { Word = "copied record", HeaderCounts = true, OwnMoved = target.Moves, ReproveChanged = (_, _, _) => null };
-        // a link Mutagen doesn't know is a number or bytes to it, which rightly differ
-        if (target.Moves)
-            foreach (var rec in target.Records.Where(r => target.Links[target.KeyOf(r)].Links.Any(p => p.Unlisted && target.Move(p.Number) != p.Number)))
-                allow.Changed[index.KeyOf(target.Move(rec.FormId), out _)] = "renumbered in a field Mutagen doesn't read as a link";
-        allow.MastersAdded.UnionWith(outcome.Masters.Where(m => m.Why != "").Select(m => m.Name));
+        var allow = target.Allow(new() { Word = "copied record", HeaderCounts = true, NumbersMoved = target.Moves, ReproveChanged = (_, _, _) => null });
         allow.Added.UnionWith(outcome.Copied.Select(c => index.KeyOf(newId(c), out _)));
         var listed = Onam(target.Bytes).Select(target.KeyOf).ToHashSet();
         allow.OnamAdded.UnionWith(outcome.Copied.Where(c => !c.AsNew && !listed.Contains(c.Key) && Clean.InOnam(c.Rec, CopyRecords.StyleOf(newId(c)))).Select(c => index.KeyOf(newId(c), out _)));
@@ -88,28 +83,45 @@ static class CopyProof
     static IEnumerable<uint> Onam(byte[] plugin) => Subrecords.Parse(plugin.AsSpan(24, BitConverter.ToInt32(plugin, 4)), out _).Where(f => f.Type == "ONAM")
         .SelectMany(f => Enumerable.Range(0, f.Data.Length / 4).Select(i => BitConverter.ToUInt32(f.Data, i * 4)));
 
-    /// <summary>What differs in the target's records besides their numbers, and which link has a wrong one; null when all is right.</summary>
-    static string? Renumbered(CopyTarget target, string tmp, Func<string, Style> styleOf)
+    /// <summary>What differs in the target's records and their groups besides the numbers, and which number is wrong; null when all is right.</summary>
+    /// <param name="edited">fields that other edits of the run change; the diff proof looks at those</param>
+    internal static string? Renumbered(RemasteredPlugin target, string tmp, Func<string, Style> styleOf, IReadOnlyList<TextTarget>? edited = null)
     {
         var now = File.ReadAllBytes(tmp);
         var (style, masters, _, records) = PluginEdit.Layout(now);
-        // the target's own records come after the last master of their form, so its name at the end of the list gives their numbers
-        var ids = new IdMap("", style, masters.Select(m => (m, styleOf(m))).Append((target.Name, target.OwnForm)));
+        // the target's own records come after the last master of their form, so its name at the end of the list gives their numbers. A light
+        // or medium plugin can use the full form too, for some or for all of them
+        var ids = new IdMap("", style, masters.Select(m => (m, styleOf(m))).Concat(new[] { target.Style, Style.Full }.Distinct().Select(form => (target.Name, form))));
         var recode = new IdRecode(target.Source.Ids, ids, styleOf);
         var byId = records.GroupBy(r => r.FormId).ToDictionary(g => g.Key, g => g.First());
+        var (oldGroups, newGroups, read) = (Groups(target.FilePath), Groups(tmp), target.Reader(target.Name));
         foreach (var rec in target.Records)
         {
             if (recode.Recode(rec.FormId) is not { } id || !byId.TryGetValue(id, out var r) || r.Sig != rec.Sig) return $"{target.Shown(rec)} isn't in the new file";
+            // a light plugin's labels can have another form than its records
+            var (from, to) = (oldGroups[rec.Offset], newGroups[r.Offset]);
+            if (from.Count != to.Count || !from.Zip(to).All(g => g.First.Type == g.Second.Type
+                    && (PluginEdit.FormIdGroups.Contains(g.First.Type) ? target.KeyOf(g.First.Label) == read(g.Second.Label) : g.First.Label == g.Second.Label)))
+                return $"{target.Shown(rec)} isn't in the same groups";
             var (a, b) = (Subrecords.Parse(PluginEdit.Body(target.Bytes, rec), out _), Subrecords.Parse(PluginEdit.Body(now, r), out _));
             if (a.Count != b.Count) return $"{target.Shown(rec)} has {b.Count} fields, not {a.Count}";
+            var seen = new Dictionary<string, int>();
             for (int i = 0; i < a.Count; i++)
-                if (a[i].Type != b[i].Type || !CleanRenumber.OnlyRenumbered(a[i].Data, b[i].Data, recode)) return $"{target.Shown(rec)}'s {SafeText.OneLine(a[i].Type)} field changed in more than the numbers of its links";
+            {
+                int nth = seen[a[i].Type] = seen.GetValueOrDefault(a[i].Type, -1) + 1;
+                if (edited?.Any(t => t.OutFormId == id && t.Field == a[i].Type && t.Index == nth) == true) continue;
+                if (a[i].Type != b[i].Type || !OnlyRenumbered(a[i], b[i], recode)) return $"{target.Shown(rec)}'s {SafeText.OneLine(a[i].Type)} field changed in more than the numbers of its links";
+            }
             var fields = b.Where(f => f.Type != "EDID").ToList();
-            foreach (var p in target.Links[target.KeyOf(rec)].Links)
+            foreach (var p in target.Links[target.KeyOf(rec)].Links.Where(p => p.Text == 0))   // text was compared whole
                 if (recode.Recode(p.Number) != BitConverter.ToUInt32(fields[p.Field].Data, p.At)) return $"{target.Shown(rec)}'s {SafeText.OneLine(fields[p.Field].Type)} field links to another record in the new file";
         }
         return null;
     }
+
+    /// <summary>Whether a field differs only in the numbers of its links, those written as text included.</summary>
+    static bool OnlyRenumbered((string Type, byte[] Data) a, (string Type, byte[] Data) b, IdRecode recode) => a.Type == PerkActivityLinks.Field
+        ? PerkActivityLinks.Recoded(a.Data, recode).AsSpan().SequenceEqual(b.Data) : CleanRenumber.OnlyRenumbered(a.Data, b.Data, recode);
 
     static FormKey NewKey(CopiedRecord c, string outName) => c.AsNew ? new(ModKey.FromFileName(outName), c.NewId) : c.Key;
 
@@ -152,7 +164,7 @@ static class CopyProof
                 a[name] = b[name];
             }
             for (int i = 0; i < a.Count; i++)
-                if (a[i].Type != b[i].Type || !CleanRenumber.OnlyRenumbered(a[i].Data, b[i].Data, recode))
+                if (a[i].Type != b[i].Type || !OnlyRenumbered(a[i], b[i], recode))
                     return Bad($"{c.Shown}'s {SafeText.OneLine(a[i].Type)} field differs from the original in more than the numbers of its links");
         }
 
@@ -176,7 +188,7 @@ static class CopyProof
             if (!Links(a).Select(k => c.AsNew ? toNew.GetValueOrDefault(k, k) : k).SequenceEqual(Links(b))) return Bad($"{c.Shown} links to other records in the new file");
             // a link Mutagen doesn't know is a number or bytes to it, which rightly differ
             if (!c.Unlisted && (c.AsNew ? DiffFields.Differ(AsCopied(a, c, toNew), PatchCommand.CopyOf(b)).Where(f => f != "TitleString").ToList() : DiffFields.Differ(a, b)) is { Count: > 0 } fields) return Bad($"{c.Shown} reads otherwise in {string.Join(", ", fields)}");
-            foreach (var p in c.Links)
+            foreach (var p in c.Links.Where(p => p.Text == 0))   // text was compared whole above
             {
                 var (sig, data) = copy.Records[New(c)].Fields[p.Field];
                 if ((c.AsNew ? toCopies : plain).Recode(p.Number) != BitConverter.ToUInt32(data, p.At)) return Bad($"{c.Shown}'s {SafeText.OneLine(sig)} field links to another record in the new file");

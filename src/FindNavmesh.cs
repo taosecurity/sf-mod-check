@@ -242,7 +242,9 @@ public static class Navmeshes
     }
 
     /// <summary>Reads one NVMI entry's data.</summary>
-    public static NvmiEntry ReadNvmi(ReadOnlySpan<byte> d, Ids ids, int index, long offset)
+    /// <param name="links">(0.37.0) gets the places of the FormIDs Mutagen 0.54.4 keeps as bytes: in each traversal the cell or object,
+    /// the traversal record and the two navmeshes, and then the parent world or cell</param>
+    public static NvmiEntry ReadNvmi(ReadOnlySpan<byte> d, Ids ids, int index, long offset, List<int>? links = null)
     {
         var e = new NvmiEntry { Index = index, Offset = offset, Size = d.Length };
         var c = new Cur(d);
@@ -265,8 +267,9 @@ public static class Navmeshes
             e.PreferredEdgeLinks = n;
             if (!c.Array("door links", 8, out n, out _)) return false;
             e.DoorLinks = n;
-            if (!c.Array("traversals", 60, out n, out _)) return false;
+            if (!c.Array("traversals", 60, out n, out var first)) return false;
             e.Traversals = n;
+            for (int i = 0; links != null && i < n; i++) links.AddRange([first + i * 60 + 4, first + i * 60 + 8, first + i * 60 + 52, first + i * 60 + 56]);
             if (!c.U8("the island byte", out var island)) return false;
             if (island > 1) { c.O--; c.Why = $"the island byte is {island}, not 0 or 1"; return false; }
             e.Island = island == 1;
@@ -281,6 +284,7 @@ public static class Navmeshes
             if (!c.U32("the pathing cell CRC", out _)) return false;
             if (!c.U32("the parent world", out var world)) return false;
             if (c.Left < 4) { c.Why = $"the parent runs past the end ({c.Left} bytes left)"; return false; }
+            links?.Add(world == 0 ? c.O : c.O - 4);
             if (world == 0) e.ParentCell = ids.Name(c.U32At(c.O));
             else
             {

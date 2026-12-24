@@ -253,15 +253,9 @@ static class CopyRecords
         var (style, masters, _, _) = PluginEdit.Layout(bytes);
         RefusePlugin(bytes, name, masters, find);
         // a plugin the donor builds on can't get the donor, or another plugin that builds on it, as a master
-        var (seen, open) = (new HashSet<string>(StringComparer.OrdinalIgnoreCase) { donorName }, new Queue<string>([donorName]));
-        while (open.TryDequeue(out var next))
-            foreach (var m in find(next) is { } file ? RawHeader.Read(file)?.Masters ?? [] : [])
-            {
-                if (m.Equals(name, StringComparison.OrdinalIgnoreCase))
-                    throw new EditRefusedException($"{SafeText.OneLine(next)} has {shown} as a master, so {shown} can't take records that may need {SafeText.OneLine(next)} as a master.",
-                        "Leave out --into to copy the records into a new plugin.");
-                if (seen.Add(m)) open.Enqueue(m);
-            }
+        if (MasterList.NeededBy(donorName, name, find) is { } next)
+            throw new EditRefusedException($"{SafeText.OneLine(next)} has {shown} as a master, so {shown} can't take records that may need {SafeText.OneLine(next)} as a master.",
+                "Leave out --into to copy the records into a new plugin.");
         if (masters.Contains(outName, StringComparer.OrdinalIgnoreCase))
             throw new EditRefusedException($"--out {SafeText.OneLine(outName)} has the name of one of {shown}'s masters.", "Give --out another file name.");
         // the game loads every .esl as a light plugin
@@ -480,7 +474,9 @@ static class CopyRecords
         foreach (var field in moved.GroupBy(m => at[m.Place.Field]))
         {
             var data = (byte[])fields[field.Key].Data.Clone();
-            foreach (var (place, number) in field) BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(place.At), number);
+            foreach (var (place, number) in field.OrderByDescending(m => m.Place.At))   // a number written as text can get longer
+                if (place.Text > 0) data = PerkActivityLinks.With(data, place.At, place.Text, number);
+                else BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(place.At), number);
             fields[field.Key] = (fields[field.Key].Type, data);
         }
         if (prefix != null && fields.FindIndex(f => f.Type == "EDID" && f.Data.Length > 1) is >= 0 and var edid)

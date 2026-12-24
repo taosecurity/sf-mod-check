@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Records;
@@ -49,24 +51,40 @@ static class PerkActivityLinks
         return (f & Flags.Light) != 0 ? Style.Light : (f & Flags.Medium) != 0 ? Style.Medium : Style.Full;
     }
 
-    internal static List<uint> StreamIds(string? text)
+    /// <summary>The field that holds an activity's text.</summary>
+    internal const string Field = "ATAV";
+
+    internal static List<uint> StreamIds(string? text) => string.IsNullOrWhiteSpace(text) ? [] : Places(Encoding.UTF8.GetBytes(text)).Select(p => p.Number).ToList();
+
+    /// <summary>(0.37.0) Where the field's bytes hold those numbers: each one's first byte and its length as text.</summary>
+    internal static List<(int At, int Length, uint Number)> Places(byte[] data)
     {
-        var ids = new List<uint>();
-        if (string.IsNullOrWhiteSpace(text)) return ids;
+        var found = new List<(int At, int Length, uint Number)>();
         try
         {
-            using var doc = JsonDocument.Parse(text);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("Stream", out var stream)
-                || stream.ValueKind != JsonValueKind.Array) return ids;
-            foreach (var e in stream.EnumerateArray())
+            var json = new Utf8JsonReader(data.AsSpan().TrimEnd((byte)0));
+            bool stream = false;
+            while (json.Read())
             {
-                uint id = 0;
-                bool ok = e.ValueKind == JsonValueKind.String ? uint.TryParse(e.GetString(), out id)
-                        : e.ValueKind == JsonValueKind.Number && e.TryGetUInt32(out id);
-                if (ok && (id & 0x00FFFFFF) != 0) ids.Add(id);
+                if (json.CurrentDepth == 1 && json.TokenType == JsonTokenType.PropertyName) stream = json.ValueTextEquals("Stream");
+                if (!stream || json.CurrentDepth != 2 || json.TokenType is not (JsonTokenType.String or JsonTokenType.Number)) continue;
+                if (uint.TryParse(json.ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && (id & 0x00FFFFFF) != 0)
+                    found.Add(((int)json.TokenStartIndex + (json.TokenType == JsonTokenType.String ? 1 : 0), json.ValueSpan.Length, id));
             }
+            return found;
         }
-        catch (JsonException) { }
-        return ids;
+        catch (JsonException) { return []; }
+    }
+
+    /// <summary>The field with another number at one of those places.</summary>
+    internal static byte[] With(byte[] data, int at, int length, uint number) =>
+        [.. data.AsSpan(0, at), .. Encoding.UTF8.GetBytes(number.ToString(CultureInfo.InvariantCulture)), .. data.AsSpan(at + length)];
+
+    /// <summary>The field with each number as recode gives it.</summary>
+    internal static byte[] Recoded(byte[] data, IdRecode recode)
+    {
+        foreach (var (at, length, number) in Places(data).OrderByDescending(p => p.At))
+            if (recode.Recode(number) is { } now && now != number) data = With(data, at, length, now);
+        return data;
     }
 }

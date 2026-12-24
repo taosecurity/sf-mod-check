@@ -86,6 +86,11 @@ public class LoadOrderSetup
     public static bool IsBlueprint(string name) =>
         IsOfficial(name) && name.StartsWith("BlueprintShips-", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Where a master goes in a sorted master list (0.37.0): the files the game loads before every plugin in their order,
+    /// the official BlueprintShips files last, and all others between, since only the load order knows their places.</summary>
+    internal static int PlaceOf(string name) => IsBlueprint(name) ? OfficialOrder.Length + 1
+        : Array.FindIndex(OfficialOrder, o => o.Equals(name, StringComparison.OrdinalIgnoreCase)) is >= 0 and var at ? at : OfficialOrder.Length;
+
     /// <summary>The order the game gives the official BlueprintShips files it loads: after every other plugin, oldest
     /// file first by modified time, then by name (LOOT's and libloadorder's rule; sf-load-order uses the same one).
     /// A file whose time can't be read goes after the dated ones, by name.</summary>

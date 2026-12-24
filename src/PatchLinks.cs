@@ -59,10 +59,11 @@ static class PatchLinks
         foreach (var p in plugins)
         {
             var source = new Source(p, lo, game);
-            if (!source.MovesIn(inPatch)) { unmoved.Add(source); continue; }
+            Load(source, Of(source.Name, records));
+            // a link in the full form to a record of a light or medium plugin's own is always another number in the patch
+            if (!source.MovesIn(inPatch) && !source.Records.Values.Any(r => source.InFullForm(r).Count > 0)) { source.Records.Clear(); unmoved.Add(source); continue; }
             var order = masters.Concat(source.Masters.Where(m => !masters.Contains(m, StringComparer.OrdinalIgnoreCase))).ToList();
             foreach (var m in order) game.Open(m);
-            Load(source, Of(source.Name, records));
             Log.Write($"patch: checking the links of {source.Records.Count} record(s) from {source.Name}, whose numbers change in the patch");
             foreach (var (k, fields) in new Reference(source, game, order, Path.Combine(work, "links")).Fields()) Hold(k, fields);
         }
@@ -140,15 +141,15 @@ static class PatchLinks
             // the patch has the same numbers, but for the masters added at the end
             var numbers = written.Numbering();
             Log.Write($"patch: {source.Name}: written both ways, comparing");
-            foreach (var (k, (mutagens, right, _)) in found)
+            foreach (var (k, both) in found)
                 yield return (k, source.Records[k].Fields.Select((f, i) =>
                     // Mutagen reads these two of a navmesh number by number, so it knows every link in them; the rest is
                     // corners and triangles, and many of those look like a FormID
                     source.Records[k].Sig == "NAVM" && f.Sig is "NVNM" or "MNAM" ? new Field(source.Name, f.Sig, null, null, [])
-                    : Compare(f.Sig, f.Data, mutagens, right?[i].Data, numbers)).ToList());
+                    : Compare(f.Sig, f.Data, both.Mutagens, both.Right?[i].Data, both.Unsure, numbers)).ToList());
         }
         /// <summary>Which links of a field Mutagen left as they were, and the field as it must be.</summary>
-        Field Compare(string sig, byte[] data, List<(string Sig, byte[] Data)>? mutagens, byte[]? right, Func<string, uint, uint?> numbers)
+        Field Compare(string sig, byte[] data, List<(string Sig, byte[] Data)>? mutagens, byte[]? right, HashSet<uint> unsure, Func<string, uint, uint?> numbers)
         {
             var written = mutagens?.Where(m => m.Sig == sig).Select(m => m.Data).ToList();
             if (written is { Count: 0 }) return new(source.Name, sig, null, right, []);   // Mutagen can't write it, so the patch has none
@@ -167,7 +168,7 @@ static class PatchLinks
             {
                 var number = U32(data, s);
                 var (file, local) = source.Decode(number);
-                if (numbers(file, local) != number && source.MayBeLink(number)) suspects.Add(new(s, number, file));
+                if (numbers(file, local) != number && (source.MayBeLink(number) || unsure.Contains(number))) suspects.Add(new(s, number, file));
             }
             if (suspects.Count == 0) return new(source.Name, sig, null, null, []);
             var kept = written?.FirstOrDefault(w => w.Length == data.Length && SameBut(w, data, suspects));

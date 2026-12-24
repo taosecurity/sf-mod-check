@@ -258,6 +258,24 @@ public class PatchLinksTests
         Assert.Equal("Base.esm 000001", game.Link("B_FarRef", "XSL1"));   // the count is still 1
     }
 
+    /// <summary>0.37.0: the Creation Kit writes some links to a light or medium plugin's own records in the full form. The patch kept that number,
+    /// which is another plugin's there, also when the plugin's other numbers stay the same.</summary>
+    [Theory]
+    [InlineData(PluginStyle.Medium, true)]
+    [InlineData(PluginStyle.Light, true)]
+    [InlineData(PluginStyle.Medium, false)]
+    [InlineData(PluginStyle.Light, false)]
+    public void A_snap_link_in_the_full_form_follows(PluginStyle style, bool moves)
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", moves ? style : PluginStyle.Full, b => { b.Fill(4); b.Ref().Scale = 2; });
+        game.Mod("Late.esm", style, b => { b.Fill(4); b.Ref().Position = new P3Float(1, 2, 3); }, null, ("B_Ref", "XSL1", _ => [.. Id(1), .. Id(0x01000802), .. Id(1)]));
+        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
+        Assert.True(code == 0, stdout + stderr + game.Report);
+        Assert.Equal("Late.esm 000802", game.Link("B_Ref", "XSL1", 4));
+        Assert.Equal("Base.esm 000001", game.Link("B_Ref", "XSL1", 8));
+    }
+
     [Fact]
     public void A_link_whose_plugin_keeps_its_place_is_written_as_it_was()
     {

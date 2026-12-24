@@ -10,10 +10,11 @@ namespace SfModCheck;
 /// <param name="copies">copy --as-new: the new number of each record (its file in lower case, its local ID) whose copy a link must name</param>
 internal sealed class IdRecode(IdMap from, IdMap to, Func<string, Style> fileStyle, IReadOnlyDictionary<(string File, uint Local), uint>? copies = null)
 {
-    /// <summary>The plugin's style list a file is in (null when the plugin doesn't list it).</summary>
-    Style? ListOf(string file)
+    /// <summary>The plugin's style list a file is in (null when the plugin doesn't list it). A file in more than one, which only the plugin itself
+    /// can be (CopyProof.Renumbered), keeps the form its number is written in.</summary>
+    Style? ListOf(string file, Style written)
     {
-        foreach (var s in new[] { Style.Full, Style.Medium, Style.Light })
+        foreach (var s in new[] { written, Style.Full, Style.Medium, Style.Light })
             if (to.List(s).Any(m => m.Equals(file, StringComparison.OrdinalIgnoreCase))) return s;
         return null;
     }
@@ -36,7 +37,7 @@ internal sealed class IdRecode(IdMap from, IdMap to, Func<string, Style> fileSty
     {
         if (Names(v) is not var (file, local)) return null;
         if (copies != null && copies.TryGetValue((file.ToLowerInvariant(), local), out var copy)) return copy;
-        if (ListOf(file) is not { } written) return null;
+        if (ListOf(file, from.Decode(v).Written) is not { } written) return null;
         var list = to.List(written);
         int idx = -1;
         for (int i = 0; i < list.Count; i++)
