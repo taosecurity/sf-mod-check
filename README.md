@@ -614,6 +614,8 @@ nothing. Both kinds of record get a line of their own on the screen, and the RES
     NOT KEPT: Spell B_Spell [000801:Base.esm]: field MDOB from Late.esm can't be written
 
 A mod's damaged copy, with a field that runs past the record's end, is refused the same way.
+So is a traversal list (XTV2) that Mutagen reads only in part, one with an entry that starts with 16 zero bytes (since
+0.37.1): `field XTV2 from <plugin> can't be written`.
 
 Mutagen also changes two values when it writes them: it clears traversal flags 1 and 2 of a placed object or cell (XTV2),
 and it turns an object's light layer (XLLD) into 1 when it is anything but 0. Since 0.37.0 the patch holds the mod's own
@@ -880,6 +882,13 @@ An expectation file (made-up names):
 - `newRecords` lists the records the patch adds, each as `{"record": "<name>"}`.
 - `against`, for the whole file or for one record, names the master to compare with. `null` is refused.
 
+From made-up plugins, after `BaseMod.esm` got a new weight for `Widget` (`patch proof MyPatch.esm --expect
+MyPatch-expect.json`, with the file above):
+
+    UNEXPECTED   MISC 000802:BaseMod.esm Widget: Weight: changed: 2 -> 1
+    compared with BaseMod.esm: 2 overrides
+    RESULT: NOT AS EXPECTED (2 overrides, 0 new records; 1 unexpected change)
+
 Each line starts with `UNEXPECTED` (a change the file doesn't have), `NOT MET` (an expectation the patch doesn't meet),
 `NO MASTER` (an override of a record that no master has) or `NOT CHECKED`. The last line is `RESULT: AS EXPECTED (...)`,
 `RESULT: NOT AS EXPECTED (...)`, `RESULT: NOT PROVEN (...)` (something wasn't checked), `RESULT: WRITTEN (...)`,
@@ -1142,11 +1151,17 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
   `--full`, 200 changes of each copy with `--versions`, and so on, and it says so wherever it stops. `--max 0` prints all of it,
   for one record, for a plugin's listing and for `--where`, `--fields` and `--editorid-match`. In a listing it also lists every
   record. A number above 0 limits only what the option it goes with lists. `--from` doesn't take `--max`: look the record up alone.
+  From a made-up message with a long text, `find CUT_Message --versions` ends a long value like this, and the same run
+  with `--max 0` prints it whole:
+
+          note: long values are cut short ("..."); --max 0 shows them in full
 - `--full` (0.20.0): print every nested value of the winning copy as an indented `tree:` in place of `fields:`.
   Zeros, `False` and an enum's first value print (they are real values); empty text, empty lists, null links and
   padding the game doesn't read are left out. A list entry that is empty prints `(empty)` so the numbers stay true.
   The tree stops at 12 levels, 20,000 values and 2,000 lines, a text at 2,000 characters and a byte field at 64 bytes; a
-  last line counts the lines that were cut, and a note says when a value was. Since 0.37.1 `--max 0` shows the whole record. For a
+  last line counts the lines that were cut, and a note says when a value was. Since 0.37.1 `--max 0` shows the whole record.
+  In `--full` and `--where`, a location's `Radius` (a whole number in some records and a fraction in most) is shown as it
+  is stored, and a worldspace's object bounds are in the file's own units. For a
   quest the last line also names `--stages`. It works in a load order and with `--plugin`, also in the
   `--plugin` listing.
 - `--versions` (0.20.0; since 0.37.0 also a change in a field Mutagen doesn't read, such as a spell's MDOB or a REFL of more than 65,535 bytes,
@@ -1654,11 +1669,28 @@ when a record couldn't be compared.
 
     sf-mod-check find --plugin MyMod.esm --type AVIF --layout --template 0002C2:Starfield.esm
 
+From made-up plugins (`find My_Rescue --layout --template MB_Rescue --plugin MyMod.esm`, the end of the output):
+
+      layout against the template QUST 00000803 (MyBase.esm): 0 added, 2 missing, 0 moved, 2 sizes differ
+        size     VMAD  subrecord 2: 68 bytes, the template has 58
+        size     FULL  subrecord 3: 16 bytes, the template has 7
+        missing  KSIZ  (the template's subrecord 7, 4 bytes)
+        missing  KWDA  (the template's subrecord 8, 12 bytes)
+    RESULT: FOUND 1 record; against the template: 1 with other subrecords or another order (1 s)
+
 `find <record> --versions --real-only` hides the changes that change nothing in the game and says how many it hid: another
 order in a list without an order, padding, translations, a text that is empty on both sides, and a number that repeats the
 link beside it. Only these lists count as having no order: keywords, factions, scripts, script properties, and the members
 of a struct in a script's struct array. A new order of conditions, packages, stages or any other list stays in the report.
 `--json` adds `hidden` to each copy.
+
+From made-up plugins, where the patch renames a quest and only reorders its keywords (`find MB_Rescue --versions
+--real-only --plugin MyPatch.esm`, the end of the output):
+
+        2. MyPatch.esm (winner): built on MyBase.esm, 1 change
+             Name: changed: "Rescue" -> "The rescue"
+             (1 change hidden: 1 order only)
+    RESULT: FOUND 1 record, 2 copies; 1 change hidden: 1 order only (1 s)
 
 What they can't do:
 
@@ -2613,7 +2645,9 @@ change that the plugin was undoing; the report lists it under "What cleaning giv
   rebuilt is left alone and listed. Since 0.35.0 this works when the master version comes from a light or medium
   master (or any master whose FormIDs the plugin writes another way): the version's FormIDs are renumbered for the
   plugin's master list, and only the values Mutagen reads as links change.
-- **Masters nothing uses any more are dropped**, with the same proofs as `edit --drop-master`.
+- **Masters nothing uses any more are dropped**, with the same proofs as `edit --drop-master`. Since 0.37.1 a master is
+  kept when the plugin would hold an ITM without it (the plugin undoes that master's change and needs it for nothing else):
+  a line `master kept: <master>: <why>`, a sentence in the reports, and `mastersKept` (`master`, `why`) in `--json`.
 - **Header bookkeeping:** the ONAM and TNAM lists lose records the plugin no longer holds, the record count is set
   right, and the next free ID is raised above the plugin's highest own FormID.
 
@@ -3007,6 +3041,9 @@ The kinds are:
 - `changed`, `added`, `removed`: a value changed, or a list entry was added or removed.
 - `same entries, other order`: a list holds the same entries in another order (one row for the whole list). The
   game usually doesn't care about the order of such lists (an alias's factions, for example).
+- `kept entries, other order` (since 0.37.1): the entries a list kept are in another order, and it also gained or lost
+  an entry, or its entries are matched by an ID or index. It is one row for the list, beside the rows of the entries
+  added, removed or changed. An order of conditions can matter; one of keywords, scripts or script properties doesn't.
 - `same English text, translations dropped`: the text is the same in English, but the official plugin keeps it in
   every language and the mod stores it once, so the game shows the English text in every language. The reverse is
   `same English text, translations added`. Triage tells them apart by the plugins' Localized header flag. It compares
@@ -3163,6 +3200,11 @@ Run it when a mod you use or build on has a new version, to see what changed bet
 - `--max 0` (0.37.1): cut nothing. It lists everything, as `--all` does, and also lifts the limits that `--all` and `--json`
   keep: 200 detail lines of a changed record, and 300 characters of a value (2,000 in the JSON). A big plugin can give a very
   long report, so use `--out`. Any other number goes only with `--raw` or `--renamed`.
+  From two made-up versions of a plugin, `diff old\CutMod.esm new\CutMod.esm` leaves lines out and says so; with
+  `--max 0` every line and value is there:
+
+          ... and 250 more detail lines (--max 0 lists them all; --all or --json lists 190 of them)
+        note: long values are cut short ("..."); --max 0 shows them in full
 - `--quiet`, `--verbose`, `--log <file>`: as for `check`. Like `--out`, the log never goes onto an input, a plugin,
   an archive or a script, or inside an input folder, and `--out` and `--log` must be different files.
 - `--raw` and the options that go with it: see "Compare two plugins byte by byte" below.
@@ -3189,7 +3231,8 @@ flags 1 and 2 (XTV2) and its light layer bits (XLLD). Version 0.36.1 and older c
 **Field detail (0.22.0).** Under each changed record the text report names what changed field by field, as `triage`
 does and in the format of `find --versions`: `Path: kind: before -> after` (a value longer than
 300 characters ends in `... (N more characters)`; `--max 0` shows it all). A list that
-holds the same entries in another order is named once as a reordered list, and when one version stores the text in
+holds the same entries in another order is named once as a reordered list (since 0.37.1 a list that moved and also
+gained or lost an entry gets the line `kept entries, other order`), and when one version stores the text in
 the translation files and the other doesn't, the translations that were dropped or added are named. Each record shows
 up to 10 detail lines and then `... and N more detail lines`; `--all` shows up to 200, and `--max 0` all. In `--json` each `changed`
 entry gains `detail` and `detail_not_shown`, and since 0.37.1 `cut_short`: null, or how many values were cut (`values`), how
@@ -3252,6 +3295,16 @@ plugins, not two mods.
 
 When a record, a pair or a master couldn't be read, the result is `RESULT: NOT COMPLETE (...)` with exit code 2.
 
+From made-up plugins, where `MyWidget` is a copy of `Widget` with another value (`diff OldMod.esm MyMod.esm --raw
+--copies --prefix My`):
+
+    copies in MyMod.esm against their originals in OldMod.esm
+      NO ORIGINAL  KYWD 000800:MyMod.esm MyOwnKeyword
+      DIFFERS  MISC 000802:OldMod.esm Widget -> 000803:MyMod.esm MyWidget
+        changed  DATA  at 53 -> 55, 8 bytes, from byte 0
+      1 link in records with no difference stored as another number, naming the same record or its copy
+    RESULT: DIFFERENCES (2 copied records compared, 1 with no difference found, 1 differs; 1 with no original found)
+
 What it can't do:
 
 - It maps only links in fields Mutagen knows as links. A FormID inside data Mutagen keeps as plain bytes, such as part of a
@@ -3269,6 +3322,23 @@ Records are matched by FormID, whatever the plugin is called now, and every chan
 changed with `--map`, and those renames are no longer differences, also inside script properties and conditions. What is left
 is the real change, plus any old name you missed. Records with the same content under another FormID and name are suggested
 as pairs. Those are guesses, so check each one. It takes two plugins, not two mods.
+
+From two made-up builds (`diff old\OldMod.esm new\MyMod.esm --renamed --map Old_=My_`, the lines about the map and
+the header left out):
+
+    EditorIDs (2):
+      KYWD 000800:MyMod.esm Old_Keyword -> My_Keyword
+      MISC 000801:MyMod.esm Old_Widget -> My_Widget
+    records that differ (1):
+      MISC 000801:MyMod.esm My_Widget
+        Value: 77 -> 79
+    only in OldMod.esm (1):
+      MISC 000802:OldMod.esm Spare
+    only in MyMod.esm (1):
+      MISC 000805:MyMod.esm My_Extra
+    GUESSES: the same content under another FormID and name (1). Check each one:
+      MISC 000802:OldMod.esm Spare -> MISC 000805:MyMod.esm My_Extra  (1 set value agrees)
+    RESULT: DIFFERENCES (2 records compared: 0 the same, 1 with only expected renames, 1 changed; 1 only in the old build; 1 only in the new build)
 
 - `--map <old>=<new>`: an expected rename: a plugin (`Old.esm=New.esm`), an EditorID prefix (`Old_=New_`), a script
   namespace (`Old:=New:`) or any other text. It can be given more than once. The two file names are mapped without it.

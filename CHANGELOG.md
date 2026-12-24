@@ -2,6 +2,70 @@
 
 ## 0.37.1 (unreleased)
 
+Ways to compare records, lists, builds and patches, a plugin's text in every language, a `--max 0` that cuts nothing, and fixes.
+
+**Check the plugins you cleaned with 0.37.0.** It could remove an override that changed something (the first item under Fixes). Compare each cleaned plugin with its original.
+
+### Example
+
+Each block is part of the real output of a run on made-up plugins (the options that say where the plugins are left out).
+
+`diff OldMod.esm MyMod.esm --raw --copies --prefix My`:
+
+    changed  DATA  at 53 -> 55, 8 bytes, from byte 0
+    RESULT: DIFFERENCES (2 copied records compared, 1 with no difference found, 1 differs; 1 with no original found)
+
+`diff OldMod.esm MyMod.esm --renamed --map Old_=My_`:
+
+    RESULT: DIFFERENCES (2 records compared: 0 the same, 1 with only expected renames, 1 changed; 1 only in the old build; 1 only in the new build)
+
+`patch proof MyPatch.esm --expect MyPatch-expect.json`:
+
+    UNEXPECTED   MISC 000802:BaseMod.esm Widget: Weight: changed: 2 -> 1
+    RESULT: NOT AS EXPECTED (2 overrides, 0 new records; 1 unexpected change)
+
+`find MB_Rescue --compare My_Rescue`:
+
+    RESULT: FOUND 1 record; DIFFERENT: 3 fields differ, 5 the same (1 s)
+
+`find MB_Rescue --compare My_Rescue --field Keywords`:
+
+    RESULT: FOUND 1 record; LISTS DIFFERENT: 3 only in the first list, 0 only in the second, 0 in both with other values, 0 the same (1 s)
+
+`find MyLootSmall --compare MyLootLarge`:
+
+    in both with other values, first -> second (1):
+      entry 1: MISC MyCoin [000800:MyBase.esm] "Coin": Count 5 -> 50
+
+`find My_Rescue --layout --template MB_Rescue`:
+
+    RESULT: FOUND 1 record; against the template: 1 with other subrecords or another order (1 s)
+
+`find MB_Rescue --versions --real-only`:
+
+    RESULT: FOUND 1 record, 2 copies; 1 change hidden: 1 order only (1 s)
+
+`text MyMod.esm --languages`:
+
+    RESULT: MISSING: MyMod.esm: 9 languages, 27 tables; 1 string missing in some language
+
+`text MyMod.esm --lang fr`:
+
+    Name 0x00000001 .strings: MISSING in "fr" (in en, de, es, it, ja, pl, ptbr, zhhans)
+
+`text MyMod.esm --string-id 0x1 --used-by`:
+
+    MISC My_Rock [000800:MyMod.esm] Name (read from .strings)
+    RESULT: ID 0x00000001 is in .strings of MyMod.esm, 8 languages
+
+`find CUT_Message --versions`, which `--max 0` prints whole:
+
+    note: long values are cut short ("..."); --max 0 shows them in full
+
+`diff old/CutMod.esm new/CutMod.esm`, which `--max 0` prints whole:
+
+    ... and 250 more detail lines (--max 0 lists them all; --all or --json lists 190 of them)
+
 ### Added
 
 - **Compare two plugins byte by byte.** `diff` with `--raw` names each subrecord that changed, moved, was added or was removed, and each link that names another record. Links are compared by the record they name, so a new master order or a renumbered record isn't a difference. `--type` keeps one record type, and `--max` sets the rows of each list. With `--copies` it compares records copied into your plugin with their originals: `--prefix` is what the copies' names have in front, `--pair` gives one original and its copy, and `--only-pairs` compares nothing else. Compression, group and record order, form versions and version control bytes are listed apart from content.
@@ -20,6 +84,12 @@
 
 ### Fixes
 
+- **`clean` could remove an override that changed something.** Mutagen keeps some links as plain bytes, such as a placed object's XSAD, and two plugins with other master lists can store the same number there and mean two different records. `check`, `summary` and `conflict` called such an override identical to its master, and `clean` removed it. Now it counts as a change, and `find --versions` names both records. 0.37.0 was run.
+- **`clean` ended in `PROOF FAILED` on a plugin that undoes a master's change** and needs that master for nothing else. It now keeps the master and says why (`master kept:`, a sentence in the reports, `mastersKept` in `--json`). 0.34.0, 0.36.0, 0.36.1 and 0.37.0 were run; they kept nothing, so no wrong plugin was written.
+- **`patch` could leave the last run's `patch-report.md` beside a new patch** when the run was stopped just after it moved the patch into place. 0.37.0 was run.
+- **A failed read-back no longer replaces the last patch.** `patch` now writes nothing, keeps the old patch and ends `RESULT: FAILED` with exit code 1. 0.37.0 was run with a test hook; no plugin is known to cause one.
+- **`patch` lost the end of a traversal list (XTV2) with an entry that starts with 16 zero bytes,** and ended `RESULT: OK`. It now refuses the record and names it, and `check`, `clean`, `conflict` and `diff` compare such a field as stored. No plugin in the Data folder we looked at has one. 0.37.0 was run.
+- **A list that moved and also gained or lost an entry didn't say that it moved.** Conditions 1, 2, 3 changed to 3, 1, 2, 4 showed only the added one. `find --versions`, `diff` and `triage` now add the line `<list>: kept entries, other order`. 0.37.0 was run.
 - **`find` left things out without saying so.** `--json` listed 50 entries of a list and no more, a cut value ended only in `...`, and `--where`, `--fields` and `--tsv` dropped the entries after the 20th in a list inside another value, such as the conditions of a message's button. A `--where` on such a value could miss a record for that reason. A byte field in `--tsv` and in the `--json` of `--fields` stopped at 64 bytes, although those give every value uncut. 0.37.0 was run.
 - **`diff` left things out without saying so, or without saying how to see them.** A value over 300 characters ended only in `...`, and no option showed the rest. A changed script's variables, properties and structs stopped at 10 names, also with `--all` and in `--json`, where all of them are now. 0.37.0 was run.
 - **`scenes --plugin` said that a master's quest has no scenes.** `--plugin` shows only the scenes the plugin adds or changes, so for a quest or NPC of its master the answer was `This quest has no scenes.` or `No scene gives this NPC a line.` Now a remark says how many scenes are left out and names the file to give to `--plugin` instead. The table of stages, and `stages` in `--json`, was also empty without a reason when a master or an official plugin adds the quest. A remark now says why, and how to see the stages. Both are in the text and in `remarks` in `--json`. 0.37.0 was run.
@@ -31,7 +101,7 @@ A new command, `copy`, that puts records into a new plugin; ten new things `edit
 
 **Rebuild your merged patches.** A patch made with 0.36.1 or older can name the wrong record in a placed object's spline or snap link, or hold a cleared traversal flag or a changed light layer (the first three items under Fixes). `patch check` doesn't report these. Run `patch` again with 0.37.0.
 
-**Check the plugins that lost a master.** `clean` and `edit --drop-master` in 0.36.1 could remove a master that a condition still named. Compare such a plugin with its original.
+**Check the plugins that lost a master.** `clean` in 0.34.0 to 0.36.1 and `edit --drop-master` in 0.31.0 to 0.36.1 could remove a master that a condition still named. Compare such a plugin with its original.
 
 **A plugin that was OK in 0.36.1 can now FAIL.** `check`, `release` and `triage` compare the script properties that records fill with the compiled scripts, and a value of the wrong type is an ERROR when the script uses the property.
 
@@ -112,11 +182,11 @@ Each block is part of the real output of a run on made-up plugins (`--data Data`
 
 ### Fixes
 
-- **`patch` renumbers a placed object's spline references (XNSE) and a line's voice file number** for the patch's masters. 0.36.1 left the spline references with the mod's numbers, so they could name another mod's record, with `RESULT: OK`. That was run; older versions, which took placed objects from 0.13.0 on, weren't. The plugin's place in the voice file number was left too (read in the code, not run; what the game does with it isn't known). Build every merged patch again. Reported by Krawphish37.
-- **`patch` renumbers a snap link to a light or medium plugin's own record that is stored in the full form.** 0.36.1 kept the number, which names another plugin's record in the patch. That was run; older versions weren't. Such links were seen in a plugin that a tool had converted to medium; the game's own plugins don't have them. Build every merged patch again.
+- **`patch` renumbers a placed object's spline references (XNSE) and a line's voice file number** for the patch's masters. 0.36.1 left the spline references with the mod's numbers, so they could name another mod's record, with `RESULT: OK`. 0.15.0, 0.23.0, 0.31.0, 0.35.1 and 0.36.1 were run and all have it; placed objects were taken from 0.13.0 on. The plugin's place in the voice file number was left too (read in the code, not run; what the game does with it isn't known). Build every merged patch again. Reported by Krawphish37.
+- **`patch` renumbers a snap link to a light or medium plugin's own record that is stored in the full form.** 0.36.1 and older kept the number, which names another plugin's record in the patch. 0.15.0, 0.23.0, 0.31.0, 0.35.1 and 0.36.1 were run and all have it. Such links were seen in a plugin that a tool had converted to medium; the game's own plugins don't have them. Build every merged patch again.
 - **`patch` and `clean` see traversal flags 1 and 2 (XTV2) and the light layer (XLLD) on placed objects.** A patch made with 0.36.1 or older can hold a cleared flag or a changed light layer. `patch check` doesn't report it, and `gap` on the patch does (the light layer since 0.37.0, as a WARNING). `patch` now refuses a record when two copies it is made from differ only in such a value (`NOT KEPT`), and `clean` keeps an override that changes only one.
 - **`diff`, the proofs of `edit` and `clean`, and `find --versions` compare in the plugin files what Mutagen doesn't read.** `find --versions` called a copy that changed only such a field "an identical copy" in 0.36.1 and older. `summary` and `find --versions` show a stored field over 64 bytes by its size and first differing bytes.
-- **`clean` and `edit --drop-master` no longer remove a master that a condition still names.** When the only link into a master was a condition's parameter under the alias or package flag, or its run-on reference, 0.36.1 removed the master with `RESULT: KEPT` or `CLEANED`, and the number then named another plugin's record. 0.36.1 was run; the check that has this fault is from 0.31.0. Reported by Krawphish37.
+- **`clean` and `edit --drop-master` no longer remove a master that a condition still names.** When the only link into a master was a condition's parameter under the alias or package flag, or the keyword of a run-on Linked Reference, the master was removed with `RESULT: KEPT` or `CLEANED`, and the number then named another plugin's record. `edit --drop-master` had the fault in 0.31.0 to 0.36.1 (0.31.0, 0.31.1, 0.34.0, 0.35.1 and 0.36.1 were run) and `clean` in 0.34.0 to 0.36.1 (0.34.0 and 0.36.1 were run). Reported by Krawphish37.
 - **`edit --drop-master`, and `clean` when it drops an unused master, renumber voice file numbers**, which 0.25.0 to 0.36.1 left. `clean` no longer changes a snap link's count when it restores a deleted object. `check` no longer reports a water count (XWCN) as a broken link. Reported by Krawphish37.
 - **`edit --drop-master`, and `clean` when it drops an unused master, renumber the header's list of scenes and topics (TNAM)**, which older versions left as it was (read in the code, not run). What the game does with that list isn't known.
 - **`clean` drops a master in the same run when the header's lists were all that still named it.** It now takes the records it removed out of the header's lists (ONAM, and since this version TNAM) before it looks at the masters. 0.36.1 kept such a master on the first run when ONAM listed a removed record, and dropped it on a second run.

@@ -54,7 +54,8 @@ mod is safe or unsafe from it. A LOOK is where a person starts reading.
 
 Its fifth command, `sf-mod-check clean <plugin | mod archive | folder>` (0.34.0), cleans a plugin into a NEW folder the way
 xEdit's Quick Auto Clean does: ITMs removed, deleted placed references undeleted and disabled, unused masters dropped,
-header counts set right. It never changes the original, and keeps a cleaned plugin only when the diff, gap and check
+header counts set right. Since 0.37.1 it keeps a master
+whose change the plugin undoes, and says why (`master kept: <master>: <why>`; `mastersKept` in `--json`). It never changes the original, and keeps a cleaned plugin only when the diff, gap and check
 proofs pass. `--restore-deleted`, `--restore-navmesh` and `--remove-noise` are opt-in (use them only when the report
 recommends them and the user agrees). Every run writes `clean-report.md` and `clean-report.html`; read the RESULT line and
 the report to the user. `--preview` writes only the reports, so use it first when unsure. For someone else's mod, tell
@@ -407,7 +408,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     is listed there too but must not be copied by hand. The `conflict` run on `Plugins-with-patch.txt` still lists
     those records, Choices that kept the winner's value, and harmless lost changes (only a reorder, letter case or
     undocumented fields; letter case includes a file name stored as raw bytes since 0.13.0), which `patch` leaves alone by design. Exit 1 means the read-back
-    found a difference: tell the user not to install that patch. Exit 2 with `RESULT: OK` or `RESULT: INCOMPLETE`
+    found a difference: since 0.37.1 no patch is written and an old one stays as it was, so tell the user that no new patch
+    was made. Exit 2 with `RESULT: OK` or `RESULT: INCOMPLETE`
     (0.36.1) means the patch is good but some records are left for the user to do by hand (`<n> to do by hand`: give them the report's "Not built" list),
     or some plugins couldn't be compared in full (`<n> plugins not fully compared`: a lost change may be missing; give
     them the report's "Not fully compared" list). Other options: `--plugins`, `--mo2`, `--profile`,
@@ -596,6 +598,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     where a value stops, and one line `note: long values are cut short ("..."); --max 0 shows them in full`. `--json`: a match
     that isn't whole has `cutShort` (`values`, `entriesNotShown` by field, `seeAll`), and with `--where` it is beside `matches`.
     No `cutShort` means nothing was cut. `--from` doesn't take `--max`: look that record up alone with `--max 0`.
+    In `--full` and `--where`, a location's `Radius` (a whole number in some records and a fraction in most) is shown as it is
+    stored, and a worldspace's object bounds are in the file's own units.
     When `--full` text stops at 2,000 lines, its last line also names `--stages` for a quest.
 
     **A quest's stages and objectives (0.30.0)**, in a load order or with `--plugin`. Use it instead of reading a
@@ -1150,6 +1154,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   archive holds gets the LOOK for a missing script, with that archive's name. Since 0.17.0 the Plugins section has the table "Changes to
   official records, field by field" (columns Plugin, Record, Field, Path, Kind, Before, After): one row per changed
   value or list entry, with Kind `changed`, `added`, `removed`, `same entries, other order` (a list reordered),
+  `kept entries, other order` (0.37.1: the kept entries moved and the list also changed; one row beside the entry rows),
   `same English text, translations dropped` or `same English text, translations added`, or `not shown` (a row that
   counts the record's rows past 200, plus 200 more for its rows of the two translation kinds). Padding members (`Unused`) get no rows; a field whose only difference is padding
   gets one `changed` row whose After ends with "(only padding differs ...)". Rows of real changes come before rows of
@@ -1218,6 +1223,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
       `editor_id`, `override`, `fields` (the field names that differ), `not_compared`, and (0.22.0) `detail`: one
       object per changed value or list entry, as triage's field-by-field table has it: `field`, `path` (such as
       `Keywords` or `Aliases[ID 3].Factions`), `kind` (`changed`, `added`, `removed`, `same entries, other order`,
+      `kept entries, other order` (0.37.1: the kept entries moved and the list also changed),
       `same English text, translations dropped` or `... added`), `before`, `after` (each at most 2,000 characters);
       `detail_not_shown` counts the lines past the limit of 200 per record. `cut_short` (0.37.1) is null when the record's detail is
       whole, or else has `values` (how many values were cut), `detail_lines` (how many lines are left out) and `see_all`; run again
@@ -1319,7 +1325,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   Mutagen can't read (0.36.1: with the fields when only some of that copy can't be read), or a link that can't be
   renumbered for the patch (`it has a link in a field that can't be renumbered: <field>, <plugin>`; 0.36.1, and a patch
   made before 0.36.1 can hold wrong links, so tell the user to build it again), or a field that can't be written
-  (`field <field> from <plugin> can't be written`; 0.36.1), or a value that differs in two of the plugins where Mutagen
+  (`field <field> from <plugin> can't be written`; 0.36.1; since 0.37.1 also `field XTV2` for a traversal list with an
+  entry that starts with 16 zero bytes, which Mutagen reads only in part), or a value that differs in two of the plugins where Mutagen
   sees no difference (`XTV2 traversal flags: <plugin> and <plugin> have different values, and patch can't tell which one to
   keep`, or `XLLD light layer: ...`; 0.37.0). Those last three also get a line `NOT KEPT: <type> <EditorID>
   [<FormKey>]: <reason>` on stdout, and the RESULT line then starts with `RESULT: INCOMPLETE, patch <path>: ...` or, when
@@ -1330,9 +1337,9 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   BlueprintShips file are not built either, but don't count as to do by hand; the report has each record's name; since 0.36.1 `, <n> plugins not fully compared` (or
   `1 plugin`) follows when a plugin couldn't be opened, lacks a master, or has a copy Mutagen can't read of a record
   another plugin may change too: exit code 2 as well, and the report's "Not fully compared" list has one line per
-  plugin and reason), or `RESULT: OK, nothing to patch: ...`, `RESULT: FAILED, <n> read-back differences (don't use this patch),
-  ...`, `RESULT: CANNOT BUILD (...)` or `RESULT: STOPPED (...)`. Exit codes: 0 = written (or nothing to patch); 1 =
-  written, but the read-back found a difference (don't use it); 2 = `RESULT: OK` or `RESULT: INCOMPLETE` with `<n> to do by hand` or `not fully compared` (0.36.1:
+  plugin and reason), or `RESULT: OK, nothing to patch: ...`, `RESULT: FAILED, <n> read-back difference(s), no patch written; the old patch <path>
+  is unchanged (<s> s)` (0.37.1; the part from `;` only when there is an old patch; no report is written), `RESULT: CANNOT BUILD (...)` or `RESULT: STOPPED (...)`. Exit codes: 0 = written (or nothing to patch); 1 =
+  the read-back found a difference, so no patch was written (0.37.0 and older wrote it: don't use it); 2 = `RESULT: OK` or `RESULT: INCOMPLETE` with `<n> to do by hand` or `not fully compared` (0.36.1:
   the patch is written and can be used, or there was nothing else to patch), or `RESULT: CANNOT BUILD` (couldn't run);
   3 = stopped at `--max-memory`.
 - **patch check input** (0.15.0): `sf-mod-check patch check <patch.esm>` with `--manifest <patch-sources.json>`
