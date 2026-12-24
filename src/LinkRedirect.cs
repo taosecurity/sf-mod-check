@@ -1,6 +1,6 @@
 // `edit --redirect <old>=<new>` (0.37.0): what links to one record links to another of the same type after it. Both records stay as they are.
-// Only links Mutagen reads are changed. RecordUses finds them, and also what looks like a link and isn't one to Mutagen: that stays,
-// with a WARNING that names the record, because the old record is still there and the link still works.
+// Every link whose place is known for sure is changed (RecordUses), also one that Mutagen doesn't list. A number that may be a link stays, with a
+// WARNING that names the record, because the old record is still there and the link still works.
 // Problem is the second reader: it compares the two files raw, and asks Mutagen for every link of every record in both.
 // Design: NOTES.md, "0.37.0", "Step 15".
 using BuildKit;
@@ -201,7 +201,7 @@ sealed class LinkRedirect
                      {
                          UseKind.Link => null,
                          UseKind.Name => "this names the record by its EditorID and not by a link" + InTheKit,
-                         _ => "Mutagen doesn't read this as a link, so edit leaves it alone" + InTheKit,
+                         _ => "this is text that names the record, so edit leaves it alone" + InTheKit,
                      })))
             {
                 if (f.Key.Why != null)
@@ -297,7 +297,10 @@ sealed class LinkRedirect
         // the same through Mutagen, which knows nothing of the places
         var read = new BinaryReadParameters { MasterFlagsLookup = PluginEdit.MutagenStyles(PluginEdit.Layout(input).Masters, masterStyle) };
         IStarfieldModDisposableGetter Open(byte[] bytes) => StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(bytes, writable: false), StarfieldRelease.Starfield, ModKey.FromFileName(ids.Self), read);
-        using var was = Open(input);
+        // a link it doesn't list is a number or bytes to it, which rightly differ. The places were compared above, so its input has those links already
+        var known = moved.ToDictionary(m => m.Key, m => m.Value.Where(p => p.Place.Unlisted).ToList());
+        using var was = Open(!known.Values.Any(p => p.Count > 0) ? input : PluginEdit.Rewrite(input, input.AsSpan(0, 24 + (int)PluginEdit.Layout(input).HeaderSize).ToArray(),
+            (rec, _) => known.GetValueOrDefault(rec.Offset) is { Count: > 0 } its ? new(rec.FormId, body => CopyRecords.Renumber(body, its.Select(m => (m.Place, m.New)).ToList(), null, null)) : null));
         using var has = Open(now);
         var maps = records.Where(r => moved.ContainsKey(r.Offset)).ToDictionary(r => PluginEdit.KeyFor(ids, r.FormId),
             r => moved[r.Offset].Select(m => m.Of).Distinct().ToDictionary(k => k, k => pairs.First(p => p.Old.Key == k).New.Key));

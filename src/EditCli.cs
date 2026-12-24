@@ -71,9 +71,9 @@ public static class EditCommand
         "                 Console commands and batch files that use an old name need the new one.\n" +
         "  --redirect     make what links to one record link to another of the same type: each is an EditorID, a FormKey or a console\n" +
         "                 FormID, and can be a master's record. Repeat it for more. Both records stay, and so do the links in the old\n" +
-        "                 one and in what belongs to it. Only this plugin's records change, and only links the Mutagen library reads;\n" +
-        "                 a WARNING names each other place. Not in one run with --remove or the options that renumber: to replace a\n" +
-        "                 record, run --redirect first, then --remove on the new file.\n" +
+        "                 one and in what belongs to it. Only this plugin's records change. A WARNING\n" +
+        "                 names each place that keeps the old record. Not in one run with --remove or the options that\n" +
+        "                 renumber: to replace a record, run --redirect first, then --remove on the new file.\n" +
         "  --remove       take a record out of the plugin, named by EditorID, FormKey or console FormID. Repeat it for more\n" +
         "                 records. Without an override, the game uses the master's record again. Refused while a record that stays\n" +
         "                 links to a new record that would go; the message names it. Not in one run with --drop-master. A save or\n" +

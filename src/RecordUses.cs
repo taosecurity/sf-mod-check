@@ -10,9 +10,9 @@ using SfModCheck.Conflict;
 
 namespace SfModCheck;
 
-/// <summary>What a use is. Link: Mutagen reads it as a link. Unlisted: a link Mutagen doesn't know. Unsure: a number that may be one. Text: a form in
-/// the text of a perk's activity (ATAV). Name: an AVMD record's link by EditorID (VNAM).</summary>
-enum UseKind { Link, Unlisted, Unsure, Text, Name }
+/// <summary>What a use is. Link: a link, also one that Mutagen doesn't list (Place.Unlisted). Unsure: a number that may be one. Text: a form in the
+/// text of a perk's activity (ATAV). Name: an AVMD record's link by EditorID (VNAM).</summary>
+enum UseKind { Link, Unsure, Text, Name }
 
 /// <summary>A place where a record names one of the wanted records.</summary>
 /// <param name="Field">the field's type, or null when nothing shows where the link is</param>
@@ -104,7 +104,7 @@ sealed class RecordUses
                 {
                     var type = p.Field >= 0 ? types[at[p.Field]] : null;
                     if (p.Text == 0 && !p.Voice && Named(p.Number) is { } key && (type == null || skip?.Invoke(r.Sig, type) != true))
-                        Uses.Add(new(r, key, !sure ? UseKind.Unsure : p.Unlisted ? UseKind.Unlisted : UseKind.Link, type, p));
+                        Uses.Add(new(r, key, sure ? UseKind.Link : UseKind.Unsure, type, p));
                 }
                 var taken = links.Concat(unsure).Where(p => p.Field >= 0).Select(p => (at[p.Field], p.At)).ToHashSet();
                 rest.AddRange(g.Where(h => !Enumerable.Range(h.At - 3, 7).Any(near => taken.Contains((h.Field, near)))));

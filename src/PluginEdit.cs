@@ -367,6 +367,16 @@ public static class PluginEdit
             for (int f = 0; f < fields.Count; f++)
             {
                 var d = fields[f].Data;
+                // snap links and a spline's references: the links are known, whatever Mutagen says, and no other number there is one
+                if (HiddenNumbers.Links(rec.Sig, fields[f].Type, d) is { } known)
+                {
+                    foreach (var at in known.Where(at => Remap(LinkPlaces.U32(d, at)) != LinkPlaces.U32(d, at)))
+                    {
+                        confirmed.Add((rec.Offset, f, at));
+                        found.Add((f, at));
+                    }
+                    continue;
+                }
                 int lastEnd = -1, lastAt = -1;   // the last link window seen in this field
                 bool lastMoves = false;
                 // where the link windows start: a window that overlaps one can't be a FormID of its own
@@ -465,7 +475,9 @@ public static class PluginEdit
         {
             var all = new List<(RawRecord Rec, int Field, int At)>();
             foreach (var r in records)
-                foreach (var (f, j) in Scan(r, Body(input, r)).Candidates) all.Add((r, f, j));
+                foreach (var (f, j) in Scan(r, Body(input, r)).Candidates)
+                    if (!confirmed.Contains((r.Offset, f, j))) all.Add((r, f, j));
+            int known = confirmed.Count;
             ProbePasses = 0;
             if (all.Count == 0) { Log.Write($"edit: drop-master {Name}: no candidate link windows, no probe read"); return; }
             int range = ProbeRangeForTest ?? droppedStyle switch { Style.Light => 0xFFF, Style.Medium => 0xFFFF, _ => 0xFFFFFF };
@@ -532,7 +544,7 @@ public static class PluginEdit
                 }
                 Log.Write($"edit: drop-master {Name}: probe pass {ProbePasses}: {pass.Count} candidate windows, {hits} read by Mutagen as links");
             }
-            Log.Write($"edit: drop-master {Name}: {all.Count} candidate windows in {ProbePasses} probe pass{(ProbePasses == 1 ? "" : "es")}, {confirmed.Count} are links, {sw.Elapsed.TotalSeconds:F1} s");
+            Log.Write($"edit: drop-master {Name}: {all.Count} candidate windows in {ProbePasses} probe pass{(ProbePasses == 1 ? "" : "es")}, {confirmed.Count - known} are links, {sw.Elapsed.TotalSeconds:F1} s");
         }
     }
 
@@ -649,13 +661,21 @@ public static class PluginEdit
         int rawUses = 0;
         bool Uses(uint v) => ids.Decode(v) is var d && d.File == master && own.Contains(IdMap.Mask(d.Local, mStyle));
         var hits = new List<(RawRecord Rec, int Field, int At)>();
+        var sure = new List<(RawRecord Rec, int Field, int At)>();   // links in the fields whose layout HiddenNumbers knows
         foreach (var r in records)
         {
             if (Uses(r.FormId)) rawUses++;
             var fields = Subrecords.Parse(Body(input, r), out _);
             for (int f = 0; f < fields.Count; f++)
+            {
+                if (HiddenNumbers.Links(r.Sig, fields[f].Type, fields[f].Data) is { } places)
+                {
+                    sure.AddRange(places.Where(at => LinkPlaces.U32(fields[f].Data, at) is > 0 and var v && ids.Decode(v).File == master).Select(at => (r, f, at)));
+                    continue;
+                }
                 for (int j = 0; j + 4 <= fields[f].Data.Length; j++)
                     if (Uses(BinaryPrimitives.ReadUInt32LittleEndian(fields[f].Data.AsSpan(j)))) hits.Add((r, f, j));
+            }
         }
         Rewrite(input, input.AsSpan(0, 24 + (int)h.Size).ToArray(), (_, _) => null, (label, _) => { if (Uses(label)) rawUses++; return label; });
         foreach (var (t, data) in Subrecords.Parse(input.AsSpan(24, (int)h.Size), out _))
@@ -667,17 +687,19 @@ public static class PluginEdit
         // bytes Mutagen keeps raw (REFL, unknown fields) or skips still do. With a Mutagen use, the master is used anyway.
         // clean's fix 3 (StopAtFirstUse): with no Mutagen use, any raw use means a refusal, so the count stops at the
         // first one; a record ID, group label or ONAM use already settles it, before any unread-value pass
-        bool settled = stopAtFirstUse && mutagenUses == 0 && rawUses > 0, stopped = false;
+        bool settled = stopAtFirstUse && mutagenUses == 0 && rawUses + sure.Count > 0, stopped = false;
         var counted = settled ? []
             : mutagenUses == 0 && hits.Count > 0
             ? UnreadHits(input, input.AsSpan(0, 24 + (int)h.Size).ToArray(), hits, r => ids.Decode(r.FormId) is var d && d.File != null ? (d.File.ToLowerInvariant(), d.Local) : null, selfName, styles, stopAtFirstUse, out stopped)
             : hits;
+        int asData = hits.Count - counted.Count;
+        counted = [.. sure, .. counted];
         rawUses += counted.Count;
         var atLeast = settled || stopped ? "at least " : "";
         Log.Write($"edit: drop-master {master}: Mutagen finds {mutagenUses} uses among {links.Count} linked IDs, the raw scan finds {atLeast}{rawUses}"
             + (settled ? $" (its {hits.Count} field values not looked at: the drop is refused either way)"
                 : stopped ? " (the unread-value passes stopped at the first use: the drop is refused either way)"
-                : counted.Count == hits.Count ? "" : $" ({hits.Count - counted.Count} field values that only look like its FormIDs left out: Mutagen reads them as data)"));
+                : asData == 0 ? "" : $" ({asData} field values that only look like its FormIDs left out: Mutagen reads them as data)"));
 
         if (mutagenUses > 0 && rawUses > 0)
             throw new EditRefusedException($"{master} is still used: Mutagen finds {mutagenUses} link{(mutagenUses == 1 ? "" : "s")} or records pointing at it, and the raw scan finds {rawUses} stored FormID{(rawUses == 1 ? "" : "s")}.",

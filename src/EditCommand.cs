@@ -336,14 +336,20 @@ public static class EditProof
         var oldBytes = File.ReadAllBytes(inFull);
         var newBytes = File.ReadAllBytes(tmp);
         if (HeaderFieldProblem(oldBytes, oldIx, newBytes, newIx, allow) is { } hp) return new("diff", false, hp);
-        if (VoiceProblem(oldBytes, oldIx, newBytes, newIx, allow, targets, out var voices) is { } vp) return new("diff", false, vp);
+        if (HiddenProblem(oldBytes, oldIx, newBytes, newIx, allow, targets, out var hidden) is { } vp) return new("diff", false, vp);
         var seen = new HashSet<RecKey>();
         var seenChanged = new HashSet<RecKey>();
         foreach (var c in d.Changed.Concat(d.Noise))
         {
             var isNoise = d.Noise.Contains(c);
             if (allow.Changed.ContainsKey(c.Key)) { seenChanged.Add(c.Key); continue; }   // re-proved below
-            if (voices.Contains(c.Key)) continue;   // compared in the files above; a new text is looked at below
+            if (hidden.Contains(c.Key))   // those fields were compared in the files above; a new text or name is looked at below
+            {
+                if (c.NotCompared != null) return new("diff", false, $"{Shown(c.Key, c.New, self)}: {c.NotCompared}");
+                if (c.Fields.FirstOrDefault(f => !ReadRaw.Contains(f) && targets.GetValueOrDefault(c.Key)?.Any(t => MutagenName(t) == f) != true) is { } wrong)
+                    return new("diff", false, $"{Shown(c.Key, c.New, self)} changed in {wrong}, and no {word} touches it");
+                continue;
+            }
             if (targets.TryGetValue(c.Key, out var t))
             {
                 seen.Add(c.Key);
@@ -398,19 +404,27 @@ public static class EditProof
         return why == null ? f : null;
     }
 
-    /// <summary>A line's voice file number holds the place of a master, which a removed master moves (HiddenNumbers). Mutagen reads it as a plain
-    /// number, so these lines are compared in the files: each number must have its new place, and nothing else but the numbers of links may differ.</summary>
-    /// <param name="moved">the lines with such a number</param>
-    static string? VoiceProblem(byte[] oldFile, RecordIndex oldIx, byte[] newFile, RecordIndex newIx, DiffAllowance allow, Dictionary<RecKey, List<TextTarget>> targets, out HashSet<RecKey> moved)
+    /// <summary>The fields with numbers that Mutagen reads wrongly (HiddenNumbers), as it names them: two right copies can differ in them to it.</summary>
+    static readonly HashSet<string> ReadRaw = new(StringComparer.Ordinal) { "SnapLinks", "XNSE", "Responses" };
+
+    /// <summary>A removed master moves the numbers in some fields that Mutagen reads wrongly (HiddenNumbers): a line's voice file number, snap links and a
+    /// spline's references. So these records are compared in the files: each such number must be the new one, and nothing else but the numbers of links
+    /// may differ. Mutagen then compares their other fields.</summary>
+    /// <param name="moved">the records with such a number</param>
+    static string? HiddenProblem(byte[] oldFile, RecordIndex oldIx, byte[] newFile, RecordIndex newIx, DiffAllowance allow, Dictionary<RecKey, List<TextTarget>> targets, out HashSet<RecKey> moved)
     {
         moved = [];
         if (allow.MastersRemoved.Count == 0) return null;
-        var recode = new IdRecode(oldIx.Ids, newIx.Ids, f => f == "" ? oldIx.Header.Style : oldIx.MasterStyles[f]);
+        // the plugin's own numbers come after the last master of their form, so its name ("" here) at the end of each list gives them, as in CopyProof.Renumbered
+        var now = new IdMap("", newIx.Header.Style, newIx.Header.Masters.Select(m => (m, newIx.MasterStyles[m])).Concat(Enum.GetValues<Style>().Select(form => ("", form))));
+        var recode = new IdRecode(oldIx.Ids, now, f => f == "" ? oldIx.Header.Style : oldIx.MasterStyles[f]);
         uint Voice(uint number) => CopyProof.VoiceIn(newIx.Ids, number, oldIx.Ids);
-        foreach (var (key, o) in oldIx.Records.Where(r => r.Value.Sig == "INFO"))
+        bool Moves(string sig, string field, byte[] data) => HiddenNumbers.HasVoice(sig, field, data) ? LinkPlaces.U32(data, HiddenNumbers.VoiceAt) is var number && Voice(number) != number
+            : HiddenNumbers.Links(sig, field, data)?.Any(at => recode.Moves(LinkPlaces.U32(data, at))) == true;
+        foreach (var (key, o) in oldIx.Records.Where(r => r.Value.Sig is "INFO" or "REFR"))
         {
             if (!newIx.Records.TryGetValue(key, out var n) || Fields(oldFile, o.Offset) is not { } a) continue;
-            if (!a.Any(f => HiddenNumbers.HasVoice("INFO", f.Type, f.Data) && LinkPlaces.U32(f.Data, HiddenNumbers.VoiceAt) is var number && Voice(number) != number)) continue;
+            if (!a.Any(f => Moves(o.Sig, f.Type, f.Data))) continue;
             moved.Add(key);
             if (Fields(newFile, n.Offset) is not { } b || a.Count != b.Count) return $"{Shown(key, n, Path.GetFileName(oldIx.Path))}'s fields don't line up with the input's";
             var seen = new Dictionary<string, int>();
@@ -418,7 +432,8 @@ public static class EditProof
             {
                 int nth = seen[a[i].Type] = seen.GetValueOrDefault(a[i].Type, -1) + 1;
                 if (targets.GetValueOrDefault(key)?.Any(t => t.Field == a[i].Type && t.Index == nth) == true) continue;
-                if (a[i].Type != b[i].Type || !CopyProof.OnlyRenumbered("INFO", a[i], b[i], recode, Voice))
+                if (a[i].Type != b[i].Type || !CopyProof.OnlyRenumbered(o.Sig, a[i], b[i], recode, Voice)
+                    || HiddenNumbers.Links(o.Sig, a[i].Type, a[i].Data)?.Any(at => recode.Recode(LinkPlaces.U32(a[i].Data, at)) is { } number && number != LinkPlaces.U32(b[i].Data, at) && !recode.PastEnd(LinkPlaces.U32(a[i].Data, at))) == true)
                     return $"{Shown(key, n, Path.GetFileName(oldIx.Path))}'s {SafeText.OneLine(a[i].Type)} field changed in more than the numbers of its links and voice files";
             }
         }

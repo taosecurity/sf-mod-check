@@ -1,4 +1,4 @@
-// `edit --redirect` (0.37.0): the links Mutagen reads go from one record to another of the same type, everything else stays, and what
+// `edit --redirect` (0.37.0): links go from one record to another of the same type, everything else stays, and what
 // stays although it names the old record is named in a WARNING. Made-up plugins only (EditFormIdsTests.Mod and Mod below).
 using System.Text.Json;
 using BuildKit;
@@ -62,8 +62,8 @@ public class EditRedirectTests
         Scripts = { new ScriptEntry { Name = "Test:Holder", Properties = [.. targets.Select((t, i) => new ScriptObjectProperty { Name = $"P{i}", Object = new FormLink<IStarfieldMajorRecordGetter>(FormKey.Factory(t)) })] } },
     };
 
-    /// <summary>What Mutagen reads as a link follows: in a list, in a script's struct and in a condition. A link in bytes, a snap link and a perk's text
-    /// stay, each with a WARNING.</summary>
+    /// <summary>Links follow: in a list, in a script's struct and in a condition, and also those Mutagen doesn't list, a link in bytes and a snap link. A
+    /// perk's text stays, with a WARNING.</summary>
     [Theory]
     [InlineData(PluginStyle.Full, "K4=K2")]
     [InlineData(PluginStyle.Medium, "K4=K2")]
@@ -75,14 +75,14 @@ public class EditRedirectTests
         using var game = EditFormIdsTests.Mod(style, 0x800, 0x801, 0x802, 0x803, 0x804, 0x805);
         Assert.Equal(["K1", "K4", "K4", "K4", "K4", "K4", "K4"], EditFormIdsTests.Links(Input(game)));
         var stdout = Ok(game, "--redirect", pair);
-        Assert.Equal(["K1", "K2", "K4", "K4", "K2", "K4", "K2"], EditFormIdsTests.Links(New(game)));
-        Assert.Equal(["B_Misc", "B_Recipe", "M_Scripted"], Changed(game));
+        Assert.Equal(["K1", "K2", "K2", "K2", "K2", "K4", "K2"], EditFormIdsTests.Links(New(game)));
+        Assert.Equal(["B_Misc", "B_Recipe", "B_Ref", "M_Scripted"], Changed(game));
         Assert.Equal(Id(New(game), "K2"), Field(New(game), "B_Misc", "KWDA")[2]);   // in the plugin's own form
-        Assert.Contains("edit redirect 000804:Mod.esm: KYWD K4 [000804:Mod.esm] -> KYWD K2 [000802:Mod.esm]: 3 links in 3 records changed. Only this plugin's records are changed: ", stdout);
+        Assert.Contains("edit redirect 000804:Mod.esm: KYWD K4 [000804:Mod.esm] -> KYWD K2 [000802:Mod.esm]: 5 links in 4 records changed. Only this plugin's records are changed: ", stdout);
         Assert.Contains("redirected MISC B_Misc [000800:Base.esm] (KWDA, 1 link)", stdout);
-        Assert.Contains("3 links in 3 records redirected; 3 warnings about links that stay; ", stdout);
-        foreach (var stays in new[] { "MISC B_Misc [000800:Base.esm] still holds KYWD K4 [000804:Mod.esm] (DSDL)", "(XSL1)", "PERK M_Perk [000901:Mod.esm] still holds KYWD K4 [000804:Mod.esm] (ATAV)" })
-            Assert.Matches($"(?m)^WARNING: .*{System.Text.RegularExpressions.Regex.Escape(stays)}: Mutagen doesn't read this as a link", stdout);
+        Assert.Contains("redirected MISC B_Misc [000800:Base.esm] (DSDL, 1 link)", stdout);
+        Assert.Contains("5 links in 4 records redirected; 1 warning about links that stay; ", stdout);
+        Assert.Matches(@"(?m)^WARNING: PERK M_Perk \[000901:Mod\.esm\] still holds KYWD K4 \[000804:Mod\.esm\] \(ATAV\): this is text that names the record", stdout);
     }
 
     /// <summary>Either record can be a master's that the plugin doesn't hold, named by its FormKey or its EditorID.</summary>
@@ -405,10 +405,10 @@ public class EditRedirectTests
         var edits = root.GetProperty("edits").EnumerateArray().ToList();
         Assert.Equal("redirect 000804:Mod.esm", $"{edits[0].GetProperty("edit")} {edits[0].GetProperty("record")}");
         Assert.False(edits[0].TryGetProperty("field", out _));
-        Assert.Equal(["000800:Base.esm MISC B_Misc KWDA 1", "000900:Mod.esm QUST M_Scripted VMAD 1"], edits.Skip(1).Where(e => e.GetProperty("type").GetString() != "COBJ")
+        Assert.Equal(["000800:Base.esm MISC B_Misc DSDL 1", "000800:Base.esm MISC B_Misc KWDA 1", "00080B:Base.esm REFR B_Ref XSL1 1", "000900:Mod.esm QUST M_Scripted VMAD 1"], edits.Skip(1).Where(e => e.GetProperty("type").GetString() != "COBJ")
             .Select(e => $"{e.GetProperty("record")} {e.GetProperty("type")} {e.GetProperty("editorId")} {e.GetProperty("field")} {e.GetProperty("links")}").Order(StringComparer.Ordinal));
         Assert.All(edits.Skip(1), e => Assert.Equal("000804:Mod.esm 000801:Base.esm", $"{e.GetProperty("oldTarget")} {e.GetProperty("newTarget")}"));
-        Assert.Equal(3, root.GetProperty("warnings").GetArrayLength());
+        Assert.Equal(1, root.GetProperty("warnings").GetArrayLength());
     }
 
     /// <summary>A wrong new file isn't kept: a link that didn't change, one too many, another value, and a change in a record no redirect touches.</summary>

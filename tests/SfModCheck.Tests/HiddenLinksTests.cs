@@ -165,19 +165,109 @@ public class HiddenLinksTests
         Assert.Equal(Meant(game, mod).Select(l => l.Replace("Mod.esm 000801", key).Replace(Voice + "Mod.esm", Voice + "New.esm")), Meant(game, New(game)));
     }
 
-    /// <summary>What Mutagen doesn't read as a link stays, with a warning that names the field.</summary>
-    [Fact]
-    public void A_redirect_names_the_fields_it_leaves()
+    /// <summary>A redirect changes the links that Mutagen doesn't list too, a master's as well. The name of a voice file is no link.</summary>
+    [Theory]
+    [InlineData(PluginStyle.Full)]
+    [InlineData(PluginStyle.Medium)]
+    [InlineData(PluginStyle.Light)]
+    public void Each_link_goes_to_the_new_record(PluginStyle style)
     {
-        foreach (var (record, sig, _) in Fields.Where(f => f.At is not [] && f.Sig != "XVL2"))   // Mutagen lists two links of that one
+        using var game = WithMasters();
+        var mod = Make(game, "Mod.esm", style, ["Full2.esm"], voice: 0x02000801);
+        var bytes = File.ReadAllBytes(mod);
+        bytes.AsSpan(bytes.AsSpan().IndexOf("XVL2"u8) + 6, 16).Clear();   // Mutagen lists these, and `check` finds that they can't be keywords
+        File.WriteAllBytes(mod, bytes);
+        var meant = Meant(game, mod);
+        List<string> Redirected(string was, string now) => [.. meant.Select(l => l.Contains(Voice) ? l : l.Replace(was, now))];
+        var stdout = Kept(mod, game, "--redirect", "Mod_K1=Mod_K2");
+        Assert.DoesNotContain("WARNING", stdout);
+        Assert.Contains("(XNSE, 1 link)", stdout);
+        Assert.Equal(Redirected("Mod.esm 000801", "Mod.esm 000802"), Meant(game, New(game), "Mod.esm"));
+        Assert.Contains(meant, l => l.StartsWith($"H_Voice TRDA: {Voice}Mod.esm 000801;"));
+        File.Delete(New(game));
+        Kept(mod, game, "--redirect", "000801:Base.esm=000802:Full2.esm", "--set-text", "H_Voice", "--text", "Other words.");
+        Assert.Equal(Redirected("Base.esm 000801", "Full2.esm 000802"), Meant(game, New(game), "Mod.esm"));
+    }
+
+    /// <summary>Mutagen can't see these links, so the files are compared.</summary>
+    [Theory]
+    [InlineData("missed", "was to change (with redirected links) but reads the same as the input")]
+    [InlineData("node", "XSL1 field changed in more than its links to a redirected record")]
+    public void A_wrong_snap_link_fails_the_redirects_proof(string what, string why)
+    {
+        using var game = WithMasters();
+        var mod = Make(game, "Mod.esm", PluginStyle.Full, only: "H_Snap");
+        EditProof.CorruptForTest = b => { int at = b.AsSpan().IndexOf([.. "XSL1"u8]) + 6; b[at + (what == "node" ? 12 : 4)] = 1; return b; };
+        try { var stdout = Edit(mod, game, "--redirect", "Mod_K1=Mod_K2").Out; Assert.True(stdout.Contains(why), stdout); }
+        finally { EditProof.CorruptForTest = null; }
+    }
+
+    /// <summary>A plugin's own numbers move when a master goes. Snap links and splines are followed by their layout, and the count of a water field stays.</summary>
+    [Theory]
+    [InlineData(PluginStyle.Full)]
+    [InlineData(PluginStyle.Medium)]
+    [InlineData(PluginStyle.Light)]
+    public void Each_known_link_follows_a_removed_master(PluginStyle style)
+    {
+        foreach (var record in new[] { "H_Snap", "H_Spline", "H_Water" })
         {
             using var game = WithMasters();
-            var mod = Make(game, "Mod.esm", PluginStyle.Full, only: record, voice: record == "H_Voice" ? 0x01000801u : 0);
-            var (code, stdout, stderr) = Edit(mod, game, "--redirect", "Mod_K1=Mod_K2");
-            Assert.True(code == 2 && stdout.Contains(sig == "TRDA" ? "nothing in Mod.esm links to KYWD Mod_K1 [000801:Mod.esm]" : "Mod.esm has no link to KYWD Mod_K1 [000801:Mod.esm] that can be redirected"), stdout + stderr);
-            Assert.Equal(sig != "TRDA", stdout.Contains($"{record} [") && stdout.Contains($"still holds KYWD Mod_K1 [000801:Mod.esm] ({sig})"));
-            Assert.False(File.Exists(New(game)));
+            var mod = Make(game, "Mod.esm", style, ["Full2.esm"], record);
+            Kept(mod, game, "--drop-master", "Full2.esm", "--rename-editorids", "=Zz_");
+            Assert.Equal(["Base.esm"], GameData.HeaderMasters(New(game)));
+            Assert.Equal(Meant(game, mod), Meant(game, New(game), "Mod.esm"));
         }
+    }
+
+    /// <summary>A light or medium plugin's own snap link in the full form moves with the full masters.</summary>
+    [Theory]
+    [InlineData(PluginStyle.Medium)]
+    [InlineData(PluginStyle.Light)]
+    public void A_snap_link_in_the_full_form_follows_a_removed_master(PluginStyle style)
+    {
+        using var game = WithMasters();
+        game.Mod("Mod.esm", style, b => { b.Fill(4); b.Ref().Scale = 2; }, ["Full2.esm"], ("B_Ref", "XSL1", _ => [.. Id(1), .. Id(0x02000801), .. Id(1), .. Id(9), .. Id(8)]));
+        Kept(Path.Combine(game.Data, "Mod.esm"), game, "--drop-master", "Full2.esm");
+        Assert.Equal([.. Id(1), .. Id(0x01000801), .. Id(1), .. Id(9), .. Id(8)], Field(New(game), "B_Ref", "XSL1"));
+    }
+
+    /// <summary>Such a link into the master is a use, also when the master has no such record.</summary>
+    [Theory]
+    [InlineData("XSL1", 0x01000801u)]
+    [InlineData("XSL1", 0x01000FFFu)]
+    [InlineData("XNSE", 0x01000801u)]
+    [InlineData("XNSE", 0x01000FFFu)]
+    public void A_master_that_such_a_field_names_cant_be_removed(string sig, uint number)
+    {
+        using var game = WithMasters();
+        game.Mod("Mod.esm", PluginStyle.Full, b => { b.Fill(4); b.Ref().Scale = 2; }, ["Full2.esm"], ("B_Ref", sig, _ => sig == "XNSE" ? Spline(("Start", number)) : [.. Id(1), .. Id(number), .. Id(1), .. Id(9), .. Id(8)]));
+        var (code, stdout, stderr) = Edit(Path.Combine(game.Data, "Mod.esm"), game, "--drop-master", "Full2.esm");
+        Assert.True(code == 2 && stdout.Contains("RESULT: REFUSED") && stdout.Contains($"1 in REFR {sig} fields"), stdout + stderr);
+    }
+
+    /// <summary>The proof looks at snap links itself, and Mutagen at the object's other links.</summary>
+    [Theory]
+    [InlineData("XSL1", 7, "XSL1 field changed in more than the numbers of its links and voice files")]
+    [InlineData("XLRL", 3, "changed in Location, and no edit touches it")]
+    public void A_link_left_behind_fails_the_proof(string sig, int at, string why)
+    {
+        using var game = WithMasters();
+        game.Mod("Mod.esm", PluginStyle.Full, b => { b.Fill(4); b.Ref().Scale = 2; }, ["Full2.esm", "Starfield.esm"],
+            ("B_Ref", "XSL1", own => [.. Id(1), .. Id(own | 0x801), .. Id(1), .. Id(9), .. Id(8)]), ("B_Ref", "XLRL", _ => Id(0x02000801)));
+        EditProof.CorruptForTest = b => { b[b.AsSpan().IndexOf(System.Text.Encoding.ASCII.GetBytes(sig)) + 6 + at]++; return b; };   // the old number again
+        try { var stdout = Edit(Path.Combine(game.Data, "Mod.esm"), game, "--drop-master", "Full2.esm").Out; Assert.True(stdout.Contains(why), stdout); }
+        finally { EditProof.CorruptForTest = null; }
+    }
+
+    /// <summary>A line can have a voice file number and a link of the plugin's own, and both move.</summary>
+    [Fact]
+    public void A_voice_file_number_and_a_link_follow_together()
+    {
+        using var game = WithMasters();
+        var mod = Make(game, "Mod.esm", PluginStyle.Full, ["Full2.esm"], "H_Voice", withLink: true);
+        Kept(mod, game, "--drop-master", "Full2.esm");
+        Assert.Equal(Meant(game, mod), Meant(game, New(game), "Mod.esm"));
+        Assert.Equal(0x01000801u, BitConverter.ToUInt32(Field(New(game), "H_Voice", "CTDA"), 12));
     }
 
     [Fact]
@@ -439,7 +529,7 @@ public class HiddenLinksTests
         ("H_LTopic", "TPIC", [0]), ("H_LLine", "TROI", [0]), ("H_Ench", "ENIT", [19]), ("H_Voice", "TRDA", [4]),
     ];
 
-    static string Make(Game game, string name, PluginStyle style, string[]? masters = null, string? only = null, uint? voice = null)
+    static string Make(Game game, string name, PluginStyle style, string[]? masters = null, string? only = null, uint? voice = null, bool withLink = false)
     {
         game.Mod(name, style, b =>
         {
@@ -457,6 +547,12 @@ public class HiddenLinksTests
             {
                 var line = new DialogResponses(b.Mod) { EditorID = l };
                 if (l is "H_LFirst" or "H_LSecond") line.Conditions.Add(Any());
+                if (l == "H_Voice" && withLink)
+                {
+                    var data = new HasKeywordConditionData();
+                    data.FirstParameter.Link.SetTo(FormKey.Factory("000801:" + name));
+                    line.Conditions.Add(new ConditionFloat { ComparisonValue = 1, Data = data });
+                }
                 line.Responses.Add(new DialogResponse { ResponseText = "Words.", WEMFile = l == "H_Voice" ? voice ?? (uint)(1 + (masters?.Length ?? 0)) << 24 | 0xABCDEF : 0 });
                 topic.Responses.Add(line);
             }
