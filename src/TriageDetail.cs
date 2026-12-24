@@ -34,10 +34,10 @@ public sealed class TriageDetail
     public const int MaxValue = 2000;
 
     // List members tried, in this order, as the key that matches entries of two lists (an alias's ID, a stage's index).
-    static readonly string[] Keys = ["ID", "Index", "Stage", "Name", "EditorID", "ScriptName", "Actor", "Ref", "Reference", "Marker", "Target", "Item", "Keyword"];
+    internal static readonly string[] Keys = ["ID", "Index", "Stage", "Name", "EditorID", "ScriptName", "Actor", "Ref", "Reference", "Marker", "Target", "Item", "Keyword"];
 
     // conflict's comparison without the padding members (rule 7); scripts stay compared by position, as conflict does
-    static readonly DeepCompare NoPadding = new()
+    internal static readonly DeepCompare NoPadding = new()
     {
         EqualsFirst = true, WalkValueTypeLists = true, TypesByEquals = false, EmptyByEquals = false, IgnorePadding = true,
         SelectProperties = FieldCompare.NestedProperties,
@@ -270,7 +270,7 @@ public sealed class TriageDetail
     }
 
     /// <summary>An entry's key member as text, or null when it has none (or it's empty).</summary>
-    static string? KeyValue(object? x, string key)
+    internal static string? KeyValue(object? x, string key)
     {
         if (x is null) return null;
         object? v;

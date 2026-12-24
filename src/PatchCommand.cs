@@ -46,7 +46,8 @@ public static class PatchCommand
         "                          [--extra-data <folder>] [--out <folder>]\n" +
         "                          [--name <Patch.esm>] [--only <a.esm>[,<b.esm>...]]... [--pick <FormKey>[:<Field>]=<plugin>]...\n" +
         "                          [--include-official] [--max-memory <GB>] [--quiet] [--verbose] [--log <file>]\n" +
-        "       sf-mod-check patch check <patch.esm> [...]   (is a patch still up to date? sf-mod-check patch check --help)";
+        "       sf-mod-check patch check <patch.esm> [...]   (is a patch still up to date? sf-mod-check patch check --help)\n" +
+        "       sf-mod-check patch proof <patch.esm> [...]   (does a patch change only what it should? sf-mod-check patch proof --help)";
 
     public const string DefaultName = "ConflictPatch.esm";
 
@@ -233,6 +234,8 @@ public static class PatchCommand
     {
         // `patch check <patch>` (0.15.0): is a patch still up to date? Read only (PatchCheck.cs).
         if (a.Length > 0 && a[0] == "check") return PatchCheck.Run(a[1..], version, byline);
+        // `patch proof <patch>` (0.37.1): does a patch change only what it is meant to? (PatchProofCommand.cs)
+        if (a.Length > 0 && a[0] == "proof") return PatchProofCommand.Run(a[1..], version, byline);
         try
         {
             var code = RunLogged(a, version, byline, out var resultPrinted, out var cantWhy);
