@@ -191,17 +191,9 @@ public static class EditProof
     }
 
     /// <summary>The first folder holding a master by name: mastersDirs (or the input's folder when none is given), then
-    /// the Data folder. Null when it isn't found or the name isn't a plain plugin file name.</summary>
-    public static Func<string, string?> MasterFinder(IReadOnlyList<string> dirs) => name =>
-    {
-        if (!GameData.IsPlainPluginName(name)) return null;
-        foreach (var d in dirs)
-        {
-            var p = Path.Combine(d, name);
-            if (File.Exists(p)) return p;
-        }
-        return null;
-    };
+    /// the Data folder. Null when it isn't found or the name isn't a plain plugin file name. The gap proof's own search,
+    /// so both find the same file, in any letter case on Linux and macOS too.</summary>
+    public static Func<string, string?> MasterFinder(IReadOnlyList<string> dirs) => name => GapCheck.Find(name, dirs);
 
     /// <summary>The folders searched for masters, in order: --masters-dir (else the input's folder), then the Data folder.</summary>
     public static List<string> MasterDirs(string inputFull, IReadOnlyList<string> mastersDirs, string dataDir) =>

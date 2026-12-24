@@ -98,6 +98,7 @@ Each block is part of the real output of a run on made-up plugins (`--data Data`
 - **`edit --set-text` stores the new text in Windows-1252, as the Creation Kit does.** 0.25.0 to 0.36.1 stored it as UTF-8, so a letter such as é may show wrongly in the game (not tested there). Plain English letters are the same in both. A text with a letter that Windows-1252 lacks is still stored as UTF-8, now with a WARNING.
 - **`clean` can now drop masters that 0.36.1 kept,** because bytes that only look like a link no longer hold them. On a very large plugin with a master that looks unused this takes minutes (664 seconds on a 94 MB mod, where 0.36.1 took 131). `edit --drop-master` also accepts some plugins it refused before: a number in a text, or two numbers that overlap, no longer counts as a link.
 - **`clean` stops on an out-of-date copy,** as `edit` does. With `SFMODCHECK_MIRROR` set, 0.36.1 and older could clean an older copy of the plugin with only a warning about the mirror. If you saw that warning, run `clean` again.
+- **On Linux and macOS, `edit` finds a master whose file is spelled in other letter case than its name in the plugin's header** (`full.esm` for `Full.esm`). It refused with "isn't found" when the edit needed that master, by the code in 0.36.1 too. Tested on Linux; Windows was never affected.
 - **`patch` removes the work folders that stopped runs left** (`patch-tmp-*`). `edit`'s message about an out-of-date copy now also says to close the program that has the plugin open.
 
 ## 0.36.1 (2026-12-23)

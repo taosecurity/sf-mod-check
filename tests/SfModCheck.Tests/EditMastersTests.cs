@@ -253,6 +253,16 @@ public class EditMastersTests
             MasterList.Sorted(["Base.esm", "BlueprintShips-Starfield.esm", "Zed.esm", "sfbgs003.esm", "Abc.esm", "ShatteredSpace.esm", "Starfield.esm"], find));
     }
 
+    /// <summary>A master whose file is spelled in other letter case than its name in the header is found, on Linux too.</summary>
+    [Fact]
+    public void A_master_in_other_letter_case_is_found()
+    {
+        using var game = Mod(PluginStyle.Full, "Full.esm", "Late.esm", "Medium.esm", "Small2.esm", "Medium2.esm", "Small.esm");
+        File.Move(Path.Combine(game.Data, "Full.esm"), Path.Combine(game.Data, "full.esm"));
+        Ok(game, "--sort-masters");
+        Assert.Equal(["Base.esm", "Full.esm", "Small.esm", "Small2.esm", "Medium2.esm", "Late.esm", "Medium.esm"], GameData.HeaderMasters(New(game)));
+    }
+
     /// <summary>The edits that change text and the light flag go in the same run, on records whose numbers and links change.</summary>
     [Fact]
     public void The_other_edits_go_in_the_same_run()
