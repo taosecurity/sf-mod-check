@@ -40,6 +40,9 @@ commands:
   Since 0.36.1 it also shows what a quest's skipped stages do (`--stage-effects`), which records check a stage
   (`--stage-checks`), what a leveled list can give (`--odds`), where an NPC's or a ship's name comes from
   (`--template-chain`, `--npc-names`), and many records in one run (`--from`).
+  Since 0.37.1 it also [compares two records](#compare-two-records-find---compare---template-and---versions---real-only-0371)
+  field by field (`--compare`), or by their subrecords (`--layout --template`), and `--versions --real-only` hides the
+  changes that change nothing in the game.
 - [`lines`](#dialogue-lines-of-one-npc-sf-mod-check-lines) lists every dialogue line an NPC can speak, by type, and
   [`voice-lines`](#a-plugins-voiced-lines-as-a-list-sf-mod-check-voice-lines) writes a plugin's voiced lines as a list
   for voice tools.
@@ -1101,10 +1104,12 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
 
     sf-mod-check find <EditorID | FormKey | FormID> [--type <SIG>] [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]]
                       [--data <Data folder>] [--extra-data <folder or archive>] [--full] [--versions] [--refs [--max <n>]]
-                      [--layout] [--raw-diff] [--navmesh] [--stages] [--json] [--quiet] [--verbose] [--log <file>]
+                      [--layout] [--raw-diff] [--navmesh] [--stages] [--versions --real-only] [--compare <record> [--max <n>]]
+                      [--layout --template <record> [--max <n>]] [--json] [--quiet] [--verbose] [--log <file>]
     sf-mod-check find [<record>] --plugin <plugin file or archive> [--masters-dir <folder>]... [--max <n>] [--type <SIG>]
                       [--data <Data folder>] [--full] [--versions] [--refs] [--layout] [--raw-diff] [--navmesh]
-                      [--stages] [--json] [--quiet] [--verbose] [--log <file>]
+                      [--stages] [--versions --real-only] [--compare <record>] [--layout --template <record>]
+                      [--json] [--quiet] [--verbose] [--log <file>]
 
 - The record: an exact **EditorID** (letter case doesn't matter; there is no partial or fuzzy search), a **FormKey**
   (`01295A:Starfield.esm`, the form `conflict` and `patch` print), or a **FormID** of 8 hex digits as the console
@@ -1564,6 +1569,58 @@ What it can't do:
 - A biome marker template ends the chain: the planet's biome picks the creature.
 - A partial copy of a ship isn't counted, and is named.
 - List entries' levels, chances and conditions aren't weighed (that is `--odds`).
+
+### Compare two records: `find --compare`, `--template` and `--versions --real-only` (0.37.1)
+
+`find <record> --compare <record>` puts two different records of one type side by side: a quest and the copy you made of
+it, for example. It names each field that differs with both values, and compares scripts property by property, also when
+the copy uses another script. A link from each record to itself counts as the same, so a copy that still points at the
+original shows up. Give each record as an EditorID, FormKey or console FormID. `--max` limits the differences shown
+(default 100, 0 = all), and `--json` adds `compare` with all of them.
+
+    sf-mod-check find MB_Rescue --compare My_Rescue
+
+From made-up plugins:
+
+    MB_Rescue [000803:MyBase.esm] QUST "Rescue"
+      defined in: MyBase.esm
+      winner: MyBase.esm
+      compare (first -> second):
+        first:  QUST MB_Rescue [000803:MyBase.esm] (from MyBase.esm)
+        second: QUST My_Rescue [000800:MyMod.esm] (from MyMod.esm)
+        fields: 5 the same, 3 different, 22 empty in both
+        script MB:RescueScript and My:RescueScript: 2 properties the same, 0 different, 0 only in the first, 1 only in the second
+          VirtualMachineAdapter.Scripts[MB:RescueScript / My:RescueScript].Name: "MB:RescueScript" -> "My:RescueScript"
+          VirtualMachineAdapter.Scripts[MB:RescueScript / My:RescueScript].Properties[Quiet]: only in the second: {Data=True, Name="Quiet", Flags=Edited}
+          Name: "Rescue" -> "A second rescue"
+          Keywords: [MB_A [000800:MyBase.esm]; MB_B [000801:MyBase.esm]; MB_C [000802:MyBase.esm]] -> (not set)
+        note: the records under these two (dialogue, scenes, placed objects) are records of their own and aren't compared
+    RESULT: FOUND 1 record; DIFFERENT: 3 fields differ, 5 the same (1 s)
+
+The RESULT line says `DIFFERENT`, `THE SAME`, `NOT COMPARED` (two record types) or `NOT COMPARED IN FULL`. The exit code
+is 0 when the two were compared, the same or not; 1 when one of them isn't found; and 2 when something couldn't be
+compared, or an EditorID names several records. `--compare` doesn't go with the other views of a record.
+
+`find --layout --template <record>` compares which subrecords a record has, their order and their sizes with another
+record's. With `--plugin` and no record it takes every record of the `--type`, which checks a mod's new records against
+a vanilla one in one run. `--max` limits the lines for each record, and `--json` adds `layoutTemplate`. The exit code is 2
+when a record couldn't be compared.
+
+    sf-mod-check find --plugin MyMod.esm --type AVIF --layout --template 0002C2:Starfield.esm
+
+`find <record> --versions --real-only` hides the changes that change nothing in the game and says how many it hid: another
+order in a list without an order, padding, translations, a text that is empty on both sides, and a number that repeats the
+link beside it. Only these lists count as having no order: keywords, factions, scripts, script properties, and the members
+of a struct in a script's struct array. A new order of conditions, packages, stages or any other list stays in the report.
+`--json` adds `hidden` to each copy.
+
+What they can't do:
+
+- `--compare` doesn't compare child records (a quest's dialogue and scenes, a cell's objects). The report says so.
+- `--compare` compares texts in English. Numbers closer to 0 than 0.00000001 count as 0, and paths ignore letter case.
+- `--real-only` can't sort changes past `--versions`' limit of 200 for each copy; the report says so. A text that is empty
+  on both sides stays when the plugin is localized, because it can mean a text that the strings file lacks.
+- A layout only shows shape. The same subrecords with the same sizes can still hold wrong values.
 
 ### Look up many records in one run: `find --from` (since 0.36.1)
 

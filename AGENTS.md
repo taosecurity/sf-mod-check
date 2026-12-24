@@ -1053,6 +1053,24 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     to take the columns as text in a spreadsheet and save CSV UTF-8 or Unicode Text. A row whose original no longer
     matches refuses the whole table. Texts are stored as Windows-1252, or all as UTF-8 with a WARNING. A localized plugin
     is refused both ways. `--export --json` has `export`, `texts`, `records` and `notExported`.
+45. Compare a record with another one, or see only the real changes between versions (0.37.1):
+
+        sf-mod-check find MyQuest --compare MyQuestCopy --json
+        sf-mod-check find --plugin MyMod.esm --type AVIF --layout --template 0002C2:Starfield.esm --json
+        sf-mod-check find 01C075:Starfield.esm --versions --real-only --json
+
+    `--compare` needs two records of one type and doesn't go with the other views. Exit 0 = compared (read `equal`, or
+    `DIFFERENT` or `THE SAME` in RESULT), 1 = one of the two isn't found, 2 = something couldn't be compared (`complete` is
+    false) or an EditorID names several records. JSON: `compare` in the entry of `matches`: `first`, `second`, `compared`,
+    `complete`, `equal`, `fieldsSame`, `fieldsEmpty`, `fieldsDiffer`, `changes` (`field`, `path`, `kind`, `first`,
+    `second`), `scripts` (`path`, `first`, `second`, `same`, `differ`, `onlyFirst`, `onlySecond`), `orderOnly`,
+    `notCompared`, `childRecords`. Dialogue, scenes and placed objects aren't compared.
+    `--template` needs `--layout`, and with a whole plugin `--type`. It compares subrecords, their order and sizes, never
+    values. JSON: `layoutTemplate` (`formKey`, `plugin`, `same`, `sameShape`, `formVersion`, `flags`, `changes` with `kind`
+    `added`, `missing`, `moved` or `size`, and `problem`). Exit 2 = a record couldn't be compared.
+    `--real-only` needs `--versions`. Each copy gets `hidden`: `order`, `padding`, `translation`, `empty`, `repeated`
+    (counts) and `paths`. A new order of conditions, packages or stages is never hidden.
+    `--max` limits the differences shown for each record (default 100, 0 = all); `--json` lists them all.
 
 ## 6. Inputs and outputs
 
