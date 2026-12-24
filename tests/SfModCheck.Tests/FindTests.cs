@@ -362,10 +362,10 @@ public class FindTests
             FindTree.MaxLines = 5;
             var text = FindTree.Lines(all, 0, "  ");
             Assert.Equal(6, text.Count);
-            Assert.Equal($"  ... and {total - 5} more lines not shown: use --json --full for the whole record (up to 20,000 nodes)", text[^1]);
+            Assert.Equal($"  ... and {total - 5} more lines not shown (--max 0 shows them all)", text[^1]);
             // 0.30.0: for a quest the cut-off line also names --stages
-            Assert.Equal($"  ... and {total - 5} more lines not shown: use --json --full for the whole record (up to 20,000 nodes), " +
-                         "or --stages for its stages, log entries and objectives", FindTree.Lines(all, 0, "  ", quest: true)[^1]);
+            Assert.Equal($"  ... and {total - 5} more lines not shown (--max 0 shows them all, " +
+                         "and --stages shows its stages, log entries and objectives)", FindTree.Lines(all, 0, "  ", quest: true)[^1]);
 
             FindTree.MaxLines = lines;
             FindTree.MaxDepth = 1;   // Entries is at level 0, each entry at level 1
@@ -373,6 +373,13 @@ public class FindTests
             var entries = shallow.Single(n => n.Name == "Entries");
             Assert.Equal(30, entries.Children!.Count);
             Assert.All(entries.Children, e => Assert.Equal("(deeper than 1 levels, not shown)", e.Text));
+
+            // 0.37.1: --max 0 lifts the depth, the nodes and the lines, and nothing counts as cut short
+            (FindTree.MaxLines, FindTree.MaxNodes) = (5, 10);
+            var whole = new CutShort(all: true);
+            var (every, left) = FindTree.Build(list, Link, cut: whole);
+            Assert.Equal((total, 0, 0), (Count(every), left, whole.Values));
+            Assert.Equal(total, FindTree.Lines(every, left, "", cut: whole).Count);
         }
         finally { (FindTree.MaxDepth, FindTree.MaxLines, FindTree.MaxNodes) = (depth, lines, nodes); }
     }

@@ -40,7 +40,7 @@ public sealed class RecordLayout
 
 public static class RecordLayouts
 {
-    /// <summary>The subrecords the text output prints per record at most; JSON keeps up to MaxJson.</summary>
+    /// <summary>The subrecords the text output prints per record at most; JSON keeps up to MaxJson. --max 0 lifts both (0.37.1).</summary>
     public const int MaxText = 500, MaxJson = 5000;
     public const int PreviewBytes = 16, PreviewChars = 48;
 
@@ -230,7 +230,7 @@ public static class RecordLayouts
     }
 
     /// <summary>The text block printed under a match.</summary>
-    public static IEnumerable<string> Lines(RecordLayout l)
+    internal static IEnumerable<string> Lines(RecordLayout l, CutShort? cut = null)
     {
         if (l.FileOffset < 0)
         {
@@ -244,10 +244,11 @@ public static class RecordLayouts
             yield return $"    note: {SafeText.OneLine(l.Plugin)} holds this record {l.OtherCopies.Count + 1} times; this is the first copy, " +
                          $"the other{(l.OtherCopies.Count == 1 ? " starts" : "s start")} at {string.Join(", ", l.OtherCopies.Take(10).Select(o => $"0x{o:X}"))}" +
                          (l.OtherCopies.Count > 10 ? $" and {l.OtherCopies.Count - 10} more" : "");
-        var shown = l.Fields.Take(MaxText).ToList();
+        cut ??= new();
+        var shown = cut.All ? l.Fields : l.Fields.Take(MaxText).ToList();
         foreach (var f in shown)
             yield return $"    {f.Offset,6}  {f.Sig}  {f.Size,6}{(f.Big ? " (XXXX)" : "")}  {f.Preview}";
-        if (l.Total > shown.Count) yield return $"    ... and {l.Total - shown.Count:N0} more subrecords (--json lists up to {MaxJson:N0})";
+        if (l.Total > shown.Count) yield return $"    ... and {l.Total - shown.Count:N0} more subrecords ({cut.Shows} them all)";
         if (l.Problem != null)
             yield return $"    problem: {l.Problem}; " + (l.Total == 0 ? "no subrecords were read" : "the subrecords after it can't be read");
     }

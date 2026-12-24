@@ -39,13 +39,15 @@ public sealed class TopicLines
 
 public static class TopicInfos
 {
-    /// <summary>The INFOs the text view lists at most (settable from tests; restore it afterwards); JSON lists up to MaxJson.</summary>
+    /// <summary>The INFOs the text view lists at most (settable from tests; restore it afterwards); JSON lists up to MaxJson.
+    /// --max 0 lifts both (0.37.1).</summary>
     internal static int MaxListed = 200;
     public const int MaxJson = 2000;
 
     /// <summary>The topic's lines from its copies (in load order; the last copy of each INFO wins).</summary>
-    public static TopicLines Collect(IEnumerable<(PluginInfo Plugin, IMajorRecordGetter Rec)> copies, Func<IFormLinkGetter, string> link, string? pluginMode)
+    internal static TopicLines Collect(IEnumerable<(PluginInfo Plugin, IMajorRecordGetter Rec)> copies, Func<IFormLinkGetter, string> link, string? pluginMode, CutShort? cut = null)
     {
+        cut ??= new();
         var sw = Stopwatch.StartNew();
         var res = new TopicLines { PluginMode = pluginMode };
         var order = new List<FormKey>();
@@ -85,7 +87,7 @@ public static class TopicInfos
         foreach (var k in order)
         {
             var (plugin, info, linesCopy, from, edid) = winners[k];
-            res.Records.Add(Line(info, linesCopy, edid, plugin, link) with { LinesFrom = from });
+            res.Records.Add(Line(info, linesCopy, edid, plugin, link, cut) with { LinesFrom = from });
         }
         Log.Write($"full: {topicKey}: {res.Total} lines (INFOs), {res.Records.Sum(r => r.Responses.Count)} responses, {res.Unreadable} copies unreadable, {sw.Elapsed.TotalSeconds:F1} s");
         return res;
@@ -94,13 +96,13 @@ public static class TopicInfos
     /// <summary>One line: the FormKey and Deleted flag from the winning copy, the EditorID given (the winner's, or an
     /// earlier copy's under a partial form with none), the responses and SharedDialog from linesCopy (the same copy
     /// unless the winner is a partial form with no lines).</summary>
-    static TopicLine Line(IDialogResponsesGetter info, IDialogResponsesGetter linesCopy, string? editorId, string plugin, Func<IFormLinkGetter, string> link)
+    static TopicLine Line(IDialogResponsesGetter info, IDialogResponsesGetter linesCopy, string? editorId, string plugin, Func<IFormLinkGetter, string> link, CutShort cut)
     {
         var responses = new List<TopicResponse>();
         string? shared = null;
         try
         {
-            for (int i = 0; i < linesCopy.Responses.Count; i++) responses.Add(Response(i + 1, linesCopy.Responses[i], link));
+            for (int i = 0; i < linesCopy.Responses.Count; i++) responses.Add(Response(i + 1, linesCopy.Responses[i], link, cut));
             if (linesCopy.Responses.Count == 0 && !linesCopy.SharedDialog.IsNull) shared = link(linesCopy.SharedDialog);
         }
         catch (Exception e) when (Fatal.Recoverable(e))
@@ -111,7 +113,7 @@ public static class TopicInfos
                              info.IsDeleted);
     }
 
-    static TopicResponse Response(int number, IDialogResponseGetter r, Func<IFormLinkGetter, string> link)
+    static TopicResponse Response(int number, IDialogResponseGetter r, Func<IFormLinkGetter, string> link, CutShort cut)
     {
         var d = new List<(string, string)>();
         if (!r.Emotion.IsNull) d.Add(("Emotion", link(r.Emotion)));
@@ -123,21 +125,17 @@ public static class TopicInfos
             if (!a.Flavor.IsNull) d.Add(("Animation.Flavor", link(a.Flavor)));
             if (!a.NpcAnimation.IsNull) d.Add(("Animation.NpcAnimation", link(a.NpcAnimation)));
         }
-        var text = SafeText.OneLine(r.ResponseText?.String ?? "") ?? "";
-        if (text.Length > TriageDetail.MaxValue)
-        {
-            int cut = char.IsHighSurrogate(text[TriageDetail.MaxValue - 1]) ? TriageDetail.MaxValue - 1 : TriageDetail.MaxValue;
-            text = text[..cut] + "...";
-        }
+        var text = cut.Text(SafeText.OneLine(r.ResponseText?.String ?? "") ?? "", TriageDetail.MaxValue);
         return new TopicResponse(number, text, d);
     }
 
     /// <summary>The text block: a header, then per INFO one line and one line per response (with its details below).</summary>
-    public static List<string> Lines(TopicLines t, int jsonMax = MaxJson)
+    internal static List<string> Lines(TopicLines t, CutShort? cut = null)
     {
+        cut ??= new();
         var where = t.PluginMode != null ? $", in {SafeText.OneLine(t.PluginMode)} and its masters" : "";
         var lines = new List<string> { $"  lines: {t.Total} INFO{(t.Total == 1 ? "" : "s")} (winning copies{where})" };
-        foreach (var l in t.Records.Take(MaxListed))
+        foreach (var l in cut.All ? t.Records : t.Records.Take(MaxListed))
         {
             lines.Add($"    {l.EditorId ?? "(no EditorID)"} [{l.FormKey}], winner {SafeText.OneLine(l.Winner)}{(l.Deleted ? " (DELETED by its winner: the game doesn't use this line)" : "")}" +
                       (l.LinesFrom != null ? $" (a partial form; its lines come from {SafeText.OneLine(l.LinesFrom)})" : ""));
@@ -149,10 +147,10 @@ public static class TopicInfos
                 if (r.Details.Count > 0) lines.Add($"         {string.Join(", ", r.Details.Select(x => $"{x.Name}: {x.Value}"))}");
             }
         }
-        if (t.Total > MaxListed)
+        if (!cut.All && t.Total > MaxListed)
         {
             var more = t.Total - MaxListed;
-            lines.Add($"    ... and {more} more INFO{(more == 1 ? "" : "s")} not shown (--json --full lists up to {jsonMax.ToString("N0", CultureInfo.InvariantCulture)})");
+            lines.Add($"    ... and {more} more INFO{(more == 1 ? "" : "s")} not shown ({cut.Shows} them all)");
         }
         if (t.Unreadable > 0) lines.Add($"    note: the lines of {t.Unreadable} cop{(t.Unreadable == 1 ? "y" : "ies")} of the topic couldn't be read (--verbose says why)");
         return lines;

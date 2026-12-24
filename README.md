@@ -1136,14 +1136,18 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
   lookup. It prints at most `--max <n>` records (default 100; `--max 0` lists them all), then a line that counts the
   rest, and always a summary of all of them: `<plugin> holds n records: n new, n overrides; by type: QUST 2, ...`.
   `--type` narrows the list. With a record given, it is looked up in that small load order. `--plugin` doesn't go
-  with `--plugins`, `--mo2` or `--extra-data` (exit 2: use `--masters-dir`), and `--masters-dir` and `--max` need
+  with `--plugins`, `--mo2` or `--extra-data` (exit 2: use `--masters-dir`), and `--masters-dir` needs
   `--plugin`.
+- `--max 0` (0.37.1): cut nothing. `find` shows at most 50 entries of a list, 40 fields, 300 characters of an entry, 2,000 lines of
+  `--full`, 200 changes of each copy with `--versions`, and so on, and it says so wherever it stops. `--max 0` prints all of it,
+  for one record, for a plugin's listing and for `--where`, `--fields` and `--editorid-match`. In a listing it also lists every
+  record. A number above 0 limits only what the option it goes with lists. `--from` doesn't take `--max`: look the record up alone.
 - `--full` (0.20.0): print every nested value of the winning copy as an indented `tree:` in place of `fields:`.
   Zeros, `False` and an enum's first value print (they are real values); empty text, empty lists, null links and
   padding the game doesn't read are left out. A list entry that is empty prints `(empty)` so the numbers stay true.
-  The tree stops at 12 levels, 20,000 values and 2,000 lines; a last line counts what was cut. Since 0.30.0, when
-  the text stops at 2,000 lines, that line also says to use `--json --full` for the whole record (up to 20,000
-  values), or `--stages` when the record is a quest. It works in a load order and with `--plugin`, also in the
+  The tree stops at 12 levels, 20,000 values and 2,000 lines, a text at 2,000 characters and a byte field at 64 bytes; a
+  last line counts the lines that were cut, and a note says when a value was. Since 0.37.1 `--max 0` shows the whole record. For a
+  quest the last line also names `--stages`. It works in a load order and with `--plugin`, also in the
   `--plugin` listing.
 - `--versions` (0.20.0; since 0.37.0 also a change in a field Mutagen doesn't read, such as a spell's MDOB or a REFL of more than 65,535 bytes,
   named by its field type): after the fields, list every copy of the record in load order and what each copy changes,
@@ -1267,19 +1271,21 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
   `plugins` in load order, `fields` and, 0.16.1, `entries`: each list field's entries as text), `result` (`found`,
   `not found` or `cannot run`), and `hint` or `error` when there is one. A whole-plugin listing adds `plugin`,
   `total` (the records that match `--type`), `listed` and `byType` (every record in the plugin, counted by type), and
-  its `query` is null. Since 0.20.0 each match also has `tree` (with `--full`; `treeNotShown` when a cap cut it),
+  its `query` is null. Since 0.20.0 each match also has `tree` (with `--full`; `treeNotShown` when a limit cut it),
   `versions` (with `--versions`) and `refs` (with `--refs`), and only with those flags. Since 0.22.0, `infos` (a
   topic with `--full`: `total`, `records`, `notShown`, `unreadable`) and `layout` (with `--layout`; since 0.24.0 it can
   also have `otherCopies`, the file offsets of the other copies of a record that one plugin holds twice). Since
   0.30.0, `stages` (with `--stages`; see below). Since 0.31.0, `rawDiff` (with `--raw-diff`) and, on a listing,
-  `rawDiffSummary`, and `navmesh` (with `--navmesh`) and, on a listing, `navmeshSummary`.
+  `rawDiffSummary`, and `navmesh` (with `--navmesh`) and, on a listing, `navmeshSummary`. Since 0.37.1, a match that isn't shown
+  whole has `cutShort`: `values` (how many values were cut short), `entriesNotShown` (for each list field in `entries`, how
+  many entries are left out) and `seeAll` (how to see everything). With `--where`, `cutShort` is beside `matches`.
 - `--quiet`: no byline or progress on stderr. `--verbose`, `--log <file>`: as for `check`.
 
 For each record it prints the heading `EditorID [FormKey] TYPE "Name"`, then `defined in:` (the plugin the record
 comes from), `winner:` (the last plugin in the load order with a copy: the one the game uses), `also in:` (the other
 plugins with a copy, when there are any) and `fields:`, the winning copy's main values. Links show as
-`EditorID [FormKey]`, and empty values are left out; at most 40 field lines are shown. A list shows its count
-(`(3 entries)`) and then, since 0.16.1, each entry on its own line, at most 50 per list. A condition shows as
+`EditorID [FormKey]`, and empty values are left out; at most 40 fields are shown. A list shows its count
+(`(3 entries)`) and then, since 0.16.1, each entry on its own line, at most 50 per list (`--max 0` shows them all). A condition shows as
 `[OR ]Function(parameters) operator value (run on ...)`, for example:
 
     Conditions: (2 entries)
@@ -1290,7 +1296,8 @@ A number parameter of 0 is left out, since the plugin stores an unused parameter
 value: an alias function's alias number (`GetIsAliasRef(0)`) and GetStageDone's stage. A named choice such as
 `GetIsSex(Male)` or `GetPos(X)` always prints.
 A link to a record type that isn't fixed (a condition's "run on" reference, for example) shows its FormKey only.
-Fields nested deeper than a list's entries show one level down, cut at 200 characters. A cell's references and a
+Fields nested deeper than a list's entries show one level down, cut at 200 characters, with how many more
+there are (`--max 0` shows them in full). A cell's references and a
 quest's dialogue are records of their own and aren't listed under their parent (a whole-plugin listing lists them as
 records). The last line is `RESULT: FOUND n record(s)` or, after a `HINT:` line that says what was searched,
 `RESULT: NOT FOUND (...)`. Two records can share an EditorID; then both are printed.

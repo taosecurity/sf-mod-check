@@ -67,7 +67,9 @@ public static class FindCommand
         "            (default 100; 0 lists them all);\n" +
         "            with --odds: print at most this many lines of each part (default 20; 0 prints them all);\n" +
         "            with --compare or --template: print at most this many differences of each record (default 100; 0\n" +
-        "            prints them all). Entries of lists that --compare compares are all printed, unless --max limits each part\n" +
+        "            prints them all). Entries of lists that --compare compares are all printed, unless --max limits each part;\n" +
+        "            with one record, --max 0 also cuts nothing short: every list entry, line and value of the fields, --full,\n" +
+        "            --versions, --layout, --raw-diff and --navmesh is printed whole, and in a listing those of every record\n" +
         "  --full    print every nested value of the winning copy as an indented tree (zeros included) instead of the\n" +
         "            main fields; a field that a partial form leaves out comes from the newest earlier copy that holds\n" +
         "            it. --json adds it as \"tree\". On a dialogue topic (DIAL) it also lists the topic's lines\n" +
@@ -110,7 +112,7 @@ public static class FindCommand
         "            map gives its entries (NVMI) counted by the file of their navmesh, with island data, interior or exterior,\n" +
         "            and their traversals and links. Values show only when a subrecord fits the known layout to its last\n" +
         "            byte; otherwise it says where it stops. No coordinates or raw bytes are printed. --json adds \"navmesh\"\n" +
-        "            (each NVMI entry, up to 5,000), and \"navmeshSummary\" to a listing.\n" +
+        "            (each NVMI entry, up to 5,000; --max 0 gives them all), and \"navmeshSummary\" to a listing.\n" +
         "  --stages  for a quest (QUST): its stages from the winning copy (when that copy is a partial form,\n" +
         "            each part it lacks from the newest full copy, or partial copy that holds it), each with its flags\n" +
         "            and log entries (text, note and conditions), then its objectives (display text, flags, targets);\n" +
@@ -224,8 +226,8 @@ public static class FindCommand
             new("--template-chain", "For an NPC or a ship: show the record that supplies each part it takes from a template, the chain to it, and its name.", Accepts.Switch) { Needs = ["record"] },
             new("--npc-names", "List the name of every NPC in a plugin, or in a form list or leveled NPC list given as the record, with the template it comes from.", Accepts.Switch)
                 { Needs = ["record", "--plugin"], Excludes = NotWithNpcNames },
-            new("--max", "List at most this many records. 0 lists them all. Without it the limit is 100, and there is none with --fields or --tsv. With --odds it limits the lines of each part, and without it that limit is 20. With --compare or --template it limits the differences shown for each record, and the entries of a list only when it is given.", Accepts.Integer)
-                { What = "a number of records (0 = all)", Example = "20", Minimum = 0, Needs = ["--plugin", "--refs", "--stage-checks", "--odds", "--template-chain", "--npc-names", "--compare", "--template", "--where", "--editorid-match", "--fields"] },
+            new("--max", "List at most this many records. 0 lists them all. Without it the limit is 100, and there is none with --fields or --tsv. With --odds it limits the lines of each part, and without it that limit is 20. With --compare or --template it limits the differences shown for each record, and the entries of a list only when it is given. 0 also shows every list entry, line and value in full, for one record too, where no other number goes without one of those options.", Accepts.Integer)
+                { What = "a number of records (0 = all)", Example = "20", Minimum = 0, Needs = ["record", "--plugin", "--refs", "--stage-checks", "--odds", "--template-chain", "--npc-names", "--compare", "--template", "--where", "--editorid-match", "--fields"] },
             ..LoadOrderInput.Options(allowPlugin: true, ArchiveInput.Use.PluginsOnly),
             new("--tsv", "Print the list as a tab-separated table, and everything else on standard error.", Accepts.Switch)
                 { Needs = ["--where", "--editorid-match", "--fields"], Excludes = ["--json", "--full"] },
@@ -252,6 +254,8 @@ public static class FindCommand
     public const int MaxFieldLines = 40;
     /// <summary>The entries printed per list field at most (0.16.1).</summary>
     public const int MaxEntries = 50;
+    /// <summary>The characters shown of an entry, and of a nested value's parts.</summary>
+    const int MaxEntryText = 300, MaxNestedText = 200;
     /// <summary>The records the whole-plugin listing prints by default (0.16.1; --max changes it).</summary>
     public const int DefaultMax = 100;
 
@@ -554,7 +558,7 @@ public static class FindCommand
             }
             // an export (--fields or --tsv) lists every record unless --max says otherwise
             where = new FindWhere.Query(type, filters, re, eidMatch, max ?? (exportFields.Count > 0 || tsv ? 0 : DefaultMax), json, quiet, input.Plugin != null)
-                { Fields = exportFields, Tsv = tsv };
+                { Fields = exportFields, Tsv = tsv, Cut = new(max == 0) };
             input.WholeArchive = true;   // --where with an archive lists what any of its plugins holds, not only the last
         }
         bool listing = !search && from == null && string.IsNullOrEmpty(q) && input.Plugin != null;
@@ -620,11 +624,11 @@ public static class FindCommand
                 return 2;
             }
         }
-        if (max != null && !listing && !refs && !checks && odds == null && !chain && !npcNames && compare == null && template == null && !search)
+        if (max is > 0 && !listing && !refs && !checks && odds == null && !chain && !npcNames && compare == null && template == null && !search)
         {
             Console.Error.WriteLine("--max limits the whole-plugin listing (--plugin \"<plugin file>\" and no record to look up) " +
-                                    "or the referring records --refs lists, or the records --stage-checks lists, or the lines --odds prints, or the records --template-chain and --npc-names print, or the differences --compare and --template print, so it goes with one of those.");
-            cantWhy = "--max without a plugin listing, --refs, --stage-checks, --odds, --template-chain, --npc-names, --compare or --template";
+                                    "or the referring records --refs lists, or the records --stage-checks lists, or the lines --odds prints, or the records --template-chain and --npc-names print, or the differences --compare and --template print, so it goes with one of those. For one record, --max 0 shows every list and value in full.");
+            cantWhy = "--max above 0 without a plugin listing, --refs, --stage-checks, --odds, --template-chain, --npc-names, --compare or --template";
             return 2;
         }
         q ??= "";
@@ -682,7 +686,7 @@ public static class FindCommand
             if (input.Plugin != null && Unloaded(lo, input.Plugin) is { } unloadedWhy) { cantWhy = unloadedWhy; return 2; }
             var pluginFile = input.Plugin != null ? Path.GetFileName(input.Plugin) : null;
             if (entries != null)
-                return RunBatch(new(lo, type) { Entries = entries, ListName = FindBatch.ListName(from!) }, full, pluginFile, json, quiet, version, sw, out resultPrinted);
+                return RunBatch(new(lo, type) { Entries = entries, ListName = FindBatch.ListName(from!) }, full, new(false, CutShort.AloneShows), pluginFile, json, quiet, version, sw, out resultPrinted);
             if (where != null)
             {
                 // --plugin <archive>: every one of its plugins that loaded (code review 0.27.0 round 4), else the one plugin
@@ -691,7 +695,7 @@ public static class FindCommand
                         ? lo.Plugins.Select(p => p.FileName).Where(n => input.ArchivePlugins.Contains(n, StringComparer.OrdinalIgnoreCase)).ToList()
                         : [Path.GetFileName(input.Plugin)];
                 if (full)
-                    return RunBatch(new(lo, type) { Pattern = where.EditorId, PatternText = where.EditorIdText, Max = where.Max, HeldBy = held }, full, pluginFile, json, quiet, version, sw, out resultPrinted);
+                    return RunBatch(new(lo, type) { Pattern = where.EditorId, PatternText = where.EditorIdText, Max = where.Max, HeldBy = held }, full, new(max == 0), pluginFile, json, quiet, version, sw, out resultPrinted);
                 return FindWhere.Run(lo, held != null ? where with { PluginNames = held } : where, version, sw, out resultPrinted, out cantWhy);
             }
             if (listing)
@@ -770,7 +774,8 @@ public static class FindCommand
                 if (ofKind.Count < matches.Count) Log.Write($"{option}: {matches.Count - ofKind.Count} record(s) that aren't a {what} left out");
                 matches = ofKind;
             }
-            FillFields(matches, lo, full, input.Plugin != null ? Path.GetFileName(input.Plugin) : null, stages, effects, effectRanges, stages || effects ? FragmentScripts(lo, input) : null);
+            var cut = new CutShort(max == 0);
+            FillFields(matches, lo, full, input.Plugin != null ? Path.GetFileName(input.Plugin) : null, cut, stages, effects, effectRanges, stages || effects ? FragmentScripts(lo, input) : null);
             if (effectRanges != null && matches.All(m => m.StageEffects!.Stages.Count == 0))
             {
                 var none = string.Join(", ", matches[0].StageEffects!.NoSuchStage);
@@ -869,11 +874,11 @@ public static class FindCommand
 
     /// <summary>--from, and --editorid-match with --full (0.36.1, FindBatch.cs): many records, each filled and printed as a
     /// single find's, one at a time.</summary>
-    static int RunBatch(FindBatchSettings s, bool full, string? pluginMode, bool json, bool quiet, string version, Stopwatch sw, out bool resultPrinted)
+    static int RunBatch(FindBatchSettings s, bool full, CutShort cut, string? pluginMode, bool json, bool quiet, string version, Stopwatch sw, out bool resultPrinted)
     {
         resultPrinted = false;
         var r = FindBatch.Find(s);
-        var fill = Filler(s.Lo, full, pluginMode);
+        var fill = Filler(s.Lo, full, pluginMode, cut);
         resultPrinted = true;
         if (json) FindBatch.WriteJson(r, Console.Out, version, fill, m => MatchJson(m, null));
         else
@@ -930,15 +935,16 @@ public static class FindCommand
 
     /// <summary>The winning copies' fields and list entries, links named from the load order. --full also builds the
     /// tree, and for a dialogue topic its lines (0.22.0); pluginMode is the --plugin file or null.</summary>
-    static void FillFields(List<Match> matches, LoadOrderSetup lo, bool full, string? pluginMode, bool stages = false, bool effects = false,
+    static void FillFields(List<Match> matches, LoadOrderSetup lo, bool full, string? pluginMode, CutShort cut, bool stages = false, bool effects = false,
         List<(int From, int To)>? effectRanges = null, Func<string, (PexFile? Pex, string? Problem)>? stageScripts = null)
     {
-        var fill = Filler(lo, full, pluginMode, stages, effects, effectRanges, stageScripts);
+        var fill = Filler(lo, full, pluginMode, cut, stages, effects, effectRanges, stageScripts);
         foreach (var m in matches) fill(m);
     }
 
-    /// <summary>What FillFields does to one match, with the link names read once for all of them (0.36.1).</summary>
-    static Action<Match> Filler(LoadOrderSetup lo, bool full, string? pluginMode, bool stages = false, bool effects = false,
+    /// <summary>What FillFields does to one match, with the link names read once for all of them (0.36.1). cut: what may be
+    /// cut short; each match counts its own (0.37.1).</summary>
+    static Action<Match> Filler(LoadOrderSetup lo, bool full, string? pluginMode, CutShort cut, bool stages = false, bool effects = false,
         List<(int From, int To)>? effectRanges = null, Func<string, (PexFile? Pex, string? Problem)>? stageScripts = null)
     {
         var idCache = lo.Plugins.Select(p => (IStarfieldModGetter)p.Mod).ToImmutableLinkCache<IStarfieldMod, IStarfieldModGetter>(LinkCachePreferences.OnlyIdentifiers());
@@ -947,7 +953,8 @@ public static class FindCommand
         {
             // 0.32.0 (partial-winner guard): a partial winning copy's left-out fields come from the earlier copies
             var from = new HashSet<int>();
-            (m.Fields, m.Entries) = FieldsOf(m.Winner.Rec, p => GameValue(m.Copies, p, from), Link);
+            (m.FieldCut, m.TreeCut) = (cut.Fresh(), cut.Fresh());
+            (m.Fields, m.Entries) = FieldsOf(m.Winner.Rec, p => GameValue(m.Copies, p, from), Link, m.FieldCut);
             m.FieldsFrom = from.Where(i => i != m.Copies.Count - 1).Order().Select(i => m.Copies[i].Plugin.FileName).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (FieldCompare.IsPartial(m.Winner.Rec))
                 Log.Write($"fields: {m.Key}: the winning copy in {m.Winner.Plugin.FileName} is a partial form; fields it leaves out from " +
@@ -975,7 +982,7 @@ public static class FindCommand
             // 0.20.0: --full, every nested value as a tree (FindTree.cs)
             var sw = Stopwatch.StartNew();
             Analyzer.Where = $"building the --full tree of {m.Key} from {m.Winner.Plugin.FileName}";
-            (m.Tree, m.TreeNotShown) = FindTree.Build(m.Winner.Rec, Link, p => GameValue(m.Copies, p, null));
+            (m.Tree, m.TreeNotShown) = FindTree.Build(m.Winner.Rec, Link, p => GameValue(m.Copies, p, null), m.TreeCut);
             foreach (var h in m.InPart)
                 foreach (var path in h.LeftOut)
                     FindTree.MarkLeftOut(m.Tree, path, $"(left out by the partial form in {SafeText.OneLine(m.Copies[h.At].Plugin.FileName)}; {SafeText.OneLine(m.Copies[h.From].Plugin.FileName)}'s copy has it)");
@@ -984,7 +991,7 @@ public static class FindCommand
             if (m.Winner.Rec is IDialogTopicGetter)
             {
                 Analyzer.Where = $"listing the lines of {m.Key}";
-                m.Lines = TopicInfos.Collect(m.Copies, Link, pluginMode);
+                m.Lines = TopicInfos.Collect(m.Copies, Link, pluginMode, m.TreeCut);
             }
         };
         static int Count(List<TreeNode> ns) => ns.Sum(n => 1 + (n.Children != null ? Count(n.Children) : 0));
@@ -1017,7 +1024,7 @@ public static class FindCommand
     /// speak for all of it.</summary>
     static JsonObject CompareJson(Match m)
     {
-        var o = m.Pair != null ? PairDiff.Json(m.Pair) : new JsonObject();
+        var o = m.Pair != null ? PairDiff.Json(m.Pair, m.FieldCut.All) : new JsonObject();
         if (m.Lists is not { } l) return o;
         o["compared"] = l.Problem == null && m.Pair is not { TypesDiffer: true };
         o["complete"] = l.Complete && m.Pair is not { Complete: false };
@@ -1037,6 +1044,7 @@ public static class FindCommand
         if (matches.Count == 0) return;
         if (template != null)
         {
+            template.FieldCut = matches[0].FieldCut;   // read in full or not, as the records compared with it
             FillLayout([template], lo);
             FillLayout(matches, lo);
             foreach (var m in matches) m.LayoutPair = PairDiff.CompareLayout(m.Layout!, template.Layout!, template.Key);
@@ -1050,7 +1058,7 @@ public static class FindCommand
             var plugin = group.First().Winner.Plugin;
             Analyzer.Where = $"reading the raw layout of {group.Count()} record(s) in {plugin.FileName}";
             var lays = RecordLayouts.ReadMany(plugin, group.Select(m => m.Key).ToList(), files,
-                                              masterLists.GetValueOrDefault(plugin.FileName) ?? [], RecordLayouts.MaxJson);
+                                              masterLists.GetValueOrDefault(plugin.FileName) ?? [], group.Any(m => m.FieldCut.All) ? int.MaxValue : RecordLayouts.MaxJson);
             Log.Write($"layout: {plugin.FileName}: {group.Count()} record(s) read in one pass, {sw.Elapsed.TotalSeconds:F1} s");
             foreach (var m in group)
             {
@@ -1209,7 +1217,7 @@ public static class FindCommand
         {
             var sw = Stopwatch.StartNew();
             Analyzer.Where = $"comparing the copies of {m.Key}";
-            m.Versions = RecordVersions.Compare(m.Key, m.Copies, lo.Plugins, out m.TypesDiffer, stored);
+            m.Versions = RecordVersions.Compare(m.Key, m.Copies, lo.Plugins, out m.TypesDiffer, stored, m.FieldCut.All);
             if (realOnly) m.Real = RealChanges.Apply(m.Versions, m.Copies);   // 0.37.1
             Log.Write($"versions: {m.Key}: {m.Copies.Count} copies, {m.Versions.Sum(v => v.Changes.Count + v.NotShown)} changes" +
                       $"{(m.TypesDiffer ? ", record types differ" : "")}, {sw.Elapsed.TotalSeconds:F1} s");
@@ -1282,7 +1290,7 @@ public static class FindCommand
         var byKey = Copies(known.Keys.ToHashSet(), known, lo.Plugins, unread).ToDictionary(m => m.Key);
         var matches = listed.Select(r => byKey[r.FormKey]).ToList();
         foreach (var u in unread) Console.Error.WriteLine($"note: {u}");
-        FillFields(matches, lo, full, name);
+        FillFields(matches, lo, full, name, new CutShort(max == 0));
         if (layout) FillLayout(matches, lo, template);
         RawDiffs.Summary? rawSummary = null;
         if (rawDiff)
@@ -1395,6 +1403,8 @@ public static class FindCommand
         public (PluginInfo Plugin, IMajorRecordGetter Rec) Winner => Copies[^1];
         public string Type => Checker.SigsOf(Winner.Rec.GetType())?.FirstOrDefault() ?? Analyzer.TypeShort(Winner.Rec.GetType());
         public List<(string Name, string Value)> Fields = new();
+        /// <summary>What was cut short in the fields, and in --full's tree and topic lines (0.37.1). Both know whether --max 0 was given.</summary>
+        public CutShort FieldCut = new(), TreeCut = new();
         /// <summary>A list field's entries as text (0.16.1), at most MaxEntries per field; the field's line has the count.</summary>
         public Dictionary<string, (List<string> List, int Total)> Entries = new();
         /// <summary>--full (0.20.0): the winning copy's whole tree, or null without --full; TreeNotShown past the node cap.</summary>
@@ -1684,9 +1694,10 @@ public static class FindCommand
     /// "EditorID [FormKey]", lists as their count; empty values are left out. Child records (a cell's references,
     /// a quest's topics) are records of their own and aren't listed. 0.16.1: a list's entries, one string each
     /// (conditions as ConditionText, others through Value one level down), at most MaxEntries per list. 0.32.0: get
-    /// reads each field (GameValue, so a partial winning copy's left-out fields come from the earlier copy).</summary>
+    /// reads each field (GameValue, so a partial winning copy's left-out fields come from the earlier copy). cut: --max 0
+    /// keeps every entry and value whole; it counts the values cut short.</summary>
     static (List<(string, string)>, Dictionary<string, (List<string>, int)>) FieldsOf(IMajorRecordGetter rec,
-        Func<System.Reflection.PropertyInfo, object?> get, Func<IFormLinkGetter, string> link)
+        Func<System.Reflection.PropertyInfo, object?> get, Func<IFormLinkGetter, string> link, CutShort cut)
     {
         var lines = new List<(string, string)>();
         var entries = new Dictionary<string, (List<string>, int)>();
@@ -1697,18 +1708,18 @@ public static class FindCommand
             try
             {
                 var v = Misread.Value(null, p.Name, get(p));
-                text = Value(v, link, 0);
+                text = Value(v, link, 0, cut);
                 if (text != null && IsList(v))
                 {
                     var list = new List<string>();
                     var total = 0;
                     foreach (var x in (IEnumerable)v!)
                     {
-                        if (total++ >= MaxEntries) continue;
+                        if (total++ >= MaxEntries && !cut.All) continue;
                         string entry;
-                        try { entry = x is IConditionGetter c ? ConditionText(c, link) : Value(x, link, 1) ?? "(empty)"; }
+                        try { entry = x is IConditionGetter c ? cut.Text(ConditionText(c, link), MaxEntryText) : Value(x, link, 1, cut, MaxEntryText) ?? "(empty)"; }
                         catch (Exception e) when (Fatal.Recoverable(e)) { entry = $"(unreadable: {e.GetType().Name})"; }
-                        list.Add(entry.Length > 300 ? entry[..300] + "..." : entry);
+                        list.Add(entry);
                     }
                     entries[p.Name] = (list, total);
                 }
@@ -1783,19 +1794,20 @@ public static class FindCommand
     }
 
     /// <summary>One value as text, or null when it is empty. A nested value (bounds, a model, a sound) shows its own
-    /// non-empty parts one level down, cut at 200 characters.</summary>
-    static string? Value(object? v, Func<IFormLinkGetter, string> link, int depth)
+    /// non-empty parts one level down, cut at 200 characters. cut: null for a part of a value, which is cut as a whole.
+    /// maxText: the characters a text may have.</summary>
+    static string? Value(object? v, Func<IFormLinkGetter, string> link, int depth, CutShort? cut, int maxText = int.MaxValue)
     {
         switch (v)
         {
-            case ITranslatedStringGetter ts: return string.IsNullOrEmpty(ts.String) ? null : Quote(ts.String);
-            case IAssetLinkGetter al: return string.IsNullOrEmpty(al.GivenPath) ? null : Quote(al.GivenPath);
+            case ITranslatedStringGetter ts: return string.IsNullOrEmpty(ts.String) ? null : Quoted(ts.String);
+            case IAssetLinkGetter al: return string.IsNullOrEmpty(al.GivenPath) ? null : Quoted(al.GivenPath);
         }
         if (FieldCompare.IsEmpty(v)) return null;
         switch (v)
         {
             case IFormLinkGetter fl: return link(fl);
-            case string s: return Quote(s);
+            case string s: return Quoted(s);
             case IEnumerable<byte> b: return $"({b.Count()} bytes)";
             case IEnumerable e: return Count(e);
         }
@@ -1806,13 +1818,15 @@ public static class FindCommand
         foreach (var p in FieldCompare.NestedProperties(t))
         {
             string? part;
-            try { part = Value(Misread.Get(p, v), link, depth + 1); }
+            try { part = Value(Misread.Get(p, v), link, depth + 1, null); }
             catch (Exception e) when (Fatal.Recoverable(e)) { part = $"(unreadable: {e.GetType().Name})"; }
             if (part != null) parts.Add($"{p.Name}={part}");
         }
         if (parts.Count == 0) return null;
         var text = $"{{{string.Join(", ", parts)}}}";
-        return text.Length > 200 ? text[..200] + "..." : text;
+        return cut?.Text(text, MaxNestedText) ?? text;
+
+        string Quoted(string s) => cut?.Quoted(SafeText.OneLine(s), maxText) ?? Quote(s);
     }
 
     static string Count(IEnumerable e)
@@ -1839,18 +1853,21 @@ public static class FindCommand
                 : " (first -> second):" + string.Concat(ListCompare.Lines(m.Lists, view.MaxLists).Select(l => Environment.NewLine + "    " + l))));
         if (m.Pair != null && view != null)   // --compare (0.37.1)
             Console.WriteLine("  " + string.Join(Environment.NewLine + "  ", PairDiff.Lines(m.Pair, view.MaxRefs)));
-        if (m.Layout != null) foreach (var l in RecordLayouts.Lines(m.Layout)) Console.WriteLine(l);   // --layout (0.22.0)
+        if (m.Layout != null) foreach (var l in RecordLayouts.Lines(m.Layout, m.FieldCut)) Console.WriteLine(l);   // --layout (0.22.0)
         if (m.LayoutPair != null && view != null) foreach (var l in PairDiff.LayoutLines(m.LayoutPair, view.MaxRefs)) Console.WriteLine(l);   // --template (0.37.1)
-        if (m.RawDiff != null) foreach (var l in RawDiffs.Lines(m.RawDiff)) Console.WriteLine(l);   // --raw-diff (0.31.0)
+        if (m.RawDiff != null) foreach (var l in RawDiffs.Lines(m.RawDiff, m.FieldCut)) Console.WriteLine(l);   // --raw-diff (0.31.0)
         if (m.Navmesh != null) foreach (var l in Navmeshes.Lines(m.Navmesh)) Console.WriteLine(l);   // --navmesh (0.31.0)
-        if (m.Lines != null) foreach (var l in TopicInfos.Lines(m.Lines)) Console.WriteLine(l);   // --full on a topic (0.22.0)
+        if (m.Lines != null) foreach (var l in TopicInfos.Lines(m.Lines, m.TreeCut)) Console.WriteLine(l);   // --full on a topic (0.22.0)
+        if (m.Tree != null && m.TreeCut.Values > 0) Console.WriteLine($"  {m.TreeCut.Note}");   // 0.37.1, for the tree and the lines
         if (m.Versions != null)
         {
             var definer = m.Key.ModKey.FileName.String;
             var loaded = view?.Loaded.Contains(definer) == true;
-            foreach (var l in m.Real != null ? RealChanges.Lines(m.Real, m.TypesDiffer, definer, loaded, view?.PluginMode)   // --real-only (0.37.1)
-                         : RecordVersions.Lines(m.Versions, m.TypesDiffer, definer, loaded, view?.PluginMode))
+            var cut = m.FieldCut.Fresh();
+            foreach (var l in m.Real != null ? RealChanges.Lines(m.Real, m.TypesDiffer, definer, loaded, view?.PluginMode, cut)   // --real-only (0.37.1)
+                         : RecordVersions.Lines(m.Versions, m.TypesDiffer, definer, loaded, view?.PluginMode, cut))
                 Console.WriteLine(l);
+            if (cut.Values > 0) Console.WriteLine($"    {cut.Note}");
         }
         if (m.Refs != null && view != null)
             foreach (var l in RecordRefs.Lines(m.Refs, view.MaxRefs, view.PluginMode)) Console.WriteLine(l);
@@ -1888,20 +1905,22 @@ public static class FindCommand
             if (m.Tree.Count == 0 && m.TreeNotShown == 0) return;
             Console.WriteLine("  tree:");
             // (the --stages hint only when --stages wasn't given)
-            foreach (var l in FindTree.Lines(m.Tree, m.TreeNotShown, "    ", m.Winner.Rec is IQuestGetter && m.Stages == null)) Console.WriteLine(l);
+            foreach (var l in FindTree.Lines(m.Tree, m.TreeNotShown, "    ", m.Winner.Rec is IQuestGetter && m.Stages == null, m.TreeCut)) Console.WriteLine(l);
             return;
         }
         if (m.Fields.Count == 0 || m.Stages != null || m.StageEffects != null || m.StageChecks != null || m.Odds != null ||
             m.TemplateChain != null || m.NpcNames != null || m.Pair != null || m.Lists != null) return;   // --stages (0.30.0) and the 0.36.1 views of one record replace the fields block
         Console.WriteLine("  fields:");
-        foreach (var (f, v) in m.Fields.Take(MaxFieldLines))
+        var shown = m.FieldCut.All ? m.Fields : m.Fields.Take(MaxFieldLines).ToList();
+        foreach (var (f, v) in shown)
         {
             Console.WriteLine($"    {f}: {v}");
             if (!m.Entries.TryGetValue(f, out var es)) continue;
             foreach (var e in es.List) Console.WriteLine($"      - {e}");
-            if (es.Total > es.List.Count) Console.WriteLine($"      ... and {es.Total - es.List.Count} more");
+            if (es.Total > es.List.Count) Console.WriteLine($"      ... and {es.Total - es.List.Count} more ({m.FieldCut.Shows} them all)");
         }
-        if (m.Fields.Count > MaxFieldLines) Console.WriteLine($"    ... and {m.Fields.Count - MaxFieldLines} more");
+        if (m.Fields.Count > shown.Count) Console.WriteLine($"    ... and {m.Fields.Count - shown.Count} more fields ({m.FieldCut.Shows} them all)");
+        if (m.FieldCut.Values > 0) Console.WriteLine($"    {m.FieldCut.Note}");
     }
 
     static string Json(string version, string? q, string? type, string source, int pluginCount, List<Match> matches, string result, string? hint,
@@ -1958,7 +1977,7 @@ public static class FindCommand
             o["tree"] = FindTree.Json(m.Tree);
             if (m.TreeNotShown > 0) o["treeNotShown"] = m.TreeNotShown;
         }
-        if (m.Lines != null) o["infos"] = TopicInfos.Json(m.Lines);   // --full on a topic (0.22.0)
+        if (m.Lines != null) o["infos"] = TopicInfos.Json(m.Lines, m.TreeCut.All ? int.MaxValue : TopicInfos.MaxJson);   // --full on a topic (0.22.0)
         if (m.Stages != null) o["stages"] = FindStages.Json(m.Stages);   // --stages (0.30.0)
         if (m.StageEffects != null) o["stageEffects"] = StageEffects.Json(m.StageEffects);   // --stage-effects (0.36.1)
         if (m.StageChecks != null) o["stageChecks"] = StageUsers.Json(m.StageChecks, view?.MaxRefs ?? DefaultMax);   // --stage-checks (0.36.1)
@@ -1968,10 +1987,18 @@ public static class FindCommand
         if (m.Layout != null) o["layout"] = RecordLayouts.Json(m.Layout);   // --layout (0.22.0)
         if (m.LayoutPair != null) o["layoutTemplate"] = PairDiff.LayoutJson(m.LayoutPair);   // --template (0.37.1)
         if (m.Pair != null || m.Lists != null) o["compare"] = CompareJson(m);   // --compare (0.37.1)
-        if (m.RawDiff != null) o["rawDiff"] = RawDiffs.Json(m.RawDiff);   // --raw-diff (0.31.0)
-        if (m.Navmesh != null) o["navmesh"] = Navmeshes.Json(m.Navmesh);   // --navmesh (0.31.0)
-        if (m.Versions != null) o["versions"] = m.Real != null ? RealChanges.Json(m.Real, m.TypesDiffer) : RecordVersions.Json(m.Versions, m.TypesDiffer);   // --versions (0.20.0), --real-only (0.37.1)
+        if (m.RawDiff != null) o["rawDiff"] = RawDiffs.Json(m.RawDiff, m.FieldCut);   // --raw-diff (0.31.0)
+        if (m.Navmesh != null) o["navmesh"] = Navmeshes.Json(m.Navmesh, m.FieldCut);   // --navmesh (0.31.0)
+        var cut = m.FieldCut.Fresh();
+        if (m.Versions != null) o["versions"] = m.Real != null ? RealChanges.Json(m.Real, m.TypesDiffer, cut) : RecordVersions.Json(m.Versions, m.TypesDiffer, cut);   // --versions (0.20.0), --real-only (0.37.1)
         if (m.Refs != null) o["refs"] = RecordRefs.Json(m.Refs, view?.MaxRefs ?? DefaultMax);   // --refs (0.20.0)
+        // 0.37.1: what is cut short in this object, and how to see it; only when something is
+        var values = m.FieldCut.Values + m.TreeCut.Values + cut.Values;
+        var lists = new JsonObject();
+        foreach (var (f, es) in m.Entries) if (es.Total > es.List.Count) lists[f] = es.Total - es.List.Count;
+        if (values > 0 || lists.Count > 0 || m.TreeNotShown > 0 || m.Versions?.Any(v => v.NotShown > 0) == true
+            || new[] { "infos", "layout", "rawDiff" }.Any(k => o[k]?["notShown"] != null) || o["navmesh"]?["entriesNotShown"] != null)
+            o["cutShort"] = new JsonObject { ["values"] = values, ["entriesNotShown"] = lists, ["seeAll"] = $"{m.FieldCut.Shows} everything" };
         return o;
     }
 }

@@ -266,6 +266,8 @@ internal static class FindWhere
         /// <summary>0.31.0, --tsv: a tab-separated table on standard output; the heading, notes and RESULT line go to
         /// standard error.</summary>
         public bool Tsv { get; init; }
+        /// <summary>0.37.1: what may be cut short in the values printed (--max 0: nothing), counted for the whole list.</summary>
+        public CutShort Cut { get; init; } = new();
     }
 
     sealed class Hit
@@ -465,7 +467,7 @@ internal static class FindWhere
             .DistinctBy(f => f.Field, StringComparer.OrdinalIgnoreCase).ToList();
         foreach (var h in listed)
         {
-            foreach (var f in q.Filters) h.Shown.Add((f.Field, Show(Values(f, h.Copies) ?? [], Link)));
+            foreach (var f in q.Filters) h.Shown.Add((f.Field, Show(Values(f, h.Copies) ?? [], Link, q.Cut)));
             foreach (var f in columns) h.Exported.Add((f, Values(f, h.Copies) is { } vals ? ExportTexts(vals, FullLink) : null));
         }
         Log.Write($"where: {tested} record(s) tested, {hits.Count} match, {listed.Count} listed{(columns.Count > 0 ? $", {columns.Count} field(s) each" : "")}, {sw.Elapsed.TotalSeconds:F1} s");
@@ -510,9 +512,10 @@ internal static class FindWhere
                 foreach (var (f, t) in h.Shown) Console.WriteLine($"  {f}: {t}");
                 // --fields that a --where hasn't already printed, as --where prints its fields (at most 10 values each)
                 foreach (var f in q.Fields.Where(f => !h.Shown.Any(s => s.Field.Equals(f.Field, StringComparison.OrdinalIgnoreCase))))
-                    Console.WriteLine($"  {f.Field}: {Show(Values(f, h.Copies) ?? [], FullLink)}");
+                    Console.WriteLine($"  {f.Field}: {Show(Values(f, h.Copies) ?? [], FullLink, q.Cut)}");
             }
             if (hits.Count > listed.Count) Console.WriteLine(moreLine);
+            if (q.Cut.Values > 0) Console.WriteLine(q.Cut.Note);
             Console.WriteLine(countLine);
             Console.WriteLine(resultLine);
         }
@@ -765,25 +768,33 @@ internal static class FindWhere
         Enum e => EnumText(e),
         bool => v.ToString() ?? "",
         _ when IsNumber(v) => Convert.ToString(v, CultureInfo.InvariantCulture) ?? "",
-        _ => FindTree.LeafText(v, null, out _) is { Length: > 0 } t ? t : FieldCompare.Dump(v),
+        _ => FindTree.LeafText(v, null, out _) is { Length: > 0 } t ? t : Whole(v),
     };
 
+    /// <summary>A nested value on one line. 0.37.1: with every entry of its lists; Dump alone stops after 20 and doesn't say so.</summary>
+    static string Whole(object? v) => FieldCompare.Dump(v, 0, int.MaxValue);
+
     /// <summary>How a --where field prints beside a match: each value reached (lists opened), as find's --full prints a
-    /// leaf, at most 10, joined with "; ".</summary>
-    static string Show(List<object?> values, Func<IFormLinkGetter, string> link)
+    /// leaf, at most 10 of at most 300 characters each unless --max 0 was given, joined with "; ".</summary>
+    static string Show(List<object?> values, Func<IFormLinkGetter, string> link, CutShort cut)
     {
         var texts = new List<string>();
         foreach (var v in Flat(values))
         {
             if (Empty(v) && v is not Enum && !(v != null && IsNumber(v)) && v is not bool) continue;
             string t;
-            try { t = v is Enum en ? EnumText(en) : FindTree.LeafText(v, link, out _) ?? FieldCompare.Dump(v); }
+            try
+            {
+                t = v is Enum en ? EnumText(en) : FindTree.LeafText(v, link, out _, cut, 300) ?? Whole(v);
+                if (v is not (string or ITranslatedStringGetter or IAssetLinkGetter or IEnumerable<byte>)) t = cut.Text(t, 300);   // those LeafText cuts
+            }
             catch (Exception e) when (Fatal.Recoverable(e)) { t = $"(unreadable: {e.GetType().Name})"; }
-            texts.Add(t.Length > 300 ? t[..300] + "..." : t);
+            texts.Add(t);
         }
         if (texts.Count == 0) return "(empty)";
-        var shown = string.Join("; ", texts.Take(10));
-        return texts.Count > 10 ? $"{shown}; ... ({texts.Count} in all)" : shown;
+        if (cut.All || texts.Count <= 10) return string.Join("; ", texts);
+        cut.Count();
+        return $"{string.Join("; ", texts.Take(10))}; ... ({texts.Count} in all)";
     }
 
     /// <summary>0.31.0, --fields: each value reached (lists opened) as plain text, uncut: text without quotes, a link as
@@ -806,7 +817,7 @@ internal static class FindWhere
                     IAssetLinkGetter al => al.GivenPath,
                     IFormLinkGetter fl => link(fl),
                     _ when IsNumber(v) => Convert.ToString(v, CultureInfo.InvariantCulture),
-                    _ => FindTree.LeafText(v, link, out _) ?? FieldCompare.Dump(v),
+                    _ => FindTree.LeafText(v, link, out _, new(true)) ?? Whole(v),
                 };
             }
             catch (Exception e) when (Fatal.Recoverable(e)) { t = $"(unreadable: {e.GetType().Name})"; }
@@ -881,6 +892,7 @@ internal static class FindWhere
             ["result"] = total == 0 ? "not found" : "found",
         };
         // 0.31.0, --fields only, so the --where object keeps its keys: the field names asked for
+        if (q.Cut.Values > 0) root["cutShort"] = new JsonObject { ["values"] = q.Cut.Values, ["seeAll"] = $"{q.Cut.Shows} everything" };   // 0.37.1
         if (q.Fields.Count > 0) root["exportFields"] = new JsonArray(q.Fields.Select(f => (JsonNode)f.Field).ToArray());
         return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }

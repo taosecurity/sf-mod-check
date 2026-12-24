@@ -134,7 +134,7 @@ public static class RealChanges
     }
 
     /// <summary>RecordVersions.Lines for the real changes, with a line under each copy for what was hidden.</summary>
-    public static List<string> Lines(List<RealVersion> versions, bool typesDiffer, string definer, bool definerLoaded, string? pluginMode)
+    internal static List<string> Lines(List<RealVersion> versions, bool typesDiffer, string definer, bool definerLoaded, string? pluginMode, CutShort? cut = null)
     {
         var o = new List<string>();
         int at = -1;
@@ -145,7 +145,7 @@ public static class RealChanges
             if (HiddenText([v]) is { } h) o.Add($"         ({h})");
             if (v.Info.NotShown > 0) o.Add("         (the changes not shown weren't looked at, so real ones and others may be among them)");
         }
-        foreach (var line in RecordVersions.Lines(versions.Select(v => v.Info).ToList(), typesDiffer, definer, definerLoaded, pluginMode))
+        foreach (var line in RecordVersions.Lines(versions.Select(v => v.Info).ToList(), typesDiffer, definer, definerLoaded, pluginMode, cut))
         {
             // a copy's own line is "    <number>. ..."; the lines under it are indented further
             if (at + 1 < versions.Count && line.StartsWith($"    {at + 2}. ", StringComparison.Ordinal)) { Close(); at++; }
@@ -158,9 +158,9 @@ public static class RealChanges
     }
 
     /// <summary>RecordVersions.Json for the real changes; each copy also says how many were hidden, and which.</summary>
-    public static JsonArray Json(List<RealVersion> versions, bool typesDiffer)
+    internal static JsonArray Json(List<RealVersion> versions, bool typesDiffer, CutShort? cut = null)
     {
-        var a = RecordVersions.Json(versions.Select(v => v.Info).ToList(), typesDiffer);
+        var a = RecordVersions.Json(versions.Select(v => v.Info).ToList(), typesDiffer, cut);
         for (int i = 0; i < versions.Count; i++)
         {
             var h = new JsonObject();

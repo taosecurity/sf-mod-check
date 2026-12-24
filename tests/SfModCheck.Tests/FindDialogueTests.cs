@@ -216,9 +216,10 @@ public class FindDialogueTests
             var plugin = new SfModCheck.Conflict.PluginInfo(0, "FdCap.esm", false, [], null!);
             var infos = TopicInfos.Collect([(plugin, topic)], l => $"[{l.FormKey}]", null);
             Assert.Equal(5, infos.Total);
-            var lines = TopicInfos.Lines(infos, 100);
+            var lines = TopicInfos.Lines(infos);
             Assert.Contains("  lines: 5 INFOs (winning copies)", lines);
-            Assert.Contains("    ... and 2 more INFOs not shown (--json --full lists up to 100)", lines);
+            Assert.Contains("    ... and 2 more INFOs not shown (--max 0 shows them all)", lines);
+            Assert.Equal(5, TopicInfos.Lines(infos, new(all: true)).Count(l => l.StartsWith("    FC_Info", StringComparison.Ordinal)));
             Assert.Equal(3, lines.Count(l => l.StartsWith("    FC_Info", StringComparison.Ordinal)));
             var json = TopicInfos.Json(infos, 4);
             Assert.Equal(4, json["records"]!.AsArray().Count);

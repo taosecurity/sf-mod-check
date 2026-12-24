@@ -63,9 +63,10 @@ public static class RecordVersions
     /// <summary>The copies' versions. plugins: the whole load order read (for the masters at any depth).
     /// typesDiffer: the copies have different record types, so nothing is compared.</summary>
     /// <param name="stored">what differs only in the plugin files, by copy (Stored)</param>
+    /// <param name="all">keep every change (--max 0), not only TriageDetail.MaxPerRecord of each copy</param>
     internal static List<VersionInfo> Compare(FormKey formKey, List<(PluginInfo Plugin, IMajorRecordGetter Rec)> versions,
                                             IReadOnlyList<PluginInfo> plugins, out bool typesDiffer,
-                                            IReadOnlyDictionary<IMajorRecordGetter, ItmFields.Change>? stored = null)
+                                            IReadOnlyDictionary<IMajorRecordGetter, ItmFields.Change>? stored = null, bool all = false)
     {
         var byName = new Dictionary<string, PluginInfo>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in plugins) byName.TryAdd(p.FileName, p);
@@ -129,7 +130,7 @@ public static class RecordVersions
                 if (masters.Contains(versions[j].Plugin.Mod.ModKey)) rb = j;
             infos[i].BuiltOn = rb >= 0 ? versions[rb].Plugin.FileName : null;
 
-            var detail = new TriageDetail();
+            var detail = new TriageDetail { WholeValues = true, Limit = all ? int.MaxValue : TriageDetail.MaxPerRecord };   // Lines and Json cut the values
             for (int f = 0; f < nf; f++)
             {
                 if (!prov[i, f] || unreadable[i].Contains(f)) continue;
@@ -191,11 +192,11 @@ public static class RecordVersions
         return infos;
     }
 
-    static string Cut(string s) => s.Length > MaxTextValue ? s[..MaxTextValue] + "..." : s;
-
     /// <summary>One change as a text line: "Path: kind: Before -> After" (added shows After only, removed Before only).</summary>
-    public static string ChangeText(VersionChange c, string? builtOn)
+    internal static string ChangeText(VersionChange c, string? builtOn, CutShort? cut = null)
     {
+        cut ??= new();
+        string Cut(string s) => cut.Text(s, MaxTextValue);
         var text = c.Kind switch
         {
             TriageDetail.Added => $"{c.Path}: added: {Cut(c.After)}",
@@ -208,8 +209,9 @@ public static class RecordVersions
     }
 
     /// <summary>The text block under a match: "  versions: ..." and one numbered line per copy.</summary>
-    public static List<string> Lines(List<VersionInfo> vs, bool typesDiffer, string definer, bool definerLoaded, string? pluginMode)
+    internal static List<string> Lines(List<VersionInfo> vs, bool typesDiffer, string definer, bool definerLoaded, string? pluginMode, CutShort? cut = null)
     {
+        cut ??= new();
         var o = new List<string>();
         var where = pluginMode != null ? $" (in {pluginMode} and its masters)" : "";
         o.Add(vs.Count == 1 ? $"  versions: 1 copy{where}" : $"  versions: {vs.Count} copies, the last one wins{where}");
@@ -240,8 +242,8 @@ public static class RecordVersions
                 };
             }
             o.Add(head + what);
-            foreach (var c in v.Changes) o.Add("         " + ChangeText(c, v.BuiltOn));
-            if (v.NotShown > 0) o.Add($"         ... and {v.NotShown} more changes not shown");
+            foreach (var c in v.Changes) o.Add("         " + ChangeText(c, v.BuiltOn, cut));
+            if (v.NotShown > 0) o.Add($"         ... and {v.NotShown} more change{(v.NotShown == 1 ? "" : "s")} not shown ({cut.Shows} them all)");
             foreach (var u in v.Unreadable) o.Add($"         {SafeText.OneLine(u)}");
             foreach (var m in v.MissingMasters)
                 o.Add($"         note: {v.Plugin} doesn't have {m} as a master, so it may undo {m}'s changes (sf-mod-check conflict says which)");
@@ -249,8 +251,10 @@ public static class RecordVersions
         return o;
     }
 
-    public static JsonArray Json(List<VersionInfo> vs, bool typesDiffer) => new(vs.Select(v =>
+    /// <summary>The JSON view. cut: each value has at most TriageDetail.MaxValue characters, unless --max 0 lifts it.</summary>
+    internal static JsonArray Json(List<VersionInfo> vs, bool typesDiffer, CutShort? cut = null) => new(vs.Select(v =>
     {
+        cut ??= new();
         var o = new JsonObject
         {
             ["plugin"] = v.Plugin,
@@ -262,7 +266,7 @@ public static class RecordVersions
             ["noChanges"] = v.NoChanges,
             ["changes"] = new JsonArray(v.Changes.Select(c => (JsonNode)new JsonObject
             {
-                ["field"] = c.Field, ["path"] = c.Path, ["kind"] = c.Kind, ["before"] = c.Before, ["after"] = c.After,
+                ["field"] = c.Field, ["path"] = c.Path, ["kind"] = c.Kind, ["before"] = cut.Text(c.Before, TriageDetail.MaxValue), ["after"] = cut.Text(c.After, TriageDetail.MaxValue),
                 ["against"] = c.Base != (v.BuiltOn ?? "") ? c.Base : null,
             }).ToArray()),
             ["notShown"] = v.NotShown,

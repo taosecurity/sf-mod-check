@@ -589,8 +589,12 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     lookup, a partial winning copy with no NVNM (or no NVMI entries) is read from the newest earlier copy that holds them,
     with a `note: the winning copy in <plugin> is a partial form with no NVNM, so the game keeps this earlier copy's` line
     (`--json`: `partialWinner`). Refused with `--where`, `--editorid-match` and `--fields` (exit 2).
-    Since 0.30.0, when `--full` text stops at 2,000 lines, its last line says to use `--json --full` for the whole
-    record, or `--stages` for a quest.
+    `find` limits lists, lines and values, and since 0.37.1 it always says so and `--max 0` lifts every limit (a listing then also
+    lists every record). Text: `... and <n> more ... (--max 0 shows them all)` where a list stops, `... (<n> more characters)`
+    where a value stops, and one line `note: long values are cut short ("..."); --max 0 shows them in full`. `--json`: a match
+    that isn't whole has `cutShort` (`values`, `entriesNotShown` by field, `seeAll`), and with `--where` it is beside `matches`.
+    No `cutShort` means nothing was cut. `--from` doesn't take `--max`: look that record up alone with `--max 0`.
+    When `--full` text stops at 2,000 lines, its last line also names `--stages` for a quest.
 
     **A quest's stages and objectives (0.30.0)**, in a load order or with `--plugin`. Use it instead of reading a
     quest's stages out of the `--full` tree or decompiling its fragments:
@@ -619,7 +623,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
 
     Masters are looked for in the plugin's own folder, then each `--masters-dir` in order, then `--data` (Steam's
     Data by default); a master in none of them is exit 2. `--plugin` with `--plugins`, `--mo2` or `--extra-data`,
-    and `--masters-dir` or `--max` without it, are exit 2. A list field prints its count and then one `      - ` line
+    and `--masters-dir` without it, are exit 2. A list field prints its count and then one `      - ` line
     per entry (at most 50); a condition reads `[OR ]Function(parameters) operator value (run on ...)`.
 
 19. Dialogue coverage for one NPC (0.21.0): the lines an NPC can speak, by type, and the types it lacks next to
@@ -1152,11 +1156,11 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
 - **`find`:** input is one record (an EditorID, a FormKey or a console FormID) and a load order (`--plugins`
   or `--mo2` with `--profile`, `--data`, `--extra-data`). Output: a line naming the load order, then per record a heading
   `EditorID [FormKey] TYPE "Name"`, `  defined in:`, `  winner:`, `  also in:` (when other plugins have a copy) and
-  `  fields:` (at most 40 lines), then always one last line `RESULT: FOUND n record(s) (n s)`,
+  `  fields:` (at most 40 fields; `--max 0` = all), then always one last line `RESULT: FOUND n record(s) (n s)`,
   `RESULT: NOT FOUND (...)` (after a `HINT:` line) or `RESULT: CANNOT CHECK (...)`. With `--json`, stdout is one
   object instead: {`tool`, `version`, `query`, `type`, `loadOrder` {`source`, `plugins`}, `matches` [{`formKey`,
   `editorId`, `type`, `name`, `definedIn`, `winner`, `plugins`, `fields`, and since 0.16.1 `entries` {field name:
-  [entry text, at most 50]}}], `result` (`found`, `not found`, `cannot run`), and `hint` or `error`}; keys are only
+  [entry text, at most 50; `--max 0` = all]}}], `result` (`found`, `not found`, `cannot run`), and `hint` or `error`}; keys are only
   ever added. Since 0.32.0, when the winning copy is a partial form (flag 0x4000), the name, EditorID, `fields`,
   `entries` and `--full`'s tree take each value it leaves out from the newest earlier copy that holds it, a
   `partial form:` line under the heading names those plugins, and the match gains `winnerPartial: true` and

@@ -472,11 +472,11 @@ public class FindStagesTests
         // the cut-off line: --stages named only when it wasn't given
         (code, stdout, stderr) = ExeTests.RunSplit(["find", "SQ_BigQuest", "--full", "--data", data, "--plugins", txt]);
         Assert.True(code == 0, stdout + stderr);
-        Assert.Contains("use --json --full for the whole record (up to 20,000 nodes), or --stages for its stages, log entries and objectives", stdout);
+        Assert.Contains("not shown (--max 0 shows them all, and --stages shows its stages, log entries and objectives)", stdout);
         (code, stdout, stderr) = ExeTests.RunSplit(["find", "SQ_BigQuest", "--full", "--stages", "--data", data, "--plugins", txt]);
         Assert.True(code == 0, stdout + stderr);
-        Assert.Contains("use --json --full for the whole record (up to 20,000 nodes)", stdout);
-        Assert.DoesNotContain("or --stages for its", stdout);
+        Assert.Contains("not shown (--max 0 shows them all)", stdout);
+        Assert.DoesNotContain("--stages shows its", stdout);
     }
 
     /// <summary>Code review 0.30.0, round 3. SQ_AllQuest's fragment script SQ:QF_AllQuest (loose); the record fills

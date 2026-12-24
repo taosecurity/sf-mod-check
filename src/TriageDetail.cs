@@ -30,6 +30,10 @@ public sealed class TriageDetail
     /// never crowd out a real change (code review 0.17.0 round 3: translation lines under a changed field shared the
     /// real lines' limit); the rest are counted.</summary>
     public const int MaxPerRecord = 200;
+    /// <summary>(0.37.1) This record's limit instead of <see cref="MaxPerRecord"/>.</summary>
+    public int Limit { get; init; } = MaxPerRecord;
+    /// <summary>(0.37.1) Keeps each value whole, for a caller that cuts it when it prints it.</summary>
+    public bool WholeValues { get; init; }
     /// <summary>Characters kept of each value; a longer one says how many it left out.</summary>
     public const int MaxValue = 2000;
 
@@ -47,7 +51,7 @@ public sealed class TriageDetail
 
     readonly DeepCompare cmp = NoPadding;
     readonly List<DetailLine> lines = new(), trLines = new();   // real lines, translation lines
-    /// <summary>Lines found past <see cref="MaxPerRecord"/>.</summary>
+    /// <summary>Lines found past <see cref="Limit"/>.</summary>
     public int NotShown { get; private set; }
     // The translation kind of the field being walked (set by Field), or null when both plugins are localized alike.
     string? translationKind;
@@ -100,17 +104,17 @@ public sealed class TriageDetail
         bool tr = kind == TranslationsDropped || kind == TranslationsAdded;
         if (!tr) real++;
         var to = tr ? trLines : lines;
-        if (to.Count < MaxPerRecord) to.Add(new(path, kind, Show(before), Show(after) + afterNote));
+        if (to.Count < Limit) to.Add(new(path, kind, Show(before, WholeValues), Show(after, WholeValues) + afterNote));
         else NotShown++;
     }
 
-    /// <summary>A value on one line, cut at <see cref="MaxValue"/> characters with how many were left out.</summary>
-    public static string Show(object? v)
+    /// <summary>A value on one line, cut at <see cref="MaxValue"/> characters with how many were left out, or whole.</summary>
+    public static string Show(object? v, bool whole = false)
     {
         string s;
         try { s = v is null ? "(not set)" : SafeText.OneLine(FieldCompare.Dump(v, 0, int.MaxValue)); }
         catch (Exception e) when (Fatal.Recoverable(e)) { SfModCheck.Overrides.OnUnreadable?.Invoke(); return $"(unreadable: {e.GetType().Name})"; }
-        return Cap(s);
+        return whole ? s : Cap(s);
     }
 
     /// <summary>Text cut at <see cref="MaxValue"/> characters, saying how many it left out.</summary>

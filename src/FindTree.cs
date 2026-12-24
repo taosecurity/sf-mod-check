@@ -3,7 +3,7 @@
 // What prints: every member except null objects, null links, empty strings, empty lists and empty byte arrays; numbers,
 // enums and booleans print even when 0 or false. Mutagen's padding members (Unused, Unused2, a condition's CTDA padding)
 // are left out. Links print as "EditorID [FormKey]", conditions as one line each, byte arrays as their length and up to
-// 64 bytes in hex. Caps (safety only): 12 levels deep, 20,000 nodes per record (JSON), 2,000 text lines per record.
+// 64 bytes in hex. Caps: 12 levels deep, 20,000 nodes per record (JSON), 2,000 text lines per record; --max 0 lifts them (0.37.1).
 using System.Collections;
 using System.Globalization;
 using System.Text.Json.Nodes;
@@ -31,17 +31,20 @@ internal static class FindTree
     /// <summary>The caps (settable from tests; restore them afterwards).</summary>
     internal static int MaxDepth = 12, MaxLines = 2000, MaxNodes = 20000;
     public const int MaxBytesShown = 64;
+    /// <summary>The depth with --max 0: far past any record, and below the 64 levels System.Text.Json writes.</summary>
+    const int MaxDepthAll = 50;
 
-    sealed class Budget { public int Left; public int NotShown; }
+    sealed class Budget { public required int Left, Depth; public required CutShort Cut; public int NotShown; }
 
     /// <summary>The record's tree: its top-level fields (as find's fields block, EditorID and Name in the heading, child
     /// records left out) and everything below them. NotShown counts the nodes past the node cap. 0.32.0 (partial-winner
     /// guard): get reads a top-level field (find passes FindCommand.GameValue, so a partial winning copy's left-out
-    /// fields come from the earlier copy); without it, the record's own value.</summary>
+    /// fields come from the earlier copy); without it, the record's own value. cut: counts the values cut short.</summary>
     public static (List<TreeNode> Nodes, int NotShown) Build(IMajorRecordGetter rec, Func<IFormLinkGetter, string> link,
-                                                             Func<System.Reflection.PropertyInfo, object?>? get = null)
+                                                             Func<System.Reflection.PropertyInfo, object?>? get = null, CutShort? cut = null)
     {
-        var b = new Budget { Left = MaxNodes };
+        cut ??= new();
+        var b = new Budget { Left = cut.All ? int.MaxValue : MaxNodes, Depth = cut.All ? MaxDepthAll : MaxDepth, Cut = cut };
         var nodes = new List<TreeNode>();
         var t = rec.GetType();
         // 0.36.0: a cell's owner first; after its large blocks it fell past the text view's line cap
@@ -84,12 +87,16 @@ internal static class FindTree
     static int Walk(string name, object? v, Func<IFormLinkGetter, string> link, int depth, bool entry, Budget b, List<TreeNode>? into)
     {
         string? leaf;
-        try { leaf = LeafText(v, into == null ? null : link, out var skip); if (skip) return entry ? Add(into, new TreeNode { Name = name, Text = "(empty)" }, b) : 0; }
+        try { leaf = LeafText(v, into == null ? null : link, out var skip, into == null || b.Left <= 0 ? null : b.Cut); if (skip) return entry ? Add(into, new TreeNode { Name = name, Text = "(empty)" }, b) : 0; }
         catch (Exception x) when (Fatal.Recoverable(x)) { leaf = $"(unreadable: {x.GetType().Name})"; }
         if (leaf != null) return Add(into, new TreeNode { Name = name, Text = leaf }, b);
 
         // a list or a Mutagen object: a node with children
-        if (depth >= MaxDepth) return Add(into, new TreeNode { Name = name, Text = $"(deeper than {MaxDepth} levels, not shown)" }, b);
+        if (depth >= b.Depth)
+        {
+            if (into != null && b.Left > 0) b.Cut.Count();
+            return Add(into, new TreeNode { Name = name, Text = $"(deeper than {b.Depth} levels, not shown)" }, b);
+        }
         bool counting = into == null || b.Left <= 0;
         TreeNode? node = null;
         if (!counting) { node = new TreeNode { Name = name, Children = new() }; b.Left--; into!.Add(node); }
@@ -134,25 +141,26 @@ internal static class FindTree
     }
 
     /// <summary>A value's leaf text, or null when it has children (a list or a Mutagen object). skip: an empty value,
-    /// left out. link == null (counting only): links aren't named.</summary>
-    internal static string? LeafText(object? v, Func<IFormLinkGetter, string>? link, out bool skip)
+    /// left out. link == null (counting only): links aren't named. cut: what may be cut, texts at maxText characters.</summary>
+    internal static string? LeafText(object? v, Func<IFormLinkGetter, string>? link, out bool skip, CutShort? cut = null, int maxText = TriageDetail.MaxValue)
     {
         skip = false;
+        cut ??= new();
         switch (v)
         {
             case null: skip = true; return null;
             case ITranslatedStringGetter ts:
                 if (string.IsNullOrEmpty(ts.String)) { skip = true; return null; }
-                return Quote(ts.String);
+                return cut.Quoted(SafeText.OneLine(ts.String), maxText);
             case IAssetLinkGetter al:
                 if (string.IsNullOrEmpty(al.GivenPath)) { skip = true; return null; }
-                return Quote(al.GivenPath);
+                return cut.Quoted(SafeText.OneLine(al.GivenPath), maxText);
             case IFormLinkGetter fl:
                 if (fl.IsNull) { skip = true; return null; }
                 return link?.Invoke(fl) ?? "";
             case string s:
                 if (s.Length == 0) { skip = true; return null; }
-                return Quote(s);
+                return cut.Quoted(SafeText.OneLine(s), maxText);
             case IConditionGetter c: return link == null ? "" : FindCommand.ConditionText(c, link);
             case Guid g:
                 // the plain GUID, as before 0.23.0 (the JSON view keeps it); the text view adds the manifest form (Lines)
@@ -161,8 +169,10 @@ internal static class FindTree
             {
                 var arr = bytes.ToArray();
                 if (arr.Length == 0) { skip = true; return null; }
-                var hex = string.Join(" ", arr.Take(MaxBytesShown).Select(x => x.ToString("X2", CultureInfo.InvariantCulture)));
-                return $"({arr.Length} bytes) {hex}{(arr.Length > MaxBytesShown ? " ..." : "")}";
+                bool part = !cut.All && arr.Length > MaxBytesShown;
+                if (part) cut.Count();
+                var hex = string.Join(" ", (part ? arr.Take(MaxBytesShown) : arr).Select(x => x.ToString("X2", CultureInfo.InvariantCulture)));
+                return $"({arr.Length} bytes) {hex}{(part ? " ..." : "")}";
             }
             case IEnumerable list:
                 if (!list.Cast<object?>().Any()) skip = true;
@@ -174,12 +184,6 @@ internal static class FindTree
         return null;
     }
 
-    static string Quote(string s)
-    {
-        var one = SafeText.OneLine(s);
-        return "\"" + (one.Length > TriageDetail.MaxValue ? one[..TriageDetail.MaxValue] + "..." : one) + "\"";
-    }
-
     /// <summary>0.23.0, text view only: a sound GUID (a SoundReference's Start or Stop, a WWED's Start or End) also in
     /// the form a Wwise bank manifest (.json) writes it, so it can be looked up there (.NET's own form never matches).
     /// The JSON view keeps the plain GUID, as before (code review 0.23.0 round 2). Quoted strings never parse.</summary>
@@ -188,9 +192,10 @@ internal static class FindTree
             ? $" (manifest form {AssetFiles.SoundGuidText(AssetFiles.SoundGuid(g))})" : "";
 
     /// <summary>The text view: two spaces per level from indent, at most MaxLines lines, then one line with how many more
-    /// and where to see them (0.30.0: --json for the whole record, and --stages when the record is a quest).</summary>
-    public static List<string> Lines(List<TreeNode> nodes, int notShown, string indent, bool quest = false)
+    /// and how to see them (0.37.1: --max 0, which lifts the limit; 0.30.0: --stages when the record is a quest).</summary>
+    public static List<string> Lines(List<TreeNode> nodes, int notShown, string indent, bool quest = false, CutShort? cut = null)
     {
+        cut ??= new();
         var all = new List<string>();
         void Put(TreeNode n, string ind)
         {
@@ -198,12 +203,11 @@ internal static class FindTree
             if (n.Children != null) foreach (var c in n.Children) Put(c, ind + "  ");
         }
         foreach (var n in nodes) Put(n, indent);
-        if (all.Count <= MaxLines && notShown == 0) return all;
+        if (cut.All || all.Count <= MaxLines && notShown == 0) return all;
         var more = Math.Max(0, all.Count - MaxLines) + notShown;
         var kept = all.Take(MaxLines).ToList();
-        kept.Add($"{indent}... and {more} more line{(more == 1 ? "" : "s")} not shown: use --json --full for the whole record " +
-                 $"(up to {MaxNodes.ToString("N0", CultureInfo.InvariantCulture)} nodes)" +
-                 (quest ? ", or --stages for its stages, log entries and objectives" : ""));
+        kept.Add($"{indent}... and {more} more line{(more == 1 ? "" : "s")} not shown ({cut.Shows} them all" +
+                 (quest ? ", and --stages shows its stages, log entries and objectives" : "") + ")");
         return kept;
     }
 

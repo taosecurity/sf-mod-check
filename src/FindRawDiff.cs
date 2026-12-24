@@ -38,7 +38,7 @@ public sealed class RawDiff
 
 public static class RawDiffs
 {
-    /// <summary>The changes the text output prints per record at most; JSON keeps up to MaxJson.</summary>
+    /// <summary>The changes the text output prints per record at most; JSON keeps up to MaxJson. --max 0 lifts both (0.37.1).</summary>
     public const int MaxText = 500, MaxJson = 5000;
     /// <summary>Past this many cells (subrecords of one side times the other, after trimming the common start and end)
     /// the pairing skips the common-subsequence pass and pairs by type alone.</summary>
@@ -181,8 +181,9 @@ public static class RawDiffs
         return null;
     }
 
-    public static IEnumerable<string> Lines(RawDiff d)
+    internal static IEnumerable<string> Lines(RawDiff d, CutShort? cut = null)
     {
+        cut ??= new();
         var head = $"  raw diff ({SafeText.OneLine(d.Plugin)}" + (d.Against != null ? $" against {SafeText.OneLine(d.Against)}" : "") + "): ";
         switch (d.Status)
         {
@@ -206,11 +207,11 @@ public static class RawDiffs
             yield return head + $"{d.Changes.Count:N0} subrecord change{(d.Changes.Count == 1 ? "" : "s")}" +
                          (d.Header.Count > 0 ? $" and {d.Header.Count} header change{(d.Header.Count == 1 ? "" : "s")}" : "") +
                          $" ({d.BaseSubrecords:N0} subrecord{(d.BaseSubrecords == 1 ? "" : "s")} -> {d.Subrecords:N0})" +
-                         (sigs.Count > 0 ? $": {string.Join(", ", sigs.Take(12))}{(sigs.Count > 12 ? ", ..." : "")}" : "");
+                         (sigs.Count > 0 ? $": {string.Join(", ", cut.All ? sigs : sigs.Take(12))}{(!cut.All && sigs.Count > 12 ? $" and {sigs.Count - 12} more types ({cut.Shows} them all)" : "")}" : "");
         }
         foreach (var (f, o, n) in d.Header) yield return $"    header   {f} {SafeText.OneLine(o)} -> {SafeText.OneLine(n)}";
-        foreach (var c in d.Changes.Take(MaxText)) yield return "    " + ChangeText(c);
-        if (d.Changes.Count > MaxText) yield return $"    ... and {d.Changes.Count - MaxText:N0} more changes (--json lists up to {MaxJson:N0})";
+        foreach (var c in cut.All ? d.Changes : d.Changes.Take(MaxText)) yield return "    " + ChangeText(c);
+        if (!cut.All && d.Changes.Count > MaxText) yield return $"    ... and {d.Changes.Count - MaxText:N0} more changes ({cut.Shows} them all)";
         if (d.Note != null) yield return $"    note: {d.Note}";
     }
 
@@ -223,20 +224,21 @@ public static class RawDiffs
                                      : $"{c.OldSize:N0} -> {c.NewSize:N0} bytes, differ from byte {c.FirstDifference}"),
     };
 
-    public static JsonObject Json(RawDiff d)
+    internal static JsonObject Json(RawDiff d, CutShort? cut = null)
     {
+        int max = cut?.All == true ? int.MaxValue : MaxJson;
         var o = new JsonObject { ["plugin"] = d.Plugin, ["against"] = d.Against, ["status"] = d.Status };
         if (d.Status is "identical" or "differs")
         {
             o["subrecords"] = d.Subrecords;
             o["baseSubrecords"] = d.BaseSubrecords;
             o["header"] = new JsonArray(d.Header.Select(h => (JsonNode)new JsonObject { ["field"] = h.Field, ["old"] = h.Old, ["new"] = h.New }).ToArray());
-            o["changes"] = new JsonArray(d.Changes.Take(MaxJson).Select(c => (JsonNode)new JsonObject
+            o["changes"] = new JsonArray(d.Changes.Take(max).Select(c => (JsonNode)new JsonObject
             {
                 ["kind"] = c.Kind, ["signature"] = c.Sig, ["oldOffset"] = c.OldOffset, ["newOffset"] = c.NewOffset,
                 ["oldSize"] = c.OldSize, ["newSize"] = c.NewSize, ["firstDifference"] = c.FirstDifference, ["bytesDiffering"] = c.BytesDiffering,
             }).ToArray());
-            if (d.Changes.Count > MaxJson) o["notShown"] = d.Changes.Count - MaxJson;
+            if (d.Changes.Count > max) o["notShown"] = d.Changes.Count - max;
         }
         if (d.Note != null) o["note"] = d.Note;
         if (d.Problem != null) o["problem"] = d.Problem;

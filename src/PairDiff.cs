@@ -534,13 +534,13 @@ public static class PairDiff
     static string Name(string? editorId, FormKey key, string plugin) =>
         SafeText.OneLine($"{(editorId is { Length: > 0 } e ? $"{e} [{key}]" : $"[{key}]")} (from {plugin})");
 
-    static string Cut(string s) => s.Length > MaxTextValue ? $"{s[..MaxTextValue]}... ({s.Length - MaxTextValue:N0} more characters)" : s;
-
     static string Count(int n, string one, string? many = null) => $"{n:N0} {(n == 1 ? one : many ?? one + "s")}";
 
-    /// <summary>The report. max: the differences printed at most (0 = all); a longer list says how to see the rest.</summary>
+    /// <summary>The report. max: the differences printed at most (0 = all, and their values whole); a longer list says how to see the rest.</summary>
     public static IEnumerable<string> Lines(PairResult r, int max)
     {
+        var cut = new CutShort(max == 0);
+        string Cut(string s) => cut.Text(s, MaxTextValue);
         yield return $"compare{(r.Skipped != null ? $" the fields other than {r.Skipped}" : "")} (first -> second):";
         yield return $"  first:  {r.Type} {Name(r.FirstEditorId, r.First, r.FirstPlugin)}";
         yield return $"  second: {r.SecondType} {Name(r.SecondEditorId, r.Second, r.SecondPlugin)}";
@@ -564,6 +564,7 @@ public static class PairDiff
             });
         }
         if (hidden > 0) yield return $"    ... and {Count(hidden, "more difference")} (--max 0 or --json lists them all)";
+        if (cut.Values > 0) yield return $"    {cut.Note}";
         foreach (var o in r.OrderOnly) yield return $"  in another order, which the game doesn't mind: {SafeText.OneLine(o)}";
         foreach (var (_, why) in r.NotRead) yield return $"  not compared: {SafeText.OneLine(why)}";
         if (r.HasChildren) yield return "  note: the records under these two (dialogue, scenes, placed objects) are records of their own and aren't compared";
@@ -577,8 +578,9 @@ public static class PairDiff
            : $"NOT COMPARED IN FULL: no difference found in {Count(r.Same, "field")}")
           + (r.NotRead.Count > 0 ? $"; {Count(r.NotRead.Count, "field")} couldn't be read in full" : "");
 
-    public static JsonObject Json(PairResult r)
+    public static JsonObject Json(PairResult r, bool whole = false)
     {
+        string Cap(string s) => whole ? s : TriageDetail.Cap(s);
         static JsonObject Side(string type, FormKey k, string? eid, string plugin) => new() { ["type"] = type, ["formKey"] = k.ToString(), ["editorId"] = eid, ["plugin"] = plugin };
         static JsonArray Texts(IEnumerable<string> l) => new(l.Select(x => (JsonNode)x).ToArray());
         return new JsonObject
@@ -593,7 +595,7 @@ public static class PairDiff
             ["fieldsDiffer"] = Texts(r.Differ.Select(d => d.Field)),
             ["changes"] = new JsonArray(r.Differ.SelectMany(d => d.Changes.Select(c => (JsonNode)new JsonObject
             {
-                ["field"] = d.Field, ["path"] = c.Path, ["kind"] = c.Kind, ["first"] = TriageDetail.Cap(c.First), ["second"] = TriageDetail.Cap(c.Second) + c.Note,
+                ["field"] = d.Field, ["path"] = c.Path, ["kind"] = c.Kind, ["first"] = Cap(c.First), ["second"] = Cap(c.Second) + c.Note,
             })).ToArray()),
             ["scripts"] = new JsonArray(r.Scripts.Select(s => (JsonNode)new JsonObject
             {

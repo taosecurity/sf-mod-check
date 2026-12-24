@@ -88,7 +88,7 @@ public sealed class NavmeshView
 
 public static class Navmeshes
 {
-    /// <summary>NVMI entries JSON lists per record at most.</summary>
+    /// <summary>NVMI entries JSON lists per record at most, unless --max 0 is given (0.37.1).</summary>
     public const int MaxJsonEntries = 5000;
     /// <summary>The largest grid divisor both layouts allow (xEdit's counter, Mutagen's max).</summary>
     public const uint MaxDivisor = 12;
@@ -468,8 +468,9 @@ public static class Navmeshes
         return o;
     }
 
-    public static JsonObject Json(NavmeshView v)
+    internal static JsonObject Json(NavmeshView v, CutShort? cut = null)
     {
+        int max = cut?.All == true ? int.MaxValue : MaxJsonEntries;
         var o = new JsonObject { ["plugin"] = v.Plugin, ["signature"] = v.Sig };
         if (v.PartialWinner != null) o["partialWinner"] = v.PartialWinner;   // 0.32.0: only when an earlier copy was read
         if (v.NotNavmesh != null) o["notNavmesh"] = v.NotNavmesh;
@@ -517,7 +518,7 @@ public static class Navmeshes
             foreach (var x in a.Entries) if (x.Navmesh is { } id) Tally(byFile, id);
             o["entriesByFile"] = ByFile(byFile);
             o["duplicateNavmeshes"] = new JsonArray(Duplicates(a.Entries).Select(x => (JsonNode)x).ToArray());
-            o["entries"] = new JsonArray(a.Entries.Take(MaxJsonEntries).Select(e =>
+            o["entries"] = new JsonArray(a.Entries.Take(max).Select(e =>
             {
                 var j = new JsonObject
                 {
@@ -539,7 +540,7 @@ public static class Navmeshes
                 else j["problem"] = e.Problem;
                 return (JsonNode)j;
             }).ToArray());
-            if (a.Entries.Count > MaxJsonEntries) o["entriesNotShown"] = a.Entries.Count - MaxJsonEntries;
+            if (a.Entries.Count > max) o["entriesNotShown"] = a.Entries.Count - max;
             var other = new JsonObject();
             foreach (var (k, c) in a.Other) other[k] = c;
             o["otherSubrecords"] = other;
