@@ -55,6 +55,8 @@ public sealed class EditPlan
     public bool FixLists, RestoreNames;
     /// <summary>`--persistent on|off <reference>` (0.37.0; PersistentFlag.cs).</summary>
     public List<PersistentEdit> Persistent = new();
+    /// <summary>`--import-text <table>` (0.37.0; TextImport.cs), or null.</summary>
+    public string? ImportText;
 }
 
 /// <summary>What one edit changed, for the report: the edit ("set-light", "set-text"), the record it touched (a
@@ -75,12 +77,18 @@ public sealed record EditChange(string Edit, string? Record, string What)
     public (string Type, string? EditorId, string Old, string New, string Master)? Named { get; init; }
     /// <summary>--persistent: the reference's type and name, its new flag, and the FormKeys of the cells it stands under before and after.</summary>
     public (string Type, string? EditorId, bool Persistent, string OldCell, string NewCell)? Placed { get; init; }
+    /// <summary>--import-text: the record's type and name, the field, which of them (from 1), and its two texts.</summary>
+    public (string Type, string? EditorId, string Field, int Number, string Old, string New)? Translated { get; init; }
 }
 
 /// <summary>One --set-text or new EditorID as made, for the proof: the record's stored FormID in the output, its type, the
 /// field (NAM1, DESC, EDID or FULL) and which of them (from 0), and the bytes written there. --remove adds a topic's list of lines
 /// (TIFL) and its count (TIFC).</summary>
-public sealed record TextTarget(uint OutFormId, string Sig, string Field, int Index, byte[] Bytes);
+public sealed record TextTarget(uint OutFormId, string Sig, string Field, int Index, byte[] Bytes)
+{
+    /// <summary>(--import-text) What Mutagen calls the parts of the record that can hold this field; null for the fields EditProof.MutagenName knows.</summary>
+    public IReadOnlyCollection<string>? Members { get; init; }
+}
 
 public sealed record EditResult(byte[] Output, List<EditChange> Changes)
 {
@@ -107,6 +115,8 @@ public sealed record EditResult(byte[] Output, List<EditChange> Changes)
     internal NameRestore? Names { get; init; }
     /// <summary>--persistent: the references that change, or null.</summary>
     internal PersistentFlag? Persistent { get; init; }
+    /// <summary>--import-text: the texts that change, or null.</summary>
+    internal TextImport? Import { get; init; }
     /// <summary>--drop-master: the records with a new number in a link that Mutagen doesn't list. The diff proof compares them in the files.</summary>
     public IReadOnlySet<RecKey> HiddenLinks { get; init; } = new HashSet<RecKey>();
 }
@@ -143,8 +153,8 @@ public static class PluginEdit
     public static EditResult Apply(byte[] input, string selfName, Func<string, Style?> masterStyle, EditPlan plan,
         string? inputPath = null, Func<string, string?>? masterPath = null, IReadOnlyList<string>? folders = null, IReadOnlyList<BrokenLink>? broken = null)
     {
-        if (!plan.SetLight && plan.Texts.Count == 0 && plan.DropMaster == null && plan.Rename == null && plan.Remove.Count == 0 && plan.AddMasters.Count == 0 && !plan.SortMasters && plan.Compact == null && plan.RenumberFrom == null && plan.Redirects.Count == 0 && !plan.FixLists && !plan.RestoreNames && plan.Persistent.Count == 0)
-            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --add-master, --sort-masters, --compact, --renumber, --set-light, --set-text, --rename-editorids, --restore-names, --fix-lists, --persistent, --redirect or --remove.");
+        if (!plan.SetLight && plan.Texts.Count == 0 && plan.DropMaster == null && plan.Rename == null && plan.Remove.Count == 0 && plan.AddMasters.Count == 0 && !plan.SortMasters && plan.Compact == null && plan.RenumberFrom == null && plan.Redirects.Count == 0 && !plan.FixLists && !plan.RestoreNames && plan.Persistent.Count == 0 && plan.ImportText == null)
+            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --add-master, --sort-masters, --compact, --renumber, --set-light, --set-text, --import-text, --rename-editorids, --restore-names, --fix-lists, --persistent, --redirect or --remove.");
         var h = ReadHeader(input);
         var ids = new IdMap(selfName, h.Style, h.Masters.Select(m => (m, masterStyle(m) ?? Style.Full)));
         var records = Index(input, h.Size);
@@ -236,13 +246,16 @@ public static class PluginEdit
 
         if (plan.RestoreNames) RefuseLocalized(h, selfName, "Change the names");
         var names = !plan.RestoreNames ? null : NameRestore.Plan(input, records, ids, h.Masters, masterPath!, masterStyle);
-        foreach (var (rec, t) in names?.Records.Zip(names.Targets) ?? [])
+        if (plan.ImportText != null) RefuseLocalized(h, selfName, "Change the texts");
+        var import = plan.ImportText == null ? null : TextImport.Plan(plan.ImportText, input, records, ids, h.Masters, inputPath!, masterPath!, masterStyle, folders!);
+        foreach (var (rec, t) in (names?.Records.Zip(names.Targets) ?? []).Concat(import?.Records.Zip(import.Targets) ?? []))
         {
             var before = recordEdits.TryGetValue(rec.Offset, out var c) ? c.Body : null;
             recordEdits[rec.Offset] = new(rec.FormId, b => ReplaceField(before == null ? b : before(b), t.Field, t.Index, t.Bytes));
             texts.Add(t);
         }
         if (names != null) changes.AddRange(names.Changes);
+        if (import != null) changes.AddRange(import.Changes);
 
         foreach (var (topic, lines) in removal?.ShorterTopics ?? [])
         {
@@ -325,7 +338,7 @@ public static class PluginEdit
         if (remastered != null) changes.InsertRange(0, newIds ? FormIdChange.Changes(remastered, plan.Compact, plan.SetLight) : MasterList.Changes(remastered, plan.SortMasters));
         var newNames = EditorIdRenamer.InMessages(renamed);
         if (newIds) newNames = FormIdChange.InMessages(remastered!) is var withIds && newNames is { } renames ? m => renames(withIds(m)) : withIds;
-        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], Removal = removal, Masters = remastered, Redirect = redirect, Lists = lists, Names = names, Persistent = persistent, HiddenLinks = drop?.Hidden ?? [] };
+        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], Removal = removal, Masters = remastered, Redirect = redirect, Lists = lists, Names = names, Persistent = persistent, Import = import, HiddenLinks = drop?.Hidden ?? [] };
     }
 
     /// <summary>Refuses an edit of text in a localized plugin.</summary>

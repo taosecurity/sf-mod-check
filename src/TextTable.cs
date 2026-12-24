@@ -1,0 +1,196 @@
+// The table of texts for translation (0.37.0): `text --export` writes it and `edit --import-text` reads it back.
+// TextPlaces says where each text a player can see is stored: the record, the field and which of those fields it is. TextTable is the file.
+// Design: NOTES.md, "0.37.0", "Step 18".
+using System.Globalization;
+using System.Text;
+using BuildKit;
+using Mutagen.Bethesda.Plugins;
+using SfModCheck.Conflict;
+
+namespace SfModCheck;
+
+/// <summary>One text of a plugin and the field that holds it.</summary>
+/// <param name="Number">which field of this type in the record, from 1</param>
+/// <param name="Data">the field as stored</param>
+/// <param name="Members">what Mutagen calls the parts of the record that hold this text (Name, Responses)</param>
+sealed record TextPlace(RawRecord Rec, FormKey Key, string? EditorId, string Field, int Number, byte[] Data, IReadOnlyCollection<string> Members)
+{
+    public string Text { get; } = TextPlaces.Decode(Data);
+    public (FormKey Key, string Field, int Number) Id => (Key, Field, Number);
+    public string Shown => CopyRecords.Shown(Rec.Sig, EditorId, Key);
+}
+
+static class TextPlaces
+{
+    /// <summary>The fields that hold a text the game translates, and the record types where they do ("" = every type). Each was found by the string ID of an
+    /// official plugin's text, or by the text itself in a mod. Others can hold the same words (a quest alias's name, a note): those aren't texts.</summary>
+    static readonly Dictionary<string, string> Fields = new(StringComparer.Ordinal)
+    {
+        ["FULL"] = "", ["DESC"] = "", ["ATTX"] = "",
+        ["ANAM"] = "AVIF", ["BPTN"] = "BPTD", ["BTXT"] = "TMLM", ["CNAM"] = "BOOK DOOR QUST", ["DATA"] = "GMST", ["DNAM"] = "ALCH GPOF MGEF", ["ENAM"] = "BOOK",
+        ["EPF2"] = "PERK", ["EPFD"] = "PERK", ["FDSL"] = "RACE", ["FMRN"] = "RACE", ["FNAM"] = "BOOK FACT", ["HULL"] = "GBFM", ["INAM"] = "TMLM", ["ISTX"] = "TMLM",
+        ["ITXT"] = "MESG TMLM", ["LNAM"] = "NPC_", ["MNAM"] = "FACT", ["NAM1"] = "INFO", ["NNAM"] = "GPOF GPOG IRES MESG MISC QUST", ["ONAM"] = "AMMO DOOR LVLI LVLN",
+        ["QMDP"] = "QUST", ["QMDS"] = "QUST", ["QMDT"] = "QUST", ["QMSU"] = "QUST", ["RESN"] = "GPOF", ["RNAM"] = "INFO", ["SHRT"] = "NPC_", ["SNAM"] = "RACE",
+        ["UNAM"] = "REFR TMLM", ["VOVS"] = "GPOF", ["WABB"] = "WEAP", ["WNAM"] = "INNR",
+    };
+
+    static bool HoldsText(string sig, string field) => Fields.TryGetValue(field, out var types) && (types == "" || types.Split(' ').Contains(sig));
+
+    static readonly UTF8Encoding Utf8 = new(false, throwOnInvalidBytes: true);
+
+    /// <summary>A stored text. The Creation Kit writes Windows-1252, and some tools write UTF-8; bytes that are valid UTF-8 are read as that.</summary>
+    public static string Decode(byte[] data)
+    {
+        var text = data.AsSpan().TrimEnd((byte)0);
+        try { return Utf8.GetString(text); }
+        catch (DecoderFallbackException) { return ForbiddenText.Cp1252.GetString(text); }
+    }
+
+    /// <summary>Finds the texts of the wanted records that Mutagen lists, each with its field, in the plugin's own order. A text whose field isn't sure is
+    /// in Unsure, as words for the report: another number of the record's text fields hold it than Mutagen lists, or Mutagen can't read it.</summary>
+    /// <param name="file">the plugin's bytes</param>
+    /// <param name="plugin">the same plugin, opened</param>
+    public static (List<TextPlace> Sure, List<string> Unsure) Find(byte[] file, IdMap ids, PluginInfo plugin, Func<RawRecord, FormKey, bool> wanted)
+    {
+        var (sure, unsure) = (new List<(int At, TextPlace Place)>(), new List<string>());
+        var records = new Dictionary<FormKey, RawRecord>();
+        foreach (var r in PluginEdit.Layout(file).Records.Where(r => (r.Flags & Flags.Deleted) == 0))
+            if (PluginEdit.KeyFor(ids, r.FormId) is var key && wanted(r, key)) records[key] = r;
+        var read = new HashSet<FormKey>();
+        List<(string Type, byte[] Data)> FieldsOf(RawRecord r) => Subrecords.Parse(PluginEdit.Body(file, r), out _);
+        static string? EditorId(List<(string Type, byte[] Data)> fields) => fields.Find(f => f.Type == "EDID").Data is { Length: > 1 } e ? Encoding.UTF8.GetString(e).TrimEnd('\0') : null;
+        RecordWalk.Each(plugin, rec =>
+        {
+            if (!records.TryGetValue(rec.FormKey, out var r) || !read.Add(rec.FormKey)) return;
+            int seen = 0, nonEmpty = 0;
+            var texts = TextCommand.Strings(rec, ref seen, ref nonEmpty, unsure.Add);
+            if (texts.Count == 0) return;
+            var fields = FieldsOf(r);
+            var edid = EditorId(fields);
+            var count = new Dictionary<string, int>(StringComparer.Ordinal);
+            // Mutagen reads every text of a plugin as Windows-1252, so the fields are read that way to compare them
+            var held = fields.Select((f, at) => (f.Type, f.Data, At: at, Number: count[f.Type] = count.GetValueOrDefault(f.Type) + 1)).Where(f => HoldsText(r.Sig, f.Type))
+                .ToLookup(f => ForbiddenText.Cp1252.GetString(f.Data).TrimEnd('\0'), StringComparer.Ordinal);
+            foreach (var same in texts.GroupBy(t => t.Text, StringComparer.Ordinal))
+            {
+                var its = held[same.Key].ToList();
+                if (its.Count != same.Count()) { unsure.AddRange(same.Select(t => $"{CopyRecords.Shown(r.Sig, edid, rec.FormKey)} {t.Field}: it isn't sure which field holds this text")); continue; }
+                var members = same.Select(t => TextCommand.TopField(t.Field)).ToHashSet(StringComparer.Ordinal);
+                sure.AddRange(its.Select(f => (f.At, new TextPlace(r, rec.FormKey, edid, f.Type, f.Number, f.Data, members))));
+            }
+        }, (what, e) => Log.Write($"text table: {what} records can't be read: {e.Message}"));
+        foreach (var (key, r) in records.Where(r => !read.Contains(r.Key)))
+            if (FieldsOf(r) is var fields && fields.Count(f => f.Data.Length > 1 && HoldsText(r.Sig, f.Type)) is > 0 and var n)
+                unsure.Add($"{CopyRecords.Shown(r.Sig, EditorId(fields), key)}: Mutagen can't read this record, which has {n} text field{(n == 1 ? "" : "s")}");
+        return ([.. sure.OrderBy(p => p.Place.Rec.Offset).ThenBy(p => p.At).Select(p => p.Place)], unsure);
+    }
+
+    /// <summary>The same for a plugin on disk, with its masters opened by game.</summary>
+    public static (List<TextPlace> Sure, List<string> Unsure) Find(string path, byte[] file, MasterSet game, Func<string, Style?> masterStyle, Func<RawRecord, FormKey, bool> wanted)
+    {
+        var (style, masters, _, _) = PluginEdit.Layout(file);
+        foreach (var m in masters) game.Open(m);   // Mutagen reads a plugin only with all of its masters open
+        using var mod = game.OpenPlugin(path);
+        var name = Path.GetFileName(path);
+        return Find(file, new IdMap(name, style, masters.Select(m => (m, masterStyle(m) ?? Style.Full))), new PluginInfo(0, name, false, masters, mod) { Path = path }, wanted);
+    }
+}
+
+/// <summary>The file: one row for each text, tab-separated, UTF-8 with a BOM, quoted as in a CSV file, so a text with a tab, a quote or a line break stays in its cell.</summary>
+static class TextTable
+{
+    const string Key = "FormKey", Field = "Field", Number = "Number", Original = "Original", Translation = "Translation";
+    static readonly string[] Columns = [Key, "Type", "EditorID", Field, Number, Original, Translation];
+    static readonly string[] Needed = [Key, Field, Number, Original, Translation];
+
+    /// <summary>One row as read.</summary>
+    /// <param name="Line">the line of the file it starts on, from 1</param>
+    public sealed record Row(int Line, string Record, string Field, string Number, string Original, string Translation);
+
+    /// <summary>Writes a new file. An existing one is never replaced: it can hold a translation.</summary>
+    public static void Write(string path, IEnumerable<TextPlace> texts)
+    {
+        var rows = texts.Select(t => new[] { t.Key.ToString(), t.Rec.Sig, t.EditorId ?? "", t.Field, t.Number.ToString(CultureInfo.InvariantCulture), t.Text, "" }).Prepend(Columns);
+        var bytes = Encoding.UTF8.GetBytes("\uFEFF" + string.Concat(rows.Select(r => string.Join('\t', r.Select(Cell)) + "\r\n")));
+        using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+        file.Write(bytes);
+    }
+
+    static string Cell(string text) =>
+        text.IndexOfAny(['\t', '"', '\r', '\n']) >= 0 ? $"\"{text.Replace("\"", "\"\"")}\"" : text;
+
+    /// <summary>Reads a table back, also as a spreadsheet saves it: with tabs, commas or semicolons, in UTF-8 or UTF-16. Throws EditRefusedException.</summary>
+    public static List<Row> Read(string path)
+    {
+        var shown = SafeText.OneLine(path);
+        byte[] bytes;
+        try
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            bytes = new byte[file.Length];
+            file.ReadExactly(bytes);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            throw new EditRefusedException($"The table {shown} can't be read ({SafeText.OneLine(e.Message)}).", "Check the path, and close the program that has the file open.");
+        }
+        string text;
+        try
+        {
+            text = bytes is [0xFF, 0xFE, ..] ? new UnicodeEncoding(false, false, true).GetString(bytes, 2, bytes.Length - 2)
+                : new UTF8Encoding(false, true).GetString(bytes is [0xEF, 0xBB, 0xBF, ..] ? bytes[3..] : bytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            throw new EditRefusedException($"The table {shown} isn't UTF-8 or Unicode text, so its letters can't be told for sure.", "Save it again as UTF-8 (in Excel: \"CSV UTF-8\" or \"Unicode Text\").");
+        }
+        var head = text.Split(['\r', '\n'], 2)[0];
+        var names = new List<string>();
+        var separator = new[] { '\t', ',', ';' }.FirstOrDefault(c => Needed.All((names = head.Split(c).Select(n => n.Trim().Trim('"')).ToList()).Contains));
+        if (separator == default)
+            throw new EditRefusedException($"{shown} isn't a table of texts: its first line has to name the columns {string.Join(", ", Needed)}.", "Write one with `sf-mod-check text <plugin> --export <file>`, and fill in its last column.");
+        var at = Needed.Select(n => names.IndexOf(n)).ToArray();
+        return Parse(text, separator, shown).Skip(1).Where(r => r.Cells.Any(c => c.Length > 0)).Select(r =>
+        {
+            string At(int i) => at[i] < r.Cells.Count ? r.Cells[at[i]] : "";
+            return new Row(r.Line, At(0).Trim(), At(1).Trim(), At(2).Trim(), At(3), At(4));
+        }).ToList();
+    }
+
+    static IEnumerable<(int Line, List<string> Cells)> Parse(string text, char separator, string shown)
+    {
+        int i = 0, line = 1;
+        while (i < text.Length)
+        {
+            var (start, cells) = (line, new List<string>());
+            for (; ; i++)   // steps over the separator
+            {
+                if (i < text.Length && text[i] == '"')
+                {
+                    var (open, cell) = (line, new StringBuilder());
+                    for (i++; ; i++)
+                    {
+                        if (i >= text.Length) throw Broken(open, "a quote mark opens a cell there and none closes it");
+                        if (text[i] == '"' && (++i >= text.Length || text[i] != '"')) break;   // two quote marks are one
+                        if (text[i] == '\n' || text[i] == '\r' && (i + 1 >= text.Length || text[i + 1] != '\n')) line++;
+                        cell.Append(text[i]);
+                    }
+                    if (i < text.Length && text[i] != separator && text[i] is not ('\r' or '\n')) throw Broken(line, "there is text after the quote mark that closes a cell");
+                    cells.Add(cell.ToString());
+                }
+                else
+                {
+                    var from = i;
+                    while (i < text.Length && text[i] != separator && text[i] is not ('\r' or '\n')) i++;
+                    cells.Add(text[from..i]);
+                }
+                if (i >= text.Length || text[i] != separator) break;
+            }
+            if (i < text.Length) i += text[i] == '\r' && i + 1 < text.Length && text[i + 1] == '\n' ? 2 : 1;
+            line++;
+            yield return (start, cells);
+        }
+
+        EditRefusedException Broken(int at, string why) => new($"Line {at} of {shown} can't be read: {why}.", "A cell with a tab, a quote mark or a line break needs quote marks around it, and each quote mark in it is written twice. A spreadsheet does that.");
+    }
+}

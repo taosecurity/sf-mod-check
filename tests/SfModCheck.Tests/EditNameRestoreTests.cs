@@ -168,7 +168,7 @@ public class EditNameRestoreTests
     static byte[] Id(uint id) => BitConverter.GetBytes(id);
 
     /// <summary>Makes a plugin localized: its header's flag, and a Strings folder with this English table. Its FULL fields must hold numbers already.</summary>
-    static void Localize(Game game, string plugin, params (uint Id, byte[] Text)[] texts)
+    internal static void Localize(Game game, string plugin, params (uint Id, byte[] Text)[] texts)
     {
         var path = Path.Combine(game.Data, plugin);
         var bytes = File.ReadAllBytes(path);

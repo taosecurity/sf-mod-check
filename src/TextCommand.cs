@@ -9,6 +9,7 @@
 // a master string the override lacks is listed with no text (0.28.0 step 5).
 // NOTES.md "0.28.0 (Followups)", part (a), has the design.
 // 0.36.1: --lint judges those strings instead of listing them (TextLint.cs).
+// 0.37.0: --export writes every text of the plugin to a table for translation (TextTable.cs), which `edit --import-text` reads.
 // Exit 0 = listed (also when nothing is found), 1 = --lint-fail and a finding, 2 = could not run. Text ends with one RESULT line; --json prints one object.
 using System.Collections;
 using System.Diagnostics;
@@ -31,7 +32,7 @@ public static class TextCommand
     public const string Usage =
         "usage: sf-mod-check text <plugin | archive> [--data <Data folder>] [--masters-dir <folder>]... [--type <SIG>,...]\n" +
         "                         [--lint [--lint-rules <file>] [--lint-only <rule>,...] [--lint-fail] [--max <n>]]\n" +
-        "                         [--json] [--out <file>] [--quiet] [--verbose] [--log <file>]\n" +
+        "                         [--export <new table>] [--json] [--out <file>] [--quiet] [--verbose] [--log <file>]\n" +
         "  Lists every string a player can see that a plugin adds or changes: item, book, message and terminal text, quest\n" +
         "  names and objectives, dialogue, and every other text the game translates. A new record lists all its strings;\n" +
         "  an override lists only the strings it changes, each with the master's text as \"was\" (a string it clears\n" +
@@ -52,6 +53,10 @@ public static class TextCommand
         "  --lint-fail  a finding fails the check (exit 1), for a release script; exit 2 when there is none but\n" +
         "               something couldn't be checked\n" +
         "  --max        with --lint: the most rows of each list (default 100; 0 lists them all); --json is never cut\n" +
+        "  --export     write a table for translation to this new file instead of listing the text: every text of the plugin, also\n" +
+        "               those an override keeps from its master, one row each, with an empty Translation column. Fill that in with a\n" +
+        "               spreadsheet or an editor, and `edit --import-text` puts it into the plugin. The file is tab-separated UTF-8. An\n" +
+        "               existing file is never replaced. One plugin at a time, and not a localized one (its text is in .STRINGS files)\n" +
         "  --json       print one JSON object instead of the text\n" +
         "  --out        write the text (or the JSON) to this file, replacing it, and print only the counts\n" +
         "               (a mod file, a program, an .ini, a loose asset, a link to one, the --log file or a folder is refused)\n" +
@@ -77,6 +82,9 @@ public static class TextCommand
             new("--lint-fail", "A finding fails the check, for a release script.", Accepts.Switch) { Needs = ["--lint"] },
             new("--max", "With --lint, print at most this many rows of each list. 0 prints them all. The JSON is never cut.", Accepts.Integer)
                 { What = "a number of rows (0 = all)", Example = "20", Minimum = 0, Default = $"{DefaultMax}", Needs = ["--lint"] },
+            new(Export, "Write every text of the plugin to this new file, a table with an empty Translation column, instead of listing the text. edit --import-text puts the filled table into the plugin. " +
+                        "An existing file is never replaced, and a localized plugin is refused.", Accepts.File)
+                { What = "a new file name", Example = "MyMod-texts.tsv", ValueName = "new table", Output = true, Excludes = ["--lint", "--out"] },
             new("--json", "Print one JSON object instead of the text.", Accepts.Switch),
             new("--out", "Write the text (or the JSON) to this file, replacing it, and print only the counts. A mod file, a program, an .ini, " +
                          "a loose asset, a link to one, the --log file or a folder is refused.", Accepts.File)
@@ -91,6 +99,7 @@ public static class TextCommand
             new(OutputKind.Json, "stdout") { With = ["--json"] },
             new(OutputKind.Text, "--out") { With = ["--out"] },
             new(OutputKind.Json, "--out") { With = ["--out", "--json"] },
+            new(OutputKind.Tsv, Export) { With = [Export] },
         ],
         ExitCodes =
         [
@@ -99,6 +108,8 @@ public static class TextCommand
             new(2, ExitResult.Failed, "It could not run, or with --lint-fail there is no finding but something couldn't be checked."),
         ],
     };
+
+    const string Export = "--export";
 
     /// <summary>The rows of each list that --lint prints by default (--max changes it).</summary>
     public const int DefaultMax = 100;
@@ -168,7 +179,7 @@ public static class TextCommand
     {
         resultPrinted = false;
         cantWhy = "bad arguments; see the message above";
-        string? target = null, logFile = null, typeArg = null, outFile = null;
+        string? target = null, logFile = null, typeArg = null, outFile = null, exportFile = null;
         bool quiet = false, verbose = false, json = false;
         bool lint = false, lintFail = false;   // 0.36.1: --lint (TextLint.cs)
         string? lintRules = null, lintOnly = null;
@@ -192,6 +203,7 @@ public static class TextCommand
             return null;
         });
         reader.Value("--out", v => { outFile = v; });
+        reader.Value(Export, v => { exportFile = v; });
         reader.Value("--log", v => { logFile = v; });
         reader.Switch("--json", () => json = true);
         reader.Switch("--verbose", () => verbose = true);
@@ -222,6 +234,12 @@ public static class TextCommand
             cantWhy = $"{needsLint} without --lint";
             return 2;
         }
+        if (exportFile != null && (lint ? "--lint" : outFile != null ? "--out" : null) is { } notWithExport)
+        {
+            Console.Error.WriteLine($"{Export} and {notWithExport} don't go in one run: run text once for each.");
+            cantWhy = $"{Export} with {notWithExport}";
+            return 2;
+        }
         HashSet<string>? types = null;
         if (typeArg != null)
         {
@@ -250,6 +268,14 @@ public static class TextCommand
         {
             Console.Error.WriteLine(og.Message);
             cantWhy = og.Why;
+            return 2;
+        }
+        if (exportFile != null && (OutGuard.Problem(exportFile, Export, "a table of texts", "MyMod-texts.tsv")
+                                   ?? (logFile != null ? OutGuard.Same(exportFile, Export, logFile, "the --log file", "MyMod-texts.tsv") : null)
+                                   ?? (File.Exists(exportFile) ? ($"{Export} {SafeText.OneLine(exportFile)} exists already, and it can hold a translation: give a new file name, or move the old file away first.", $"the {Export} file exists already") : null)) is { } eg)
+        {
+            Console.Error.WriteLine(eg.Item1);
+            cantWhy = eg.Item2;
             return 2;
         }
         var pluginArg = new[] { "--plugin", target };
@@ -288,6 +314,17 @@ public static class TextCommand
                 Console.Error.WriteLine($"can't open {string.Join(", ", wanted.Select(SafeText.OneLine))}: {string.Join("; ", lo.Problems.Select(SafeText.OneLine))}");
                 Log.Write("stopped: no wanted plugin opened");
                 return 2;
+            }
+            if (exportFile != null)
+            {
+                var stop = targets.Count > 1 ? ($"{SafeText.OneLine(target)} holds {targets.Count} plugins, and a table is for one: unpack it, and run text {Export} on each plugin.", "more than one plugin to export")
+                    : IsLocalized(targets[0]) ? ($"{SafeText.OneLine(targets[0].FileName)} is localized: its text is in Strings\\{SafeText.OneLine(Path.GetFileNameWithoutExtension(targets[0].FileName))}_<language>.STRINGS, .DLSTRINGS and .ILSTRINGS, not in the plugin. Translate those files instead, for example with a strings editor.", "the plugin is localized")
+                    : ((string Message, string Why)?)null;
+                if (stop is { } s) { Console.Error.WriteLine(s.Message); cantWhy = s.Why; return 2; }
+                foreach (var l in lo.ProblemLines) if (!quiet && !json) Console.Error.WriteLine($"note: {l}");
+                if (!WriteTable(targets[0], lo, types, exportFile, json, version, out resultPrinted, out cantWhy)) return 2;
+                Log.Write($"exit code 0, {sw.Elapsed.TotalSeconds:F1} s");
+                return 0;
             }
             var archiveName = input.PluginArchive is { } arc ? Path.GetFileName(arc) : null;
             var all = new List<PluginText>();
@@ -348,6 +385,45 @@ public static class TextCommand
             return code;
         }
         finally { foreach (var p in lo.Plugins) p.Mod.Dispose(); }
+    }
+
+    /// <summary>--export: writes the table and prints the result. False with the reason when the file can't be written.</summary>
+    static bool WriteTable(PluginInfo t, LoadOrderSetup lo, HashSet<string>? types, string path, bool json, string version, out bool printed, out string why)
+    {
+        Analyzer.Where = $"finding the texts of {t.FileName}";
+        (printed, why) = (false, $"the {Export} file can't be written");
+        var bytes = File.ReadAllBytes(t.Path);
+        var masters = lo.Plugins.ToDictionary(p => p.FileName, p => RawHeader.Read(p.Path)?.Style ?? Style.Full, StringComparer.OrdinalIgnoreCase);
+        var ids = new IdMap(t.FileName, PluginEdit.Layout(bytes).Style, t.Masters.Select(m => (m, masters.GetValueOrDefault(m, Style.Full))));
+        var (texts, unsure) = TextPlaces.Find(bytes, ids, t, (r, _) => types?.Contains(r.Sig) != false);
+        texts = [.. texts.OrderBy(p => p.Rec.Sig, StringComparer.Ordinal)];   // by type as in the list, each type in the plugin's own order
+        try { TextTable.Write(path, texts); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            Console.Error.WriteLine($"can't write {SafeText.OneLine(path)}: {SafeText.OneLine(e.Message)}");
+            return false;
+        }
+        var full = Path.GetFullPath(path);
+        int records = texts.Select(p => p.Rec.Offset).Distinct().Count();
+        foreach (var u in unsure) Log.Write($"text: not exported: {u}");
+        printed = true;
+        if (json)
+            Console.WriteLine(new JsonObject
+            {
+                ["tool"] = "sf-mod-check text", ["version"] = version, ["result"] = "done", ["plugin"] = t.FileName, ["export"] = full,
+                ["texts"] = texts.Count, ["records"] = records,
+                ["notExported"] = new JsonArray(unsure.Select(u => (JsonNode)u).ToArray()),
+                ["loadOrderProblems"] = new JsonArray(lo.Problems.Select(p => (JsonNode)p).ToArray()),
+                ["recordsNotRead"] = new JsonArray(lo.NotRead.Select(p => (JsonNode)p).ToArray()),
+            }.ToJsonString(Indented));
+        else
+        {
+            Console.WriteLine($"Wrote {SafeText.OneLine(full)}: {Plural(texts.Count, "text", "texts")} in {Plural(records, "record", "records")}. Fill in its Translation column, then run: sf-mod-check edit <plugin> --out <new plugin> {TextImport.Option} <table>");
+            foreach (var u in unsure.Take(LongList.Listed)) Console.WriteLine($"WARNING: not exported: {SafeText.OneLine(u)}");
+            if (unsure.Count > LongList.Listed) Console.WriteLine($"  and {unsure.Count - LongList.Listed} more (--json or --log names every one)");
+            Console.WriteLine($"RESULT: text: exported {Plural(texts.Count, "text", "texts")} in {Plural(records, "record", "records")} of {SafeText.OneLine(t.FileName)}{(unsure.Count > 0 ? $"; WARNING: {unsure.Count} not exported" : "")}");
+        }
+        return true;
     }
 
     static string Plural(int n, string one, string many) => n == 1 ? $"{n} {one}" : $"{n} {many}";
@@ -510,7 +586,7 @@ public static class TextCommand
     static readonly System.Text.RegularExpressions.Regex ListIndex = new(@"\[\d+\]", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>A string path's record field: Stages[0].LogEntries[1].Entry is Stages.</summary>
-    static string TopField(string field) => field.IndexOfAny(['.', '[']) is var i and >= 0 ? field[..i] : field;
+    internal static string TopField(string field) => field.IndexOfAny(['.', '[']) is var i and >= 0 ? field[..i] : field;
 
     /// <summary>The strings an override changes against its master's (0.28.0 code review round 1). Strings are grouped
     /// by their path with the list indexes taken out (MenuButtons[].Text), and in a group a text the master has too is

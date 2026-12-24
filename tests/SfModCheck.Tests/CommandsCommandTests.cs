@@ -146,7 +146,8 @@ public class CommandsCommandTests
             "check" => string.Join("\n", MainHelp().Where(h => h.Name == "check").Select(h => h.Line)),   // its help is the whole tool's
             // ba2 list and ba2 extract share one help text: the options are the ones on the command's own usage line
             "ba2 list" or "ba2 extract" => stdout.Split('\n').Single(l => l.Contains($"sf-mod-check {name} <")),
-            "edit" => stdout.Replace("`find --full`", ""),   // another command's option, named as such
+            "edit" => stdout.Replace("`find --full`", "").Replace("`text --export`", ""),   // another command's option, named as such
+            "text" => stdout.Replace("`edit --import-text`", ""),
             _ => stdout,
         };
         Assert.Equal(CommandTable.All.Single(c => c.Name == name).Options.Select(o => o.Name).Order(StringComparer.Ordinal), OptionsIn(help));

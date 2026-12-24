@@ -28,7 +28,7 @@ public sealed class EditOutcome
     public List<string> Warnings { get; init; } = [];
     /// <summary>Every warning of the run.</summary>
     public IEnumerable<string> AllWarnings =>
-        [.. Warnings, .. Edit.Links.Select(l => l.ToString()), .. Edit.IdWarnings, .. Edit.Removal?.LossWarning() is { } loss ? [loss] : Array.Empty<string>(), .. Edit.Removal?.Unread.Select(u => u.ToString()) ?? [], .. Edit.Redirect?.Left.Select(l => l.ToString()) ?? [], .. Edit.Names?.Left.Select(l => l.ToString()) ?? [], .. Edit.Persistent?.Left.Select(l => l.ToString()) ?? []];
+        [.. Warnings, .. Edit.Links.Select(l => l.ToString()), .. Edit.IdWarnings, .. Edit.Removal?.LossWarning() is { } loss ? [loss] : Array.Empty<string>(), .. Edit.Removal?.Unread.Select(u => u.ToString()) ?? [], .. Edit.Redirect?.Left.Select(l => l.ToString()) ?? [], .. Edit.Names?.Left.Select(l => l.ToString()) ?? [], .. Edit.Persistent?.Left.Select(l => l.ToString()) ?? [], .. Edit.Import?.Warning is { } stored ? [stored] : Array.Empty<string>()];
     /// <summary>The first proof that failed, or null.</summary>
     public ProofResult? Failed => Proof.FirstOrDefault(p => !p.Passed);
 }
@@ -57,7 +57,7 @@ public sealed class DiffAllowance
     /// <summary>(copy --into) Records the new file holds besides the input's: exactly these. The header's count of interior
     /// cells may change with them (the copies proof checks it).</summary>
     public HashSet<RecKey> Added { get; } = [];
-    /// <summary>edit --set-text, --rename-editorids and --restore-names: the records whose text field, EditorID or name changes, as written.</summary>
+    /// <summary>edit --set-text, --import-text, --rename-editorids and --restore-names: the records whose text field, EditorID or name changes, as written.</summary>
     public IReadOnlyList<TextTarget> Texts { get; init; } = [];
     /// <summary>Records removed, each with why (clean: "ITM", edit: "--remove"). The records the new file lacks must be exactly these.</summary>
     public Dictionary<RecKey, string> Removed { get; } = [];
@@ -257,10 +257,10 @@ public static class EditProof
                 ProofResult Diff(string file)
                 {
                     var diff = DiffProof(readFrom, file, allow, find);
-                    if (diff.Passed && (result.Names != null || result.Persistent != null))
+                    if (diff.Passed && (result.Names != null || result.Persistent != null || result.Import != null))
                     {
                         using var game = DataFolder.MastersFor(pluginDir, masterOnly);
-                        if ((result.Names?.Problem(file, game) ?? result.Persistent?.Problem(file, result.Texts, game)) is { } other) return new("diff", false, other);
+                        if ((result.Names?.Problem(file, game) ?? result.Persistent?.Problem(file, result.Texts, game) ?? result.Import?.Problem(file, game, StyleOf)) is { } other) return new("diff", false, other);
                     }
                     return diff.Passed && result.Masters is { Moves: true } m && CopyProof.Renumbered(m, file, x => RawHeader.Read(find(x)!)!.Style, result.Texts) is { } wrong ? new("diff", false, wrong) : diff;
                 }
@@ -295,7 +295,8 @@ public static class EditProof
         }
     }
 
-    /// <summary>What Mutagen calls the field of a target.</summary>
+    /// <summary>What Mutagen calls the field of a target. A field of --import-text can be in more than one part of a record.</summary>
+    static IEnumerable<string> MutagenNames(TextTarget t) => t.Members ?? [MutagenName(t)];
     internal static string MutagenName(TextTarget t) => t.Field switch { "EDID" => "EditorID", "NAM1" => "Responses", "TIFL" => "TopicInfoList", "TIFC" => "TIFC",
         "FULL" => t.Sig switch { "REFR" => "MapMarker", "GBFM" or "PNDT" or "STDT" => "Components", _ => "Name" }, _ => "Description" };
 
@@ -372,7 +373,7 @@ public static class EditProof
             {
                 seen.Add(c.Key);
                 if (c.NotCompared != null) return new("diff", false, $"{Shown(c.Key, c.New, self)}: {c.NotCompared}");
-                var allowed = t.Select(MutagenName).ToList();
+                var allowed = t.SelectMany(MutagenNames).ToList();
                 if (c.Fields.FirstOrDefault(f => !allowed.Contains(f)) is { } other)
                     return new("diff", false, $"{Shown(c.Key, c.New, self)} changed in {other}, not only its {(allowed is ["EditorID"] ? "EditorID" : allowed.Contains("TIFC") ? "list of lines" : "text")}");
                 if (RawTextProblem(oldBytes, c.Old, newBytes, c.New, t, allow.Renumbering) is { } why)
@@ -492,11 +493,12 @@ public static class EditProof
         var b = Fields(newFile, n.Offset);
         if (a == null || b == null) return "its fields can't be read";
         if (a.Count != b.Count) return $"it has {b.Count} fields, the input {a.Count}";
-        var seen = targets.ToDictionary(t => t.Field, _ => 0);
+        var seen = new Dictionary<string, int>(StringComparer.Ordinal);
         for (int i = 0; i < a.Count; i++)
         {
             if (a[i].Type != b[i].Type) return $"field {i + 1} is {b[i].Type}, the input's {a[i].Type}";
-            if (targets.Find(x => x.Field == b[i].Type) is { } t && seen[t.Field]++ == t.Index)
+            int nth = seen[b[i].Type] = seen.GetValueOrDefault(b[i].Type, -1) + 1;
+            if (targets.Find(x => x.Field == b[i].Type && x.Index == nth) is { } t)
             {
                 if (!b[i].Data.AsSpan().SequenceEqual(t.Bytes)) return $"its {t.Field} doesn't hold the {(t.Field.StartsWith("TIF", StringComparison.Ordinal) ? "lines that stay" : "new text as written")}";
                 continue;
