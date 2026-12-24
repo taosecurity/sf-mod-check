@@ -20,11 +20,14 @@ public sealed class ScriptProperties(ScriptProperties.Lookup look, Func<string, 
     public const string Rule = "script-property";
     static readonly StringComparer NoCase = StringComparer.OrdinalIgnoreCase;
 
-    /// <summary>What the check asks about other records. SigOf: the record type a link leads to (null: no such record).
+    /// <summary>What the check asks about other records. Self: the plugin. SigOf: the record type a link leads to (null: no such record).
     /// Quest: a quest with its aliases. Copies: the copies of a record in the masters, the newest first. Record: any
     /// record whose scripts can be read (null: it can't be told).</summary>
-    public sealed record Lookup(Func<FormKey, string?> SigOf, Func<FormKey, IQuestGetter?> Quest,
+    public sealed record Lookup(ModKey Self, Func<FormKey, string?> SigOf, Func<FormKey, IQuestGetter?> Quest,
         Func<IMajorRecordGetter, IEnumerable<IMajorRecordGetter>> Copies, Func<FormKey, IMajorRecordGetter?> Record);
+
+    // the plugin's own records have no copy in a master, and looking for one makes Mutagen index every such record of the game
+    IEnumerable<IMajorRecordGetter> Copies(IMajorRecordGetter rec) => rec.FormKey.ModKey == look.Self ? [] : look.Copies(rec);
 
     IMajorRecordGetter? Base(IMajorRecordGetter placed) => look.Record(placed is IPlacedObjectGetter o ? o.Base.FormKey : ((IPlacedNpcGetter)placed).Base.FormKey);
 
@@ -182,7 +185,7 @@ public sealed class ScriptProperties(ScriptProperties.Lookup look, Func<string, 
             if (AliasTypes(q).FirstOrDefault(a => a.Id == o.Alias).Type is not { } aliasType) return (Fits.No, $"{what}, which that quest doesn't have");
             have = aliasType;
             what += $" ({have})";
-            carried = () => (look.Copies(q).Prepend(q).OfType<IQuestGetter>().SelectMany(c => c.VirtualMachineAdapter?.Aliases ?? [])
+            carried = () => (Copies(q).Prepend(q).OfType<IQuestGetter>().SelectMany(c => c.VirtualMachineAdapter?.Aliases ?? [])
                 .Where(a => a.Property.Alias == o.Alias).SelectMany(a => a.Scripts).Select(s => s.Name).ToList(), "");
         }
         else
@@ -248,7 +251,7 @@ public sealed class ScriptProperties(ScriptProperties.Lookup look, Func<string, 
     {
         yield return rec;
         if (!Rules.IsPartial(rec)) yield break;
-        foreach (var c in look.Copies(rec)) { yield return c; if (!Rules.IsPartial(c)) yield break; }
+        foreach (var c in Copies(rec)) { yield return c; if (!Rules.IsPartial(c)) yield break; }
     }
 
     static bool Counts(IScriptEntryGetter s) => !string.IsNullOrWhiteSpace(s.Name) && s.Flags is ScriptEntry.Flag.Local or ScriptEntry.Flag.Inherited;
@@ -288,7 +291,7 @@ public sealed class ScriptProperties(ScriptProperties.Lookup look, Func<string, 
                 // the master's copy of an overridden record, looked up only for a problem
                 bool Same(Func<IScriptEntryGetter, bool> alike)
                 {
-                    under ??= look.Copies(rec).Take(1).SelectMany(ScriptStructLinks.Entries).ToList();
+                    under ??= Copies(rec).Take(1).SelectMany(ScriptStructLinks.Entries).ToList();
                     if (Under(under) is not { } u || !alike(u)) return false;
                     inherited++;
                     return true;

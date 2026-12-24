@@ -3,6 +3,7 @@
 using BuildKit;
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
+using Mutagen.Bethesda.Plugins.Records;
 using Mutagen.Bethesda.Starfield;
 using Noggog;
 using Xunit;
@@ -272,6 +273,29 @@ public class ScriptPropertyTests
         // a problem the override adds is reported, and only that one
         var f = Assert.Single(OnMaster(s, Under, (m, under) => Copy(m, under).VirtualMachineAdapter!.Scripts[0].Properties.Add(new ScriptIntProperty { Name = "New" })));
         Assert.EndsWith("value out: New", f.Text);
+    }
+
+    // Finding a placed object in the masters makes Mutagen index every one of the game's (2 GB more memory on a large mod).
+    [Fact]
+    public void The_masters_are_not_asked_for_a_copy_of_the_plugins_own_record()
+    {
+        var pex = Pex.Read(Script(Main, "MiscObject", [Auto("Needed", "Keyword", mandatory: true)]), Main);
+        var m = new StarfieldMod(ModKey.FromFileName("own.esm"), StarfieldRelease.Starfield);
+        var asked = new List<FormKey>();
+        List<string> Run(IMajorRecordGetter rec)
+        {
+            var lines = new List<string>();
+            new ScriptProperties(new(m.ModKey, _ => null, _ => null, r => { asked.Add(r.FormKey); return []; }, _ => null),
+                s => s == Main ? (pex, null) : (null, "not found")).Check([rec], false, r => r.EditorID!, (severity, rule, text) => lines.Add($"{severity} {text}"));
+            return lines;
+        }
+        var own = AddItem(m, "SFM_Own", Entry(Main));
+        Assert.Contains("Mandatory, but with no value: Needed", Assert.Single(Run(own)));
+        Assert.Empty(asked);
+        var theirs = new MiscItem(new FormKey(ModKey.FromFileName("master.esm"), 0x801), StarfieldRelease.Starfield) { EditorID = "SFM_Theirs", VirtualMachineAdapter = new VirtualMachineAdapter() };
+        theirs.VirtualMachineAdapter.Scripts.Add(Entry(Main));
+        Assert.Single(Run(theirs));
+        Assert.Equal([theirs.FormKey], asked);
     }
 
     [Fact]

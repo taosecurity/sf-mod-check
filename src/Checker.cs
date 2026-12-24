@@ -707,7 +707,7 @@ public static class Checker
                 foreach (var rec in records) own.TryAdd(rec.FormKey, rec);
                 IEnumerable<IMajorRecordGetter> Copies(IMajorRecordGetter rec) =>
                     game.LinkCache.ResolveAll(rec.FormKey, rec.Registration.GetterType).Where(c => !ReferenceEquals(c, rec));
-                new ScriptProperties(new(
+                new ScriptProperties(new(selfKey,
                     fk => found.GetValueOrDefault(K(fk))?.Sig, QuestOf, Copies,
                     // a master's placed objects aren't looked up: finding one makes Mutagen index every such record of the game
                     fk => own.GetValueOrDefault(fk) ?? (found.GetValueOrDefault(K(fk))?.Sig is { } sig && sig is not ("REFR" or "ACHR") && GetterOf(sig) is { } type
