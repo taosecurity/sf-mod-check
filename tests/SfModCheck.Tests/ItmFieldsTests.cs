@@ -183,6 +183,37 @@ public class ItmFieldsTests
         Assert.Equal(["B_Misc"], Itms(game, "Late.esm", "Base.esm", "Extra.esm", "Early.esm", "Late.esm"));
     }
 
+    /// <summary>Bytes that only look like the number of Early.esm's record in Early.esm and Extra.esm's in Late.esm: the end of a leveled
+    /// list's link with the count after it, the end of a script property's name with its type, and an NPC's flags.</summary>
+    [Theory]
+    [InlineData("LVLO")]
+    [InlineData("VMAD")]
+    [InlineData("ACBS")]
+    public void Bytes_across_two_values_are_no_other_record(string sig)
+    {
+        using var game = new Game();
+        var early = ModKey.FromFileName("Early.esm");
+        void Records(PatchLinksTests.Builder b)
+        {
+            b.Fill(4);
+            var key = new FormKey(early, 0x900);
+            if (sig == "LVLO")
+                b.Mod.LeveledItems.Add(new LeveledItem(key, StarfieldRelease.Starfield) { EditorID = "E_Record",
+                    Entries = [new LeveledItemEntry { Level = 1, Count = 1, Reference = new FormLink<IItemGetter>(new FormKey(ModKey.FromFileName("Base.esm"), 0x0801CD)) }] });
+            else if (sig == "ACBS") b.Mod.Npcs.Add(new Npc(key, StarfieldRelease.Starfield) { EditorID = "E_Record" });
+            else
+                b.Mod.MiscItems.Add(new MiscItem(key, StarfieldRelease.Starfield) { EditorID = "E_Record", VirtualMachineAdapter = new VirtualMachineAdapter { Scripts = [
+                    new ScriptEntry { Name = "S", Properties = [new ScriptObjectProperty { Name = "EnemyType", Flags = ScriptProperty.Flag.Edited, Object = Early(0x800).FormKey.ToLink<IStarfieldMajorRecordGetter>() }] }] } });
+        }
+        (string, string, Func<uint, byte[]>)[] bytes = sig == "ACBS" ? [("E_Record", sig, _ => [.. new byte[11], .. Id(0x01000801), 0])] : [];
+        game.Mod("Extra.esm", PluginStyle.Full, b => b.Fill(4));
+        game.Mod("Early.esm", PluginStyle.Full, b => { Records(b); b.Mod.Keywords.Add(new Keyword(new FormKey(early, 0x016570), StarfieldRelease.Starfield) { EditorID = "E_Far" }); }, null, bytes);
+        game.Mod("Late.esm", PluginStyle.Full, Records, ["Extra.esm", "Early.esm"], bytes);
+        var number = Convert.ToHexString(Id(sig == "VMAD" ? 0x01016570u : 0x01000801u));
+        foreach (var plugin in new[] { "Early.esm", "Late.esm" }) Assert.Contains(number, Hex(Path.Combine(game.Data, plugin), "E_Record", sig));
+        Assert.Equal(["E_Record"], Itms(game, "Late.esm", "Base.esm", "Extra.esm", "Early.esm", "Late.esm"));
+    }
+
     /// <summary>0.5001 is 3F000800 as bytes, which reads as the first record of whichever plugin holds it. It is no link.</summary>
     [Fact]
     public void A_float_in_such_a_field_isnt_taken_for_a_link()

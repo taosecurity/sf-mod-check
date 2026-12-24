@@ -5,7 +5,8 @@
 // diff (Between) and find --versions (Find) use the same compare since 0.37.0, and since then it covers the two fields Mutagen
 // reads in part (ReadInPart).
 // 0.37.1: Mutagen keeps some links as plain bytes (a ship arrival's XSAD, a destructible's DSDL, reflection data), and the same number
-// under two master lists can be two records. So an override's known fields are searched for such a number (OtherRecord).
+// under two master lists can be two records. So an override's known fields are searched for such a number (OtherRecord). It doesn't
+// count where it is only part of a link Mutagen does read, or in a field that holds no link kept as bytes (NoBytesLink).
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Cache;
@@ -99,11 +100,12 @@ static class ItmFields
         }
         foreach (var sig in ReadInPart.Except(unknown))
             if (InPart(sig, Of(Holder(sig).Records[fk], sig), Of(mine, sig)) is { } part) changed.Add(part);
-        foreach (var sig in mine.Fields.Select(f => f.Sig).Distinct().Except(unknown))
+        var listed = new Lazy<HashSet<(string, uint)>>(() => Listed(c.Master));
+        foreach (var sig in mine.Fields.Select(f => f.Sig).Distinct().Except(unknown).Except(NoBytesLink))
         {
             var from = Holder(sig);
             var (a, b) = (Of(from.Records[fk], sig), Of(mine, sig));
-            if (a.Count == b.Count && a.Zip(b).Select(p => OtherRecord(p.First, from, p.Second, self)).FirstOrDefault(o => o != null) is { } other)
+            if (a.Count == b.Count && a.Zip(b).Select(p => OtherRecord(p.First, from, p.Second, self, listed)).FirstOrDefault(o => o != null) is { } other)
                 changed.Add((sig, other.From, other.To));
         }
         return changed;
@@ -218,7 +220,8 @@ static class ItmFields
 
     /// <summary>The records that the first link stored as the same number in two plugins means in each, when they aren't the same one.
     /// The number has to be an existing record's in the master version, or a value that is no link would count.</summary>
-    static (string From, string To)? OtherRecord(byte[] a, LinkPlaces.Source from, byte[] b, LinkPlaces.Source other)
+    /// <param name="listed">the links Mutagen reads in the master version. A number that overlaps one is made of its bytes and the next value's</param>
+    static (string From, string To)? OtherRecord(byte[] a, LinkPlaces.Source from, byte[] b, LinkPlaces.Source other, Lazy<HashSet<(string, uint)>> listed)
     {
         if (a.Length != b.Length) return null;
         for (int i = 0; i + 4 <= a.Length; i++)
@@ -226,11 +229,28 @@ static class ItmFields
             var number = LinkPlaces.U32(a, i);
             if (number != LinkPlaces.U32(b, i)) continue;
             var (p, q) = (from.Decode(number), other.Decode(number));
-            if (!p.File.Equals(q.File, StringComparison.OrdinalIgnoreCase) && from.MayBeLink(number)) return (Shown(p), Shown(q));
+            if (!p.File.Equals(q.File, StringComparison.OrdinalIgnoreCase) && from.MayBeLink(number) && !InListed(i)) return (Shown(p), Shown(q));
         }
         return null;
 
+        bool InListed(int at) => Enumerable.Range(at - 3, 7).Any(s => s != at && s >= 0 && s + 4 <= a.Length
+            && from.Decode(LinkPlaces.U32(a, s)) is { Local: >= LinkPlaces.FirstModId } r && listed.Value.Contains((r.File.ToUpperInvariant(), r.Local)));
+
         static string Shown((string File, uint Local) record) => $"{record.Local:X6}:{SafeText.OneLine(record.File)}";
+    }
+
+    /// <summary>Fields whose links Mutagen reads (VMAD) or that have none (ACBS). Text, levels and flags in them can look like a FormID.</summary>
+    static readonly string[] NoBytesLink = ["VMAD", "ACBS"];
+
+    /// <summary>The links Mutagen reads in a record; none when it can't list them, and then every number counts.</summary>
+    static HashSet<(string, uint)> Listed(IMajorRecordGetter r)
+    {
+        try { return r.EnumerateFormLinks(iterateNestedRecords: false).Where(l => !l.IsNull).Select(l => (l.FormKey.ModKey.FileName.String.ToUpperInvariant(), l.FormKey.ID)).ToHashSet(); }
+        catch (Exception e) when (Fatal.Recoverable(e))
+        {
+            Log.Write($"itm: the links of {r.FormKey} can't be listed: {SafeText.OneLine(e.Message)}");
+            return [];
+        }
     }
 
     /// <summary>A plugin and its open masters, for Find.</summary>
