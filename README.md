@@ -1820,8 +1820,19 @@ scene windows (0.24.0). It reads your load order and changes nothing.
   The note is the stage's log entry text ("(none)" if empty). "Set by" lists the lines, scene actions, fragments and
   scripts that set it ("nothing found" if none). "Needed by" lists "after: <scene>, part N" or "before: <scene>, part N"
   from the conditions ("nothing" if none). A stage that something sets but the quest doesn't have is listed with the
-  note "(no such stage)".
-- `--plugin <file>`: read only that plugin and its masters, and show only the scenes it adds or overrides.
+  note "(no such stage)". An official plugin's quest gets no table, and with `--plugin` neither does a master's quest.
+  Since 0.37.1 a remark says so when such a quest has stages and its scenes are shown, and how to see them.
+- `--plugin <file>`: read only that plugin and its masters, and show only the scenes it adds or overrides. For a quest
+  or NPC of a master, that can be no scene at all. Since 0.37.1 a remark says how many scenes are left out and names the
+  file to give to `--plugin` instead (with `--out`, stderr has these remarks too):
+
+      > sf-mod-check scenes ScQuest --plugin AddScene.esm
+      ...
+      ## Remarks
+
+      - 4 of the 5 scenes of ScQuest are left out: --plugin shows only scenes added or changed by AddScene.esm. To see them, give --plugin the file that adds them: ScBase.esm (4).
+      - No stage table for ScQuest: ScBase.esm adds the quest, and --plugin covers only quests added by AddScene.esm. For its stages, give --plugin the file ScBase.esm.
+
 - `--max <n>`: show at most n scenes (default 50; `--max 0` shows all). The problems and the stage table always cover
   every scene picked, not only the ones shown.
 - `--out <file.md>`: write the tree to a Markdown file and print only a "Wrote ..." line with the counts, then the RESULT line. It can't be

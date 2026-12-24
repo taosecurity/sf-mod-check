@@ -32,7 +32,8 @@ public static class ScenesCommand
         "  no scene uses. Last comes a table of each quest's stages: the author's note, what sets it and what needs it.\n" +
         "  The NPC or quest  an EditorID (letter case ignored), a FormKey (000803:MyMod.esm) or a console FormID\n" +
         "                    (an EditorID of exactly 8 hex digits: put eid: before it, as eid:00005788)\n" +
-        "  --plugin     read only this plugin (or a .zip, .7z or .rar of plugins) and its masters, and show only the scenes the plugin adds or changes\n" +
+        "  --plugin     read only this plugin (or a .zip, .7z or .rar of plugins) and its masters, and show only the scenes the plugin adds or changes;\n" +
+        "               for a master's quest or NPC, a remark names the master to give instead\n" +
         "  --hub        the talk menu scene (EditorID or FormKey), when the one found by counting jumps is wrong\n" +
         "  --out        write the tree to this Markdown file and print only the counts (a mod file, a link to one, the --log file, a file stream or a folder is refused)\n" +
         "  --max        show at most this many scenes (default 50; 0 shows them all); the problems and stages are always complete\n" +
@@ -289,19 +290,25 @@ public static class ScenesCommand
                 picked = tree.ForQuest(targetKey);
                 foreach (var s in picked) Log.Write($"scenes: picked {tree.Name(s.Key, typeof(ISceneGetter))}: a scene of the quest");
             }
+            var scope = new List<string>();   // 0.37.1: what --plugin leaves out, and which file has it
             if (targetFile != null)
             {
                 var ownScenes = lo.Plugins.Where(p => targetFile.Contains(p.FileName))
                     .SelectMany(p => p.Mod.EnumerateMajorRecords<ISceneGetter>().Select(s => s.FormKey)).ToHashSet();
                 int before = picked.Count;
+                var others = picked.Where(s => !ownScenes.Contains(s.Key)).ToList();
                 picked = picked.Where(s => ownScenes.Contains(s.Key)).ToList();
                 Log.Write($"scenes: --plugin: {picked.Count} of {before} scenes are {string.Join(", ", targetFile)}'s own or changed by it");
+                if (others.Count > 0) scope.Add(LeftOutRemark(others, before, targetName, targetFile));
             }
             Log.Write($"scenes: {picked.Count} scenes picked in {pickSw.Elapsed.TotalSeconds:F1} s");
 
             // the rules and the stage table: the plugins in scope get their setter table (scripts read on demand)
             var checkSw = Stopwatch.StartNew();
-            var check = tree.Check(picked, PluginsOf(lo, input, targetFile));
+            var pluginsOf = PluginsOf(lo, input, targetFile);
+            var check = tree.Check(picked, pluginsOf);
+            scope.AddRange(NoStagesRemarks(picked, tree, pluginsOf, targetFile));
+            tree.Remarks.AddRange(scope);
             Log.Write($"scenes: rules and stage table in {checkSw.Elapsed.TotalSeconds:F1} s");
 
             int limit = max == 0 ? int.MaxValue : max;
@@ -316,7 +323,8 @@ public static class ScenesCommand
                 Console.WriteLine(Json(version, q, source, isNpc, targetKey, targetName, tree, shown, skipNpc, check, index, counts));
             else
             {
-                var md = Markdown(tree, isNpc, targetName, shown, picked.Count, skipNpc, check);
+                var md = Markdown(tree, isNpc, targetName, shown, picked.Count, skipNpc, check,
+                    scope.Count > 0 && picked.Count == 0 ? $"None of this {(isNpc ? "NPC" : "quest")}'s scenes is added or changed by {Files(targetFile!)}." : null);
                 if (outFile != null)
                 {
                     try { File.WriteAllText(outFile, md, new UTF8Encoding(false)); }
@@ -327,6 +335,7 @@ public static class ScenesCommand
                         cantWhy = "the --out file can't be written";
                         return 2;
                     }
+                    foreach (var r in scope) Console.Error.WriteLine($"note: {r}");   // the tree is in the file, so say it here too
                     Console.WriteLine($"Wrote {SafeText.OneLine(Path.GetFullPath(outFile))}: {counts.Shown} of {counts.Scenes} scene(s), {check.Problems.Count} problem(s), {check.Stages.Count} stage row(s).");
                 }
                 else Console.Write(md);
@@ -339,6 +348,36 @@ public static class ScenesCommand
         {
             Analyzer.MaxManagedBytes = oldLimit;
             foreach (var p in lo.Plugins) p.Mod.Dispose();
+        }
+    }
+
+    static string Files(IEnumerable<string> files) => string.Join(", ", files.Select(f => SafeText.OneLine(f)));
+
+    /// <summary>0.37.1: the scenes --plugin leaves out, and the files that add them (such a file loads its own masters, so
+    /// --plugin with it shows them).</summary>
+    static string LeftOutRemark(List<SceneNode> others, int all, string name, HashSet<string> targetFile)
+    {
+        var from = others.GroupBy(s => s.Key.ModKey.FileName.String).Select(g => $"{SafeText.OneLine(g.Key)} ({g.Count()})");
+        var (are, them) = others.Count == 1 ? ("is", "it") : ("are", "them");
+        return $"{others.Count} of the {all} scene{(all == 1 ? "" : "s")} of {name} {are} left out: --plugin shows only scenes added or changed by {Files(targetFile)}. " +
+               $"To see {them}, give --plugin the file that adds {them}: {string.Join(" or ", from)}.";
+    }
+
+    /// <summary>0.37.1: why the quests of the scenes shown have no stage table: an official plugin adds the quest, or a master
+    /// that --plugin doesn't cover. One remark for each plugin that adds such quests; a quest without stages needs none.</summary>
+    static IEnumerable<string> NoStagesRemarks(List<SceneNode> picked, SceneTree tree, Func<ModKey, StagePlugin?> pluginsOf, HashSet<string>? targetFile)
+    {
+        var without = picked.Select(s => s.Quest).Distinct()
+            .Where(q => tree.Index.Quests.TryGetValue(q, out var rec) && rec.Stages.Count > 0 && pluginsOf(q.ModKey) == null);
+        foreach (var g in without.GroupBy(q => q.ModKey.FileName.String))
+        {
+            var names = g.Select(q => tree.Name(q, typeof(IQuestGetter))).ToList();
+            var (quest, its) = names.Count == 1 ? ("the quest", "its") : ("the quests", "their");
+            var file = SafeText.OneLine(g.Key);
+            var start = $"No stage table for {string.Join(", ", names)}: {file} adds {quest}, and ";
+            yield return targetFile == null || LoadOrderSetup.IsOfficial(g.Key) || Checker.IsOfficial(g.Key)   // as PluginsOf
+                ? $"{start}scenes makes none for the quests of an official plugin. To list {its} stages, run find {(names.Count == 1 ? names[0] : "<quest>")} --stages."
+                : $"{start}--plugin covers only quests added by {Files(targetFile)}. For {its} stages, give --plugin the file {file}.";
         }
     }
 
@@ -421,13 +460,14 @@ public static class ScenesCommand
 
     static bool Spoken(LineNode l) => l.Shown;
 
-    static string Markdown(SceneTree tree, bool isNpc, string targetName, List<SceneNode> shown, int total, FormKey? skipNpc, SceneCheck check)
+    static string Markdown(SceneTree tree, bool isNpc, string targetName, List<SceneNode> shown, int total, FormKey? skipNpc, SceneCheck check,
+                           string? noneWhy)
     {
         var sb = new StringBuilder();
         void L(string s = "") => sb.Append(s).Append('\n');
         L($"# Conversations of {(isNpc ? "" : "the quest ")}{targetName}");
         L();
-        if (shown.Count == 0) L(isNpc ? "No scene gives this NPC a line." : "This quest has no scenes.");
+        if (shown.Count == 0) L(noneWhy ?? (isNpc ? "No scene gives this NPC a line." : "This quest has no scenes."));
         foreach (var s in shown)
         {
             L($"## {tree.Name(s.Key, typeof(ISceneGetter))}");

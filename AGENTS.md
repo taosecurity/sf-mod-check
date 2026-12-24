@@ -702,6 +702,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     `scene-no-exit` (WARNING), `stage-gate-unset` (WARNING, NOTE when scripts can't be read or a SetStage number is worked
     out at run time), `stage-set-unchecked` (NOTE) and `scene-topic-unused` (WARNING). The stage and topic rules cover only
     the plugin that adds the quest or topic and never an official plugin, so a vanilla NPC shows no stage table.
+    With `--plugin`, 0 scenes or an empty `stages` often means that a master has them: read `remarks` (since 0.37.1),
+    which names the file to give to `--plugin` instead, or `find <quest> --stages` for an official quest.
     `--max <n>` (default 50, 0 = all) limits the scenes shown, never the problems or stage table. `--out <file.md>`
     writes the Markdown and prints only a "Wrote" line and the RESULT line; `--out` with `--json` is exit 2. `--json`
     prints one object: `tool`, `version`, `query`, `kind` (`npc` or `quest`), `formKey`, `editorId`, `hub` (a list),

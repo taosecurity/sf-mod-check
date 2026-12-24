@@ -730,4 +730,146 @@ public class ScenesTests
         Assert.Contains("--hub eid: names no EditorID", stderr);
         Assert.Contains("RESULT: ", stdout);
     }
+
+    // ---- 0.37.1 (rank 46): with --plugin, what the plugin's own scenes leave out ----
+
+    /// <summary>Game's ScBase.esm (its quest ScQuest has 5 scenes) and add-ons of it: AddNone.esm overrides only the NPC,
+    /// AddQuest.esm only the quest, AddScene.esm the quest and ScHub; AddOwn.esm has a quest, a stage and a scene of its
+    /// own, and a line that needs stage 10 of ScQuest. Starfield.esm is a made-up official file whose quest OffQuest has a
+    /// stage and a scene.</summary>
+    static void AddOns(Game g)
+    {
+        void Write(string name, Action<StarfieldMod, IStarfieldModGetter> build)
+        {
+            var m = Plugin.New(name, PluginStyle.Full, "test", "made-up add-on");
+            using var data = new GameData(g.Data);
+            build(m, data.Open("ScBase.esm"));
+            PluginWriter.Write(m, g.Data, data, NoGap);
+        }
+        Quest QuestOnly(IStarfieldModGetter b)
+        {
+            var q = b.Quests.Single(q => q.EditorID == "ScQuest").DeepCopy();
+            q.Scenes.Clear(); q.DialogTopics.Clear();
+            q.Name = "Changed";
+            return q;
+        }
+        Scene Talk(StarfieldMod m, Quest q, string edid, string text)
+        {
+            q.Aliases = new() { new QuestReferenceAlias { ID = 0, Name = "Npc" } };
+            q.Stages.Add(new QuestStage { Index = 5 });
+            var t = new DialogTopic(m) { EditorID = edid + "Topic", Quest = q.ToLink<IQuestGetter>(), Category = DialogTopic.CategoryEnum.Scene, Subtype = DialogTopic.SubtypeEnum.Custom };
+            var i = new DialogResponses(m) { EditorID = edid + "Line", SetParentQuestStage = new DialogSetParentQuestStage { OnBegin = -1, OnEnd = 5 } };
+            i.Responses.Add(new DialogResponse { ResponseText = text });
+            t.Responses.Add(i);
+            q.DialogTopics.Add(t);
+            var s = new Scene(m) { EditorID = edid, Quest = q.ToNullableLink<IQuestGetter>(), Actions = new() };
+            s.Phases.Add(new ScenePhase { Name = "TALK" });
+            s.Actions.Add(new DialogueSceneAction { AliasID = 0, StartPhase = 0, EndPhase = 0, Index = 1, Topic = t.ToNullableLink<IDialogTopicGetter>() });
+            q.Scenes.Add(s);
+            return s;
+        }
+        Write("AddNone.esm", (m, b) => m.Npcs.GetOrAddAsOverride(b.Npcs.First()).Name = "Changed");
+        Write("AddQuest.esm", (m, b) => m.Quests.Add(QuestOnly(b)));
+        Write("AddScene.esm", (m, b) =>
+        {
+            var q = QuestOnly(b);
+            var s = b.Quests.Single(x => x.EditorID == "ScQuest").Scenes.Single(x => x.EditorID == "ScHub").DeepCopy();
+            s.Phases[0].Name = "CHANGED";
+            q.Scenes.Add(s);
+            m.Quests.Add(q);
+        });
+        Write("AddOwn.esm", (m, b) =>
+        {
+            var q = m.Quests.AddNew("OwnQuest");
+            Talk(m, q, "OwnTalk", "Made-up line.");
+            var d = new GetStageDoneConditionData { SecondParameter = 10 };
+            d.FirstParameter.Link.SetTo(b.Quests.Single(x => x.EditorID == "ScQuest"));
+            q.DialogTopics[0].Responses[0].Conditions.Add(new ConditionFloat { CompareOperator = CompareOperator.EqualTo, ComparisonValue = 1, Data = d });
+        });
+        Write("Starfield.esm", (m, _) => Talk(m, m.Quests.AddNew("OffQuest"), "OffTalk", "Made-up official line."));
+    }
+
+    static (string Text, string Err, JsonElement Json) ScenesOf(Game g, string record, string plugin)
+    {
+        string[] args = ["scenes", record, "--plugin", Path.Combine(g.Data, plugin), "--data", g.Data, "--quiet"];
+        var (code, text, err) = ExeTests.RunSplit(args);
+        Assert.True(code == 0, text + err);
+        var (jsonCode, js, jsonErr) = ExeTests.RunSplit([.. args, "--json"]);
+        Assert.True(jsonCode == 0, js + jsonErr);
+        return (text, err, JsonDocument.Parse(js).RootElement);
+    }
+
+    static List<string> Remarks(JsonElement j) => j.GetProperty("remarks").EnumerateArray().Select(r => r.GetString()!).ToList();
+
+    [Theory]
+    [InlineData("AddNone.esm", 0)]
+    [InlineData("AddQuest.esm", 0)]
+    [InlineData("AddScene.esm", 1)]
+    public void An_add_on_names_the_master_that_has_the_scenes_and_stages_it_leaves_out(string plugin, int own)
+    {
+        using var g = new Game();
+        AddOns(g);
+        var (text, _, j) = ScenesOf(g, "ScQuest", plugin);
+        Assert.Equal(own, j.GetProperty("scenes").GetArrayLength());
+        var remarks = Remarks(j);
+        Assert.Contains($"{5 - own} of the 5 scenes of ScQuest are left out: --plugin shows only scenes added or changed by {plugin}. To see them, give --plugin the file that adds them: ScBase.esm ({5 - own}).", remarks);
+        Assert.All(remarks, r => Assert.Contains($"- {r}\n", text));
+        Assert.DoesNotContain("This quest has no scenes.", text);   // it has 5
+        Assert.Equal(own == 0, text.Contains($"None of this quest's scenes is added or changed by {plugin}."));
+        Assert.Empty(j.GetProperty("stages").EnumerateArray());
+        Assert.Equal(own, remarks.Count(r => r == $"No stage table for ScQuest: ScBase.esm adds the quest, and --plugin covers only quests added by {plugin}. For its stages, give --plugin the file ScBase.esm."));
+        Assert.Equal(own + 1, remarks.Count(r => r.Contains("--plugin")));
+
+        // the master named has them all, with the stages, and says nothing
+        var (full, _, all) = ScenesOf(g, "ScQuest", "ScBase.esm");
+        Assert.Equal(5, all.GetProperty("scenes").GetArrayLength());
+        Assert.Equal(4, all.GetProperty("stages").GetArrayLength());
+        Assert.DoesNotContain("--plugin", full);
+    }
+
+    [Fact]
+    public void An_npc_of_a_master_gets_the_same_remark_and_out_repeats_it_on_stderr()
+    {
+        using var g = new Game();
+        AddOns(g);
+        var (text, _, j) = ScenesOf(g, "ScNpc", "AddNone.esm");
+        Assert.Contains("None of this NPC's scenes is added or changed by AddNone.esm.", text);
+        Assert.DoesNotContain("No scene gives this NPC a line.", text);
+        var remark = Assert.Single(Remarks(j));
+        Assert.Equal("4 of the 4 scenes of ScNpc are left out: --plugin shows only scenes added or changed by AddNone.esm. To see them, give --plugin the file that adds them: ScBase.esm (4).", remark);
+
+        var md = Path.Combine(g.Dir, "tree.md");
+        var (code, stdout, err) = ExeTests.RunSplit(["scenes", "ScNpc", "--plugin", Path.Combine(g.Data, "AddNone.esm"), "--data", g.Data, "--quiet", "--out", md]);
+        Assert.True(code == 0, stdout + err);
+        Assert.Contains("note: " + remark, err);
+        Assert.Contains("- " + remark, File.ReadAllText(md));
+    }
+
+    [Fact]
+    public void An_official_quest_says_why_it_has_no_stage_table_and_an_own_quest_says_nothing()
+    {
+        using var g = new Game();
+        AddOns(g);
+        var (text, _, j) = ScenesOf(g, "OffQuest", "Starfield.esm");
+        Assert.Single(j.GetProperty("scenes").EnumerateArray());
+        Assert.Empty(j.GetProperty("stages").EnumerateArray());
+        var remark = Assert.Single(Remarks(j));
+        Assert.Equal("No stage table for OffQuest: Starfield.esm adds the quest, and scenes makes none for the quests of an official plugin. To list its stages, run find OffQuest --stages.", remark);
+        Assert.Contains("- " + remark, text);
+
+        // the quest that owns the scenes has its table; the master's quest that a condition names is no reason for a remark
+        (text, _, j) = ScenesOf(g, "OwnQuest", "AddOwn.esm");
+        Assert.Contains("after ScQuest stage 10", text);
+        Assert.Equal(5, Assert.Single(j.GetProperty("stages").EnumerateArray()).GetProperty("stage").GetInt32());
+        Assert.Empty(Remarks(j));
+
+        // a quest that has no scenes at all keeps its old text
+        using var b = new GameData(g.Data);
+        var m = Plugin.New("NoTalk.esm", PluginStyle.Full, "test", "made-up");
+        m.Quests.AddNew("QuietQuest");
+        PluginWriter.Write(m, g.Data, b, NoGap);
+        (text, _, j) = ScenesOf(g, "QuietQuest", "NoTalk.esm");
+        Assert.Contains("This quest has no scenes.", text);
+        Assert.Empty(Remarks(j));
+    }
 }
