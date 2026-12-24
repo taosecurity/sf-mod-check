@@ -41,9 +41,9 @@ public static class EditCommand
         "                 input without the light flag needs an .esl --out or --set-light. A new name gives a WARNING when\n" +
         "                 the plugin is localized or has \"<name> - *.ba2\" archives beside it: the game finds both by the\n" +
         "                 plugin's name, so copy or rename them to match, or give the new file the original's name.\n" +
-        "  --drop-master  remove a master the plugin doesn't use (the FormIDs after it are renumbered); refused if anything uses it.\n" +
-        "                 Only values Mutagen reads as links are renumbered; a number that only looks like one is left alone\n" +
-        "                 (and the report counts it), and one that names a real record is refused.\n" +
+        "  --drop-master  remove a master the plugin doesn't use (the FormIDs after it are renumbered); refused if anything uses it,\n" +
+        "                 also a condition. A number that only looks like a FormID is left alone (and the report counts it). Refused\n" +
+        "                 when a number that may be a link would change, or sits in bytes that nobody reads.\n" +
         "  --add-master   put another plugin at the end of the master list, by its file name. Repeat it for more. The plugin's own\n" +
         "                 FormIDs are renumbered when they come after it. Refused when it isn't found, is a master already, or needs\n" +
         "                 this plugin itself. Its own masters aren't added with it.\n" +
@@ -174,7 +174,7 @@ public static class EditCommand
                 ],
             },
             new(LinkRedirect.Option, "Make what links to one record link to another of the same type. Each can be the plugin's own record or a master's. Both records stay, and so do the links in the old one and in what belongs to it. " +
-                "Only links the Mutagen library reads in this plugin's records change; a WARNING names each other place.", Accepts.Text)
+                "Only this plugin's records change; a WARNING names each place that keeps the old record.", Accepts.Text)
                 { What = "<old>=<new>, each an EditorID, FormKey or console FormID", Example = "MyMod_OldSword=MyMod_NewSword", ValueName = "old=new", Repeatable = true, Excludes = ["--drop-master", MasterList.Add, MasterList.Sort, FormIdChange.Compact, FormIdChange.Renumber, RecordRemoval.Option, FormListFix.Option, NameRestore.Option, PersistentFlag.Option, TextImport.Option] },
             new(RecordRemoval.Option, "Take this record out of the plugin, a new one or an override. It is refused while a record that stays links to a new record that would go. " +
                 "A save or another plugin that uses a removed new record loses it.", Accepts.Record)

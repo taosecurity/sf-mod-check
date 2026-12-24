@@ -88,8 +88,8 @@ need a FormKey or want to know who wins a record, instead of writing a throwaway
 installed), and with no record given it lists every record that plugin holds, with each list's entries (conditions
 too) on their own lines.
 
-Don't use any of them to fix a plugin or change a load order (they never change existing files; `patch` only writes a
-new plugin to its own folder), or `check` on Bethesda's own masters (Starfield.esm needs over 30 GB of memory).
+Don't use any of them to change a load order. None changes an existing file: `patch`, `clean`, `edit` and `copy` write
+new ones (tasks 24, 43 and 44). Don't use `check` on Bethesda's own masters (Starfield.esm needs over 30 GB of memory).
 
 ## 2. Prerequisites
 
@@ -680,22 +680,45 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     and Starfield.esm as a master takes about 25 seconds and 3 to 4 GB. When a user asks "why does this conversation
     dead-end or go to the wrong place", run `scenes` on the NPC and read the Problems list first.
 
-24. Make a small safe change to a finished plugin (0.25.0): drop a master it doesn't use, set the light flag, or fix one
-    line's text. `edit` never changes the plugin: it writes a new file with `--out` and keeps it only after three proofs.
+24. Make a small safe change to a finished plugin (0.25.0): `edit` never changes the plugin. It writes a new file with
+    `--out` and keeps it only after three proofs.
 
         sf-mod-check edit MyMod.esm --out MyMod-fixed.esm --set-light
         sf-mod-check edit MyMod.esm --out MyMod-fixed.esm --drop-master OldMaster.esm
         sf-mod-check edit MyMod.esm --out MyMod-fixed.esm --set-text MyMod_GreetingInfo --text "The new line." --response 2
+        sf-mod-check edit MyMod.esm --out MyMod-fixed.esm --compact light --set-light
+        sf-mod-check edit MyMod.esm --out MyMod-fixed.esm --remove MyMod_OldSword
+
+    The options, each with the xEdit job it does (all but the first three are new in 0.37.0):
+
+    - `--drop-master <m>` (Clean Masters), `--set-light` (the ESL flag), `--set-text` (change one line or message).
+    - `--add-master <plugin>`, `--sort-masters`: add a master, put the list in order (not your load order).
+    - `--compact light|medium`, `--renumber <hex>`: new FormIDs; every link follows. `--compact` sets no flag.
+      Saves, other plugins and scripts using an old ID lose the record; NPC face files and icons need renaming.
+    - `--rename-editorids Old_=New_` or `=Prefix_`: the plugin's own records. A prefix also renames records that came
+      from another author's mod. Voice folders and terrain files are renamed by hand (a WARNING names each).
+    - `--restore-names` (overrides get the master's names back), `--fix-lists` (drop form list entries that don't
+      exist; later entries move up a place).
+    - `--persistent on|off <ref>`: the flag and the group and cell that go with it.
+    - `--redirect <old>=<new>` (change referencing records): only this plugin's records; `copy` brings a master's in
+      first. To replace a record, redirect first, then `--remove` on the new file.
+    - `--remove <record>`, `--with-children`: refused while a record that stays links to a lost one.
+    - `--import-text <table>`: a filled translation table (task 44).
+
+    Many pairs can't go in one run; the refusal names the two options and the order. In `--json`, `edits` entries carry
+    `edit`, `record`, `changed` and, by kind, `type`, `editorId`, `oldEditorId`, `newEditorId`, `override`, `field`,
+    `links`, `oldTarget`, `newTarget`, `oldName`, `newName`, `master`, `entry`, `persistent`, `oldCell`, `newCell`,
+    `newRecord`, `number`, `oldText`, `newText` (the README lists which kind has which). A localized plugin is refused
+    for text and name edits.
 
     `--set-text` takes an INFO's response text (NAM1) or a MESG's description (DESC), named by EditorID, FormKey
     (`000B23:MyMod.esm`) or console FormID: 8 hex digits (`00000B23`, an own record by its last six digits); a bare
     6-hex or `eid:<name>` is read as an EditorID (use `eid:`, not quotes, which the shell removes). A console FormID
     whose last six digits also match an override the plugin carries is refused: give the FormKey. `--response <n>`
-    counts from 1, as `find --full` shows. The edits can be combined; one `--drop-master` per run. Refused (exit 2,
+    counts from 1, as `find --full` shows. One `--drop-master` per run. Refused (exit 2,
     with the reason and the fix): `--out` missing, equal to the input or already existing; input inside a zip (unpack
-    it first); a master still used (Mutagen's links and a raw FormID scan must both find no use), or a value to
-    renumber that Mutagen doesn't read as a link but that names a real record (since 0.28.0 only values Mutagen reads
-    as links are renumbered; look-alike numbers are left alone and counted in the report), an `--out` named like one
+    it first); a master still used (also by a condition), or a number that may be a link and would change, or one in
+    bytes nobody reads (look-alike numbers are left alone and counted in the report), an `--out` named like one
     of the new file's masters, an `.esl` `--out` for a plugin that isn't light, an `.esm` or `.esp` `--out` for an `.esl` without the light flag; `--set-light` on a
     light or medium plugin or one with own records outside `000800` to `000FFF`; `--set-text` on a localized plugin,
     on a record not found, with a response number out of range, or twice on one record in a run. Proofs, always run before the file is kept: `diff`
@@ -891,7 +914,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
         sf-mod-check commands
         sf-mod-check commands --json
 
-    The first prints one line for each command and `RESULT: LISTED 25 commands (...)`. `--json` prints only one JSON
+    The first prints one line for each command and `RESULT: LISTED 26 commands (...)`. `--json` prints only one JSON
     object in the PMT command list v1 format (`format` `pmt-command-list`, `formatVersion` 1, `tool`, `toolVersion`,
     `commands`, each with `name`, `summary`, `arguments`, `options`, `writes`, `returns` and `exitCodes`; the format:
     https://taosecurity.github.io/starfield-pmt-guide/appendix/command-list.html). Exit 0 listed, 2 bad arguments.
@@ -978,6 +1001,31 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     `words`, `hits` (`file`, `place`, `word`, `text`), `allowed`, `unusedAllow`, `notSearched`, `namesOnly`,
     `leftOut`, `searched`. Files that hold no plain text (sounds, meshes, textures, programs, `.swf` menus, `.cdb`
     databases) are searched by name only and listed in `namesOnly`; the result can still be `OK`.
+
+43. Copy records into a new plugin (0.37.0), as xEdit's "Copy as override" or "Copy as new record" do:
+
+        sf-mod-check copy MyMod.esm --record MyMod_Sword --out MyPatch.esm
+        sf-mod-check copy MyMod.esm --record MyMod_Sword --as-new --prefix Abc_ --out MyNew.esm
+        sf-mod-check copy Donor.esm --record 000801:Donor.esm --into MyMod.esm --out MyMod-new.esm
+
+    Records bring their cell, quest or topic along; `--with-children` also takes what belongs to a named one. The source
+    plugin can't be localized, so not Starfield.esm or most official plugins. `--as-new` leaves out navmeshes,
+    worldspaces, exterior cells, partial forms, deleted records and game settings, and copies no scripts, models or voice
+    files. `--into` writes a new file from an existing plugin, which has to take its place under the same name. Exit 0 =
+    every record copied, 1 = a proof failed, 2 = refused, could not run, or a record was left out (`RESULT:
+    INCOMPLETE`). `--json` has `copied`, `stays`, `leftOut` (with `reason`), `masters`, `proof`, `warnings`, `kept`,
+    `result` and `exitCode`; `error` and `fix` come only with a refusal or failure. A master nothing uses is left out,
+    and the new plugin is a full one with an empty description (`edit --set-light` makes it light).
+
+44. Translate a plugin's text (0.37.0):
+
+        sf-mod-check text MyMod.esm --export MyMod.tsv
+        sf-mod-check edit MyMod.esm --import-text MyMod.tsv --out MyMod-fr.esm
+
+    The table has FormKey, Type, EditorID, Field, Number, Original and Translation; fill Translation only. Tell the user
+    to take the columns as text in a spreadsheet and save CSV UTF-8 or Unicode Text. A row whose original no longer
+    matches refuses the whole table. Texts are stored as Windows-1252, or all as UTF-8 with a WARNING. A localized plugin
+    is refused both ways. `--export --json` has `export`, `texts`, `records` and `notExported`.
 
 ## 6. Inputs and outputs
 
@@ -1239,7 +1287,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
 ## 7. Limits
 
 1. It never changes, moves or deletes a plugin, the load order or anything in the game folder. (`edit`, 0.25.0, writes a
-   checked **new** copy to the `--out` path you give; it never overwrites a file and never touches its input.) It writes only its
+   checked **new** copy to the `--out` path you give; it never overwrites a file and never touches its input, and
+   neither do `copy` and `clean`.) It writes only its
    caches, the `--log` file, (conflict) the `--out` report folder, (patch) its `--out` folder, which may not be the
    Data folder, (triage) its three report files, and (release, triage, and since 0.26.0 find, conflict, lines, scenes, overrides and
    summary given an archive) a temp folder holding the unpacked archive, which it removes at the end. It never changes the zip. Installing a patch is the user's job, with their mod manager.

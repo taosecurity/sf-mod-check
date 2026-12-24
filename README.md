@@ -4,7 +4,7 @@ sf-mod-check finds problems in a Starfield plugin before you play it or release 
 changes a plugin, and it checks a typical mod in about 4 seconds.
 
 Install it with `dotnet tool install --global sf-mod-check` (from nuget.org, since 0.18.0), or download the exe zip
-from [Releases](https://github.com/taosecurity/sf-mod-check/releases) and unzip it ([Install](#install)). It has twelve
+from [Releases](https://github.com/taosecurity/sf-mod-check/releases) and unzip it ([Install](#install)). Its
 commands:
 
 - [`check`](#run-it) reads one plugin (`.esm`) and reports problems that would break it in the game: damaged files,
@@ -69,9 +69,14 @@ commands:
   them, textures included.
 - [`voice-format`](#voice-file-formats-sf-mod-check-voice-format) reports the codec, channels and sample rate of the
   voice files in a plugin, an archive or a folder, and whether each line has its lip file.
-- [`edit`](#make-a-small-safe-change-to-a-plugin-sf-mod-check-edit) (0.25.0) makes a few narrow changes to a finished
-  plugin (drop an unused master, set the light flag, replace one line's text) and writes a checked **new** copy.
-  sf-mod-check never changes your files: every other command only reads them.
+- [`edit`](#make-a-small-safe-change-to-a-plugin-sf-mod-check-edit) (0.25.0) makes narrow changes to a finished
+  plugin (masters, FormIDs, names and texts, form lists, placed references, removing records) and writes a checked
+  **new** copy.
+- [`copy`](#copy-records-into-a-new-plugin-sf-mod-check-copy-since-0370) (0.37.0) copies records from one plugin into a
+  new one, as overrides or as new records.
+
+  sf-mod-check never changes your files: `patch`, `clean`, `edit` and `copy` write new ones, and the other commands
+  only read.
 - [`flags`](#a-plugins-header-and-record-flags-sf-mod-check-flags-since-0361) (0.36.1) prints a plugin's header facts
   and its record flags by name.
 - [`forbidden-text`](#words-that-must-not-appear-sf-mod-check-forbidden-text-since-0361) (0.36.1) looks for words that
@@ -1891,7 +1896,7 @@ changes nothing (0.28.0).
     sf-mod-check text MyMod.esm --json --out MyMod-text.json
 
     sf-mod-check text <plugin | archive> [--data <Data folder>] [--masters-dir <folder>]... [--type <SIG>,...]
-                      [--json] [--out <file>] [--quiet] [--verbose] [--log <file>]
+                      [--export <new table>] [--json] [--out <file>] [--quiet] [--verbose] [--log <file>]
 
 - **The input, masters and refusals** are the same as for `summary` above: one plugin or archive, masters found in the
   plugin's folder, each `--masters-dir`, then `--data`; `--plugin`, `--plugins`, `--mo2`, `--profile` and `--extra-data`
@@ -1936,6 +1941,31 @@ A made-up run:
     RESULT: text: 2 strings in 1 record (1 new, 0 changed) in Camp.esm
 
 Exit codes: 0 listed (also when nothing is found), 2 couldn't run.
+
+### Translation tables: `text --export` (since 0.37.0)
+
+`text <plugin> --export <new table>` writes every text of a plugin to a table for translation, also those an override
+keeps from its master. Fill in the Translation column, then `edit <plugin> --import-text <table> --out <new plugin>`
+puts the texts into a new plugin. A localized plugin is refused both ways.
+
+    sf-mod-check text MyMod.esm --export MyMod.tsv
+    sf-mod-check edit MyMod.esm --import-text MyMod.tsv --out MyMod-fr.esm
+
+- **The columns** are FormKey, Type, EditorID, Field, Number, Original and Translation. The file is tab-separated UTF-8
+  with a BOM. An existing file is never replaced, because it can hold a translation.
+- **In a spreadsheet,** take the columns as text, because it can take a text that starts with `=`, `+` or `-` for a
+  formula. Save it as CSV UTF-8 or Unicode Text; both come back.
+- **Not exported:** a text whose field isn't sure (or a script field Mutagen can't read) gets a `WARNING` and can't be
+  imported.
+- **Import** looks only at rows with a translation. One wrong row (a record or field the plugin doesn't have, an
+  original that isn't the plugin's text, a text given twice) refuses the whole table and names the line. Line break
+  kinds aren't compared, and a translation gets the original's.
+- **How texts are stored:** as Windows-1252, as the Creation Kit writes them. One letter that Windows-1252 lacks makes
+  all new texts UTF-8, with a `WARNING`, because how the game reads those isn't proven.
+- **One run:** only with `--set-light` and `--rename-editorids`.
+
+`--json` of the export has `tool`, `version`, `result`, `plugin`, `export`, `texts`, `records`, `notExported`,
+`loadOrderProblems` and `recordsNotRead`.
 
 ### Typos and wording slips: `text --lint` (since 0.36.1)
 
@@ -2372,6 +2402,10 @@ Each cleaned plugin is **kept only when its proofs pass**: a diff against the in
 `gap` (no new loss) and `check` (no new ERROR). A plugin that fails a proof isn't written (exit 1), and the output
 folder says why.
 
+**Since 0.37.0** `clean` can drop masters that 0.36.1 kept, because a number that only looks like a link no longer
+holds them. On a very large plugin with a master that looks unused this takes minutes (664 seconds on a 94 MB mod,
+where 0.36.1 took 131).
+
 **The reports.** Every run writes `clean-report.md` and `clean-report.html` into the output folder, explaining each
 fix in plain words with counts and examples, and a `<plugin>.clean.json` receipt for each kept plugin. `--json` prints
 the same facts as one JSON object. `--preview` runs everything, proofs included, and writes only the reports. A second
@@ -2409,53 +2443,156 @@ An example (a plugin renamed to MyMod.esm; the paths are shortened):
 
 ## Make a small safe change to a plugin: `sf-mod-check edit`
 
-Use it for a small fix to a finished plugin when you don't want to reopen the Creation Kit (0.25.0). It never changes
+Use it for a fix to a finished plugin when you don't want to reopen the Creation Kit (0.25.0). It never changes
 your plugin: it writes a **new** file, and keeps it only after proving that nothing else changed.
 
     sf-mod-check edit <plugin> --out <new plugin> [--drop-master <master>] [--set-light]
-                     [--set-text <INFO or MESG> --text "<new text>" [--response <n>]]...
+                     [--add-master <master>]... [--sort-masters] [--compact light|medium] [--renumber <from>]
+                     [--set-text <INFO or MESG> --text "<new text>" [--response <n>]]... [--import-text <table>]
+                     [--rename-editorids <old>=<new>] [--restore-names] [--fix-lists]
+                     [--persistent on|off <reference>]... [--redirect <old>=<new>]...
+                     [--remove <record>]... [--with-children]
                      [--data <Data folder>] [--masters-dir <folder>]... [--json] [--quiet] [--verbose] [--log <file>]
 
-The three edits (give at least one; they can be combined):
+Give at least one edit. A record is named by its EditorID, its FormKey (`000B23:MyMod.esm`) or a console FormID.
 
-- `--drop-master <name>` removes a master the plugin doesn't use, and renumbers the FormIDs after it. Refused when
-  anything still uses the master: Mutagen's list of links and a raw scan of every FormID must both find no use, and if
-  they disagree the edit is refused. Since 0.31.0 a value of the raw scan counts only when Mutagen doesn't read its
-  bytes as data: a text, a number or navmesh geometry that only looks like one of the master's FormIDs is no use (each
-  field is tested by changing those bytes in a copy in memory and reading it back). A value in bytes Mutagen keeps raw
-  (component data in REFL fields, a field it doesn't know) still counts, and the refusal says which fields hold such
-  values. Since 0.28.0 only values Mutagen really reads as links are renumbered: `edit`
-  puts a test value in each candidate spot, reads the copy back in memory, and renumbers only the spots that come back
-  as links. A number that only looks like a FormID (a value, a weight, a byte list) is left alone, and the report says
-  "left N look-alike values alone" (`--verbose` logs each one). It is refused, rather than guessed, when a field
-  Mutagen doesn't read as a link holds a value that names a real record of the plugin or of a later master, when two
-  overlapping values in one field both look like FormIDs, or when the test read can't tell the links apart. One
-  `--drop-master` per run; run `edit` again on the new file for another.
-- `--set-light` sets the light flag. Refused when the plugin is already light or medium, or when one of its own records
-  is outside `000800` to `000FFF`. Starfield stores a link to a light master differently from a link to a full one, so
-  a plugin that has this one as a master must be re-saved against the light copy (or rebuilt) before you use the two
-  together.
-- `--set-text <record> --text "<new text>"` replaces the text of one INFO response (its NAM1) or one MESG (its DESC).
-  The record is an EditorID, a FormKey (`000B23:MyMod.esm`) or a console FormID, which is 8 hex digits
-  (`00000B23`); a bare 6-hex such as `000B23` is read as an EditorID, and `eid:<name>` is always an EditorID (use
-  `eid:` rather than quotes: the shell removes the quotes before sf-mod-check sees them). A console FormID names one of
-  the plugin's own records by its last six digits, so it is refused when those digits also match an override the plugin
-  carries; name that record by its FormKey. `--response <n>` picks an INFO's other responses (numbered from 1, as `find --full` and `lines` show
-  them). Repeat `--set-text` for more records, one line per record in a run (for two responses of one INFO, run `edit`
-  again on the new file). Refused for a localized plugin (its text is in `.STRINGS` files) or when the record or
-  response isn't found.
+### Which xEdit job each option does (0.37.0)
+
+| You would do this in xEdit | Here |
+|---|---|
+| Clean Masters | `--drop-master` |
+| Add Master, Sort Masters | `--add-master`, `--sort-masters` |
+| Add the light (ESL) flag | `--set-light` |
+| Compact FormIDs for ESL or Medium | `--compact light` or `--compact medium` |
+| Renumber FormIDs from a start ID | `--renumber` |
+| Change one line or message | `--set-text` |
+| Export and import text for a translation | `text --export`, `--import-text` |
+| Rename EditorIDs, add a prefix | `--rename-editorids` |
+| Give overrides the master's names back | `--restore-names` |
+| Remove broken entries from form lists | `--fix-lists` |
+| Set or clear a reference's persistent flag | `--persistent` |
+| Change Referencing Records (replace one record with another) | `--redirect` |
+| Remove records | `--remove` |
+| Copy as override or as new record | [`copy`](#copy-records-into-a-new-plugin-sf-mod-check-copy-since-0370) |
+| Check the script properties records fill | `check`, rule `script-property` |
+
+### Masters
+
+- `--drop-master <name>` removes a master the plugin doesn't use, and renumbers the FormIDs after it. One per run; run
+  `edit` again on the new file for another.
+  - It is refused when anything uses the master, also in a condition, and when a number that may be a link would
+    change. It is refused too when a number that may name a record sits in bytes that nobody reads. The message names
+    the record and the field.
+  - A number that only looks like a FormID (a value, a weight, a text) is left alone, and the report counts it
+    (`--verbose` logs each one).
+- `--add-master <plugin>` puts another plugin at the end of the master list. Repeat it for more. It is refused when the
+  plugin isn't found, is a master already, or needs this plugin itself. The new master's own masters aren't added.
+- `--sort-masters` puts the list in order: the files the game always loads first, then the others as they are, each
+  one after its own masters. This is the order `check` asks for. It isn't your load order, which the game goes by.
+  `gap` run by hand compares with the new last master.
+
+Both renumber the plugin's own FormIDs when they move. A link that would change in a place `edit` can't work out
+refuses the edit.
+
+### FormIDs
+
+- `--compact light|medium` gives the plugin's own records outside that type's range (`000800` to `000FFF`, or to
+  `00FFFF`) the lowest free IDs in it. The others keep theirs. It doesn't set the flag: `--compact light --set-light`
+  in one run makes a light plugin, and the Creation Kit or xEdit sets the medium flag.
+- `--renumber <from>` gives all the plugin's own records new IDs from this one on (hex, `000800` or more), in their
+  order.
+- `--set-light` sets the light flag. It is refused when the plugin is already light or medium, or when one of its own
+  records is outside `000800` to `000FFF`. A plugin that has this one as a master must then be re-saved against the
+  light copy.
+
+`--compact` and `--renumber` follow every link in the plugin. **What breaks:** a save, another plugin or a script that
+uses an old ID loses the record. NPC face files and inventory icons are named by the ID, so rename them. Voice files
+and fragment scripts stay right. Refused: own IDs below `000800`, a plugin whose type flag doesn't fit its IDs, and a
+link whose stored form can't hold the new ID.
+
+### Names and texts
+
+- `--set-text <record> --text "<new text>"` replaces one INFO response's text (NAM1) or one MESG's description (DESC).
+  `--response <n>` picks an INFO's other responses (from 1, as `find --full` shows them). Repeat it for more records,
+  one line per record in a run. A console FormID is 8 hex digits; a bare 6-hex such as `000B23` is read as an
+  EditorID, and `eid:<name>` is always one. A localized plugin is refused.
+- `--import-text <table>` puts a translated table from
+  [`text --export`](#translation-tables-text---export-since-0370) into the plugin.
+- `--rename-editorids <old>=<new>` replaces `<old>` with `<new>` wherever an own record's EditorID has it, and
+  `=<prefix>` puts the prefix in front of every one. Capitals count.
+  - Overrides and game settings keep their names, and so does a name that has the new text already.
+  - A prefix also renames records that came from another author's mod. Use `<old>=<new>` to rename only yours.
+  - A renamed voice type needs its voice folder renamed, and a renamed worldspace its terrain file. A `WARNING` names
+    each.
+  - Scripts, console commands, batch files and other tools' settings that use an old name as text aren't looked at.
+- `--restore-names` gives every record the plugin overrides the name (FULL) its master has.
+  - It also changes a name you changed on purpose, so read the report.
+  - A localized master, such as Starfield.esm, gives its English names. A localized plugin is refused.
+  - A `WARNING` names each override that has a name where the master has none, or the other way round.
+
+### Form lists, references and records
+
+- `--fix-lists` takes out of the plugin's form lists each entry whose record doesn't exist, which `check` reports as an
+  ERROR. An entry's conditions go with it. The entries after it move up one place, so a script that reads a list by
+  place gets another entry. Other broken links stay.
+- `--persistent on|off <reference>` sets or clears a placed reference's persistent flag and moves it to the group and
+  cell that go with it. Repeat it for more.
+  - Outside, a persistent reference goes under the world's persistent cell (copied from the master when the plugin
+    lacks it), and a temporary one under the cell at its position, which the plugin must have.
+  - A reference that is persistent in a master can't be made temporary.
+  - A `WARNING` names what may need a persistent reference, such as a quest alias, a door or a script.
+  - The game wasn't started with a reference moved this way.
+- `--redirect <old>=<new>` makes what links to one record link to another of the same type. Either can be a master's
+  record. Repeat it for more.
+  - Only this plugin's records change. `copy` brings a master's record into the plugin first.
+  - Both records stay, and so do the links in the old one and in what belongs to it.
+  - A `WARNING` names each place that keeps the old record: one that may or may not be a link, a perk's text, a link
+    by name, and data that says where things are placed. A navmesh or a dialogue line can't be the old record.
+  - A script property or condition that names a quest's alias or stage keeps that number.
+  - To replace a record, run `--redirect` first, then `--remove` on the new file.
+- `--remove <record>` takes a record out of the plugin. Repeat it for more.
+  - Without an override, the game uses the master's record again.
+  - Refused while a record that stays links to one that would be lost, and for a line that other lines follow or a
+    navmesh that the navmesh map names.
+  - `--with-children` also takes what belongs to a cell, worldspace, quest or topic.
+  - A save or another plugin that uses a removed record of the plugin's own loses it, and the report warns.
+  - Voice files, terrain files and scripts that find a record by its number or name aren't looked at.
+
+Links that Mutagen doesn't list (spline references, snap links, links in conditions and topics) follow these edits
+too.
+
+### What can't go in one run
+
+Run the edits that can't be combined one after another, each on the new file of the one before.
+
+| Option | Goes in one run with |
+|---|---|
+| `--set-light` | every option (it needs the plugin's own IDs to fit) |
+| `--set-text` | everything but `--import-text` |
+| `--rename-editorids` | every option |
+| `--import-text` | `--set-light` and `--rename-editorids` |
+| `--restore-names`, `--fix-lists` | each other, `--set-light`, `--set-text`, `--rename-editorids` |
+| `--persistent`, `--redirect` | `--set-light`, `--set-text`, `--rename-editorids` |
+| `--drop-master` | `--set-light`, `--set-text`, `--rename-editorids` |
+| `--add-master`, `--sort-masters` | each other, `--set-light`, `--set-text`, `--rename-editorids` |
+| `--compact`, `--renumber` | not each other; `--set-light`, `--set-text`, `--rename-editorids` |
+| `--remove` | `--set-light`, `--set-text`, `--rename-editorids` |
+
+The program refuses a pair it can't do and names both options.
+
+### Refusals, proofs and output
 
 **Always refused** (exit 2, with the reason and what to do): no `--out`, `--out` equal to the plugin or already
 existing (it never overwrites), an `--out` named like one of the new file's masters (a plugin can't be its own
 master), an `.esl` `--out` for a plugin that isn't light (the game loads every `.esl` as light, so add `--set-light`
 or keep the extension; a medium plugin can't take `--set-light`), an `.esm` or `.esp` `--out` for an `.esl` without
-the light flag (it would no longer load as light; add `--set-light` for a full plugin, or keep `.esl`), a plugin inside a zip (unpack it first), a folder or wildcard as input, and bad arguments.
-Since 0.28.0 the gap and check proofs run on the new file under its `--out` name.
+the light flag (it would no longer load as light; add `--set-light` for a full plugin, or keep `.esl`), a plugin
+inside a zip (unpack it first), a folder or wildcard as input, and bad arguments.
 
 **The three proofs.** The new file is read back and must pass all three before it is kept; otherwise it is deleted and
 the proof that failed says why:
 
-1. `diff` against the plugin shows only the intended changes (the master list and remapped IDs, the flag, or the one text field);
+1. `diff` against the plugin shows only the intended changes;
 2. `gap` finds no new Mutagen loss;
 3. `check` finds no new ERROR (an ERROR the plugin already had doesn't count).
 
@@ -2463,20 +2600,29 @@ The edit works on the raw bytes, so records it doesn't touch stay byte for byte 
 
 The new file has its own name. The game finds a plugin's archives (`MyMod - Main.ba2`) and other plugins find their
 masters by the plugin's file name, so before you test or ship the new file, keep a copy of the original and give the
-new file the original's name.
+new file the original's name. Since 0.29.0 a `WARNING:` line says so when the plugin is localized or has
+`MyMod - *.ba2` archives beside it. It doesn't change the exit code.
 
-Since 0.29.0 `edit` warns when the new name loses something the game finds by the plugin's name: a `WARNING:` line
-before the RESULT line (and an entry in `warnings` with `--json`) when the plugin is localized (its text is in
-`Strings\MyMod_<language>.STRINGS`, `.DLSTRINGS` and `.ILSTRINGS`) or has `MyMod - *.ba2` archives beside it. It is a
-warning, not a refusal, and the exit code doesn't change: the new file itself is right. Copy or rename those files
-to the new name, or give the new file the original's name. An `--out` with the same file name in another folder (or
-only another extension) gives no warning.
+Exit codes: 0 the new file was kept, 1 a proof failed (nothing kept), 2 refused or couldn't run. The last line of the
+text report is `RESULT: KEPT`, `RESULT: NOT KEPT`, `RESULT: REFUSED` or `RESULT: CANNOT EDIT`. The proofs load the
+masters, so a run takes seconds to about 20 seconds on a small plugin. An edit that moves numbers takes minutes on a
+very large one (6.5 minutes for `--compact medium` on a 55 MB mod), and so does `--drop-master` when it has to ask about
+numbers in doubt.
 
-Exit codes: 0 the new file was kept, 1 a proof failed (nothing kept), 2 refused or couldn't run. `--json` prints one
-object: `tool`, `version`, `input`, `out`, `edits` (`edit`, `record`, `changed`), `proof` (`diff`, `gap` and `check`, each
-with `passed` and `reason`), `warnings` (0.29.0), `kept`, `result` (`kept`, `not kept`, `refused` or `cannot run`) and, when not kept, `error`.
-The last line of the text report is `RESULT: KEPT`, `RESULT: NOT KEPT`, `RESULT: REFUSED` or `RESULT: CANNOT EDIT`.
-The three proofs load the masters, so a run takes seconds to about 20 seconds, mostly for the `check` proof.
+`--json` prints one object: `tool`, `version`, `input`, `out`, `edits`, `proof` (`diff`, `gap` and `check`, each with
+`passed` and `reason`), `warnings`, `kept`, `result` (`kept`, `not kept`, `refused` or `cannot run`) and, when not
+kept, `error` and, for a refusal, `fix`. Each entry of `edits` has `edit`, `record` and `changed`, and these keys:
+
+| Edit | More keys |
+|---|---|
+| `rename-editorids` | `type`, `oldEditorId`, `newEditorId` |
+| `remove` | `type`, `editorId`, `override` |
+| `redirect` (one per changed record and field; the first entry of each redirect is a summary) | `type`, `editorId`, `field`, `links`, `oldTarget`, `newTarget` |
+| `restore-names` | `type`, `editorId`, `oldName`, `newName`, `master` |
+| `fix-lists` | `type`, `editorId`, `entry` (from 1), `oldTarget` |
+| `persistent` (an added cell has its text only) | `type`, `editorId`, `persistent`, `oldCell`, `newCell` |
+| `compact`, `renumber` (`record` is the old ID) | `type`, `editorId`, `newRecord` |
+| `import-text` | `type`, `editorId`, `field`, `number`, `oldText`, `newText` |
 
 Example, on a made-up plugin `Demo.esm` in `C:\Mods` (a full plugin whose own records are all in `000800` to `000FFF`), run in that folder:
 
@@ -2489,6 +2635,59 @@ Example, on a made-up plugin `Demo.esm` in `C:\Mods` (a full plugin whose own re
     proof check: passed: no new ERROR (0 in all, each in the input too)
     kept C:\Mods\Demo-fixed.esm
     RESULT: KEPT (3 proofs passed; Demo-fixed.esm; 14.2 s)
+
+## Copy records into a new plugin: `sf-mod-check copy` (since 0.37.0)
+
+Use it to copy records from one plugin into a new one, as xEdit's "Copy as override" and "Copy as new record" do. It
+never changes the plugin it reads.
+
+    sf-mod-check copy <plugin> --record <record>... --out <new plugin> [--records-from <file>]
+                     [--with-children] [--as-new --prefix <prefix>] [--into <plugin>]
+                     [--data <Data folder>] [--masters-dir <folder>]... [--json] [--quiet] [--verbose] [--log <file>]
+
+- `--record`: an EditorID, a FormKey or a console FormID; repeat it for more. `--records-from <file>` reads one FormKey
+  or console FormID per line (blank lines and `#` lines are left out).
+- **Without `--as-new`** the copies are overrides, as the plugin stores them. Its masters are added where a copy needs
+  them, and so is the plugin itself. A master that nothing in the copies uses is left out.
+- **Parents come along.** A record that belongs to a cell, worldspace, quest or topic brings that one as the plugin has
+  it. `--with-children` also copies what belongs to a named one.
+- `--as-new --prefix Abc_` makes new records with new FormIDs, their EditorIDs starting with the prefix.
+- `--into <plugin>` starts the new file from an existing plugin, with all its records, and adds the copies.
+- **The new file** is a full plugin with an empty description (`edit --set-light` makes it light). A name ending in
+  `.esl` is refused.
+
+The new file is kept only when its proofs pass: each copy equals the original and nothing else is in the file, `gap`
+finds no new loss and `check` no new ERROR. With `--into`, a fourth proof (`diff`) shows that nothing else changed. A
+record that can't be copied whole is left out and named, with what sits under it; the rest is written, the last line
+starts with `RESULT: INCOMPLETE` and the exit code is 2.
+
+Exit codes: 0 every record was copied, 1 a proof failed (nothing kept), 2 refused, could not run or a record was left
+out. The report names up to 20 records of a kind; above that it counts them, and `--json` and `--log` name all.
+
+Example, on made-up plugins (`--data` left out):
+
+    sf-mod-check copy Mod.esm --record B_Misc --record M_Sword --out Copy.esm
+    copied MISC B_Misc [000800:Base.esm]: 3 links renumbered for the new masters
+    copied MISC M_Sword [000804:Mod.esm]
+    RESULT: KEPT (2 records copied; 3 proofs passed; Copy.esm; 1.5 s)
+
+`--json` prints one object: `tool`, `version`, `input`, `into`, `out`, `asNew`, `copied` (each with `type`, `editorId`,
+`formKey`, `newEditorId`, `newFormKey`, `broughtAlong`, `linksRenumbered`, `linksToCopies`), `stays`, `leftOut` (with
+`reason`), `masters` (each with `name` and `reason`), `proof`, `warnings`, `kept`, `result` (`kept`, `incomplete`,
+`not kept`, `refused` or `cannot run`) and `exitCode`. `error` and `fix` come only with a refusal or a failure.
+
+**What copy can't do:**
+
+- **Starfield.esm, and most official plugins, can't be copied from.** They are localized (their text is in `.STRINGS`
+  files), and copy refuses a localized plugin.
+- `--as-new` leaves out navmeshes, worldspaces and exterior cells, partial forms, deleted records and game settings. A
+  copied cell with navmeshes therefore ends as INCOMPLETE. A door in a copied cell still links to the original cell's
+  navmesh and to the original door on the other side. Scripts, models and voice files aren't copied, so a new line has
+  no voice file.
+- `--into` doesn't change the plugin it starts from. The new file has to take its place under the same name, for other
+  plugins and archives to go on working, and the report warns when the name differs. A record that plugin holds is
+  never replaced. A record with a link that can't be placed stops the run when a new master moves the plugin's own
+  numbers; adding the masters in the Creation Kit or xEdit first avoids that.
 
 ## Look over a downloaded mod: `sf-mod-check triage`
 
@@ -2971,7 +3170,7 @@ What it can't do:
     sf-mod-check commands [--json]
 
 It reads no game file and changes nothing. Without `--json` it prints one line for each command, then
-`RESULT: LISTED 25 commands (...)`. With `--json` it prints one JSON object and nothing else: every command with its
+`RESULT: LISTED 26 commands (...)`. With `--json` it prints one JSON object and nothing else: every command with its
 arguments, options and exit codes, in the PMT command list v1 format
 ([what each field means](https://taosecurity.github.io/starfield-pmt-guide/appendix/command-list.html)), for a program
 that builds menus and forms. The same list is what each command reads its options from, so the list and the tool
@@ -3356,7 +3555,11 @@ Things found and left alone, because they need an unusual file or setup and no w
 - `release` and `triage` read a quest's scripts from the first of a plugin's own archives that holds them. It matters only when two archives of one plugin hold different copies of a script.
 - `quest-fragment-cast` doesn't follow the order of a function's code or who calls it. A fragment that calls through the cast and tests it only later gets the WARNING, and a helper function in a fragment script is checked even when no fragment calls it. Neither came up in the 38 installed mods checked on 2026-12-22. It also counts a script that the quest lists with the Removed flag as carried.
 - `script-property` can't tell every value's type. A property that asks for a script is judged only when the value's record can be read, so a placed object in a master is left out, and so is an actor that may get scripts from its template. `--verbose` lists each one. A property that only another script reads counts as not used.
-- `edit --drop-master` refuses a plugin whose weapons hold effect-sequence data (REFL), because the FormIDs inside it are raw bytes whose layout isn't known. The refusal is clear, and such plugins are rare.
+- `edit --drop-master` refuses a plugin when a number that may name a record sits in bytes that nobody reads, such as some reflection (REFL) data, and would change with the master list. The refusal names the record and the field.
+- `copy` can't copy from a localized plugin, so not from Starfield.esm. What `copy --as-new` and `--into`, and `edit --compact` and `--renumber`, leave out or refuse is in their sections above.
+- A record with a number that is only by chance the same as one of its links has both renumbered by the edits that renumber, and the proofs don't see it, because they use the same reader. A link that Mutagen doesn't list, to a record that doesn't exist, isn't found when it is the only number in doubt in its record.
+- `patch` doesn't renumber the forms a perk's activity text names. Of the installed plugins that could be read only Starfield.esm has such text.
+- `patch` is slow where a plugin's numbers move: 23 records from SFBGS050.esm took 138 seconds, and a very large load order can take over half an hour.
 - The `edit` proofs compare messages as a set, so a faulty edit that duplicates an existing message would pass. No case is known.
 - A partial-form DIAL copy would replace the full topic in `lines`, `scenes` and `voice-lines`. None exists in the 152 real plugins checked on 2026-11-27.
 - The localized-master warning in `text` counts a string under its origin plugin, so the warning can be missed when one localized master's strings can't be read and another's can. The listed changes stay right.
