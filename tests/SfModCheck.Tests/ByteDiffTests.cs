@@ -90,6 +90,19 @@ public class ByteDiffTests
         Assert.Equal("identical files, 1 record", ByteDiff.Summary(r));
     }
 
+    /// <summary>A record stored twice is compared once, which only matters when the files differ.</summary>
+    [Fact]
+    public void Identical_files_with_a_record_stored_twice_are_identical()
+    {
+        using var f = new Files();
+        string With(string folder, string second) => Build(f, folder, Top("KYWD", Kw(0x02000800, "K1"), Kw(0x02000800, second)));
+        var r = f.Builds(With("a", "K1"), With("b", "K1"));
+        Assert.True(r is { FilesIdentical: true, Complete: true }, Show(r));
+        r = f.Builds(With("a", "K1"), With("c", "K2"));
+        Assert.True(r is { FilesIdentical: false, Complete: false }, Show(r));
+        Assert.Contains("more than once", Show(r));
+    }
+
     [Fact]
     public void A_build_names_the_changed_added_and_removed_subrecords_and_prints_no_value()
     {

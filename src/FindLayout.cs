@@ -240,11 +240,11 @@ public static class RecordLayouts
         yield return $"  layout ({SafeText.OneLine(l.Plugin)}, record at 0x{l.FileOffset:X}): {l.Sig} {l.StoredId:X8}, form version {l.FormVersion}, " +
                      $"flags 0x{l.Flags:X8}, {l.DataSize:N0} bytes" + (l.Compressed ? $" compressed ({l.BodySize:N0} unpacked)" : "") +
                      $", {l.Total:N0} subrecord{(l.Total == 1 ? "" : "s")}";
+        cut ??= new();
         if (l.OtherCopies.Count > 0)
             yield return $"    note: {SafeText.OneLine(l.Plugin)} holds this record {l.OtherCopies.Count + 1} times; this is the first copy, " +
-                         $"the other{(l.OtherCopies.Count == 1 ? " starts" : "s start")} at {string.Join(", ", l.OtherCopies.Take(10).Select(o => $"0x{o:X}"))}" +
-                         (l.OtherCopies.Count > 10 ? $" and {l.OtherCopies.Count - 10} more" : "");
-        cut ??= new();
+                         $"the other{(l.OtherCopies.Count == 1 ? " starts" : "s start")} at {string.Join(", ", l.OtherCopies.Take(cut.All ? int.MaxValue : 10).Select(o => $"0x{o:X}"))}" +
+                         (!cut.All && l.OtherCopies.Count > 10 ? $" and {l.OtherCopies.Count - 10} more ({cut.Shows} them all)" : "");
         var shown = cut.All ? l.Fields : l.Fields.Take(MaxText).ToList();
         foreach (var f in shown)
             yield return $"    {f.Offset,6}  {f.Sig}  {f.Size,6}{(f.Big ? " (XXXX)" : "")}  {f.Preview}";

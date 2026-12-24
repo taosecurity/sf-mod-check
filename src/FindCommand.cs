@@ -1022,9 +1022,9 @@ public static class FindCommand
 
     /// <summary>"compare" in the JSON: the fields (PairDiff), the lists under "lists", or both. compared, complete and equal
     /// speak for all of it.</summary>
-    static JsonObject CompareJson(Match m)
+    static JsonObject CompareJson(Match m, CutShort cut)
     {
-        var o = m.Pair != null ? PairDiff.Json(m.Pair, m.FieldCut.All) : new JsonObject();
+        var o = m.Pair != null ? PairDiff.Json(m.Pair, cut) : new JsonObject();
         if (m.Lists is not { } l) return o;
         o["compared"] = l.Problem == null && m.Pair is not { TypesDiffer: true };
         o["complete"] = l.Complete && m.Pair is not { Complete: false };
@@ -1856,7 +1856,7 @@ public static class FindCommand
         if (m.Layout != null) foreach (var l in RecordLayouts.Lines(m.Layout, m.FieldCut)) Console.WriteLine(l);   // --layout (0.22.0)
         if (m.LayoutPair != null && view != null) foreach (var l in PairDiff.LayoutLines(m.LayoutPair, view.MaxRefs)) Console.WriteLine(l);   // --template (0.37.1)
         if (m.RawDiff != null) foreach (var l in RawDiffs.Lines(m.RawDiff, m.FieldCut)) Console.WriteLine(l);   // --raw-diff (0.31.0)
-        if (m.Navmesh != null) foreach (var l in Navmeshes.Lines(m.Navmesh)) Console.WriteLine(l);   // --navmesh (0.31.0)
+        if (m.Navmesh != null) foreach (var l in Navmeshes.Lines(m.Navmesh, m.FieldCut)) Console.WriteLine(l);   // --navmesh (0.31.0)
         if (m.Lines != null) foreach (var l in TopicInfos.Lines(m.Lines, m.TreeCut)) Console.WriteLine(l);   // --full on a topic (0.22.0)
         if (m.Tree != null && m.TreeCut.Values > 0) Console.WriteLine($"  {m.TreeCut.Note}");   // 0.37.1, for the tree and the lines
         if (m.Versions != null)
@@ -1986,10 +1986,10 @@ public static class FindCommand
         if (m.NpcNames != null) o["npcNames"] = TemplateChain.Json(m.NpcNames, view?.MaxRefs ?? DefaultMax);   // --npc-names (0.36.1)
         if (m.Layout != null) o["layout"] = RecordLayouts.Json(m.Layout);   // --layout (0.22.0)
         if (m.LayoutPair != null) o["layoutTemplate"] = PairDiff.LayoutJson(m.LayoutPair);   // --template (0.37.1)
-        if (m.Pair != null || m.Lists != null) o["compare"] = CompareJson(m);   // --compare (0.37.1)
+        var cut = m.FieldCut.Fresh();
+        if (m.Pair != null || m.Lists != null) o["compare"] = CompareJson(m, cut);   // --compare (0.37.1)
         if (m.RawDiff != null) o["rawDiff"] = RawDiffs.Json(m.RawDiff, m.FieldCut);   // --raw-diff (0.31.0)
         if (m.Navmesh != null) o["navmesh"] = Navmeshes.Json(m.Navmesh, m.FieldCut);   // --navmesh (0.31.0)
-        var cut = m.FieldCut.Fresh();
         if (m.Versions != null) o["versions"] = m.Real != null ? RealChanges.Json(m.Real, m.TypesDiffer, cut) : RecordVersions.Json(m.Versions, m.TypesDiffer, cut);   // --versions (0.20.0), --real-only (0.37.1)
         if (m.Refs != null) o["refs"] = RecordRefs.Json(m.Refs, view?.MaxRefs ?? DefaultMax);   // --refs (0.20.0)
         // 0.37.1: what is cut short in this object, and how to see it; only when something is

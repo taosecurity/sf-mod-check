@@ -66,17 +66,16 @@ sealed class RenameNode
         return true;
     }
 
+    /// <summary>The whole value on one line; the report cuts it (RenameDiff.Window).</summary>
     public string Show()
     {
-        const int Max = 400;
         var b = new System.Text.StringBuilder();
         void Put(RenameNode n)
         {
-            if (b.Length > Max) return;
             if (n.Shape == NodeShape.Leaf) { b.Append(n.Raw); return; }
             bool list = n.Shape != NodeShape.Object;
             b.Append(list ? "[" : n.Raw + "{");
-            for (int i = 0; i < n.Kids.Count && b.Length <= Max; i++)
+            for (int i = 0; i < n.Kids.Count; i++)
             {
                 if (i > 0) b.Append(", ");
                 if (!list) b.Append(n.Kids[i].Name).Append('=');
@@ -85,7 +84,7 @@ sealed class RenameNode
             b.Append(list ? "]" : "}");
         }
         Put(this);
-        return Shape != NodeShape.Leaf && b.Length > Max ? b.ToString(0, Max) + "..." : b.ToString();
+        return b.ToString();
     }
 }
 

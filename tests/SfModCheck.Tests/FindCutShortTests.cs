@@ -237,6 +237,14 @@ public class FindCutShortTests(CutShortGame g) : IClassFixture<CutShortGame>
         layout = CutShortGame.Only(g.Find("CUT_List", "--layout", "--json", "--max", "0"));
         Assert.Null(layout["layout"]!["notShown"]);
         Assert.Null(layout["cutShort"]);
+
+        // two different records: the JSON cuts a text at 2,000 characters and says so
+        var pair = CutShortGame.Only(g.Find("CUT_Message", "--compare", "CUT_Buttons", "--json"));
+        Assert.Contains("more characters", pair["compare"]!.ToJsonString());
+        Assert.Equal(2, (int)pair["cutShort"]!["values"]!);   // one in the record's own fields, one in the compare
+        pair = CutShortGame.Only(g.Find("CUT_Message", "--compare", "CUT_Buttons", "--json", "--max", "0"));
+        Assert.DoesNotContain("more characters", pair["compare"]!.ToJsonString());
+        Assert.Null(pair["cutShort"]);
         Assert.DoesNotContain("more characters", g.Find("CUT_Message", "--compare", "CUT_Message", "--max", "0"));
     }
 
@@ -259,6 +267,16 @@ public class FindCutShortTests(CutShortGame g) : IClassFixture<CutShortGame>
         Assert.Equal("a... (2 more characters)", cut.Text("a\U0001F680", 2));
         Assert.Equal(3, cut.Values);
         Assert.Equal("\"abcd\"", new CutShort(all: true).Quoted("abcd", 2));
+    }
+
+    /// <summary>--where compares every byte of a value, not only the 64 that are shown.</summary>
+    [Fact]
+    public void A_filter_sees_the_bytes_past_the_part_shown()
+    {
+        var bytes = new byte[200];
+        bytes[150] = 0xDE; bytes[151] = 0xAD;
+        Assert.True(FindWhere.Contains(new Noggog.MemorySlice<byte>(bytes), "de ad", _ => null));
+        Assert.False(FindWhere.Contains(new Noggog.MemorySlice<byte>(bytes), "be ef", _ => null));
     }
 
     [Fact]

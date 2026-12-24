@@ -467,7 +467,7 @@ public static class ListCompare
             try
             {
                 if (v is Noggog.Percent p) return (p.Value * 100).ToString("0.##", CultureInfo.InvariantCulture) + "%";
-                if (FindTree.LeafText(v, Link, out var skip) is { } leaf) return leaf;
+                if (FindTree.LeafText(v, Link, out var skip, new(true)) is { } leaf) return leaf;
                 if (skip) return "none";
                 if (depth >= FindTree.MaxDepth) return "(too deep to show)";
                 if (v is IEnumerable e) return "[" + string.Join("; ", e.Cast<object?>().Select(x => Text(x, depth + 1))) + "]";

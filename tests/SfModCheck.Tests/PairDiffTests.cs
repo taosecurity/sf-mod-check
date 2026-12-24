@@ -341,6 +341,11 @@ public class PairDiffTests
         var r = game.Pair("PB_One", "PB_Two");
         Assert.True(r.Differ.Count > 0, Text(r));
         var c = Assert.Single(All(r));
+        Assert.NotEqual(c.First, c.Second);   // max 0: every byte, so the two texts differ too
+        Assert.Contains($"{c.First} -> {c.Second}", Text(r));
+        Assert.DoesNotContain("...", Text(r));
+        Assert.Matches(@"\.\.\. \(\d+ more characters\) -> ", Text(r, 20));
+        Assert.Contains("--max 0 shows them in full", Text(r, 20));
         Assert.Contains("first different at byte 167", c.Note);   // Mutagen keeps the first bytes in fields of their own
     }
 
@@ -681,6 +686,32 @@ public class PairDiffTests
             Assert.Contains($"from byte 24: {string.Concat(Enumerable.Repeat("07", 76000))} -> ", stdout);
             Assert.DoesNotContain("more bytes", stdout);
         }
+    }
+
+    /// <summary>Two plugins, each with its own records at number 01: the same bytes in a link Mutagen keeps as bytes name two records.
+    /// Each record's own number, a base game record's and a link Mutagen reads itself add nothing.</summary>
+    [Theory]
+    [InlineData("DSDL", 0x01000800u, "DSDL: 000800:ModA.esm -> 000800:ModB.esm")]
+    [InlineData("DSDL", 0x01000802u, null)]
+    [InlineData("DSDL", 0x00000801u, null)]
+    [InlineData("KWDA", 0x01000800u, "Keywords[0]: ")]
+    public void Exe_compare_sees_one_number_that_names_two_records(string sig, uint number, string? line)
+    {
+        using var game = new PatchLinksTests.Game();
+        foreach (var n in new[] { "A", "B" })
+            game.Mod($"Mod{n}.esm", PluginStyle.Full, b =>
+            {
+                b.Fill(2);
+                var misc = b.Mod.MiscItems.AddNew("M_" + n);
+                if (sig == "KWDA") misc.Keywords = [b.Mod.Keywords.First().ToLink<IKeywordGetter>()];
+            }, null, sig == "KWDA" ? [] : [("M_" + n, sig, _ => BitConverter.GetBytes(number))]);
+        var txt = Path.Combine(game.Dir, "Plugins.txt");
+        File.WriteAllLines(txt, ["*Base.esm", "*ModA.esm", "*ModB.esm"]);
+        var (code, stdout, stderr) = ExeTests.RunSplit("find", "M_A", "--compare", "M_B", "--plugins", txt, "--data", game.Data);
+        Assert.True(code == 0, stdout + stderr);
+        if (line == null) { Assert.Contains("; THE SAME: ", ExeTests.ResultLine(stdout)); return; }
+        Assert.Contains("; DIFFERENT: 1 field differs, ", ExeTests.ResultLine(stdout));
+        Assert.Contains("      " + line, stdout);
     }
 
     [Fact]

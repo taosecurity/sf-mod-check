@@ -744,7 +744,7 @@ internal static class FindWhere
         return string.Equals(PlainText(v), want, StringComparison.OrdinalIgnoreCase);
     }
 
-    static bool Contains(object? v, string want, Func<IFormLinkGetter, string?> eid)
+    internal static bool Contains(object? v, string want, Func<IFormLinkGetter, string?> eid)
     {
         switch (v)
         {
@@ -768,7 +768,7 @@ internal static class FindWhere
         Enum e => EnumText(e),
         bool => v.ToString() ?? "",
         _ when IsNumber(v) => Convert.ToString(v, CultureInfo.InvariantCulture) ?? "",
-        _ => FindTree.LeafText(v, null, out _) is { Length: > 0 } t ? t : Whole(v),
+        _ => FindTree.LeafText(v, null, out _, new(true)) is { Length: > 0 } t ? t : Whole(v),
     };
 
     /// <summary>A nested value on one line. 0.37.1: with every entry of its lists; Dump alone stops after 20 and doesn't say so.</summary>

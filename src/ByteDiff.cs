@@ -111,12 +111,13 @@ public static class ByteDiff
         public void Run()
         {
             r.FilesIdentical = SameBytes();
+            bool same = r.FilesIdentical && !s.Copies;   // then nothing is left uncompared
             foreach (var f in new[] { a, b }.DistinctBy(f => f.Index.Path))
-                if (f.Index.Duplicates > 0) r.Problems.Add($"{Side(f)} stores {f.Index.Duplicates:N0} record(s) more than once; only the first copy of each was compared");
+                if (!same && f.Index.Duplicates > 0) r.Problems.Add($"{Side(f)} stores {f.Index.Duplicates:N0} record(s) more than once; only the first copy of each was compared");
             if (s.Copies) PairCopies(); else PairBuilds();
             if (s.Type != null) pairs = pairs.Where(p => p.Old.Sig == s.Type).ToList();
             r.Compared = pairs.Count;
-            if (r.FilesIdentical && !s.Copies) return;
+            if (same) return;
 
             mapping = renumbered.Count > 0 || s.Copies || a.Index.Header.Style != b.Index.Header.Style
                       || !a.Index.Header.Masters.SequenceEqual(b.Index.Header.Masters, StringComparer.OrdinalIgnoreCase);

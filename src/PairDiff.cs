@@ -137,7 +137,8 @@ public static class PairDiff
                 case IEnumerable<byte> b:
                 {
                     var bytes = b.ToArray();
-                    var n = Leaf(name, FindTree.LeafText(bytes, null, out _) ?? "(no bytes)", "bytes " + Convert.ToHexString(bytes));
+                    var n = Leaf(name, FindTree.LeafText(bytes, null, out _, new(true)) ?? "(no bytes)",   // whole; the report cuts it
+                        "bytes " + Convert.ToHexString(bytes));
                     n.Bytes = bytes;
                     return n;
                 }
@@ -295,7 +296,7 @@ public static class PairDiff
                         r.NotRead.Add((held[0], $"the {who} record's {string.Join(", ", held)}, which the partial form in {c.Plugin.FileName} holds and Mutagen doesn't read"));
             var (a, b) = (read[0][0], read[1][0]);
             foreach (var (sig, from, to) in ItmFields.Between(a.Rec, files[a.Plugin.FileName], b.Rec, files[b.Plugin.FileName], onePlugin: false,
-                         new Dictionary<FormKey, FormKey> { [s.First.Key] = s.Second.Key }, whole))
+                         new Dictionary<FormKey, FormKey> { [s.First.Key] = s.Second.Key }, whole, bytesLinks: true))
                 if (sig != "EDID")
                     r.Differ.Add((sig, [new(sig, from == ItmFields.None ? OnlySecond : to == ItmFields.None ? OnlyFirst : Differs, from == ItmFields.None ? "" : from, to == ItmFields.None ? "" : to)]));
         }
@@ -579,9 +580,11 @@ public static class PairDiff
            : $"NOT COMPARED IN FULL: no difference found in {Count(r.Same, "field")}")
           + (r.NotRead.Count > 0 ? $"; {Count(r.NotRead.Count, "field")} couldn't be read in full" : "");
 
-    public static JsonObject Json(PairResult r, bool whole = false)
+    /// <summary>The same as JSON. cut: counts the values it cuts.</summary>
+    internal static JsonObject Json(PairResult r, CutShort? cut = null)
     {
-        string Cap(string s) => whole ? s : TriageDetail.Cap(s);
+        cut ??= new();
+        string Cap(string s) => cut.Text(s, TriageDetail.MaxValue);
         static JsonObject Side(string type, FormKey k, string? eid, string plugin) => new() { ["type"] = type, ["formKey"] = k.ToString(), ["editorId"] = eid, ["plugin"] = plugin };
         static JsonArray Texts(IEnumerable<string> l) => new(l.Select(x => (JsonNode)x).ToArray());
         return new JsonObject

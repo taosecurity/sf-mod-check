@@ -441,6 +441,27 @@ public class RenameDiffTests
         Assert.Contains($"    Name: \"{new string('x', 3000)}ONE{new string('y', 500)}\" -> \"", Show(r));   // 0: nothing is cut
     }
 
+    [Fact]
+    public void A_long_object_is_whole_with_max_0_and_in_the_json()
+    {
+        using var f = new Files();
+        string Build(string folder, bool more) => f.Write("Mod.esm", m =>
+        {
+            var q = m.Quests.AddNew(Own(m, 0x801));
+            q.EditorID = "Q";
+            q.VirtualMachineAdapter = new QuestAdapter();
+            var s = new ScriptEntry { Name = "Added" };
+            for (int i = 0; i < 40; i++) s.Properties.Add(new ScriptIntProperty { Name = $"Number{i:00}", Data = i });
+            if (more) q.VirtualMachineAdapter.Scripts.Add(s);
+        }, folder: folder);
+        var r = f.Run(Build("a", false), Build("b", true));
+        Assert.Contains("Number39", Show(r));
+        Assert.DoesNotContain("...", Show(r));
+        Assert.Contains("Number39", RenameDiff.Json(r).ToJsonString());
+        Assert.Matches(@"\.\.\. \([\d,]+ characters\)", Show(r, 20));
+        Assert.DoesNotContain("Number39", Show(r, 20));
+    }
+
     // ---- what isn't known, and the report ----
 
     [Fact]

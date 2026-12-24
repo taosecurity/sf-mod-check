@@ -496,8 +496,9 @@ public static class GapCheck
     }
 
     /// <summary>Whether Mutagen reads all of a traversal field. It takes the first entry that starts with 16 zero bytes for the end of the list, and
-    /// writes zeros from there on.</summary>
-    internal static bool Xtv2ReadWhole(byte[] v) => v.AsSpan(Xtv2Flags(v).Sum(f => (f & 4) != 0 ? 52 : 56)).IndexOfAnyExcept((byte)0) < 0;
+    /// writes zeros from there on. False too when the last entry is cut off.</summary>
+    internal static bool Xtv2ReadWhole(byte[] v) =>
+        Xtv2Flags(v).Sum(f => (f & 4) != 0 ? 52 : 56) is var read && read <= v.Length && v.AsSpan(read).IndexOfAnyExcept((byte)0) < 0;
 
     static readonly string[] SftrFields = ["CNAM", "DNAM", "FNAM", "NAM1"];
 

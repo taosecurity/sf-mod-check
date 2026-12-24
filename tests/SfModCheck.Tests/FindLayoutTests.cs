@@ -305,6 +305,10 @@ public class FindLayoutTests
         Assert.Contains($"    note: LayMod.esm holds this record 2 times; this is the first copy, the other starts at 0x{at + len:X}", RecordLayouts.Lines(lay));
         var json = JsonDocument.Parse(RecordLayouts.Json(lay).ToJsonString()).RootElement;
         Assert.Equal(at + len, json.GetProperty("otherCopies")[0].GetInt64());
+
+        lay.OtherCopies = Enumerable.Range(1, 12).Select(i => (long)i).ToList();
+        Assert.Contains(RecordLayouts.Lines(lay), l => l.EndsWith("0xA and 2 more (--max 0 shows them all)"));
+        Assert.Contains(RecordLayouts.Lines(lay, new(true)), l => l.EndsWith("0xA, 0xB, 0xC"));
     }
 
     [Fact]

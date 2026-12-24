@@ -517,6 +517,15 @@ public class PatchLinksTests
         Assert.Equal(["B_Misc"], game.Records);
     }
 
+    /// <summary>A traversal whose last entry is cut off is refused by its name, not with an error about an index.</summary>
+    [Fact]
+    public void A_traversal_that_is_cut_off_is_not_read_whole()
+    {
+        Assert.False(GapCheck.Xtv2ReadWhole(Game.Traversal(0, 0x801)[..52]));   // 56 bytes without flag 4
+        Assert.True(GapCheck.Xtv2ReadWhole(Game.Traversal(4, 0x801)[..52]));
+        Assert.True(GapCheck.Xtv2ReadWhole(Game.Traversal(0, 0x801)));
+    }
+
     /// <summary>To Mutagen the two mods' values are equal, so nothing says which one the patch must hold.</summary>
     [Theory]
     [InlineData("XTV2", "XTV2 traversal flags")]

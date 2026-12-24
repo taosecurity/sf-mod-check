@@ -321,6 +321,21 @@ public class FindNavmeshTests
     }
 
     [Fact]
+    public void Navmeshes_with_two_entries_are_all_named_with_max_0()
+    {
+        var body = new List<byte>();
+        foreach (var id in Enumerable.Range(0, 8).Concat(Enumerable.Range(0, 8)))
+        {
+            var entry = new byte[24].Concat(new byte[12]).Concat(Bytes.Traversal(0x800, 0x800)).ToArray();
+            BinaryPrimitives.WriteUInt32LittleEndian(entry, 0x01000805 + (uint)id);
+            body.AddRange([.. "NVMI"u8, .. BitConverter.GetBytes((ushort)entry.Length), .. entry]);
+        }
+        var view = new NavmeshView { Plugin = "NvMod.esm", Sig = "NAVI", Navi = Navmeshes.ReadNavi(body.ToArray(), Ids(), out _) };
+        Assert.Contains("000809:NvMod.esm and 3 more (--max 0 shows them all)", string.Join("\n", Navmeshes.Lines(view)));
+        Assert.EndsWith("00080B:NvMod.esm, 00080C:NvMod.esm", Navmeshes.Lines(view, new(true)).Single(l => l.Contains("more than one entry")));
+    }
+
+    [Fact]
     public void Navi_pathing_and_a_damaged_record_are_reported_not_guessed()
     {
         var ids = Ids();

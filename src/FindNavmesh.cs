@@ -386,15 +386,15 @@ public static class Navmeshes
     /// no NVMI entries), so under a partial form the game keeps an earlier copy's.</summary>
     public static bool LacksData(NavmeshView v) => v.NoNvnm || v.Navi is { Entries.Count: 0 };
 
-    public static IEnumerable<string> Lines(NavmeshView v)
+    internal static IEnumerable<string> Lines(NavmeshView v, CutShort? cut = null)
     {
-        foreach (var l in Body(v)) yield return l;
+        foreach (var l in Body(v, cut ?? new())) yield return l;
         if (v.PartialWinner != null)
             yield return $"    note: the winning copy in {SafeText.OneLine(v.PartialWinner)} is a partial form with no " +
                          $"{(v.Sig == "NAVI" ? "NVMI entries" : "NVNM")}, so the game keeps this earlier copy's";
     }
 
-    static IEnumerable<string> Body(NavmeshView v)
+    static IEnumerable<string> Body(NavmeshView v, CutShort cut)
     {
         var who = SafeText.OneLine(v.Plugin);
         if (v.NotNavmesh != null) { yield return $"  navmesh ({who}): {v.NotNavmesh}"; yield break; }
@@ -441,7 +441,7 @@ public static class Navmeshes
                 var dups = Duplicates(e);
                 if (dups.Count > 0)
                     yield return $"    note: {dups.Count:N0} navmesh{(dups.Count == 1 ? " has" : "es have")} more than one entry: " +
-                                 string.Join(", ", dups.Take(5).Select(x => SafeText.OneLine(x))) + (dups.Count > 5 ? $" and {dups.Count - 5:N0} more" : "");
+                                 string.Join(", ", dups.Take(cut.All ? dups.Count : 5).Select(x => SafeText.OneLine(x))) + (!cut.All && dups.Count > 5 ? $" and {dups.Count - 5:N0} more ({cut.Shows} them all)" : "");
                 var bad = e.Where(x => !x.Fits).ToList();
                 if (bad.Count > 0)
                     yield return $"    problem: {bad.Count:N0} entr{(bad.Count == 1 ? "y doesn't" : "ies don't")} fit the known layout; the first is entry {bad[0].Index} " +
