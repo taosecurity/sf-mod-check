@@ -32,7 +32,7 @@ public sealed record UnreadPlace(string Sig, string Name, string Detail)
 sealed class RecordRemoval
 {
     public const string Option = "--remove", WithChildren = "--with-children";
-    const string Topics = "DIAL", LineList = "TIFL", LineCount = "TIFC";
+    internal const string Topics = "DIAL", LineList = "TIFL", LineCount = "TIFC";
 
     readonly IdMap ids;
     readonly byte[] input;
@@ -161,16 +161,35 @@ sealed class RecordRemoval
 
     byte[] Header() => input.AsSpan(0, 24 + (int)LinkPlaces.U32(input, 4)).ToArray();
 
-    /// <summary>The header without the removed records: its ONAM entries for them go, and INCC counts the interior cells that stay. The
+    /// <summary>The header without the removed records: its ONAM and TNAM entries for them go, and INCC counts the interior cells that stay. The
     /// record count comes after the writing (SetCount).</summary>
     public byte[] NewHeader()
     {
         var old = Header();
         var fields = Subrecords.Parse(old.AsSpan(24), out _);
         var taken = Clean.TakeOutOfOnam(fields, number => gone.Contains(Decode(number)));
+        int listed = TakeOutOfTnam(fields, number => gone.Contains(Decode(number)));
         if (TakesInteriors && fields.FindIndex(f => f.Type == "INCC") is >= 0 and var i) fields[i] = ("INCC", BitConverter.GetBytes((uint)interiorsLeft));
-        Log.Write($"edit: remove: {taken.Count} ONAM entries removed, {interiorsGone} of {interiorsGone + interiorsLeft} interior cells removed");
+        Log.Write($"edit: remove: {taken.Count} ONAM and {listed} TNAM entries removed, {interiorsGone} of {interiorsGone + interiorsLeft} interior cells removed");
         return Clean.PackHeader(old, fields);
+    }
+
+    /// <summary>Takes these numbers out of the header's lists of scenes and topics (TNAM: a record type, then FormIDs), which name only records the
+    /// plugin holds. A list that has none left goes. Returns how many went.</summary>
+    internal static int TakeOutOfTnam(List<(string Type, byte[] Data)> fields, Func<uint, bool> gone)
+    {
+        int taken = 0;
+        for (int i = fields.Count - 1; i >= 0; i--)
+        {
+            if (fields[i].Type != "TNAM" || fields[i].Data.Length < 8 || fields[i].Data.Length % 4 != 0) continue;
+            var numbers = Enumerable.Range(1, fields[i].Data.Length / 4 - 1).Select(n => LinkPlaces.U32(fields[i].Data, n * 4)).ToList();
+            var left = numbers.Where(n => !gone(n)).ToList();
+            if (left.Count == numbers.Count) continue;
+            taken += numbers.Count - left.Count;
+            if (left.Count == 0) fields.RemoveAt(i);
+            else fields[i] = ("TNAM", [.. fields[i].Data.AsSpan(0, 4), .. left.SelectMany(BitConverter.GetBytes)]);
+        }
+        return taken;
     }
 
     /// <summary>Sets HEDR's count to the records and groups the new file has.</summary>

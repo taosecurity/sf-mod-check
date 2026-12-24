@@ -103,8 +103,13 @@ sealed class TextImport
     /// <summary>The warning about that.</summary>
     /// <param name="count">how many texts have such a letter</param>
     public static string AsUtf8(int count) =>
-        $"the new texts are stored as UTF-8, because {count} of them ha{(count == 1 ? "s" : "ve")} letters that Windows-1252, which the Creation Kit uses, doesn't have. " +
-        "Whether the game shows them right in a plugin without string files isn't known: look at one in the game first.";
+        $"the new texts are stored as UTF-8, because {count} of them ha{(count == 1 ? "s" : "ve")} letters that Windows-1252, which the Creation Kit uses, doesn't have. " + LookFirst;
+
+    /// <summary>The warning when only the texts with such a letter are stored so (--set-text).</summary>
+    public static string SomeAsUtf8(int count) =>
+        $"{count} of the new texts {(count == 1 ? "is" : "are")} stored as UTF-8, because {(count == 1 ? "it has" : "they have")} letters that Windows-1252, which the Creation Kit uses, doesn't have. " + LookFirst;
+
+    const string LookFirst = "Whether the game shows them right in a plugin without string files isn't known: look at one in the game first.";
 
     void Make(List<(TextPlace Place, string Text)> changes, Dictionary<(FormKey, string, int), TextPlace> places)
     {

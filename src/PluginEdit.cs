@@ -209,7 +209,7 @@ public static class PluginEdit
             Log.Write($"edit: set-light, {records.Count(r => ids.DecodeAsRead(r.FormId).File == selfName)} own records all inside 000800 to 000FFF");
         }
 
-        string? stored = null;   // a warning about a text that isn't stored as the Creation Kit stores them
+        int asUtf8 = 0;   // texts that aren't stored as the Creation Kit stores them
         if (plan.Texts.Count > 0)
         {
             RefuseLocalized(h, selfName, "Edit the line");
@@ -229,7 +229,7 @@ public static class PluginEdit
                             : $"Give --response 1{(count > 1 ? $" to {count}" : "")} (numbered as `sf-mod-check find --full` and `lines` show them).");
                 var key = KeyOf(ids, rec.FormId);
                 var newBytes = TextImport.Stored(t.Text, out var windows);
-                if (!windows) stored = TextImport.AsUtf8(1);
+                if (!windows) asUtf8++;
                 recordEdits[rec.Offset] = new(rec.FormId, b => ReplaceField(b, field, index, newBytes));
                 texts.Add(new(Remapped(rec.FormId), rec.Sig, field, index, newBytes));
                 changes.Add(new("set-text", key, rec.Sig == "INFO" ? $"response {t.Response} text (NAM1)" : "description (DESC)"));
@@ -343,7 +343,7 @@ public static class PluginEdit
         if (remastered != null) changes.InsertRange(0, newIds ? FormIdChange.Changes(remastered, plan.Compact, plan.SetLight) : MasterList.Changes(remastered, plan.SortMasters));
         var newNames = EditorIdRenamer.InMessages(renamed);
         if (newIds) newNames = FormIdChange.InMessages(remastered!) is var withIds && newNames is { } renames ? m => renames(withIds(m)) : withIds;
-        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], Removal = removal, Masters = remastered, Redirect = redirect, Lists = lists, Names = names, Persistent = persistent, Import = import, StoredWarning = import?.Warning ?? stored, HiddenLinks = drop?.Hidden ?? [] };
+        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], Removal = removal, Masters = remastered, Redirect = redirect, Lists = lists, Names = names, Persistent = persistent, Import = import, StoredWarning = import?.Warning ?? (asUtf8 > 0 ? TextImport.SomeAsUtf8(asUtf8) : null), HiddenLinks = drop?.Hidden ?? [] };
     }
 
     /// <summary>Refuses an edit of text in a localized plugin.</summary>

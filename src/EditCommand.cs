@@ -63,6 +63,8 @@ public sealed class DiffAllowance
     public Dictionary<RecKey, string> Removed { get; } = [];
     /// <summary>(edit --remove) Interior cells are among the removed records, so INCC must count those left.</summary>
     public bool InteriorsRemoved { get; init; }
+    /// <summary>--remove: the removed records leave the header's TNAM lists too. (`clean` leaves those lists as they are.)</summary>
+    public bool LeaveTnam { get; init; }
     /// <summary>HEDR's record count and next object ID may change (clean, fix 4; edit --remove, --compact and --renumber): the count must then be the new
     /// file's records plus groups, and a changed next ID must be raised (its top byte kept).</summary>
     public bool HeaderCounts { get; init; }
@@ -97,7 +99,7 @@ public sealed class DiffAllowance
     /// <summary>edit's rules: --set-light, --drop-master, the --set-text targets, the new EditorIDs, the records of --remove, the new master list, the new IDs, the links of --redirect, the lists of --fix-lists and the references of --persistent.</summary>
     public static DiffAllowance ForEdit(EditPlan plan, EditResult result, Func<string, Style?> masterStyle)
     {
-        var a = new DiffAllowance { SetLight = plan.SetLight, Texts = result.Texts, HeaderCounts = result.Removal != null || result.Masters?.NewNextId != null || result.Persistent != null, NewIds = result.Masters?.NewIds, NextId = result.Masters?.NewNextId, InteriorsRemoved = result.Removal?.TakesInteriors == true,
+        var a = new DiffAllowance { SetLight = plan.SetLight, Texts = result.Texts, HeaderCounts = result.Removal != null || result.Masters?.NewNextId != null || result.Persistent != null, NewIds = result.Masters?.NewIds, NextId = result.Masters?.NewNextId, InteriorsRemoved = result.Removal?.TakesInteriors == true, LeaveTnam = result.Removal != null,
             NumbersMoved = result.Masters?.Moves == true, MasterOrder = result.Masters?.NewMasters, ReproveChanged = result.Redirect is { } redirect ? (_, file, _) => redirect.Problem(file, result.Texts) : result.Lists is { } lists ? (_, file, _) => lists.Problem(file, result.Texts, masterStyle) : result.Masters == null && result.Persistent == null ? null : (_, _, _) => null };   // Diff in EditProof.Run looks at those two again
         foreach (var r in result.Removal?.Removed ?? []) a.Removed[result.Removal!.DiffKey(r.Rec)] = RecordRemoval.Option;
         if (plan.DropMaster != null) a.MastersRemoved.Add(plan.DropMaster);
@@ -548,6 +550,16 @@ public static class EditProof
                 if (kept.Length == 0) { a.RemoveAt(i); i--; }
                 else a[i] = ("ONAM", kept.ToArray());
             }
+        // and its lists of scenes and topics: a record type, then FormIDs
+        if (allow.LeaveTnam)
+            for (int i = a.Count - 1; i >= 0; i--)
+            {
+                if (a[i].Type != "TNAM" || a[i].Data.Length < 8 || a[i].Data.Length % 4 != 0) continue;
+                var words = a[i].Data.Chunk(4).ToList();
+                var left = words.Where((w, n) => n == 0 || !allow.Removed.ContainsKey(oldIx.KeyOf(BitConverter.ToUInt32(w), out _))).ToList();
+                if (left.Count == 1) a.RemoveAt(i);
+                else if (left.Count < words.Count) a[i] = ("TNAM", left.SelectMany(w => w).ToArray());
+            }
         // 0.34.0: the new file's ONAM with the entries the allowance adds left out (each must be there once); an ONAM
         // that held only those was made by the fix and is left out as a whole
         if (allow.OnamAdded.Count > 0)
@@ -569,7 +581,7 @@ public static class EditProof
             if (kept.Length == 0 && !a.Any(f => f.Type == "ONAM")) b.RemoveAt(bi);
             else b[bi] = ("ONAM", kept.ToArray());
         }
-        if (a.Count != b.Count) return $"the header has {b.Count} fields besides the masters, the input's {a.Count}{(allow.Removed.Count > 0 ? " once the ONAM entries of removed records are left out" : "")}";
+        if (a.Count != b.Count) return $"the header has {b.Count} fields besides the masters, the input's {a.Count}{(allow.Removed.Count > 0 ? " once the ONAM and TNAM entries of removed records are left out" : "")}";
         for (int i = 0; i < a.Count; i++)
         {
             if (a[i].Type != b[i].Type) return $"header field {i + 1} is {b[i].Type}, the input's {a[i].Type}";

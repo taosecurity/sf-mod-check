@@ -2685,6 +2685,9 @@ Example, on made-up plugins (`--data` left out):
   copied cell with navmeshes therefore ends as INCOMPLETE. A door in a copied cell still links to the original cell's
   navmesh and to the original door on the other side. Scripts, models and voice files aren't copied, so a new line has
   no voice file.
+- **A new dialogue topic lists only the lines copied with it.** Name the topic with `--with-children` to take its lines
+  too. A line copied under a topic that stays as it is may be missing from that topic's list, and a `WARNING` says so:
+  add it to the list in the Creation Kit or xEdit.
 - `--into` doesn't change the plugin it starts from. The new file has to take its place under the same name, for other
   plugins and archives to go on working, and the report warns when the name differs. A record that plugin holds is
   never replaced. A record with a link that can't be placed stops the run when a new master moves the plugin's own

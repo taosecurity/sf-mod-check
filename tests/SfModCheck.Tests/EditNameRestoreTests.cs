@@ -199,17 +199,34 @@ public class EditNameRestoreTests
         return game;
     }
 
-    /// <summary>The English text of a localized master, with the bytes its string table has. One the table lacks is named in a WARNING.</summary>
+    /// <summary>The English text of a localized master, with the bytes its string table has: Windows-1252, as in the official ones. One the table lacks is named in a WARNING.</summary>
     [Fact]
     public void A_localized_master_gives_its_english_text()
     {
-        using var game = FromLocalized((0x1234, Utf8("Café “Ünïq” 星")), (0x77, Utf8("Other")));
+        using var game = FromLocalized((0x1234, Windows("Café “Ünïq”")), (0x77, Utf8("Other")));
         var stdout = Ok(game, "--restore-names");
-        Assert.Equal(Utf8("Café “Ünïq” 星"), Fulls(New(game), "L_One").Single());
+        Assert.Equal(Windows("Café “Ünïq”"), Fulls(New(game), "L_One").Single());
         Assert.Equal([0], Fulls(New(game), "L_Empty").Single());
         Assert.Equal(["L_Empty", "L_One"], Changed(game));
-        Assert.Contains("restored name: MISC L_One [000800:Loc.esm]: \"Uno\" -> \"Café “Ünïq” 星\" (the English text of Loc.esm)", stdout);
+        Assert.Contains("restored name: MISC L_One [000800:Loc.esm]: \"Uno\" -> \"Café “Ünïq”\" (the English text of Loc.esm)", stdout);
         Assert.Contains("WARNING: MISC L_Missing [000802:Loc.esm] keeps what it has: the text of its name isn't in Loc.esm's English string table", stdout);
+    }
+
+    static byte[] Windows(string text) => TextImport.Stored(text, out var windows) is var bytes && windows ? bytes : throw new ArgumentException(text);
+
+    /// <summary>A name that the override has in Windows-1252 already, as the Creation Kit writes it, is its master's.</summary>
+    [Fact]
+    public void A_name_in_the_creation_kits_code_page_stays()
+    {
+        using var game = FromLocalized((0x1234, Windows("Café")));
+        game.Mod("Mod.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(1);
+            b.Mod.MiscItems.Add(Misc("000800:Loc.esm", "L_One", "x"));
+            b.Mod.MiscItems.Add(Misc("000801:Loc.esm", "L_Empty", "Named"));
+        }, ["Loc.esm"], ("L_One", "FULL", _ => Windows("Café")));
+        Ok(game, "--restore-names");
+        Assert.Equal(["L_Empty"], Changed(game));
     }
 
     [Fact]

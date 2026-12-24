@@ -233,11 +233,11 @@ public class EditFormIdsTests
     }
 
     /// <summary>Gives a plugin the Creation Kit's list of scenes in the header: a record type, then FormIDs.</summary>
-    static void Tnam(string path, uint scene)
+    internal static void Tnam(string path, params uint[] scenes)
     {
         var bytes = File.ReadAllBytes(path);
         var fields = Subrecords.Parse(bytes.AsSpan(24, BitConverter.ToInt32(bytes, 4)), out _).ToList();
-        fields.Insert(fields.FindIndex(f => f.Type == "MAST"), ("TNAM", [.. Id(0x88), .. Id(scene)]));
+        fields.Insert(fields.FindIndex(f => f.Type == "MAST"), ("TNAM", [.. Id(0x88), .. scenes.SelectMany(s => Id(s))]));
         File.WriteAllBytes(path, [.. Clean.PackHeader(bytes.AsSpan(0, 24).ToArray(), fields), .. bytes.AsSpan(24 + BitConverter.ToInt32(bytes, 4))]);
     }
 
@@ -340,11 +340,21 @@ public class EditFormIdsTests
         Ok(game, "--renumber", "A00");
     }
 
+    /// <summary>The last start --renumber takes leaves room for the header's next free ID.</summary>
+    [Fact]
+    public void The_highest_ids_leave_a_next_free_one()
+    {
+        using var game = new Game();
+        game.Mod("Mod.esm", PluginStyle.Full, b => b.Fill(4));
+        Ok(game, "--renumber", "FFFFFB");
+        Assert.Equal(0xFFFFFFu, CopyCommandTests.NextId(New(game)) & 0xFFFFFF);
+    }
+
     [Theory]
     [InlineData("--compact light", "fits", "Mod.esm's own records are all in 000800 to 000FFF already", "Leave out --compact light; --set-light can set the light flag.")]
     [InlineData("--renumber 800", "fits", "Mod.esm's own records have the IDs from 000800 on already", "Leave out")]
-    [InlineData("--renumber FFFFFE", "fits", "Mod.esm has 4 records of its own, so --renumber FFFFFE would end at 1000001, and a full plugin ends at FFFFFF", "Start at FFFFFC or lower.")]
-    [InlineData("--renumber FFD", "light", "Mod.esm has 4 records of its own, so --renumber 000FFD would end at 001000, and a light plugin ends at 000FFF", "Start at 000FFC or lower.")]
+    [InlineData("--renumber FFFFFE", "fits", "Mod.esm has 4 records of its own, so --renumber FFFFFE would end at 1000001, and new IDs in a full plugin can go up to FFFFFE", "Start at FFFFFB or lower.")]
+    [InlineData("--renumber FFD", "light", "Mod.esm has 4 records of its own, so --renumber 000FFD would end at 001000, and new IDs in a light plugin can go up to 000FFF", "Start at 000FFC or lower.")]
     [InlineData("--compact light", "many", "Mod.esm has 2,049 records of its own, and a light plugin holds 2,048 (000800 to 000FFF)", "Use --compact medium, or keep the IDs it has.")]
     [InlineData("--renumber 1000 --set-light", "fits", "Mod.esm has 4 own records with an ID outside 000800 to 000FFF", "or use --compact light, which puts every own record there.")]
     [InlineData("--set-light", "far", "Mod.esm has 4 own records with an ID outside 000800 to 000FFF", "or add --compact light, which renumbers those records in the same run.")]

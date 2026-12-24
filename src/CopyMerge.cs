@@ -27,7 +27,7 @@ sealed class CopyTarget : RemasteredPlugin
     {
         uint max = Style switch { Style.Light => 0xFFF, Style.Medium => 0xFFFF, _ => 0xFFFFFF };
         uint next = NextId & 0xFFFFFF;
-        if (next <= Last || next > max) next = Math.Max(Last + 1, LinkPlaces.FirstModId);
+        if (next <= Last || next < LinkPlaces.FirstModId || next > max) next = Math.Max(Last + 1, LinkPlaces.FirstModId);
         for (var id = next; id <= max; id++) yield return id;
         for (var id = LinkPlaces.FirstModId; id < next && id <= max; id++)
             if (!ownIds.Contains(id)) yield return id;
@@ -39,6 +39,9 @@ sealed class CopyTarget : RemasteredPlugin
         SetMasters([.. Masters, .. needed.Where(m => !Masters.Contains(m, StringComparer.OrdinalIgnoreCase))]);
         return NewMasters;
     }
+
+    /// <summary>The lines a topic it holds lists, or null when it has no list.</summary>
+    public HashSet<FormKey>? LineList(FormKey topic) => CopyRecords.LineList(PluginEdit.Body(Bytes, Records.First(r => KeyOf(r) == topic)), KeyOf);
 
     /// <summary>The number of a record of its own in the new file.</summary>
     public uint Own(uint local) => First(OwnForm, Count(OwnForm)) | local;

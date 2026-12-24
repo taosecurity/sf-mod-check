@@ -137,6 +137,15 @@ public class TextTableTests
     static string Again(string table, char separator) =>
         string.Concat(Cells(table).Select(r => string.Join(separator, r.Select(c => $"\"{c.Replace("\r\n", "\n").Replace("\"", "\"\"")}\"")) + "\r\n"));
 
+    /// <summary>One filled row: the CHANGELOG's example.</summary>
+    [Fact]
+    public void Rows_without_a_translation_are_counted()
+    {
+        using var game = Many(PluginStyle.Full);
+        File.WriteAllBytes(Table(game), Saved("as it is", Head + "\r\n" + Exported(game).Replace("FULL\t1\tRock\t", "FULL\t1\tRock\tStein")));
+        Assert.Contains("edit import-text: 1 text from texts.tsv; 12 rows without a translation, 0 with one that is the original", Ok(game, "--import-text", Table(game)));
+    }
+
     /// <summary>Every text changes, in the form a spreadsheet saves the table, and nothing else in the plugin does. A new export has the new texts.</summary>
     [Theory]
     [InlineData(PluginStyle.Full, "as it is")]

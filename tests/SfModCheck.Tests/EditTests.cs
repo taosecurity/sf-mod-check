@@ -98,6 +98,16 @@ public class EditTests
         Assert.Contains($"already a {style} plugin", e.Reason);
     }
 
+    // the warning counts only the texts that Windows-1252 can't hold
+    [Fact]
+    public void SetText_CountsTheTextsStoredAsUtf8()
+    {
+        using var w = new World();
+        var plan = Text("SFM_TwoLines", "✓", 1);
+        plan.Texts.AddRange(Text("SFM_Message", "“plain”", 1).Texts);
+        Assert.StartsWith("1 of the new texts is stored as UTF-8, because it has letters", Apply(w, w.Build("lines", Lines), plan).StoredWarning);
+    }
+
     // 3. --set-text on INFO responses 1 and 2 and a MESG, longer and shorter: only that field changes, sizes add up
     [Theory]
     [InlineData("SFM_TwoLines", 1, "a much longer first line than before, with ü and ✓")]
@@ -137,7 +147,7 @@ public class EditTests
         // Mutagen reads the new text back (it reads in-plugin text as Windows-1252, so a text stored
         // as UTF-8 doesn't compare; its bytes are checked above)
         Assert.Equal(edid == "SFM_Message" ? "description (DESC)" : $"response {response} text (NAM1)", Assert.Single(r.Changes).What);
-        Assert.Equal(text.Contains('✓'), r.StoredWarning?.StartsWith("the new texts are stored as UTF-8, because 1 of them has letters") == true);
+        Assert.Equal(text.Contains('✓'), r.StoredWarning?.StartsWith("1 of the new texts is stored as UTF-8, because it has letters") == true);
         if (text.Contains('✓')) return;
         using var mod = w.Game.OpenPlugin(outPath);
         if (key.Item1 == "MESG") Assert.Equal(text, mod.Messages.Single(m => m.EditorID == "SFM_Message").Description?.String);

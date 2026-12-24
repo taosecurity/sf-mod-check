@@ -511,6 +511,84 @@ public class CopyCommandTests
         if (record == "M_Quest") Assert.Equal($"New.esm {Record(New(game), "N_M_Quest").FormId & 0xFFFFFF:X6}", Links(game, "N_M_Topic", "QNAM"));
     }
 
+    /// <summary>A topic with three lines, all in its list (TIFL, TIFC), as the Creation Kit writes it. The last one is deleted, so it can't be a new record.</summary>
+    internal static Game Talk()
+    {
+        var game = new Game();
+        game.Mod("Mod.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(2);
+            var quest = b.Mod.Quests.AddNew("M_Quest");
+            var topic = new DialogTopic(b.Mod) { EditorID = "M_Topic", Quest = quest.ToLink<IQuestGetter>() };
+            foreach (var line in new[] { "M_Line3", "M_Line", "M_Line2" }) topic.Responses.Add(new DialogResponses(b.Mod) { EditorID = line });
+            EditRemoveTests.ListLines(topic);
+            topic.Responses.Reverse();
+            topic.Responses.Single(l => l.EditorID == "M_Line3").MajorRecordFlagsRaw |= 0x20;
+            quest.DialogTopics.Add(topic);
+        });
+        return game;
+    }
+
+    /// <summary>A new topic lists the lines that are copied with it, in the original's order, and no other topic's. (`check` calls those an ERROR.)</summary>
+    [Theory]
+    [InlineData("M_Topic", false, 0, "")]
+    [InlineData("M_Topic", true, 2, "N_M_Line N_M_Line2")]
+    [InlineData("M_Topic M_Line2", false, 0, "N_M_Line2")]
+    [InlineData("M_Quest", true, 2, "N_M_Line N_M_Line2")]
+    public void A_new_topic_lists_only_its_own_lines(string records, bool children, int exit, string lines)
+    {
+        using var game = Talk();
+        var (code, stdout, stderr) = Copy(game, [.. records.Split(' ').SelectMany(r => new[] { "--record", r }), "--as-new", "--prefix", "N_", .. children ? ["--with-children"] : Array.Empty<string>()]);
+        Assert.True(code == exit, stdout + stderr);
+        Assert.Contains("proof check: passed", stdout);
+        var names = Records(New(game)).ToDictionary(r => r.FormId, PatchLinksTests.Edid);
+        var fields = Record(New(game), "N_M_Topic").Subrecords().ToList();
+        Assert.Equal(lines, string.Join(" ", fields.Single(f => f.Sig == "TIFL").Data.Chunk(4).Select(n => names[BitConverter.ToUInt32(n)])));
+        Assert.Equal(lines.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length, BitConverter.ToInt32(fields.Single(f => f.Sig == "TIFC").Data));
+        Assert.Equal(records != "M_Quest", GameData.HeaderMasters(New(game)).Contains("Mod.esm"));   // a listed line that isn't copied needs no master
+        Assert.DoesNotContain("doesn't list", stdout);
+    }
+
+    /// <summary>The copies proof sees a list that names another line.</summary>
+    [Fact]
+    public void A_new_topics_wrong_list_fails_the_proof()
+    {
+        using var game = Talk();
+        EditProof.CorruptForTest = made => { made[made.AsSpan().IndexOf("TIFL"u8) + 6]++; return made; };
+        try
+        {
+            using var stdout = new StringWriter();
+            var code = CopyCommand.Run(Args(game, "--record", "M_Topic", "--with-children", "--as-new", "--prefix", "N_"), "0", "", stdout, TextWriter.Null);
+            Assert.True(code == 1 && stdout.ToString().Contains("proof copies: FAILED: "), stdout.ToString());
+        }
+        finally { EditProof.CorruptForTest = null; }
+    }
+
+    /// <summary>A new line goes under the original topic, which copy leaves as it is, so that topic doesn't list it.</summary>
+    [Theory]
+    [InlineData("M_Line", true)]
+    [InlineData("M_Line", false)]
+    public void A_line_its_topic_doesnt_list_gets_a_warning(string line, bool asNew)
+    {
+        using var game = Talk();
+        var (code, stdout, stderr) = Copy(game, ["--record", line, .. asNew ? ["--as-new", "--prefix", "N_"] : Array.Empty<string>()]);
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Equal(asNew, System.Text.RegularExpressions.Regex.IsMatch(stdout, @"(?m)^WARNING: DIAL M_Topic \[\w{6}:Mod\.esm\] doesn't list a line copied under it \(INFO M_Line \[\w{6}:Mod\.esm\]\), because copy leaves that topic as it is, "));
+        Assert.Equal(asNew, stdout.Contains("WARNING: "));
+    }
+
+    /// <summary>A master of a master can have the name too, as `edit --rename-editorids` sees it.</summary>
+    [Fact]
+    public void A_name_a_masters_master_has_is_taken()
+    {
+        using var game = new Game();
+        game.Mod("Deep.esm", PluginStyle.Full, b => { b.Fill(1); b.Mod.MiscItems.AddNew("N_M_Sword"); });
+        game.Mod("Lib.esm", PluginStyle.Full, b => b.Fill(1), ["Deep.esm"]);
+        game.Mod("Mod.esm", PluginStyle.Full, b => { b.Fill(1); b.Mod.MiscItems.AddNew("M_Sword"); }, ["Lib.esm"]);
+        var (code, stdout, stderr) = Copy(game, "--record", "M_Sword", "--as-new", "--prefix", "N_");
+        Assert.True(code == 2 && stdout.Contains("is taken: Deep.esm has a record with that name"), stdout + stderr);
+    }
+
     internal static (uint Block, uint Sub) Block(string path, string cell)
     {
         (uint, uint) found = default;

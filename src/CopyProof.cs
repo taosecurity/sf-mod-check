@@ -3,7 +3,7 @@
 //            the donor's but for the numbers of its links, which a second reader (IdRecode, and Mutagen's view of both files)
 //            reads as the same records, and but for the fields a worldspace is copied without; a new record (--as-new) has
 //            its new ID and EditorID, its links to records copied with it name their copies, and a new cell is in the block
-//            its ID asks for; and the header's ONAM, interior cell count (INCC) and next free ID match the records;
+//            its ID asks for; a new topic lists only the lines copied with it; and the header's ONAM, interior cell count (INCC) and next free ID match the records;
 //   diff   - only with --into: edit's diff proof against that plugin (the target), with the copies and the new masters allowed; when
 //            the masters move the target's own numbers, each of its records is also read like the copies;
 //   gap    - no gap error or warning that the donor or the target doesn't have;
@@ -166,6 +166,7 @@ static class CopyProof
         if (HeaderProblem(now, headerSize, tmp, ids, chosen) is { } wrong) return Bad(wrong);
         var (oldGroups, newGroups) = (Groups(donorPath, copied.Select(c => c.Rec.Offset).ToHashSet()), Groups(tmp));
         var byId = records.GroupBy(r => r.FormId).ToDictionary(g => g.Key, g => g.First());
+        var originals = copied.Where(c => c.AsNew).Select(c => (c.Key.ModKey.FileName.String, c.Key.ID)).ToHashSet();   // of the new records
         foreach (var c in copied)
         {
             var recode = c.AsNew ? toCopies : plain;
@@ -187,6 +188,7 @@ static class CopyProof
                 return Bad($"{c.Shown} isn't in the same groups as in the original");
             var (a, b) = (Subrecords.Parse(PluginEdit.Body(was, c.Rec), out _), Subrecords.Parse(PluginEdit.Body(now, r), out var why));
             if (CopyRecords.LeftOutOf(r.Sig) is { } without) a.RemoveAll(f => without.Contains(f.Type));
+            if (c.NewTopic) a = OwnLines(a, n => originals.Contains(donor.Decode(n)));
             if (why != null || a.Count != b.Count) return Bad($"{c.Shown} has {b.Count} fields, the original {a.Count}");
             if (c.NewEditorId != null && a.FindIndex(f => f.Type == "EDID") is >= 0 and var name)
             {
@@ -213,6 +215,11 @@ static class CopyProof
         foreach (var c in copied)
         {
             if (!old.TryGetValue(c.Key, out var a) || !made.TryGetValue(New(c), out var b)) return Bad($"Mutagen doesn't find {c.Shown} in {(old.ContainsKey(c.Key) ? "the new file" : "the original")}");
+            if (c.NewTopic && PatchCommand.CopyOf(a) is DialogTopic topic)
+            {
+                topic.TopicInfoList?.RemoveAll(l => !toNew.ContainsKey(l.FormKey));
+                a = topic;
+            }
             // a worldspace's RNAM lists objects; CopyOf leaves it out
             static List<FormKey> Links(IMajorRecordGetter r) => (r is IWorldspaceGetter ? PatchCommand.CopyOf(r) : r).EnumerateFormLinks(iterateNestedRecords: false).Select(l => l.FormKey).ToList();
             // a count Mutagen takes for a link into the first master names another record there when that master is another one
@@ -226,9 +233,17 @@ static class CopyProof
                 var (sig, data) = copy.Records[New(c)].Fields[p.Field];
                 if ((c.AsNew ? toCopies : plain).Recode(p.Number) != BitConverter.ToUInt32(data, p.At)) return Bad($"{c.Shown}'s {SafeText.OneLine(sig)} field links to another record in the new file");
             }
-            if (ItmFields.Between(a, donor, b, copy, onePlugin: false, c.AsNew ? toNew : null) is { Count: > 0 } stored) return Bad($"{c.Shown} differs in {string.Join(", ", stored.Select(s => SafeText.OneLine(s.Sig)))}");
+            // a new topic's list was compared whole above; when it is empty Mutagen doesn't write it, so it would seem to be a field Mutagen doesn't know
+            if (ItmFields.Between(a, donor, b, copy, onePlugin: false, c.AsNew ? toNew : null).Where(s => !(c.NewTopic && s.Sig == RecordRemoval.LineList)).ToList() is { Count: > 0 } stored) return Bad($"{c.Shown} differs in {string.Join(", ", stored.Select(s => SafeText.OneLine(s.Sig)))}");
         }
         return new("copies", true, $"the new file holds the {copied.Count} record{(copied.Count == 1 ? "" : "s")} and nothing else{(target != null ? $" but {SafeText.OneLine(target.Name)}'s" : "")}, each equal to the original but for {(toNew.Count > 0 ? "the new IDs and EditorIDs and " : "")}the numbers of its links ({copied.Sum(c => c.Renumbered + c.Followed)})");
+    }
+
+    /// <summary>A topic's fields as its new record must have them, before the renumbering: its list of lines without those that aren't copied as new.</summary>
+    static List<(string Type, byte[] Data)> OwnLines(List<(string Type, byte[] Data)> topic, Func<uint, bool> copied)
+    {
+        var lines = topic.Where(f => f.Type == RecordRemoval.LineList).SelectMany(f => f.Data.Chunk(4)).Where(n => n.Length == 4 && copied(BitConverter.ToUInt32(n))).ToList();
+        return topic.Select(f => f.Type == RecordRemoval.LineList ? (f.Type, lines.SelectMany(n => n).ToArray()) : f.Type == RecordRemoval.LineCount ? (f.Type, BitConverter.GetBytes((uint)lines.Count)) : f).ToList();
     }
 
     /// <summary>The original as its new record must read: with the new EditorID, and with links to the copies. (Its TitleString is made from

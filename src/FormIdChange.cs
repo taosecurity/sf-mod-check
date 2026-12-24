@@ -67,9 +67,10 @@ static class FormIdChange
         else
         {
             var last = from!.Value + (uint)own.Count - 1;
-            if (last > Last(plugin.Style))
-                throw new EditRefusedException($"{self} has {Many(own.Count)} records of its own, so {option} would end at {last:X6}, and a {Named(plugin.Style)} plugin ends at {Last(plugin.Style):X6}.",
-                    own.Count > Last(plugin.Style) - LinkPlaces.FirstModId + 1 ? $"Leave out {option}." : $"Start at {Last(plugin.Style) - (uint)own.Count + 1:X6} or lower.");
+            var end = plugin.Style == Style.Full ? Last(Style.Full) - 1 : Last(plugin.Style);   // the header's next free ID comes after it, in 24 bits
+            if (last > end)
+                throw new EditRefusedException($"{self} has {Many(own.Count)} records of its own, so {option} would end at {last:X6}, and new IDs in a {Named(plugin.Style)} plugin can go up to {end:X6}.",
+                    own.Count > end - LinkPlaces.FirstModId + 1 ? $"Leave out {option}." : $"Start at {end - (uint)own.Count + 1:X6} or lower.");
             ids = own.Select((id, i) => (Old: id, New: from.Value + (uint)i)).Where(p => p.Old != p.New).ToDictionary(p => p.Old, p => p.New);
             if (ids.Count == 0)
                 throw new EditRefusedException($"{self}'s own records have the IDs from {from:X6} on already.", $"Leave out {option}.");

@@ -42,6 +42,8 @@ sealed class CopiedRecord(FormKey key, RawRecord rec, string shown, CopiedRecord
     public int Followed { get; set; }
     /// <summary>Whether one of them is a link Mutagen doesn't know, so that its view of the two copies differs.</summary>
     public bool Unlisted { get; set; }
+    /// <summary>A new topic: it lists only the lines that are copied with it, because the others stay under the original.</summary>
+    public bool NewTopic => AsNew && rec.Sig == RecordRemoval.Topics;
 }
 
 /// <summary>What a run did.</summary>
@@ -193,6 +195,7 @@ static class CopyRecords
             for (bool again = true; again && outcome.Copied.Count > 0;)
             {
                 GiveIds(outcome.Copied.Where(r => r.AsNew).ToList(), target);
+                foreach (var topic in outcome.Copied.Where(r => r.NewTopic)) ListOwnLines(links[topic.Key].Links, donor.Records[topic.Key], outcome.Copied);
                 outcome.Masters = MastersOf(masters, donorName, outcome.Copied, links, target);
                 (header, var stored) = PatchCommand.Quietly(() => Header(outName, outcome.Masters.Select(m => m.Name).ToList(), folders, Path.Combine(work, "header")));
                 numbers = new(outName, target == null ? stored : (file, local) => file == outName ? target.Own(local) : stored(file, local), outcome.Copied);
@@ -210,8 +213,9 @@ static class CopyRecords
             if (outcome.Copied.Count == 0) return outcome;
             if (prefix != null)
                 RefuseTaken(outcome.Copied, ((string[])[readFrom, .. target == null ? Array.Empty<string>() : [target.FilePath]])
-                    .Concat(masters.Concat(target?.Masters ?? []).Distinct(StringComparer.OrdinalIgnoreCase).Select(m => find(m)!)));
+                    .Concat(PluginEdit.AllMasters(masters.Concat(target?.Masters ?? []), find)));
             target?.FindLinks(folders, Path.Combine(work, "into"));
+            outcome.Warnings.AddRange(UnlistedLines(outcome.Copied, bytes, donor, target));
 
             var output = Write(bytes, header, donor, prefix, outcome, links, numbers);
             output = EditProof.CorruptForTest?.Invoke(output) ?? output;
@@ -233,6 +237,39 @@ static class CopyRecords
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"copy: {work} can't be deleted: {e.Message}"); }
         }
     }
+
+    static bool InLineList(LinkPlaces.Place p, LinkPlaces.Stored record) => p.Field >= 0 && record.Fields[p.Field].Sig == RecordRemoval.LineList;
+
+    /// <summary>Leaves in a new topic's list of lines only those that are copied with it, at their places in the shorter list.</summary>
+    /// <param name="links">the topic's links, which it changes</param>
+    static void ListOwnLines(List<LinkPlaces.Place> links, LinkPlaces.Stored topic, List<CopiedRecord> copied)
+    {
+        var made = copied.Where(r => r.AsNew).Select(r => r.Key).ToHashSet();
+        links.RemoveAll(p => InLineList(p, topic) && !made.Contains(new FormKey(ModKey.FromFileName(p.File), p.Local)));
+        int n = 0;
+        foreach (var p in links.Where(p => InLineList(p, topic)).OrderBy(p => p.At).ToList()) links[links.IndexOf(p)] = p with { At = 4 * n++ };
+    }
+
+    /// <summary>The warnings about lines that end up under a topic that stays as it is and doesn't list them: new ones, and any under a topic of the
+    /// --into plugin. Every line in the official plugins is in its topic's list (TIFL).</summary>
+    static IEnumerable<string> UnlistedLines(List<CopiedRecord> copied, byte[] bytes, LinkPlaces.Source donor, CopyTarget? target)
+    {
+        foreach (var lines in copied.Where(r => r.Rec.Sig == "INFO" && r.Parent is { AsNew: false }).GroupBy(r => r.Parent!))
+        {
+            var topic = lines.Key;
+            var list = topic.Held ? target!.LineList(topic.Key)
+                : LineList(PluginEdit.Body(bytes, topic.Rec), number => donor.Decode(number) is var (file, local) ? new(ModKey.FromFileName(file), local) : default);
+            if (list == null) continue;   // it has no list at all
+            var missing = lines.Where(l => l.AsNew || !list.Contains(l.Key)).ToList();
+            if (missing.Count > 0)
+                yield return $"{topic.Shown} doesn't list {(missing.Count == 1 ? "a line" : $"{missing.Count} lines")} copied under it ({string.Join(", ", missing.Take(3).Select(l => l.Shown))}{(missing.Count > 3 ? " and others" : "")}), because copy leaves that topic as it is, so the game may not play {(missing.Count == 1 ? "it" : "them")}: "
+                    + $"add {(missing.Count == 1 ? "it" : "them")} to the topic's list of lines (TIFL, and the count TIFC) in the Creation Kit or xEdit.";
+        }
+    }
+
+    /// <summary>The lines a topic lists, or null when it has no list.</summary>
+    internal static HashSet<FormKey>? LineList(byte[] body, Func<uint, FormKey> key) =>
+        Subrecords.Parse(body, out _).Where(f => f.Type == RecordRemoval.LineList).Select(f => Enumerable.Range(0, f.Data.Length / 4).Select(i => key(LinkPlaces.U32(f.Data, i * 4))).ToHashSet()).FirstOrDefault();
 
     /// <summary>What the plugin the records come from and the one they go into both have to be.</summary>
     static void RefusePlugin(byte[] bytes, string name, List<string> masters, Func<string, string?> find)
@@ -290,7 +327,7 @@ static class CopyRecords
                 "Give --out an .esm name. To make the new plugin light, run `sf-mod-check edit` on it with --set-light.");
     }
 
-    /// <summary>--as-new: a new EditorID must be free in these plugins (the donor, the --into plugin and their masters), and no two copies can have the same.</summary>
+    /// <summary>--as-new: a new EditorID must be free in these plugins (the donor, the --into plugin and their masters, to any depth), and no two copies can have the same.</summary>
     static void RefuseTaken(List<CopiedRecord> copied, IEnumerable<string> plugins)
     {
         var made = copied.Where(r => r.NewEditorId != null).ToList();
@@ -397,7 +434,9 @@ static class CopyRecords
             r.Unlisted = moved.Any(p => p.Place.Unlisted);
             if (moved.Count > 0) Log.Write($"copy: {r.Shown}: {moved.Count(p => !p.Place.Voice)} link(s) and {moved.Count(p => p.Place.Voice)} voice file number(s) renumbered");
             var without = LeftOutOf(rec.Sig);
-            return new(id, moved.Count == 0 && without == null && r.NewEditorId == null ? null : body => Renumber(body, moved, without, r.AsNew ? prefix : null));
+            var lines = r.NewTopic ? r.Links.Where(p => InLineList(p, donor.Records[r.Key])).OrderBy(p => p.At).Select(p => p.Number).ToArray() : null;
+            return new(id, moved.Count == 0 && without == null && r.NewEditorId == null && lines == null ? null
+                : body => Renumber(lines == null ? body : RecordRemoval.WithLines(body, lines), moved, without, r.AsNew ? prefix : null));
         }
         // the group of a parent that isn't copied goes, so its label doesn't matter
         uint Label(uint label, int type) => donor.Decode(label) is var (file, local) ? numbers.Label(file, local) ?? label : label;

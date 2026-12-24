@@ -65,7 +65,7 @@ Each block is part of the real output of a run on made-up plugins (`--data Data`
 `text Mod.esm --export t.tsv`, then `edit Mod.esm --import-text t.tsv --out Out.esm` after one translation was filled in:
 
     RESULT: text: exported 13 texts in 5 records of Mod.esm
-    edit import-text: 1 text from t.tsv; 13 rows without a translation, 0 with one that is the original
+    edit import-text: 1 text from t.tsv; 12 rows without a translation, 0 with one that is the original
 
 `check wrong.esm`:
 

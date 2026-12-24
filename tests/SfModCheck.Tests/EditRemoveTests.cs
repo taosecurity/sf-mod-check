@@ -214,7 +214,33 @@ public class EditRemoveTests
         Assert.Equal(interiors, BitConverter.ToUInt32(header.Single(f => f.Sig == "INCC").Data));
     }
 
-    static void ListLines(DialogTopic topic) => topic.TopicInfoList = topic.Responses.Select(l => (IFormLinkGetter<IDialogResponsesGetter>)l.ToLink<IDialogResponsesGetter>()).ToExtendedList();
+    /// <summary>The header's lists of scenes and topics (TNAM) name only records the plugin holds.</summary>
+    [Fact]
+    public void A_removed_scene_leaves_the_headers_list()
+    {
+        using var game = CopyCommandTests.World();
+        var names = Named(Input(game));
+        EditFormIdsTests.Tnam(Input(game), names["M_Scene"].FormId, names["M_Topic"].FormId);
+        static uint[]? Tnam(string path) => RawPlugin.Read(path).Header.Subrecords().Where(f => f.Sig == "TNAM").Select(f => Numbers(f.Data)).SingleOrDefault();
+        var (code, stdout, stderr) = Remove(game, "M_Scene");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Equal([0x88u, names["M_Topic"].FormId], Tnam(New(game)));
+
+        // the last entry takes the list with it
+        File.Delete(New(game));
+        (code, stdout, stderr) = Remove(game, "M_Scene M_Topic", "--with-children");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Null(Tnam(New(game)));
+
+        // and the proof sees one that stays
+        File.Delete(New(game));
+        EditProof.CorruptForTest = made => { CopyCommandTests.Id(names["M_Scene"].FormId).CopyTo(made, made.AsSpan().IndexOf("TNAM"u8) + 6 + 4); return made; };
+        try { (code, stdout, stderr) = Remove(game, "M_Scene"); }
+        finally { EditProof.CorruptForTest = null; }
+        Assert.True(code == 1 && stdout.Contains("the header's TNAM names other records in the new file"), stdout + stderr);
+    }
+
+    internal static void ListLines(DialogTopic topic) => topic.TopicInfoList = topic.Responses.Select(l => (IFormLinkGetter<IDialogResponsesGetter>)l.ToLink<IDialogResponsesGetter>()).ToExtendedList();
 
     /// <summary>A topic lists its lines, and that is no link that stops a line from going.</summary>
     [Fact]

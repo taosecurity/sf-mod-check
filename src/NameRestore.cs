@@ -120,14 +120,14 @@ sealed class NameRestore
         return plan;
     }
 
-    static string Text(byte[] name) => SafeText.OneLine(Encoding.UTF8.GetString(name).TrimEnd('\0'));
+    static string Text(byte[] name) => SafeText.OneLine(ForbiddenText.Decode(name).TrimEnd('\0'));
 
     void Add(Override o, (int Index, byte[] Data) old, byte[] bytes, string master, bool localized)
     {
         Targets.Add(new(o.Rec.FormId, o.Rec.Sig, Name, old.Index, bytes));
         Records.Add(o.Rec);
         from[o.Key] = master;
-        var (was, now) = (Encoding.UTF8.GetString(old.Data).TrimEnd('\0'), Encoding.UTF8.GetString(bytes).TrimEnd('\0'));
+        var (was, now) = (ForbiddenText.Decode(old.Data).TrimEnd('\0'), ForbiddenText.Decode(bytes).TrimEnd('\0'));
         Changes.Add(new(Option[2..], o.Key.ToString(), $"{o.Shown}: \"{SafeText.OneLine(was)}\" -> \"{SafeText.OneLine(now)}\" ({(localized ? "the English text of " : "from ")}{SafeText.OneLine(master)})")
             { Named = (o.Rec.Sig, o.EditorId, was, now, master) });
     }
@@ -155,7 +155,8 @@ sealed class NameRestore
             if (field.Length != 4) return null;
             var id = LinkPlaces.U32(field, 0);
             if (id == 0) return [0];   // an empty name
-            // Mutagen reads the English tables as Windows-1252, although they hold UTF-8; back in that code page the bytes are the stored ones
+            // the official English tables are Windows-1252, as a plugin's own texts are (73 of their texts have letters outside ASCII), and Mutagen reads
+            // them so; back in that code page the bytes are the table's own, whatever they are
             return tables.TryLookup(StringsSource.Normal, Language.English, id, out var text) ? [.. ForbiddenText.Cp1252.GetBytes(text), 0] : null;
         }
     }

@@ -236,6 +236,44 @@ public class CopyIntoTests
         Assert.Equal([0x803u, 0x804u, 0x805u], Records(New(game)).Where(r => PatchLinksTests.Edid(r).StartsWith("N_")).Select(r => r.FormId & 0xFFF).Order());
     }
 
+    /// <summary>A plugin with only overrides can have any next free ID in its header (many have 0); new records still start at 000800.</summary>
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(1u)]
+    [InlineData(0x900u)]
+    public void New_records_start_at_000800_or_later(uint next)
+    {
+        using var game = Made();
+        game.Mod("Mine.esm", PluginStyle.Full, b => b.Top<Spell>("B_Spell").Name = "Mine");
+        var bytes = File.ReadAllBytes(Mine(game));
+        Id(next).CopyTo(bytes, 24 + 6 + 8);
+        File.WriteAllBytes(Mine(game), bytes);
+        var (code, stdout, stderr) = Into(game, "--record", "Mod_K1", "--as-new", "--prefix", "N_");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Equal(Math.Max(next, 0x800), Record(New(game), "N_Mod_K1").FormId & 0xFFFFFF);
+    }
+
+    /// <summary>The target's topic stays as it is, so it doesn't list a line that joins it.</summary>
+    [Fact]
+    public void A_line_the_targets_topic_doesnt_list_gets_a_warning()
+    {
+        using var game = Talk();
+        var (code, stdout, stderr) = Copy(game, "--record", "M_Topic");
+        Assert.True(code == 0, stdout + stderr);
+        File.Move(New(game), Mine(game));
+        (code, stdout, stderr) = Into(game, "--record", "M_Line");   // the topic's override lists it
+        Assert.True(code == 0 && !stdout.Contains("WARNING: DIAL"), stdout + stderr);
+        File.Delete(New(game));
+
+        var topic = Record(Mine(game), "M_Topic");
+        var raw = RawPlugin.Read(Mine(game));
+        raw.Splice(new Dictionary<uint, BuildKit.RawRecord> { [topic.FormId] = topic.WithSubrecords(topic.Subrecords().Select(f => f.Sig switch { "TIFL" => ("TIFL", Array.Empty<byte>()), "TIFC" => ("TIFC", Id(0)), _ => f }).ToList()) });
+        raw.Write(Mine(game));
+        (code, stdout, stderr) = Into(game, "--record", "M_Line", "--record", "M_Line2");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Matches(@"(?m)^WARNING: DIAL M_Topic \[\w{6}:Mod\.esm\] doesn't list 2 lines copied under it \(INFO M_Line2 \[\w{6}:Mod\.esm\], INFO M_Line \[", stdout);
+    }
+
     [Fact]
     public void A_record_the_target_holds_is_refused()
     {

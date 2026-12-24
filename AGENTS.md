@@ -1012,7 +1012,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     Records bring their cell, quest or topic along; `--with-children` also takes what belongs to a named one. The source
     plugin can't be localized, so not Starfield.esm or most official plugins. `--as-new` leaves out navmeshes,
     worldspaces, exterior cells, partial forms, deleted records and game settings, and copies no scripts, models or voice
-    files. `--into` writes a new file from an existing plugin, which has to take its place under the same name. Exit 0 =
+    files. A new topic lists only the lines copied with it, and a `WARNING` names a line its topic doesn't list. `--into` writes a new file from an existing plugin, which has to take its place under the same name. Exit 0 =
     every record copied, 1 = a proof failed, 2 = refused, could not run, or a record was left out (`RESULT:
     INCOMPLETE`). `--json` has `copied`, `stays`, `leftOut` (with `reason`), `masters`, `proof`, `warnings`, `kept`,
     `result` and `exitCode`; `error` and `fix` come only with a refusal or failure. A master nothing uses is left out,
