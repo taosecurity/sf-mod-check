@@ -83,8 +83,9 @@ public static class PatchProofCommand
         }
         catch (Exception e)
         {
-            var why = $"{e.GetType().Name}: {SafeText.OneLine(e.Message.Split('\n')[0])}";
-            Console.WriteLine(Fatal.ResultLine(e, () => json ? CannotRunJson(version, why) : $"RESULT: CANNOT CHECK ({why})"));
+            Console.WriteLine(Fatal.ResultLine(e, () => json
+                ? CannotRunJson(version, $"{e.GetType().Name}: {SafeText.OneLine(e.Message.Split('\n')[0])}")
+                : $"RESULT: CANNOT CHECK ({e.GetType().Name}: {SafeText.OneLine(e.Message.Split('\n')[0])})"));
             Fatal.AfterResult(() =>
             {
                 Console.Error.WriteLine(Log.On ? "The log has the full error." : "For the full error, run again with --log sf-mod-check-log.txt and look at that file.");
