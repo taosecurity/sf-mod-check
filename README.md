@@ -2885,6 +2885,8 @@ Run it when a mod you use or build on has a new version, to see what changed bet
     sf-mod-check diff MyMod-1.0.zip MyMod-1.1.zip
 
     sf-mod-check diff <old> <new> [--data <Data folder>] [--json] [--out <file>] [--all] [--quiet] [--verbose] [--log <file>]
+    sf-mod-check diff <old plugin> <new plugin> --raw [--type <SIG>] [--max <n>]
+                      [--copies [--prefix <text>] [--pair <old>=<new>]... [--only-pairs]]
 
 - `<old>` and `<new>`: two plugins (`.esm`, `.esp` or `.esl`), or two mods, each a `.zip`, `.7z` or `.rar` download
   or a mod folder (a zip and a folder can be compared). An archive is unpacked into a temp folder that is always
@@ -2902,6 +2904,7 @@ Run it when a mod you use or build on has a new version, to see what changed bet
   With it, each cell's records are listed too.
 - `--quiet`, `--verbose`, `--log <file>`: as for `check`. Like `--out`, the log never goes onto an input, a plugin,
   an archive or a script, or inside an input folder, and `--out` and `--log` must be different files.
+- `--raw` and the options that go with it: see "Compare two plugins byte by byte" below.
 
 For each plugin the report counts the records added, removed, changed and renumbered per record type, split into the
 plugin's own records and its overrides of master records, lists the changed records with the fields that differ, and
@@ -2966,6 +2969,35 @@ files plus the files inside archives).
 It is read-only: it never writes next to its inputs. The last line on stdout is `RESULT: NO DIFFERENCES (...)`,
 `RESULT: DIFFERENCES (...)` or `RESULT: CANNOT DIFF (...)`. Exit codes: 0 no differences (noise counts as none), 1
 differences, 2 bad input or setup.
+
+### Compare two plugins byte by byte: `diff --raw` (0.37.1)
+
+It names each subrecord that changed, moved, was added or was removed, and each link that names another record. Links are
+compared by the record they name, so a new master order or a renumbered record isn't a difference. Compression, group and
+record order, form versions and version control bytes are listed apart, and they alone give exit code 0. It takes two
+plugins, not two mods.
+
+- `--type <SIG>`: compare only this record type.
+- `--max <n>`: rows of each list (default 20, 0 = all). `--json` always lists them all.
+- `--copies`: the new plugin holds records copied from the old one under new FormIDs. Each copy is compared with its
+  original, the record of the same type and EditorID.
+- `--prefix <text>`: with `--copies`, what the copies' EditorIDs have before the original's name.
+- `--pair <old>=<new>`: with `--copies`, one original and its copy, by EditorID or FormID (`000801:MyMod.esm`). It can be
+  given more than once.
+- `--only-pairs`: with `--copies`, compare only the `--pair` records.
+
+When a record, a pair or a master couldn't be read, the result is `RESULT: NOT COMPLETE (...)` with exit code 2.
+
+What it can't do:
+
+- It maps only links in fields Mutagen knows as links. A FormID inside data Mutagen keeps as plain bytes, such as part of a
+  navmesh, is compared as a number. When a number that differs would be a renumbered FormID, the row says so. A subrecord
+  whose links couldn't be placed is listed as "compared without mapping links".
+- Two builds pair by FormID first. When a rebuild shifted the FormIDs, use `--copies` without `--prefix`, which pairs by type
+  and EditorID.
+- A copy's own EditorID is never a difference. Nor is another form version, although the game may read the same bytes in
+  another way.
+- It never prints a field's value. `diff` without `--raw` names the fields.
 
 ### Example
 

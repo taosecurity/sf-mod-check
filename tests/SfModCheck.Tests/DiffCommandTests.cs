@@ -404,7 +404,7 @@ public class DiffCommandTests
         while (dir != null && !File.Exists(Path.Combine(dir.FullName, "src", "DiffCommand.cs"))) dir = dir.Parent;
         Assert.True(dir != null, "src\\DiffCommand.cs not found above " + AppContext.BaseDirectory);
         var options = DiffCommand.Spec.Options.Select(o => o.Name).ToHashSet();   // 0.36.0: from the option table
-        Assert.Equal(new[] { "--all", "--data", "--json", "--log", "--out", "--quiet", "--verbose" }, options.Order());
+        Assert.Equal(new[] { "--all", "--copies", "--data", "--json", "--log", "--max", "--only-pairs", "--out", "--pair", "--prefix", "--quiet", "--raw", "--type", "--verbose" }, options.Order());
         var readme = File.ReadAllText(Path.Combine(dir!.FullName, "README.md"));
         var agents = File.ReadAllText(Path.Combine(dir.FullName, "AGENTS.md"));
         var changelog = File.ReadAllText(Path.Combine(dir.FullName, "CHANGELOG.md"));

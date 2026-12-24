@@ -1,11 +1,13 @@
 // Command "diff" (0.11.0): compares two versions of a plugin, or of a mod (a .zip, .7z or .rar download, or a folder),
 // and says what changed between them.
 //   sf-mod-check diff <old> <new> [--data <Data folder>] [--json] [--out <file>] [--all] [--quiet] [--verbose] [--log <file>]
+// --raw (0.37.1) compares two plugins byte by byte instead (ByteDiff.cs).
 // It is read-only: it never writes next to its inputs, only to --out and --log, and an archive is unpacked into a temp
 // folder that is always removed. Exit 0 = no real differences, 1 = differences, 2 = bad input or setup.
 // Design: NOTES.md "0.11.0 diff relay". This file holds the arguments, the input checks, the plugin pairing, the run
 // and the report (text, JSON, RESULT line); DiffRecords.cs the header compare and record index, DiffFields.cs the
 // field compare and noise, DiffDetails.cs the cell, leveled-list and swap views, DiffFiles.cs loose files, archives, scripts.
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -27,6 +29,15 @@ public sealed class DiffOptions
     public bool Quiet { get; set; }
     /// <summary>--all: the text report lists everything (no caps), and each cell's records.</summary>
     public bool All { get; set; }
+    /// <summary>--max: rows of each list of --raw (0 = all).</summary>
+    public int? Max { get; set; }
+    /// <summary>--raw and what goes with it (0.37.1, ByteDiff.cs).</summary>
+    public bool Raw { get; set; }
+    public bool Copies { get; set; }
+    public string? Prefix { get; set; }
+    public List<(string Old, string New)> Pairs { get; } = [];
+    public bool OnlyPairs { get; set; }
+    public string? Type { get; set; }
 }
 
 /// <summary>What the argument parser found: options, or an error text (exit 2), or a request for help.</summary>
@@ -69,8 +80,10 @@ public sealed class DiffPairing
 
 public static class DiffCommand
 {
-    public const string Usage =
+    public static readonly string Usage =
         "usage: sf-mod-check diff <old> <new> [--data <Data folder>] [--json] [--out <file>] [--all] [--quiet] [--verbose] [--log <file>]\n" +
+        "       sf-mod-check diff <old plugin> <new plugin> --raw [--type <SIG>] [--max <n>]\n" +
+        "                         [--copies [--prefix <text>] [--pair <old>=<new>]... [--only-pairs]]\n" +
         "         <old> and <new> are two plugins (.esm .esp .esl), or two mods: each a .zip, .7z or .rar download or a folder.\n" +
         "         Plugins in two mods are paired by file name; one in only one of them is listed as added or removed.\n" +
         "         The report counts records per type, names the fields that changed (with each changed value, a\n" +
@@ -86,6 +99,17 @@ public static class DiffCommand
         "                     the JSON, so use --out for a file that holds only the JSON\n" +
         "         --out       write the report to this file (stdout then gets only the RESULT line)\n" +
         "         --all       list everything in the text report (long lists are cut short otherwise), and each cell's records\n" +
+        "         --raw       compare two plugins byte by byte and name each subrecord that differs (0.37.1). A link is\n" +
+        "                     compared by the record it names, so a new master order or a renumbered record isn't a\n" +
+        "                     difference. Compression, group and record order, form versions and version control bytes are\n" +
+        "                     listed apart and don't count. exit 2 = also when something couldn't be compared\n" +
+        "         --type      with --raw: compare only this record type, such as WEAP\n" +
+        $"         --max       with --raw: rows of each list (default {ByteDiff.DefaultMax}, 0 = all; --json always lists them all)\n" +
+        "         --copies    with --raw: <new> holds records copied from <old> under new FormIDs. Each copy is compared\n" +
+        "                     with its original, the record of the same type and EditorID\n" +
+        "         --prefix    with --copies: what the copies' EditorIDs have before the original's name\n" +
+        "         --pair      with --copies: one original and its copy, by EditorID or FormID (000801:MyMod.esm)\n" +
+        "         --only-pairs  with --copies: compare only the --pair records\n" +
         "         Records whose bytes differ but whose fields are all equal count as noise, which is no difference.\n" +
         "         Scripts and script properties are matched by name, so a new order alone is noise.\n" +
         "         exit 0 = no real differences (noise only counts as none), 1 = differences, 2 = bad input or setup";
@@ -109,7 +133,19 @@ public static class DiffCommand
             new("--json", "Report as JSON instead of text. It always lists everything.", Accepts.Switch),
             new("--out", "Write the report to this file. Standard output then gets only the RESULT line.", Accepts.File)
                 { What = "a file name for the report", Example = "diff-report.txt", Output = true },
-            new("--all", "List everything in the text report, where long lists are otherwise cut short, and each cell's records.", Accepts.Switch),
+            new("--all", "List everything in the text report, where long lists are otherwise cut short, and each cell's records.", Accepts.Switch) { Excludes = ["--raw"] },
+            new("--raw", "Compare two plugins byte by byte and name each subrecord that differs. A link is compared by the record it names, so a new master order or a renumbered record isn't a difference.", Accepts.Switch)
+                { Excludes = ["--all"] },
+            new("--type", "With --raw: compare only this record type.", Accepts.RecordType) { What = "a four-letter record type", Example = "WEAP", Needs = ["--raw"] },
+            new("--copies", "With --raw: the new plugin holds records copied from the old one under new FormIDs. Compare each copy with its original, the record of the same type and EditorID.", Accepts.Switch)
+                { Needs = ["--raw"] },
+            new("--prefix", "With --copies: what the copies' EditorIDs have before the original's name.", Accepts.Text)
+                { What = "the text in front of each copy's EditorID", Example = "MyMod_", Needs = ["--copies"] },
+            new("--pair", "With --copies: one original and its copy, each by EditorID or FormID (000801:MyMod.esm).", Accepts.Text)
+                { What = PairWhat, Example = PairExample, ValueName = "old=new", Repeatable = true, Needs = ["--copies"] },
+            new("--only-pairs", "With --copies: compare only the --pair records.", Accepts.Switch) { Needs = ["--pair"] },
+            new("--max", "With --raw: rows of each list. 0 lists them all. --json always lists them all.", Accepts.Integer)
+                { What = "a number of rows (0 = all)", Example = "50", Minimum = 0, Default = $"{ByteDiff.DefaultMax}", Needs = ["--raw"] },
             CommonOptions.Quiet,
             CommonOptions.Verbose,
             CommonOptions.Log,
@@ -125,9 +161,11 @@ public static class DiffCommand
         [
             new(0, ExitResult.Ok, "There are no real differences."),
             new(1, ExitResult.Attention, "The two versions differ."),
-            new(2, ExitResult.Failed, "It could not run."),
+            new(2, ExitResult.Failed, "It could not run, or --raw couldn't compare everything."),
         ],
     };
+
+    const string PairWhat = "an original and its copy, as OLD=NEW", PairExample = "Widget=MyMod_Widget";
 
     /// <summary>The JSON report's shape version (NOTES.md "0.11.0 diff relay"; bumped on any breaking change).</summary>
     public const int JsonSchema = 1;
@@ -146,6 +184,24 @@ public static class DiffCommand
         reader.Switch("--verbose", () => o.Verbose = true);
         reader.Switch("--quiet", () => o.Quiet = true);
         reader.Switch("--all", () => o.All = true);
+        reader.Switch("--raw", () => o.Raw = true);
+        reader.Switch("--copies", () => o.Copies = true);
+        reader.Switch("--only-pairs", () => o.OnlyPairs = true);
+        reader.Value("--prefix", v => { o.Prefix = v; });
+        reader.Value("--type", v => { o.Type = v.ToUpperInvariant(); });
+        reader.Value("--pair", v =>
+        {
+            var at = v.IndexOf('=');
+            if (at <= 0 || at == v.Length - 1) return new($"--pair needs {PairWhat}, not \"{SafeText.OneLine(v)}\", for example: --pair {PairExample}");
+            o.Pairs.Add((v[..at].Trim(), v[(at + 1)..].Trim()));
+            return null;
+        });
+        reader.Value("--max", v =>
+        {
+            if (!int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out var n)) return new($"--max needs a whole number of rows, 0 or more (0 lists them all), not \"{SafeText.OneLine(v)}\".");
+            o.Max = n;
+            return null;
+        });
         reader.Argument(v =>
         {
             if (v.Trim().Length == 0) return new($"an input is empty: give the old and the new version, for example: {Example}");
@@ -161,7 +217,21 @@ public static class DiffCommand
                              "(a path with spaces needs quotes around it).");
         o.Old = inputs[0];
         o.New = inputs[1];
-        return new(o, null);
+        return OptionsProblem(o) is { } wrong ? new(null, wrong) : new(o, null);
+    }
+
+    /// <summary>Why the options don't go together, or null.</summary>
+    static string? OptionsProblem(DiffOptions o)
+    {
+        var ofCopies = o.Prefix != null ? "--prefix" : o.Pairs.Count > 0 ? "--pair" : o.OnlyPairs ? "--only-pairs" : null;
+        var ofRaw = o.Copies ? "--copies" : o.Type != null ? "--type" : o.Max != null ? "--max" : ofCopies;
+        if (!o.Raw && ofRaw != null) return $"{ofRaw} goes with --raw, the byte compare: add --raw, or leave {ofRaw} out.";
+        if (!o.Copies && ofCopies != null) return $"{ofCopies} goes with --copies: add --copies, or leave {ofCopies} out.";
+        if (o.OnlyPairs && o.Pairs.Count == 0) return $"--only-pairs compares only the records given with --pair, and there is none. Give one, for example: --pair {PairExample}";
+        if (o.Raw && o.All) return "--all doesn't go with --raw: use --max 0 to list everything.";
+        if (o.Type != null && (!FindCommand.Signature.IsMatch(o.Type) || !FindCommand.KnownSigs.Value.Contains(o.Type)))
+            return $"--type needs a Starfield record type of four letters, digits or underscores, such as LCTN, MISC, NPC_ or QUST, not \"{SafeText.OneLine(o.Type)}\".";
+        return null;
     }
 
     /// <summary>What kind of input a path is: a folder, an archive or a plugin by its extension; null when it is none of
@@ -191,6 +261,8 @@ public static class DiffCommand
         if (oldPlugin != newPlugin)
             return $"can't compare a plugin with a whole mod ({TriageCommand.Shown(o.Old)} and {TriageCommand.Shown(o.New)}). Give two plugins, " +
                    "or two mods (each a .zip, .7z, .rar or folder).";
+        if (o.Raw && !oldPlugin)
+            return $"--raw compares two plugins, not two mods ({TriageCommand.Shown(o.Old)} and {TriageCommand.Shown(o.New)}). Unpack them and give the two plugins (.esm .esp .esl).";
         if (o.Out != null && OutProblem(o.Out, o.Old, o.New) is { } outError) return outError;
         if (o.DataGiven && !Directory.Exists(o.DataDir))
             return $"can't use --data {System.IO.Path.GetFullPath(o.DataDir)}: that folder doesn't exist. Give the game's Data folder, the one that holds " +
@@ -588,6 +660,8 @@ public static class DiffCommand
                 foreach (var (f, why) in input.Skipped) SfModCheck.Log.Write($"{sub} input: {f}: {why}");
             }
 
+            if (o.Raw) return RunRaw(o, oldIn, newIn, pluginData, $"sf-mod-check {version}");
+
             var pairing = oldIn.IsPackage ? PairPlugins(oldIn.Files, newIn.Files) : PairTwoPlugins(oldIn.Files[0], newIn.Files[0]);
             if (pairing.Error != null) return CantRun("two plugins share a name; see the message above", pairing.Error);
             if (oldIn.IsPackage) pairing = Spelled(pairing, oldIn, newIn);
@@ -651,17 +725,7 @@ public static class DiffCommand
             }
             else SfModCheck.Log.Write("files: two plugins given directly, so there are no other files to compare");
 
-            var text = o.Json ? report.Json() : report.Text();
-            if (o.Out != null)
-            {
-                try { File.WriteAllText(o.Out, text, new UTF8Encoding(false)); }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-                {
-                    return CantRun("the report can't be written", $"can't write the report to {System.IO.Path.GetFullPath(o.Out)}: {e.Message} Give --out a file you can write to.");
-                }
-                SfModCheck.Log.Write($"report written to {System.IO.Path.GetFullPath(o.Out)}");
-            }
-            else Console.Write(text);
+            if (!Print(o, o.Json ? report.Json() : report.Text())) return 2;
             var code = report.Differences ? 1 : 0;
             Console.WriteLine(report.ResultLine(o.Out != null ? System.IO.Path.GetFullPath(o.Out) : null));
             SfModCheck.Log.Write($"result: {(report.Differences ? "differences" : "no differences")}, exit code {code}");
@@ -672,6 +736,63 @@ public static class DiffCommand
             try { Directory.Delete(work, true); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { SfModCheck.Log.Write($"couldn't remove the work folder {work}: {e.Message}"); }
         }
+    }
+
+    /// <summary>Writes the report to --out or standard output. False when --out can't be written (the RESULT line is printed then).</summary>
+    static bool Print(DiffOptions o, string text)
+    {
+        if (o.Out == null) { Console.Write(text); return true; }
+        try { File.WriteAllText(o.Out, text, new UTF8Encoding(false)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            CantRun("the report can't be written", $"can't write the report to {System.IO.Path.GetFullPath(o.Out)}: {e.Message} Give --out a file you can write to.");
+            return false;
+        }
+        SfModCheck.Log.Write($"report written to {System.IO.Path.GetFullPath(o.Out)}");
+        return true;
+    }
+
+    /// <summary>--raw (0.37.1): the byte compare of two plugins (ByteDiff.cs).</summary>
+    static int RunRaw(DiffOptions o, DiffInput oldIn, DiffInput newIn, string pluginData, string tool)
+    {
+        var (oldMaster, newMaster) = MastersOfBoth(oldIn, newIn, pluginData);
+        var r = ByteDiff.Run(new(oldIn.Full(oldIn.Files[0]), newIn.Full(newIn.Files[0]), newMaster)
+            { OldMasterHeader = oldMaster, Copies = o.Copies, Prefix = o.Prefix ?? "", Pairs = o.Pairs, OnlyPairs = o.OnlyPairs, Type = o.Type });
+        if (r.Error != null) return CantRun("a plugin can't be read; see the message above", $"can't compare the two plugins: {r.Error}");
+        // a mistyped prefix or type compares nothing, which is no clean result
+        if (r.Complete && r.Compared == 0 && (o.Copies || o.Type != null && r.OnlyOld.Count + r.OnlyNew.Count == 0))
+            return o.Copies
+                ? CantRun("no copied record was found", $"nothing to compare: no {(o.Type != null ? o.Type + " " : "")}record of {r.NewSide} has the type and the EditorID of a record of {r.OldSide}" +
+                                                        $"{(string.IsNullOrEmpty(o.Prefix) ? ". Give --prefix when the copies have a text in front of the original's name" : $" with {SafeText.OneLine(o.Prefix)} in front. Check --prefix")}, or name the records with --pair.")
+                : CantRun($"no {o.Type} record", $"nothing to compare: neither plugin has a {o.Type} record. Check --type, or leave it out.");
+        return Finish(o, tool, ByteDiff.Lines(r, o.Max ?? ByteDiff.DefaultMax), () => ByteDiff.Json(r), r.Complete, r.ContentDiffers, ByteDiff.Summary(r));
+    }
+
+    /// <summary>Finds a master's header for each of two plugins: first where its own compare looks, then where the other's does.</summary>
+    static (Func<string, RawHeader?> Old, Func<string, RawHeader?> New) MastersOfBoth(DiffInput oldIn, DiffInput newIn, string pluginData)
+    {
+        var o = MasterLookup(oldIn, pluginData, "old"); var n = MasterLookup(newIn, pluginData, "new");
+        return (m => o(m) ?? n(m), m => n(m) ?? o(m));
+    }
+
+    /// <summary>Prints the report of a compare of two plugins and its RESULT line. Exit code 2 when something wasn't compared.</summary>
+    static int Finish(DiffOptions o, string tool, IEnumerable<string> lines, Func<JsonObject> json, bool complete, bool differs, string summary)
+    {
+        var (word, code) = !complete ? ("NOT COMPLETE", 2) : differs ? ("DIFFERENCES", 1) : ("NO DIFFERENCES", 0);
+        string text;
+        if (o.Json)
+        {
+            var root = json();
+            root.Insert(0, "schema", JsonSchema);
+            root.Insert(1, "tool", tool);
+            root["exit_code"] = code;
+            text = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine;
+        }
+        else text = string.Concat(lines.Select(l => l + Environment.NewLine));
+        if (!Print(o, text)) return 2;
+        Console.WriteLine($"RESULT: {word} ({summary}){(o.Out != null ? " " + System.IO.Path.GetFullPath(o.Out) : "")}");
+        SfModCheck.Log.Write($"result: {word} ({summary}), exit code {code}");
+        return code;
     }
 
     /// <summary>Fills an input's Root, Files, Skipped and Full: a plugin is itself alone; an archive is unpacked into dest

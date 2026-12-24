@@ -452,6 +452,15 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
 
         sf-mod-check diff OldCopy\SomeMod.esm SomeMod.esm --all --out diff.txt
 
+    `--raw` (0.37.1) compares two plugins byte by byte instead. It names each subrecord that differs and compares each link by the
+    record it names, so a new master order or a renumbered record is no difference. Compression, order, form versions and version
+    control bytes are listed apart and give exit 0. `--type <SIG>` keeps one record type, and `--max <n>` cuts the lists (default 20,
+    0 = all). `--copies` compares records copied into the new plugin under new FormIDs with their originals, paired by type and
+    EditorID: `--prefix <text>` is what the copies' names have in front, `--pair <old>=<new>` gives one pair, and `--only-pairs`
+    compares nothing else. Exit 2 also means that something wasn't compared (`RESULT: NOT COMPLETE (...)`):
+
+        sf-mod-check diff OldMod.esm MyMod.esm --raw --copies --prefix My
+
     Check a plugin a Mutagen-based tool wrote for the data Mutagen loses (found on 0.54.4; 0.55.0 loses the same fields) (0.15.0; the same check as the
     `release` command's `mutagen-gap` rule):
 
@@ -1109,7 +1118,9 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   `RESULT: NO DIFFERENCES (...)`, `RESULT: DIFFERENCES (...)` or `RESULT: CANNOT DIFF (...)`. Exit codes: 0 = no
   differences (noise only counts as none), 1 = differences, 2 = bad input or setup. Scripts should read the exit code
   and the JSON. With `--json` and no `--out`, the RESULT line follows the JSON on stdout, so stdout is not pure JSON:
-  use `--json --out diff.json` and load the file (stdout then gets only the RESULT line). The JSON shape (`schema` 1; a key that doesn't apply is null, not left out):
+  use `--json --out diff.json` and load the file (stdout then gets only the RESULT line). `--raw --json` (0.37.1) has a shape of its
+  own: `mode` (`builds` or `copies`), `complete`, `content_differs`, `problems`, `records` (each with its `changes`), `apart` (what isn't
+  content) and `exit_code`. Without `--raw`, the JSON shape (`schema` 1; a key that doesn't apply is null, not left out):
   - Top level: `schema`, `tool`, `old` and `new` (each `path`, `kind` plugin, folder, zip, 7z or rar, `files` (a
     count), `skipped` (a count)), `plugins`, `files`, `archives`, `scripts`, `differences` (true or false),
     `exit_code`.

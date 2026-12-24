@@ -284,6 +284,7 @@ public class CommandTableTests
         Assert.Equal($"{OverridesCommand.DefaultMax}", OverridesCommand.Spec.Option("--max")!.Default);
         Assert.Contains($"the limit is {FindCommand.DefaultMax}", FindCommand.Spec.Option("--max")!.Help);
         Assert.Contains($"that limit is {ListOdds.DefaultMax}", FindCommand.Spec.Option("--max")!.Help);
+        Assert.Equal($"{ByteDiff.DefaultMax}", DiffCommand.Spec.Option("--max")!.Default);
         Assert.Equal(PatchCommand.DefaultName, PatchCommand.Spec.Option("--name")!.Default);
         Assert.Equal(new ReleaseOptions().Profile, ReleaseCommand.Spec.Option("--profile")!.Default);
         Assert.Equal($"{Ba2Find.DefaultMax}", Ba2Find.Spec.Option("--max")!.Default);

@@ -55,7 +55,7 @@ public static class DiffFields
 
     /// <summary>The master styles Mutagen needs to place the plugin's FormIDs, from the styles the record index already
     /// found (a master not found was taken as full there, so it is here too and both passes key records alike).</summary>
-    static LoadOrder<IModMasterStyledGetter> Styles(RecordIndex ix) =>
+    internal static LoadOrder<IModMasterStyledGetter> Styles(RecordIndex ix) =>
         new(ix.MasterStyles.Select(kv => (IModMasterStyledGetter)new KeyedMasterStyle(ModKey.FromFileName(kv.Key), kv.Value switch
         {
             Style.Light => MasterStyle.Small,

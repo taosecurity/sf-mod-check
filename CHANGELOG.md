@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.37.1 (unreleased)
+
+### Added
+
+- **Compare two plugins byte by byte.** `diff` with `--raw` names each subrecord that changed, moved, was added or was removed, and each link that names another record. Links are compared by the record they name, so a new master order or a renumbered record isn't a difference. `--type` keeps one record type, and `--max` sets the rows of each list. With `--copies` it compares records copied into your plugin with their originals: `--prefix` is what the copies' names have in front, `--pair` gives one original and its copy, and `--only-pairs` compares nothing else. Compression, group and record order, form versions and version control bytes are listed apart from content.
+
 ## 0.37.0 (2026-12-24)
 
 A new command, `copy`, that puts records into a new plugin; ten new things `edit` can do; translation tables; a check of script property values; and fixes for links that Mutagen, the library sf-mod-check writes with, misreads or doesn't list.
