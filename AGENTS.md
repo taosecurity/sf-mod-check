@@ -715,7 +715,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     (`000B23:MyMod.esm`) or console FormID: 8 hex digits (`00000B23`, an own record by its last six digits); a bare
     6-hex or `eid:<name>` is read as an EditorID (use `eid:`, not quotes, which the shell removes). A console FormID
     whose last six digits also match an override the plugin carries is refused: give the FormKey. `--response <n>`
-    counts from 1, as `find --full` shows. One `--drop-master` per run. Refused (exit 2,
+    counts from 1, as `find --full` shows. The text is stored in Windows-1252, as the Creation Kit does, or as UTF-8
+    with a WARNING when a letter isn't in there. One `--drop-master` per run. Refused (exit 2,
     with the reason and the fix): `--out` missing, equal to the input or already existing; input inside a zip (unpack
     it first); a master still used (also by a condition), or a number that may be a link and would change, or one in
     bytes nobody reads (look-alike numbers are left alone and counted in the report), an `--out` named like one

@@ -63,7 +63,8 @@ public static class EditCommand
         "                 EditorID, FormKey (000801:MyMod.esm) or console FormID. Give the new text with --text after it,\n" +
         "                 and --response <n> for an INFO's other responses (numbered from 1, as `find --full` shows them).\n" +
         "                 Repeat --set-text for more records (one line per record in a run). A localized plugin is\n" +
-        "                 refused (its text is in .STRINGS files).\n" +
+        "                 refused (its text is in .STRINGS files). The text is stored in Windows-1252, as the Creation Kit does,\n" +
+        "                 or as UTF-8 with a WARNING when a letter isn't in there.\n" +
         "  --import-text  put a translation into the plugin: a table that `text --export` wrote, with its Translation column filled in.\n" +
         "                 It can come back from a spreadsheet as CSV UTF-8 or Unicode Text. A row without a translation changes nothing.\n" +
         "                 Refused when a row's record, field or original text isn't the plugin's any more; the message names the line.\n" +
@@ -567,13 +568,13 @@ public static class EditCommand
         LongList.Write(sb, "edit", leftNames, l => $"WARNING: {l}", l => l.Sig, (type, some) => $"WARNING: {some.Count} {type} keep the name they have or lack; for the first, {some[0].Why}", l => l.Name);
         var needs = o.Edit.Persistent?.Left ?? [];
         LongList.Write(sb, "edit", needs, l => $"WARNING: {l}", l => l.Sig, (type, some) => $"WARNING: {some.Count} {type} link to a reference that is temporary now, for each: {NeedsPersistent.Why}", l => $"{l.Name} ({l.Field})");
-        if (o.Edit.Import?.Warning is { } stored) sb.AppendLine($"WARNING: {stored}");
+        if (o.Edit.StoredWarning is { } stored) sb.AppendLine($"WARNING: {stored}");
         var placed = o.Edit.Changes.Count(c => c.Placed != null);
         static string Warned(int n, string about) => n == 0 ? "" : $"{n} warning{(n == 1 ? "" : "s")} about {about}; ";
         var warned = (moved.Count == 0 ? "" : $"{moved.Count} record{(moved.Count == 1 ? "" : "s")} renumbered; ") + Warned(o.Edit.IdWarnings.Count, "the old IDs") + (renamed.Count == 0 ? "" : $"{renamed.Count} record{(renamed.Count == 1 ? "" : "s")} renamed; ")
             + (o.Edit.Redirect?.Count is var (links, by) ? $"{links} link{(links == 1 ? "" : "s")} in {by} record{(by == 1 ? "" : "s")} redirected; " : "") + Warned(left.Count, "links that stay")
             + (named.Count == 0 ? "" : $"{named.Count} name{(named.Count == 1 ? "" : "s")} restored; ") + Warned(leftNames.Count, "names that stay")
-            + (translated.Count == 0 ? "" : $"{translated.Count} text{(translated.Count == 1 ? "" : "s")} imported; ") + Warned(o.Edit.Import?.Warning == null ? 0 : 1, "how the texts are stored")
+            + (translated.Count == 0 ? "" : $"{translated.Count} text{(translated.Count == 1 ? "" : "s")} imported; ") + Warned(o.Edit.StoredWarning == null ? 0 : 1, "how the texts are stored")
             + (o.Edit.Lists?.Count is var (entries, lists) ? $"{entries} entr{(entries == 1 ? "y" : "ies")} dropped from {lists} list{(lists == 1 ? "" : "s")}; " : "")
             + (placed == 0 ? "" : $"{placed} reference{(placed == 1 ? "" : "s")} changed; ") + Warned(needs.Count, "references that are temporary now")
             + (removed.Count == 0 ? "" : $"{removed.Count} record{(removed.Count == 1 ? "" : "s")} removed; ") + Warned((loss != null ? 1 : 0) + unread.Count, "the removed records")

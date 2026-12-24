@@ -2515,7 +2515,8 @@ link whose stored form can't hold the new ID.
 - `--set-text <record> --text "<new text>"` replaces one INFO response's text (NAM1) or one MESG's description (DESC).
   `--response <n>` picks an INFO's other responses (from 1, as `find --full` shows them). Repeat it for more records,
   one line per record in a run. A console FormID is 8 hex digits; a bare 6-hex such as `000B23` is read as an
-  EditorID, and `eid:<name>` is always one. A localized plugin is refused.
+  EditorID, and `eid:<name>` is always one. A localized plugin is refused. Since 0.37.0 the text is stored in
+  Windows-1252, as the Creation Kit does. A text with a letter that isn't in there is stored as UTF-8, with a WARNING.
 - `--import-text <table>` puts a translated table from
   [`text --export`](#translation-tables-text---export-since-0370) into the plugin.
 - `--rename-editorids <old>=<new>` replaces `<old>` with `<new>` wherever an own record's EditorID has it, and
@@ -3555,7 +3556,7 @@ Things found and left alone, because they need an unusual file or setup and no w
 - `release` and `triage` read a quest's scripts from the first of a plugin's own archives that holds them. It matters only when two archives of one plugin hold different copies of a script.
 - `quest-fragment-cast` doesn't follow the order of a function's code or who calls it. A fragment that calls through the cast and tests it only later gets the WARNING, and a helper function in a fragment script is checked even when no fragment calls it. Neither came up in the 38 installed mods checked on 2026-12-22. It also counts a script that the quest lists with the Removed flag as carried.
 - `script-property` can't tell every value's type. A property that asks for a script is judged only when the value's record can be read, so a placed object in a master is left out, and so is an actor that may get scripts from its template. `--verbose` lists each one. A property that only another script reads counts as not used.
-- `edit --drop-master` refuses a plugin when a number that may name a record sits in bytes that nobody reads, such as some reflection (REFL) data, and would change with the master list. The refusal names the record and the field.
+- `edit --drop-master` refuses a plugin when a number that may name a record sits in a field that nobody reads, such as a spell's MDOB, and would change with the master list. It also refuses when such a number names a record of the master, in reflection (REFL) data too. The refusal names the record and the field. Any other number in reflection data that isn't marked as a link stays as it is, and the report counts it.
 - `copy` can't copy from a localized plugin, so not from Starfield.esm. What `copy --as-new` and `--into`, and `edit --compact` and `--renumber`, leave out or refuse is in their sections above.
 - A record with a number that is only by chance the same as one of its links has both renumbered by the edits that renumber, and the proofs don't see it, because they use the same reader. A link that Mutagen doesn't list, to a record that doesn't exist, isn't found when it is the only number in doubt in its record.
 - `patch` doesn't renumber the forms a perk's activity text names. Of the installed plugins that could be read only Starfield.esm has such text.

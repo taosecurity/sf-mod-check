@@ -255,6 +255,27 @@ public class EditFormIdsTests
         Assert.NotEqual(TnamOf(Input(game)), TnamOf(New(game)));
     }
 
+    /// <summary>So does --drop-master, and an entry that names a record of the master keeps it.</summary>
+    [Fact]
+    public void The_headers_list_of_scenes_follows_a_removed_master()
+    {
+        using var game = World();
+        game.Mod("Other.esm", PluginStyle.Full, b => b.Fill(1));
+        Tnam(Input(game), Record(Input(game), "M_Scene").FormId);
+        var was = TnamOf(Input(game));
+        Ok(game, "--add-master", "Other.esm");
+        File.Move(New(game), Input(game), overwrite: true);
+        Assert.Contains("; 1 entry of the header's TNAM list renumbered too", Ok(game, "--drop-master", "Other.esm"));
+        Assert.Equal(was, TnamOf(New(game)));
+
+        File.Delete(New(game));
+        var bytes = File.ReadAllBytes(Input(game));
+        Id((uint)GameData.HeaderMasters(Input(game)).IndexOf("Other.esm") << 24 | 0x800).CopyTo(bytes, bytes.AsSpan().IndexOf("TNAM"u8) + 6 + 4);
+        File.WriteAllBytes(Input(game), bytes);
+        var (code, stdout, stderr) = Edit(game, "--drop-master", "Other.esm");
+        Assert.True(code == 2 && stdout.Contains("RESULT: REFUSED") && stdout.Contains("Other.esm"), stdout + stderr);
+    }
+
     /// <summary>A plugin whose cells are all in a worldspace has no group of interior cells.</summary>
     [Fact]
     public void A_worldspaces_cells_stay_in_their_blocks()

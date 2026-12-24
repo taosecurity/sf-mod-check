@@ -105,6 +105,8 @@ public sealed record EditResult(byte[] Output, List<EditChange> Changes)
     internal RecordRemoval? Removal { get; init; }
     /// <summary>--compact and --renumber: what uses the old IDs and isn't changed, each a WARNING.</summary>
     public List<string> IdWarnings { get; init; } = [];
+    /// <summary>Set when new texts are stored as UTF-8 (--set-text, --import-text).</summary>
+    public string? StoredWarning { get; init; }
     /// <summary>--add-master, --sort-masters, --compact and --renumber: the plugin under its new master list or with its new IDs, or null.</summary>
     internal RemasteredPlugin? Masters { get; init; }
     /// <summary>--redirect: the links that change, or null.</summary>
@@ -207,6 +209,7 @@ public static class PluginEdit
             Log.Write($"edit: set-light, {records.Count(r => ids.DecodeAsRead(r.FormId).File == selfName)} own records all inside 000800 to 000FFF");
         }
 
+        string? stored = null;   // a warning about a text that isn't stored as the Creation Kit stores them
         if (plan.Texts.Count > 0)
         {
             RefuseLocalized(h, selfName, "Edit the line");
@@ -225,11 +228,12 @@ public static class PluginEdit
                             : count == 0 ? "This INFO has no response text (NAM1) to replace: add the response in the Creation Kit first, or pick another INFO."
                             : $"Give --response 1{(count > 1 ? $" to {count}" : "")} (numbered as `sf-mod-check find --full` and `lines` show them).");
                 var key = KeyOf(ids, rec.FormId);
-                var newBytes = Encoding.UTF8.GetBytes(t.Text + "\0");
+                var newBytes = TextImport.Stored(t.Text, out var windows);
+                if (!windows) stored = TextImport.AsUtf8(1);
                 recordEdits[rec.Offset] = new(rec.FormId, b => ReplaceField(b, field, index, newBytes));
                 texts.Add(new(Remapped(rec.FormId), rec.Sig, field, index, newBytes));
                 changes.Add(new("set-text", key, rec.Sig == "INFO" ? $"response {t.Response} text (NAM1)" : "description (DESC)"));
-                Log.Write($"edit: set-text on {rec.Sig} {key} at offset {rec.Offset}, {field} #{index + 1}, {newBytes.Length - 1} bytes of UTF-8");
+                Log.Write($"edit: set-text on {rec.Sig} {key} at offset {rec.Offset}, {field} #{index + 1}, {newBytes.Length - 1} bytes of {(windows ? "Windows-1252" : "UTF-8")}");
             }
         }
 
@@ -269,7 +273,7 @@ public static class PluginEdit
         if (drop == null) outHeader = removal?.NewHeader() ?? remastered?.Header() ?? persistent?.Header() ?? input.AsSpan(0, 24 + (int)h.Size).ToArray();
         else
         {
-            // the header without the dropped MAST (and the DATA right after it), its ONAM renumbered
+            // the header without the dropped MAST (and the DATA right after it), its ONAM and TNAM renumbered
             var fields = Subrecords.Parse(input.AsSpan(24, (int)h.Size), out _);
             var kept = new List<(string Type, byte[] Data)>();
             int mast = -1;
@@ -281,14 +285,14 @@ public static class PluginEdit
                     if (i + 1 < fields.Count && fields[i + 1].Type == "DATA") i++;
                     continue;
                 }
-                if (t == "ONAM")
+                if (t is "ONAM" or "TNAM")
                 {
                     d = (byte[])d.Clone();
-                    for (int j = 0; j + 4 <= d.Length; j += 4)
+                    for (int j = t == "TNAM" ? 4 : 0; j + 4 <= d.Length; j += 4)   // TNAM: a record type, then FormIDs
                     {
                         var v = BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(j));
                         var n = drop.Remap(v);
-                        if (n != v) { BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(j), n); drop.Onam++; }
+                        if (n != v) { BinaryPrimitives.WriteUInt32LittleEndian(d.AsSpan(j), n); if (t == "ONAM") drop.Onam++; else drop.Tnam++; }
                     }
                 }
                 kept.Add((t, d));
@@ -332,13 +336,14 @@ public static class PluginEdit
             changes.Insert(0, new("drop-master", null,
                 $"master {drop.Name} removed; renumbered {drop.RecordIds} record IDs, {drop.Labels} group labels, {drop.Onam} ONAM entries and {drop.Values} FormIDs in fields" +
                 (drop.Voices > 0 ? $"; {drop.Voices} voice file number{(drop.Voices == 1 ? " has" : "s have")} the new place of {(drop.Voices == 1 ? "its" : "their")} plugin" : "") +
+                (drop.Tnam > 0 ? $"; {drop.Tnam} entr{(drop.Tnam == 1 ? "y" : "ies")} of the header's TNAM list renumbered too" : "") +
                 (drop.LookAlikes > 0 ? $"; left {drop.LookAlikes} look-alike value{(drop.LookAlikes == 1 ? "" : "s")} alone" : "")));
             Log.Write($"edit: drop-master {drop.Name}: {changes[0].What}");
         }
         if (remastered != null) changes.InsertRange(0, newIds ? FormIdChange.Changes(remastered, plan.Compact, plan.SetLight) : MasterList.Changes(remastered, plan.SortMasters));
         var newNames = EditorIdRenamer.InMessages(renamed);
         if (newIds) newNames = FormIdChange.InMessages(remastered!) is var withIds && newNames is { } renames ? m => renames(withIds(m)) : withIds;
-        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], Removal = removal, Masters = remastered, Redirect = redirect, Lists = lists, Names = names, Persistent = persistent, Import = import, HiddenLinks = drop?.Hidden ?? [] };
+        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], Removal = removal, Masters = remastered, Redirect = redirect, Lists = lists, Names = names, Persistent = persistent, Import = import, StoredWarning = import?.Warning ?? stored, HiddenLinks = drop?.Hidden ?? [] };
     }
 
     /// <summary>Refuses an edit of text in a localized plugin.</summary>
@@ -384,7 +389,7 @@ public static class PluginEdit
     {
         public readonly string Name = name;
         public readonly int MastIndex = mastIndex;
-        public int RecordIds, Labels, Onam, Values, LookAlikes, Voices;
+        public int RecordIds, Labels, Onam, Tnam, Values, LookAlikes, Voices;
         /// <summary>The candidate windows (record offset in the input, field number, byte) whose probe Mutagen read as a link.</summary>
         readonly HashSet<(long Rec, int Field, int At)> confirmed = [];
         /// <summary>What LinkPlaces says about the records with a value in doubt, by their offsets. Their links are these and no others.</summary>
@@ -795,8 +800,8 @@ public static class PluginEdit
         }
         Rewrite(input, input.AsSpan(0, 24 + (int)h.Size).ToArray(), (_, _) => null, (label, _) => { if (Uses(label)) rawUses++; return label; });
         foreach (var (t, data) in Subrecords.Parse(input.AsSpan(24, (int)h.Size), out _))
-            if (t == "ONAM")
-                for (int j = 0; j + 4 <= data.Length; j += 4)
+            if (t is "ONAM" or "TNAM")
+                for (int j = t == "TNAM" ? 4 : 0; j + 4 <= data.Length; j += 4)
                     if (Uses(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(j)))) rawUses++;
         // 0.31.0 (fix 12): when Mutagen finds no use, a field value counts only when Mutagen doesn't read its bytes as
         // data. Text, numbers and navmesh geometry that only look like the master's FormIDs no longer count; values in

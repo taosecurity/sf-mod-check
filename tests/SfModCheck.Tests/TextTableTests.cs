@@ -211,7 +211,7 @@ public class TextTableTests
         var stdout = Ok(game, "--import-text", table);
         Assert.Equal(Utf8("Камень"), Held(New(game), "M_Rock", "FULL").Single());
         Assert.Equal(Utf8("é"), Held(New(game), "M_Leaf", "FULL").Single());
-        Assert.Contains("WARNING: the new texts are stored as UTF-8, because 1 of them have letters that Windows-1252, which the Creation Kit uses, doesn't have.", stdout);
+        Assert.Contains("WARNING: the new texts are stored as UTF-8, because 1 of them has letters that Windows-1252, which the Creation Kit uses, doesn't have.", stdout);
         Assert.Contains("; 1 warning about how the texts are stored; ", stdout);
         File.Delete(New(game));
         using var json = JsonDocument.Parse(Ok2(game, "--import-text", table, "--json"));

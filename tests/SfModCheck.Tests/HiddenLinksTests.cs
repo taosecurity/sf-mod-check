@@ -586,6 +586,57 @@ public class HiddenLinksTests
         Assert.Equal(Id(3), Field(New(game), "B_Ref", "XWCN"));
     }
 
+    /// <summary>The last two bytes of one link and the two zeros after it read as the number of the record's other link, so a search for that number finds it in
+    /// the middle of the first. It counts only when the plugin's first master gets another place: in `copy` with --into or with Starfield.esm further down,
+    /// in a patch, and in a sort.</summary>
+    [Theory]
+    [InlineData(0x02B714u, 0x000002u, false)]
+    [InlineData(0x02B714u, 0x000002u, true)]
+    [InlineData(0x08B714u, 0x0008B7u, false)]
+    [InlineData(0x08B714u, 0x0008B7u, true)]
+    public void Two_links_whose_numbers_overlap_are_right_or_refused(uint big, uint small, bool hidden)
+    {
+        foreach (var how in new[] { "into", "copy", "patch", "sort" })
+        {
+            using var game = WithMasters();
+            game.Mod("First.esm", PluginStyle.Full, b =>
+            {
+                foreach (var id in new[] { big, small }) b.Mod.Keywords.Add(new Keyword(new FormKey(b.Mod.ModKey, id), StarfieldRelease.Starfield) { EditorID = $"F_{id:X6}" });
+            });
+            // two mods change the recipe, for the patch
+            game.Mod("Early.esm", PluginStyle.Full, b => { b.Fill(2); b.Top<ConstructibleObject>("B_Recipe").AmountProduced = 7; });
+            game.Mod("Mod.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<ConstructibleObject>("B_Recipe").Description = "Other words"; }, how is "copy" or "sort" ? ["First.esm", "Starfield.esm"] : ["First.esm"]);
+            var mod = Path.Combine(game.Data, "Mod.esm");
+            SwapMasters(mod);
+            var raw = RawPlugin.Read(mod);
+            var recipe = raw.Records().Single(r => PatchLinksTests.Edid(r) == "B_Recipe");
+            var subs = recipe.Subrecords();
+            int at = subs.FindIndex(s => s.Sig == "CTDA");
+            // HasKeyword; with its alias flag Mutagen takes the parameter for a plain number
+            subs[at] = ("CTDA", Condition(682, (byte)(hidden ? 2 : 0), big, 0));
+            subs.Insert(at + 1, ("CTDA", Condition(682, 0, small, 0)));
+            raw.Splice(new Dictionary<uint, BuildKit.RawRecord> { [recipe.FormId] = recipe.WithSubrecords(subs) });
+            raw.Write(mod);
+            if (how == "into") game.Mod("Mine.esm", PluginStyle.Full, b => b.Fill(2));
+            var (code, stdout, stderr) = how switch
+            {
+                "patch" => game.Patch("Base.esm", "First.esm", "Early.esm", "Mod.esm"),
+                "sort" => Edit(mod, game, "--sort-masters"),
+                _ => Copy(game, ["--record", "B_Recipe", .. how == "into" ? new[] { "--into", Path.Combine(game.Data, "Mine.esm") } : []]),
+            };
+            var made = how == "patch" ? game.PatchFile : New(game);
+            if (hidden)
+            {
+                Assert.True(code == 2 && !File.Exists(made) && (how == "patch" ? game.Report : stdout + stderr).Contains("CTDA"), $"{how}: {stdout}{stderr}");
+                continue;
+            }
+            Assert.True(code == 0, $"{how}: {stdout}{stderr}");
+            var read = Reader(game, made, null);
+            Assert.Equal([$"First.esm {big:X6}", $"First.esm {small:X6}"], Record(made, "B_Recipe").Subrecords().Where(s => s.Sig == "CTDA").Select(s => read(BitConverter.ToUInt32(s.Data, 12))));
+            Assert.True(GameData.HeaderMasters(made).IndexOf("First.esm") > 0);   // it moved
+        }
+    }
+
     /// <summary>Puts a plugin's second full master in front of its first: in the header, its record numbers, its group labels and the object's base.</summary>
     static void SwapMasters(string path)
     {

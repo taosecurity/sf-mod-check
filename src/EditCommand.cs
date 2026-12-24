@@ -28,7 +28,7 @@ public sealed class EditOutcome
     public List<string> Warnings { get; init; } = [];
     /// <summary>Every warning of the run.</summary>
     public IEnumerable<string> AllWarnings =>
-        [.. Warnings, .. Edit.Links.Select(l => l.ToString()), .. Edit.IdWarnings, .. Edit.Removal?.LossWarning() is { } loss ? [loss] : Array.Empty<string>(), .. Edit.Removal?.Unread.Select(u => u.ToString()) ?? [], .. Edit.Redirect?.Left.Select(l => l.ToString()) ?? [], .. Edit.Names?.Left.Select(l => l.ToString()) ?? [], .. Edit.Persistent?.Left.Select(l => l.ToString()) ?? [], .. Edit.Import?.Warning is { } stored ? [stored] : Array.Empty<string>()];
+        [.. Warnings, .. Edit.Links.Select(l => l.ToString()), .. Edit.IdWarnings, .. Edit.Removal?.LossWarning() is { } loss ? [loss] : Array.Empty<string>(), .. Edit.Removal?.Unread.Select(u => u.ToString()) ?? [], .. Edit.Redirect?.Left.Select(l => l.ToString()) ?? [], .. Edit.Names?.Left.Select(l => l.ToString()) ?? [], .. Edit.Persistent?.Left.Select(l => l.ToString()) ?? [], .. Edit.StoredWarning is { } stored ? [stored] : Array.Empty<string>()];
     /// <summary>The first proof that failed, or null.</summary>
     public ProofResult? Failed => Proof.FirstOrDefault(p => !p.Passed);
 }
@@ -596,7 +596,7 @@ public static class EditProof
                 if (!b[i].Data.AsSpan().SequenceEqual(BitConverter.GetBytes((uint)cells))) return $"the header's INCC doesn't count the {cells} interior cells the new file holds";
                 continue;
             }
-            if (a[i].Type == "TNAM" && allow.NumbersMoved && a[i].Data.Length == b[i].Data.Length)   // a record type, then FormIDs
+            if (a[i].Type == "TNAM" && a[i].Data.Length == b[i].Data.Length)   // a record type, then FormIDs
             {
                 for (int j = 0; j + 4 <= a[i].Data.Length; j += 4)
                     if (BitConverter.ToUInt32(a[i].Data, j) is var ov && BitConverter.ToUInt32(b[i].Data, j) is var nv && (j == 0 ? ov != nv : oldIx.KeyOf(ov, out _) != newIx.KeyOf(nv, out _)))

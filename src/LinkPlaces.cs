@@ -321,7 +321,8 @@ static class LinkPlaces
                     var id = numbers(standIns[k].ModKey.FileName, standIns[k].ID)!.Value;
                     var r = b?[id].Subrecords();
                     if (r is not null && r.Count != source.Records[k].Fields.Count) throw new InvalidOperationException($"the copy of {k} has {r.Count} fields");
-                    found[k] = new(a[id].Subrecords(), r?.Select((f, i) => (f.Sig, Corrected(source.Records[k], i, f.Data, numbers))).ToList(), listed.GetValueOrDefault(standIns[k]) ?? []);
+                    var its = a[id].Subrecords();
+                    found[k] = new(its, r?.Select((f, i) => (f.Sig, WrittenOver(source.Records[k], i, f.Data, its, numbers) ? null : Corrected(source.Records[k], i, f.Data, numbers))).ToList(), listed.GetValueOrDefault(standIns[k]) ?? []);
                 }
             }
             catch (Exception e) when (Fatal.Recoverable(e))
@@ -340,6 +341,27 @@ static class LinkPlaces
                 }
                 else found[keys[0]] = new(null, null, []);
             }
+        }
+
+        /// <summary>Whether RecordCopy wrote a number over the end of a link that Mutagen doesn't list. It looks for each of the record's links at every byte, and
+        /// the end of one link with the zeros after it can read as another: 0002B714 before a zero has 00000002 in it. Then the first one stays or
+        /// gets a wrong number, and nothing shows it.</summary>
+        bool WrittenOver(Stored record, int i, byte[] copied, List<(string Sig, byte[] Data)> mutagens, Func<string, uint, uint?> numbers)
+        {
+            var (sig, data) = record.Fields[i];
+            if (copied.Length != data.Length || copied.AsSpan().SequenceEqual(data)) return false;
+            var its = mutagens.Where(f => f.Sig == sig).Select(f => f.Data).ElementAtOrDefault(record.Fields.Take(i).Count(f => f.Sig == sig));
+            uint? InNew(uint number) => source.Decode(number) is var (file, local) ? numbers(file, local) : null;
+            for (int s = 1; s + 4 <= data.Length; s++)
+            {
+                var (number, now) = (U32(data, s), U32(copied, s));
+                if (number == now || InNew(number) != now || its?.Length == data.Length && U32(its, s) == now) continue;
+                for (int q = Math.Max(0, s - 3); q < s; q++)
+                    if (InNew(U32(data, q)) != U32(copied, q) && IsElsewhere(number, i, s) && source.MayBeLink(U32(data, q))) return true;
+            }
+            return false;
+
+            bool IsElsewhere(uint number, int field, int at) => record.Fields.Where((f, n) => Enumerable.Range(0, Math.Max(0, f.Data.Length - 3)).Any(s => (n != field || s != at) && U32(f.Data, s) == number)).Any();
         }
 
         /// <summary>RecordCopy's bytes of a field, with the numbers it doesn't know (HiddenNumbers) as they must be; null when nobody can place them.</summary>
@@ -542,12 +564,13 @@ static class LinkPlaces
         var nth = new Dictionary<string, int>();
         bool navmesh = record.Sig == "NAVM";
         var counts = new HashSet<uint>();   // numbers Mutagen takes for links
+        var byField = both.Mutagens?.ToLookup(f => f.Sig, f => f.Data).ToDictionary(g => g.Key, g => g.ToList());   // a navmesh map has tens of thousands of fields
         for (int i = 0; i < record.Fields.Count; i++)
         {
             var (sig, data) = record.Fields[i];
             int n = nth[sig] = nth.GetValueOrDefault(sig) + 1;
             byte[]? Whole(byte[]? written) => written?.Length == data.Length ? written : null;
-            var mutagens = Whole(both.Mutagens?.Where(f => f.Sig == sig).Select(f => f.Data).ElementAtOrDefault(n - 1));
+            var mutagens = Whole(byField?.GetValueOrDefault(sig)?.ElementAtOrDefault(n - 1));
             var right = Whole(both.Right?[i].Data);
             var taken = new bool[data.Length];
             if (sig == PerkActivityLinks.Field)
@@ -629,10 +652,11 @@ static class LinkPlaces
                         found.Unplaced.Add(new(i, s, U32(data, s), file, local));
                     }
         }
+        var placed = found.Links.Concat(found.Unplaced).Where(p => !p.Voice).Select(p => (p.Local, p.File.ToUpperInvariant())).ToHashSet();
         foreach (var l in both.Listed)
         {
             var file = l.ModKey.FileName.String;
-            if (found.Links.Concat(found.Unplaced).Any(p => !p.Voice && p.Local == l.ID && p.File.Equals(file, StringComparison.OrdinalIgnoreCase))) continue;
+            if (placed.Contains((l.ID, file.ToUpperInvariant()))) continue;
             if (source.Number(file, l.ID) is { } number && !(number < FirstModId && counts.Contains(number))) found.Unplaced.Add(new(-1, 0, number, file, l.ID));
         }
         return found;

@@ -97,12 +97,19 @@ sealed class TextImport
         catch (EncoderFallbackException) { return false; }
     }
 
+    /// <summary>A text as a plugin stores it: in Windows-1252, as the Creation Kit does, or in UTF-8 when it has a letter that isn't in there.</summary>
+    public static byte[] Stored(string text, out bool windows) => [.. ((windows = Fits(text)) ? Windows : Encoding.UTF8).GetBytes(text), 0];
+
+    /// <summary>The warning about that.</summary>
+    /// <param name="count">how many texts have such a letter</param>
+    public static string AsUtf8(int count) =>
+        $"the new texts are stored as UTF-8, because {count} of them ha{(count == 1 ? "s" : "ve")} letters that Windows-1252, which the Creation Kit uses, doesn't have. " +
+        "Whether the game shows them right in a plugin without string files isn't known: look at one in the game first.";
+
     void Make(List<(TextPlace Place, string Text)> changes, Dictionary<(FormKey, string, int), TextPlace> places)
     {
         var windows = changes.All(c => Fits(c.Text));
-        if (!windows)
-            Warning = $"the new texts are stored as UTF-8, because {changes.Count(c => !Fits(c.Text))} of them have letters that Windows-1252, which the Creation Kit uses, doesn't have. " +
-                      "Whether the game shows them right in a plugin without string files isn't known: look at one in the game first.";
+        if (!windows) Warning = AsUtf8(changes.Count(c => !Fits(c.Text)));
         due = places.ToDictionary(p => p.Key, p => p.Value.Text);
         Changes.Add(new(Option[2..], null, $"{changes.Count} text{(changes.Count == 1 ? "" : "s")} from {file}; {empty} row{(empty == 1 ? "" : "s")} without a translation, {same} with one that is the original"));
         foreach (var (place, text) in changes)
