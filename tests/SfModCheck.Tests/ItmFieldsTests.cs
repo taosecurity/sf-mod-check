@@ -129,6 +129,50 @@ public class ItmFieldsTests
         Assert.Equal(itm ? ["B_Ench", "B_Spell"] : ["B_Ench"], Itms(game, "Late.esm", "Base.esm", "Extra.esm", "Early.esm", "Late.esm"));
     }
 
+    /// <summary>0.37.1: a link Mutagen knows but keeps as bytes (DSDL, XSAD, reflection data) is the same number to it when the
+    /// number is the same. Early.esm is master 01 in its own file and 02 in Late.esm, where 01 is Extra.esm.</summary>
+    [Theory]
+    [InlineData("B_Misc", "DSDL")]
+    [InlineData("B_Ref", "XSAD")]
+    [InlineData("B_Weather", "REFL")]
+    public void The_same_number_for_another_mods_record_is_no_itm(string record, string sig)
+    {
+        using var game = new Game();
+        byte[] Link(uint id) => sig switch { "XSAD" => [.. Id(id), .. new byte[13]], "REFL" => [.. Game.Refl(8, 0)[..^4], .. Id(id)], _ => Id(id) };
+        void Records(PatchLinksTests.Builder b)
+        {
+            b.Fill(4);
+            if (sig == "XSAD") b.Ref(); else if (sig == "REFL") b.Top<WeatherSetting>(record); else b.Top<MiscItem>(record);
+        }
+        game.Mod("Extra.esm", PluginStyle.Full, b => b.Fill(4));
+        game.Mod("Early.esm", PluginStyle.Full, Records, null, (record, sig, own => Link(own | 0x801)));
+        // the spell's link keeps Early.esm a master
+        game.Mod("Late.esm", PluginStyle.Full, b => { Records(b); b.Top<Spell>("B_Spell").Keywords = [Early(0x800)]; b.Top<ObjectEffect>("B_Ench"); }, ["Extra.esm", "Early.esm"],
+            (record, sig, _ => Link(0x01000801)));
+        string[] active = ["Base.esm", "Extra.esm", "Early.esm", "Late.esm"];
+        Assert.Equal(["B_Ench"], Itms(game, "Late.esm", active));
+
+        var path = Path.Combine(game.Data, "Late.esm");
+        var (code, stdout, stderr) = ExeTests.RunSplit(["summary", path, "--data", game.Data]);
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains($"{record}: 000801:Early.esm -> 000801:Extra.esm", stdout);
+    }
+
+    /// <summary>The number of the same record, and a number that is no record's, are no change in such a field.</summary>
+    [Theory]
+    [InlineData(0x00000801u)]   // Base.esm is master 00 in both
+    [InlineData(0x01000FFFu)]   // no plugin has a record 000FFF
+    [InlineData(0x01000005u)]
+    public void The_same_number_with_the_same_meaning_is_still_an_itm(uint number)
+    {
+        using var game = new Game();
+        static void Records(PatchLinksTests.Builder b) { b.Fill(4); b.Top<MiscItem>("B_Misc"); }
+        game.Mod("Extra.esm", PluginStyle.Full, b => b.Fill(4));
+        game.Mod("Early.esm", PluginStyle.Full, Records, null, ("B_Misc", "DSDL", _ => Id(number)));
+        game.Mod("Late.esm", PluginStyle.Full, Records, ["Extra.esm", "Early.esm"], ("B_Misc", "DSDL", _ => Id(number)));
+        Assert.Equal(["B_Misc"], Itms(game, "Late.esm", "Base.esm", "Extra.esm", "Early.esm", "Late.esm"));
+    }
+
     /// <summary>0.5001 is 3F000800 as bytes, which reads as the first record of whichever plugin holds it. It is no link.</summary>
     [Fact]
     public void A_float_in_such_a_field_isnt_taken_for_a_link()

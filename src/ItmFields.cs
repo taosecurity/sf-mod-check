@@ -4,6 +4,8 @@
 // the plugin files. Only those: two plugins can store the same value of a known field in different bytes.
 // diff (Between) and find --versions (Find) use the same compare since 0.37.0, and since then it covers the two fields Mutagen
 // reads in part (ReadInPart).
+// 0.37.1: Mutagen keeps some links as plain bytes (a ship arrival's XSAD, a destructible's DSDL, reflection data), and the same number
+// under two master lists can be two records. So an override's known fields are searched for such a number (OtherRecord).
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Cache;
@@ -96,6 +98,13 @@ static class ItmFields
         }
         foreach (var sig in ReadInPart.Except(unknown))
             if (InPart(sig, Of(Holder(sig).Records[fk], sig), Of(mine, sig)) is { } part) changed.Add(part);
+        foreach (var sig in mine.Fields.Select(f => f.Sig).Distinct().Except(unknown))
+        {
+            var from = Holder(sig);
+            var (a, b) = (Of(from.Records[fk], sig), Of(mine, sig));
+            if (a.Count == b.Count && a.Zip(b).Select(p => OtherRecord(p.First, from, p.Second, self)).FirstOrDefault(o => o != null) is { } other)
+                changed.Add((sig, other.From, other.To));
+        }
         return changed;
 
         LinkPlaces.Source Holder(string sig) => versions.FirstOrDefault(v => Of(v.Records[fk], sig).Count > 0) ?? versions[^1];
@@ -201,6 +210,23 @@ static class ItmFields
             if (a[i] != b[i]) return false;
         }
         return true;
+    }
+
+    /// <summary>The records that the first link stored as the same number in two plugins means in each, when they aren't the same one.
+    /// The number has to be an existing record's in the master version, or a value that is no link would count.</summary>
+    static (string From, string To)? OtherRecord(byte[] a, LinkPlaces.Source from, byte[] b, LinkPlaces.Source other)
+    {
+        if (a.Length != b.Length) return null;
+        for (int i = 0; i + 4 <= a.Length; i++)
+        {
+            var number = LinkPlaces.U32(a, i);
+            if (number != LinkPlaces.U32(b, i)) continue;
+            var (p, q) = (from.Decode(number), other.Decode(number));
+            if (!p.File.Equals(q.File, StringComparison.OrdinalIgnoreCase) && from.MayBeLink(number)) return (Shown(p), Shown(q));
+        }
+        return null;
+
+        static string Shown((string File, uint Local) record) => $"{record.Local:X6}:{SafeText.OneLine(record.File)}";
     }
 
     /// <summary>A plugin and its open masters, for Find.</summary>
