@@ -166,7 +166,7 @@ public class FindCutShortTests(CutShortGame g) : IClassFixture<CutShortGame>
         Assert.Matches(@"Description: changed: ""short"" -> ""words [a-z ]+\.\.\. \([\d,]+ more characters\)\n", o);
         // the count is of the whole value: 300 characters are shown of the text and its two quotes
         Assert.Contains($"... ({2500 / 6 * 6 + CutShortGame.End.Length + 2 - 300:N0} more characters)", o);
-        o = g.Find("CUT_Message", "--versions", "--real-only", "--max", "0");
+        o = g.Find("CUT_Message", "--versions", "--max", "0");
         Assert.DoesNotContain("more characters", o);
         Assert.Contains(CutShortGame.End + "\"\n", o);
     }
@@ -237,15 +237,6 @@ public class FindCutShortTests(CutShortGame g) : IClassFixture<CutShortGame>
         layout = CutShortGame.Only(g.Find("CUT_List", "--layout", "--json", "--max", "0"));
         Assert.Null(layout["layout"]!["notShown"]);
         Assert.Null(layout["cutShort"]);
-
-        // two different records: the JSON cuts a text at 2,000 characters and says so
-        var pair = CutShortGame.Only(g.Find("CUT_Message", "--compare", "CUT_Buttons", "--json"));
-        Assert.Contains("more characters", pair["compare"]!.ToJsonString());
-        Assert.Equal(2, (int)pair["cutShort"]!["values"]!);   // one in the record's own fields, one in the compare
-        pair = CutShortGame.Only(g.Find("CUT_Message", "--compare", "CUT_Buttons", "--json", "--max", "0"));
-        Assert.DoesNotContain("more characters", pair["compare"]!.ToJsonString());
-        Assert.Null(pair["cutShort"]);
-        Assert.DoesNotContain("more characters", g.Find("CUT_Message", "--compare", "CUT_Message", "--max", "0"));
     }
 
     [Fact]

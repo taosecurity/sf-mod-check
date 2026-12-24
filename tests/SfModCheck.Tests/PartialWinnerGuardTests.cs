@@ -176,7 +176,7 @@ public class PartialWinnerGuardTests(PartialGame game) : IClassFixture<PartialGa
         ["--editorid-match"] = "editorid-match", ["--fields"] = "fields", ["--tsv"] = "tsv", ["--json"] = "json",
         ["--plugin"] = "plugin", ["--from"] = "from", ["--stage-effects"] = "stage-effects", ["--stage-checks"] = "stage-checks",
         ["--odds"] = "odds", ["--template-chain"] = "template-chain", ["--npc-names"] = "npc-names",
-        ["--compare"] = "compare", ["--field"] = "field", ["--template"] = "template", ["--real-only"] = "real-only",
+        ["--compare"] = "compare", ["--field"] = "field",
         // options that read no record fields (they pick the load order, the records or the output's form)
         ["--type"] = "-", ["--plugins"] = "-", ["--mo2"] = "-", ["--profile"] = "-", ["--data"] = "-", ["--extra-data"] = "-",
         ["--masters-dir"] = "-", ["--max"] = "-", ["--quiet"] = "-", ["--verbose"] = "-", ["--log"] = "-",
@@ -252,7 +252,7 @@ public class PartialWinnerGuardTests(PartialGame game) : IClassFixture<PartialGa
 
     public static IEnumerable<object[]> Cases() =>
         new[] { "fields-block", "full", "versions", "refs", "layout", "raw-diff", "navmesh", "stages", "where", "editorid-match", "fields", "tsv", "json", "plugin",
-                "from", "stage-effects", "stage-checks", "odds", "template-chain", "npc-names", "compare", "field", "template", "real-only" }
+                "from", "stage-effects", "stage-checks", "odds", "template-chain", "npc-names", "compare", "field" }
             .Select(c => new object[] { c });
 
     [Theory]
@@ -370,13 +370,12 @@ public class PartialWinnerGuardTests(PartialGame game) : IClassFixture<PartialGa
             }
             case "compare":
             {
-                // both winners are partial forms: the values are the base copies'
-                var (code, o, e) = game.Find("PG_Misc", "--compare", game.Gem.ToString());
+                // the entries are named as the base copies name them
+                var (code, o, e) = game.Find("PG_List", "--compare", "PG_Drops");
                 Assert.True(code == 0, o + e);
                 var t = Norm(o);
-                Assert.Contains("      Value: 25 -> 7\n", t);
-                Assert.Contains("      Name: \"Made-up base misc\" -> \"Made-up base gem\"\n", t);
-                Assert.Contains($"    second: MISC PG_Gem [{game.Gem}] (from PgPartial.esm)\n", t);
+                Assert.Contains($"      entry 1: MISC PG_Misc [{game.Misc}] \"Made-up base misc\"\n", t);
+                Assert.Contains($"      entry 1: MISC PG_Gem [{game.Gem}] \"Made-up base gem\", Level ", t);
                 break;
             }
             case "field":
@@ -387,30 +386,6 @@ public class PartialWinnerGuardTests(PartialGame game) : IClassFixture<PartialGa
                 var t = Norm(o);
                 Assert.Contains($"      entry 1: KYWD PG_Keyword [{game.Keyword}]\n", t);
                 Assert.Contains("the first list: the copy in PgPartial.esm is a partial form without Keywords, so the list comes from PgBase.esm", t);
-                (code, o, e) = game.Find("PG_List", "--compare", "PG_Drops");
-                Assert.True(code == 0, o + e);
-                t = Norm(o);
-                Assert.Contains($"      entry 1: MISC PG_Misc [{game.Misc}] \"Made-up base misc\"\n", t);
-                Assert.Contains($"      entry 1: MISC PG_Gem [{game.Gem}] \"Made-up base gem\", Level ", t);
-                break;
-            }
-            case "template":
-            {
-                // meant to compare the winning copies as the files store them, and a note says they are partial forms
-                var (code, o, e) = game.Find("PG_Misc", "--layout", "--template", game.Gem.ToString());
-                Assert.True(code == 0, o + e);
-                Assert.Contains("    note: the record's copy here is a partial form, which holds only the fields it changes\n", Norm(o));
-                Assert.Contains("    note: the template's copy here is a partial form, which holds only the fields it changes\n", Norm(o));
-                break;
-            }
-            case "real-only":
-            {
-                var (code, o, e) = game.Find("PG_Misc", "--versions", "--real-only");
-                Assert.True(code == 0, o + e);
-                var t = Norm(o);
-                Assert.Contains("partial form", t);
-                Assert.DoesNotContain("25 ->", t);
-                Assert.DoesNotContain("Keywords", t[t.IndexOf("PgPartial.esm (", StringComparison.Ordinal)..]);
                 break;
             }
             case "full":

@@ -158,7 +158,7 @@ public class MisreadTests
     }
 
     [Fact]
-    public void Versions_summary_conflict_and_compare_show_them_too()
+    public void Versions_and_summary_show_them_too()
     {
         using var g = new Game();
         Assert.Matches(@"Area.*: 30 -> 4\.5", g.Find("MIS_Spell", "--versions"));
@@ -166,7 +166,6 @@ public class MisreadTests
         Assert.Contains("0.25 -> 0.8", s);
         Assert.Contains("-500, 0 -> -700, 0", s);
         Assert.Contains("Area=4.5", g.Run("summary", Path.Combine(g.Data, "MisMod.esm"), "--data", g.Data, "--json"));
-        Assert.Matches(@"Radius.*6\.5.*500", g.Find("MIS_FactionFloat", "--compare", "MIS_FactionWhole"));
     }
 
     [Fact]

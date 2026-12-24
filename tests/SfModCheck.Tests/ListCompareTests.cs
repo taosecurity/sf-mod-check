@@ -531,7 +531,11 @@ public class ListCompareTests
         {
             Forms(m, "LC_One", Enumerable.Range(0, 2500).Select(i => m.MiscItems.AddNew("LC_Many" + i).FormKey).ToArray());
             Forms(m, "LC_Two");
+            m.Messages.AddNew("LC_Long").MenuButtons.Add(new MessageButton { Text = new string('x', 3000) + " the end" });
+            m.Messages.AddNew("LC_Short").MenuButtons.Add(new MessageButton { Text = "y" });
         });
+        // a long text in an entry
+        Assert.Contains("x the end\"", Text(g.Run("LC_Long", "LC_Short", "MenuButtons")));
         var r = g.Run("LC_One", "LC_Two");
         Assert.Equal(2500, r.OnlyFirst.Count);
         Assert.Contains("  entry 2500: MISC LC_Many2499 [", Text(r));
@@ -572,7 +576,7 @@ public class ListCompareTests
     // ---- through the command line (0.37.1) ----
 
     [Fact]
-    public void Exe_two_item_lists_are_compared_entry_by_entry_and_then_their_other_fields()
+    public void Exe_two_item_lists_are_compared_entry_by_entry_and_the_report_says_that_only_the_lists_are()
     {
         using var g = new Game((m, g) =>
         {
@@ -587,27 +591,27 @@ public class ListCompareTests
         Assert.Contains("\n  compare lists (first -> second):\n    first:  LVLI LC_One [", o);
         Assert.Contains($"\n    only in the first list (1):\n      entry 3: MISC LC_C [{g.C}], Level 1, Count 1\n", o);
         Assert.Contains($"\n      entry 1: MISC LC_A [{g.A}] \"Coin\": Count 5 -> 50\n", o);
-        Assert.Contains("\n  compare the fields other than Entries (first -> second):\n", o);
-        Assert.Contains("\n      ChanceNone: ", o);
-        Assert.DoesNotContain("      Entries", o);
+        Assert.Contains("\n      only the lists are compared, not the records' other fields\n", o);
+        Assert.DoesNotContain("ChanceNone", o);
         Assert.DoesNotContain("  fields:\n", o);
-        Assert.Contains("RESULT: FOUND 1 record; LISTS DIFFERENT: 1 only in the first list, 1 only in the second, 1 in both with other values, 1 the same; other fields: DIFFERENT: 1 field differs, ", ExeTests.ResultLine(o));
+        Assert.Contains("RESULT: FOUND 1 record; LISTS DIFFERENT: 1 only in the first list, 1 only in the second, 1 in both with other values, 1 the same (", ExeTests.ResultLine(o));
 
         (code, o, e) = Find(g, "LC_One", "--compare", "LC_Two", "--json");
         Assert.True(code == 0, o + e);
         var c = Compare(o);
-        Assert.Equal(("ChanceNone", 1), (Assert.Single(c.GetProperty("fieldsDiffer").EnumerateArray()).GetString(), c.GetProperty("lists").GetProperty("changed").GetArrayLength()));
+        Assert.Equal(["compared", "complete", "equal", "lists"], c.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(1, c.GetProperty("lists").GetProperty("changed").GetArrayLength());
+        Assert.Contains("only the lists are compared, not the records' other fields", c.GetProperty("lists").GetProperty("notes").EnumerateArray().Select(n => n.GetString()));
         Assert.Equal((true, true, false), (c.GetProperty("compared").GetBoolean(), c.GetProperty("complete").GetBoolean(), c.GetProperty("equal").GetBoolean()));
 
         (_, o, _) = Find(g, "LC_One", "--compare", "LC_Same");
-        Assert.Contains("; LISTS THE SAME: no difference found, 3 entries; other fields: THE SAME: ", ExeTests.ResultLine(o));
+        Assert.Contains("; LISTS THE SAME: no difference found, 3 entries (", ExeTests.ResultLine(o));
         (_, o, _) = Find(g, "LC_One", "--compare", "LC_Same", "--json");
         Assert.True(Compare(o).GetProperty("equal").GetBoolean());
-        // only the lists differ, and only by their order: the whole is still not equal
+        // another order is not equal
         (_, o, _) = Find(g, "LC_One", "--compare", "LC_Turned");
-        Assert.Contains("; LISTS IN ANOTHER ORDER: the same 3 entries in another order, 1 moved; other fields: THE SAME: ", ExeTests.ResultLine(o));
+        Assert.Contains("; LISTS IN ANOTHER ORDER: the same 3 entries in another order, 1 moved (", ExeTests.ResultLine(o));
         (_, o, _) = Find(g, "LC_One", "--compare", "LC_Turned", "--json");
-        Assert.Empty(Compare(o).GetProperty("fieldsDiffer").EnumerateArray());
         Assert.False(Compare(o).GetProperty("equal").GetBoolean());
 
         // two kinds of list: the entries only
@@ -615,10 +619,18 @@ public class ListCompareTests
         Assert.True(code == 0, o + e);
         Assert.Contains("RESULT: FOUND 1 record; LISTS THE SAME: no difference found, 3 entries (", ExeTests.ResultLine(o));
         Assert.Contains("not compared, because only one of the two kinds of list has it: ", o);
-        // a list beside a record that is none
-        (code, o, _) = Find(g, "LC_Forms", "--compare", "LC_A");
-        Assert.Equal(2, code);
-        Assert.Contains("; NOT COMPARED: the first record is FLST and the second is MISC", ExeTests.ResultLine(o));
+        // any other two records, on either side: nothing is compared, and the answer is to name a list
+        foreach (var (args, none) in new[] { (new[] { "LC_Forms", "--compare", "LC_A" }, "LC_A"), (["LC_A", "--compare", "LC_Forms"], "LC_A"), (["LC_B", "--compare", "LC_C"], "LC_B") })
+        {
+            (code, o, _) = Find(g, args);
+            Assert.Equal(2, code);
+            Assert.StartsWith($"RESULT: FOUND 1 record; LISTS NOT COMPARED: MISC {none} [", ExeTests.ResultLine(o));
+            Assert.Contains("is no form list, container, leveled list or outfit, so name the list field to compare with --field; its list fields are ", ExeTests.ResultLine(o));
+            Assert.DoesNotContain("only the lists are compared", o);
+            (code, o, _) = Find(g, [.. args, "--json"]);
+            Assert.Equal(2, code);
+            Assert.Equal((false, false, false), (Compare(o).GetProperty("compared").GetBoolean(), Compare(o).GetProperty("complete").GetBoolean(), Compare(o).GetProperty("equal").GetBoolean()));
+        }
     }
 
     [Fact]
@@ -663,6 +675,7 @@ public class ListCompareTests
         Assert.True(code == 0, o + e);
         Assert.Contains("\n    only in the second list (1):\n      entry 2: KYWD LC_Y [", o);
         Assert.Contains("LISTS DIFFERENT: 0 only in the first list, 1 only in the second, 0 in both with other values, 1 the same (", ExeTests.ResultLine(o));
+        Assert.DoesNotContain("only the lists are compared", o);   // --field asked for one list
         (code, o, _) = Find(g, "LC_A", "--compare", "LC_Npc", "--field", "Keyword");
         Assert.Equal(2, code);
         Assert.Contains("has no list field Keyword; its list fields are ", ExeTests.ResultLine(o));
@@ -685,6 +698,57 @@ public class ListCompareTests
         Assert.Contains("150 only in the first list", ExeTests.ResultLine(o));
         (_, o, _) = Find(g, "LC_One", "--compare", "LC_Two", "--max", "2", "--json");
         Assert.Equal(150, Compare(o).GetProperty("lists").GetProperty("onlyFirst").GetArrayLength());
+    }
+
+    [Fact]
+    public void Exe_compare_needs_one_record_on_each_side()
+    {
+        using var g = new Game((m, g) => { Forms(m, "LC_One", g.A); Forms(m, "LC_Twin", g.A); m.Quests.AddNew("LC_Twin"); });
+        foreach (var args in new[] { new[] { "LC_One", "--compare", "LC_Twin" }, ["LC_Twin", "--compare", "LC_One"] })
+        {
+            var (code, o, e) = Find(g, args);
+            Assert.Equal(2, code);
+            Assert.Contains("LC_Twin names 2 records: ", e);
+            Assert.Contains("RESULT: CANNOT CHECK (LC_Twin names 2 records)", o);
+            (code, o, e) = Find(g, [.. args, "--type", "FLST"]);
+            Assert.True(code == 0, o + e);
+        }
+        // a second record that isn't there: no answer, and the exit code says so
+        var (gone, text, _) = Find(g, "LC_One", "--compare", "LC_Gone");
+        Assert.Equal(1, gone);
+        Assert.Contains("RESULT: NOT FOUND (--compare: no record with EditorID LC_Gone in 1 plugins)", ExeTests.ResultLine(text));
+        (gone, text, _) = Find(g, "LC_One", "--compare", "LC_Gone", "--json");
+        Assert.Equal(1, gone);
+        var root = JsonDocument.Parse(text).RootElement;
+        Assert.Equal(("not found", 0), (root.GetProperty("result").GetString(), root.GetProperty("matches").GetArrayLength()));
+        Assert.StartsWith("--compare: no record with EditorID LC_Gone", root.GetProperty("hint").GetString());
+    }
+
+    [Fact]
+    public void Exe_compare_and_field_refuse_what_they_do_not_go_with()
+    {
+        using var g = new Game((m, g) => { Forms(m, "LC_One", g.A); Forms(m, "LC_Two", g.B); });
+        void Refused(string message, params string[] args)
+        {
+            var (code, o, e) = Find(g, args);
+            Assert.True(code == 2, $"{string.Join(' ', args)}: exit {code}\n{o}{e}");
+            Assert.Contains(message, e);
+            Assert.Contains("RESULT: CANNOT CHECK (", o);
+        }
+        Refused("--field names the list that --compare compares: add --compare, or leave --field out. To print fields of many records, use --fields.", "LC_One", "--field", "Items");
+        foreach (var x in FindCommand.Spec.Option("--compare")!.Excludes)
+            Refused($"--compare shows two lists side by side, so it doesn't go with {x}",
+                ["LC_One", "--compare", "LC_Two", x, .. FindCommand.Spec.Option(x)!.IsSwitch ? Array.Empty<string>() : [x == "--odds" ? "5" : "all"]]);
+        Refused("--compare doesn't go with --editorid-match", "--editorid-match", "LC_", "--compare", "LC_Two");
+        Refused("find needs the record to look up", "--compare", "LC_Two");
+        Refused("12:LcBase.esm isn't a FormKey", "LC_One", "--compare", "12:LcBase.esm");
+        Refused("or the entries --compare prints", "LC_One", "--max", "5");
+        foreach (var (message, args) in new (string, string[])[] { ("--compare looks at one record", ["--compare", "LC_Two"]), ("00000801 is a console FormID", ["LC_One", "--compare", "00000801"]) })
+        {
+            var (code, _, e) = ExeTests.RunSplit([.. new[] { "find", "--plugin", Path.Combine(g.Data, "LcBase.esm"), "--data", g.Data }, .. args]);
+            Assert.Equal(2, code);
+            Assert.Contains(message, e);
+        }
     }
 
     [Fact]

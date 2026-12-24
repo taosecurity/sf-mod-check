@@ -1074,36 +1074,21 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     to take the columns as text in a spreadsheet and save CSV UTF-8 or Unicode Text. A row whose original no longer
     matches refuses the whole table. Texts are stored as Windows-1252, or all as UTF-8 with a WARNING. A localized plugin
     is refused both ways. `--export --json` has `export`, `texts`, `records` and `notExported`.
-45. Compare a record with another one, or see only the real changes between versions (0.37.1):
+45. Compare two item lists entry by entry (0.37.1):
 
-        sf-mod-check find MyQuest --compare MyQuestCopy --json
         sf-mod-check find MyLootSmall --compare MyLootLarge --json
         sf-mod-check find MyLootSmall --compare MyPatch.esm --json
         sf-mod-check find MyNpc --compare MyOtherNpc --field Keywords --json
-        sf-mod-check find --plugin MyMod.esm --type AVIF --layout --template 0002C2:Starfield.esm --json
-        sf-mod-check find 01C075:Starfield.esm --versions --real-only --json
 
-    `--compare` needs two records of one type and doesn't go with the other views. Exit 0 = compared (read `equal`, or
-    `DIFFERENT` or `THE SAME` in RESULT), 1 = one of the two isn't found, 2 = something couldn't be compared (`complete` is
-    false) or an EditorID names several records. JSON: `compare` in the entry of `matches`: `first`, `second`, `compared`,
-    `complete`, `equal`, `fieldsSame`, `fieldsEmpty`, `fieldsDiffer`, `changes` (`field`, `path`, `kind`, `first`,
-    `second`), `scripts` (`path`, `first`, `second`, `same`, `differ`, `onlyFirst`, `onlySecond`), `orderOnly`,
-    `notCompared`, `childRecords`. Dialogue, scenes and placed objects aren't compared.
-    Two form lists, containers, leveled lists or outfits, in any mix, are compared entry by entry. So is a list and its copy
-    in a plugin (`--compare <plugin file name>`), and any list field with `--field` (records of any type). JSON: `lists` in
-    `compare`: `problem`, `first` and `second` (`name`, `type`, `plugin`, `listFrom`, `source`, `field`, `entries`,
-    `repeats`), `orderOnly`, `onlyFirst`, `onlySecond`, `changed`, `moved`, `same`, `unsure`, `skipped`, `gone`, `notes`,
-    `notChecked`. `compared`, `complete` and `equal` then speak for the lists too, and another order isn't equal. The
-    field keys (`fieldsSame`, `changes` and the rest) are there only when the two are of one type, without `--field` and
-    without a plugin; `fieldsDiffer` never has the list itself. RESULT: `LISTS DIFFERENT`, `LISTS IN ANOTHER ORDER`,
-    `LISTS THE SAME`, `LISTS NOT COMPARED` or `LISTS NOT COMPARED IN FULL` (the last two exit 2).
-    `--template` needs `--layout`, and with a whole plugin `--type`. It compares subrecords, their order and sizes, never
-    values. JSON: `layoutTemplate` (`formKey`, `plugin`, `same`, `sameShape`, `formVersion`, `flags`, `changes` with `kind`
-    `added`, `missing`, `moved` or `size`, and `problem`). Exit 2 = a record couldn't be compared.
-    `--real-only` needs `--versions`. Each copy gets `hidden`: `order`, `padding`, `translation`, `empty`, `repeated`
-    (counts) and `paths`. A new order of conditions, packages or stages is never hidden.
-    `--max` limits the differences shown for each record (default 100, 0 = all); `--json` lists them all. List entries are
-    all printed unless `--max` is given.
+    Both records must be form lists, containers, leveled lists or outfits, in any mix. `--compare <plugin file name>` compares
+    the list in that plugin's copy with the winning one, and `--field` compares any list field, of records of any type. Only
+    the lists are compared, not the records' other fields. It doesn't go with the other views. Exit 0 = compared (read
+    `equal`, or RESULT), 1 = one of the two isn't found, 2 = something couldn't be compared (`complete` is false) or an
+    EditorID names several records. JSON: `compare` in the entry of `matches`: `compared`, `complete`, `equal` (another
+    order isn't equal) and `lists`: `problem`, `first` and `second` (`name`, `type`, `plugin`, `listFrom`, `source`, `field`,
+    `entries`, `repeats`), `orderOnly`, `onlyFirst`, `onlySecond`, `changed`, `moved`, `same`, `unsure`, `skipped`, `gone`,
+    `notes`, `notChecked`. RESULT: `LISTS DIFFERENT`, `LISTS IN ANOTHER ORDER`, `LISTS THE SAME`, `LISTS NOT COMPARED` or
+    `LISTS NOT COMPARED IN FULL` (the last two exit 2). Every entry is printed unless `--max` is given; `--json` lists them all.
 46. Check a localized plugin's text in every language, or find a string ID (0.37.1):
 
         sf-mod-check text MyMod.esm --languages --json

@@ -118,9 +118,8 @@ static class ItmFields
     /// <param name="onePlugin">the two files are versions of one plugin; false for a copy in another one</param>
     /// <param name="copies">copy --as-new: the records whose links must name their copy</param>
     /// <param name="whole">every byte of a value from the first that differs, not only the first 16</param>
-    /// <param name="bytesLinks">also the links Mutagen keeps as bytes, where one number names two records (find --compare)</param>
     internal static List<(string Sig, string From, string To)> Between(IMajorRecordGetter old, LinkPlaces.Source oldFile, IMajorRecordGetter now, LinkPlaces.Source newFile, bool onePlugin = true,
-        IReadOnlyDictionary<FormKey, FormKey>? copies = null, bool whole = false, bool bytesLinks = false)
+        IReadOnlyDictionary<FormKey, FormKey>? copies = null, bool whole = false)
     {
         var (was, has) = (oldFile.Records[old.FormKey], newFile.Records[now.FormKey]);
         var unknown = Unknown(old, oldFile).Union(Unknown(now, newFile)).ToList();
@@ -132,18 +131,15 @@ static class ItmFields
         }
         foreach (var sig in ReadInPart.Except(unknown))
             if (InPart(sig, Of(was, sig), Of(has, sig)) is { } part) changed.Add(part);
-        if (bytesLinks) changed.AddRange(OtherRecords(old, oldFile, now, newFile, copies, unknown));
         return changed;
     }
 
     /// <summary>The fields in which a link that Mutagen keeps as bytes has one number for two records, because the two plugins number
     /// their masters differently.</summary>
-    /// <param name="unknown">the fields Mutagen doesn't know, which this leaves out; null: found here</param>
-    internal static List<(string Sig, string From, string To)> OtherRecords(IMajorRecordGetter old, LinkPlaces.Source oldFile, IMajorRecordGetter now, LinkPlaces.Source newFile,
-        IReadOnlyDictionary<FormKey, FormKey>? copies = null, IReadOnlyCollection<string>? unknown = null)
+    internal static List<(string Sig, string From, string To)> OtherRecords(IMajorRecordGetter old, LinkPlaces.Source oldFile, IMajorRecordGetter now, LinkPlaces.Source newFile)
     {
         var (was, has) = (oldFile.Records[old.FormKey], newFile.Records[now.FormKey]);
-        unknown ??= Unknown(old, oldFile).Union(Unknown(now, newFile)).ToList();
+        var unknown = Unknown(old, oldFile).Union(Unknown(now, newFile)).ToList();
         var changed = new List<(string Sig, string From, string To)>();
         var (listed, others) = (new Lazy<HashSet<(string, uint)>>(() => Listed(old)), new Lazy<HashSet<(string, uint)>>(() => Listed(now)));
         foreach (var sig in was.Fields.Select(f => f.Sig).Distinct().Except(unknown).Except(NoBytesLink))
@@ -154,10 +150,9 @@ static class ItmFields
         }
         return changed;
 
-        // a record and its copy, or two links that Mutagen reads, which its own compare shows
+        // two links that Mutagen reads, which its own compare shows
         bool Known((string File, uint Local) p, (string File, uint Local) q) =>
-            copies != null && copies.TryGetValue(new FormKey(ModKey.FromFileName(p.File), p.Local), out var copy) && copy == new FormKey(ModKey.FromFileName(q.File), q.Local)
-            || listed.Value.Contains((p.File.ToUpperInvariant(), p.Local)) && others.Value.Contains((q.File.ToUpperInvariant(), q.Local));
+            listed.Value.Contains((p.File.ToUpperInvariant(), p.Local)) && others.Value.Contains((q.File.ToUpperInvariant(), q.Local));
     }
 
     /// <summary>The fields of which Mutagen knows less than the file has: of a traversal (XTV2) one flag, and of a light layer

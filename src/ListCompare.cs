@@ -2,7 +2,7 @@
 // outfits, in any mix, or one list field (such as Keywords) of any record, in two records or in two plugins' copies of
 // one record. It says which entries only one list has, which are in both with another count, level or other value, and
 // whether the order differs. Every entry is reported: nothing is cut unless --max asks for it.
-// 0.37.1: part of find --compare (FindCommand.FillCompare says when it runs instead of PairDiff.cs, or beside it).
+// 0.37.1: find --compare (FindCommand.FillCompare).
 //
 // Entries are matched by the record they name. A record listed several times is matched value by value first, and what
 // is left over is paired with the entry that differs least. An entry that names no record (a condition, a text) is
@@ -328,7 +328,7 @@ public static class ListCompare
         SafeText.OneLine(FindCommand.GameEditorId(copies) ?? copies.LastOrDefault(c => !string.IsNullOrEmpty(c.Rec.EditorID)).Rec?.EditorID) ?? "(no EditorID)";
 
     /// <summary>The item list a record is known for, or null.</summary>
-    internal static string? ItemList(IMajorRecordGetter rec) => rec switch
+    static string? ItemList(IMajorRecordGetter rec) => rec switch
     {
         IFormListGetter or IContainerGetter or IOutfitGetter => "Items",
         ILeveledItemGetter or ILeveledNpcGetter or ILeveledBaseFormGetter or ILeveledPackInGetter or ILeveledSpaceCellGetter => "Entries",
