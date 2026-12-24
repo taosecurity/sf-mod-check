@@ -45,7 +45,14 @@ public class LanguagesTests
         public Languages.Result Read(string? language = null, uint? id = null, bool records = true) =>
             Languages.Read(new(Plugin, Folder, records ? Info : null, language, id));
 
-        public string Table(string code, string kind) => Path.Combine(Strings, $"Mod_{code}.{kind}");
+        /// <summary>A table's path as it is spelled on disk (Mutagen writes "Mod_fr.STRINGS"): on Linux "Mod_fr.strings"
+        /// is another file.</summary>
+        public string Table(string code, string kind)
+        {
+            var name = $"Mod_{code}.{kind}";
+            return Directory.EnumerateFiles(Strings).SingleOrDefault(p => Path.GetFileName(p).Equals(name, StringComparison.OrdinalIgnoreCase))
+                ?? Path.Combine(Strings, name);
+        }
 
         public override void Dispose()
         {
