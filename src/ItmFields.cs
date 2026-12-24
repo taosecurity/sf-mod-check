@@ -41,7 +41,8 @@ static class ItmFields
 
     /// <summary>The candidates that differ after all.</summary>
     /// <param name="lastFirst">the plugins with the candidates and their masters, the last to load first</param>
-    internal static List<Change> Find(IReadOnlyList<Candidate> candidates, IReadOnlyList<LinkPlaces.Source> lastFirst)
+    /// <param name="whole">every byte of a value from the first that differs, not only the first 16</param>
+    internal static List<Change> Find(IReadOnlyList<Candidate> candidates, IReadOnlyList<LinkPlaces.Source> lastFirst, bool whole = false)
     {
         var found = candidates.ToDictionary(c => c, _ => new List<LinkPlaces.Source>());   // its master versions, down to a full one
         var selves = new Dictionary<string, LinkPlaces.Source>(StringComparer.OrdinalIgnoreCase);
@@ -64,7 +65,7 @@ static class ItmFields
             List<(string Sig, string From, string To)> fields = [];
             try
             {
-                fields = Differs(c, selves[c.Plugin], found[c]);
+                fields = Differs(c, selves[c.Plugin], found[c], whole);
                 if (fields.Count == 0) continue;
                 why = $"field{(fields.Count == 1 ? "" : "s")} {string.Join(", ", fields.Select(f => SafeText.OneLine(f.Sig)))} changed";
             }
@@ -77,7 +78,7 @@ static class ItmFields
 
     static bool IsPartial(LinkPlaces.Stored r) => (r.Flags & FieldCompare.PartialFormFlag) != 0;
 
-    static List<(string Sig, string From, string To)> Differs(Candidate c, LinkPlaces.Source self, List<LinkPlaces.Source> versions)
+    static List<(string Sig, string From, string To)> Differs(Candidate c, LinkPlaces.Source self, List<LinkPlaces.Source> versions, bool whole)
     {
         var fk = c.Copy.FormKey;
         if (versions.Count == 0) throw new InvalidDataException("no master's file holds a version of it");
@@ -94,7 +95,7 @@ static class ItmFields
             if (a.Count == 0 && IsPartial(mine)) continue;   // left to the earlier versions
             var from = Holder(sig);
             var b = Of(from.Records[fk], sig);
-            if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, self, p.Second, from))) changed.Add(Values(sig, b, a));
+            if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, self, p.Second, from))) changed.Add(Values(sig, b, a, whole));
         }
         foreach (var sig in ReadInPart.Except(unknown))
             if (InPart(sig, Of(Holder(sig).Records[fk], sig), Of(mine, sig)) is { } part) changed.Add(part);
@@ -114,8 +115,9 @@ static class ItmFields
     /// 0.37.0): the fields Mutagen doesn't know, and the two it reads in part.</summary>
     /// <param name="onePlugin">the two files are versions of one plugin; false for a copy in another one</param>
     /// <param name="copies">copy --as-new: the records whose links must name their copy</param>
+    /// <param name="whole">every byte of a value from the first that differs, not only the first 16</param>
     internal static List<(string Sig, string From, string To)> Between(IMajorRecordGetter old, LinkPlaces.Source oldFile, IMajorRecordGetter now, LinkPlaces.Source newFile, bool onePlugin = true,
-        IReadOnlyDictionary<FormKey, FormKey>? copies = null)
+        IReadOnlyDictionary<FormKey, FormKey>? copies = null, bool whole = false)
     {
         var (was, has) = (oldFile.Records[old.FormKey], newFile.Records[now.FormKey]);
         var unknown = Unknown(old, oldFile).Union(Unknown(now, newFile)).ToList();
@@ -123,7 +125,7 @@ static class ItmFields
         foreach (var sig in unknown)
         {
             var (a, b) = (Of(was, sig), Of(has, sig));
-            if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, oldFile, p.Second, newFile, onePlugin, copies))) changed.Add(Values(sig, a, b));
+            if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, oldFile, p.Second, newFile, onePlugin, copies))) changed.Add(Values(sig, a, b, whole));
         }
         foreach (var sig in ReadInPart.Except(unknown))
             if (InPart(sig, Of(was, sig), Of(has, sig)) is { } part) changed.Add(part);
@@ -151,15 +153,17 @@ static class ItmFields
 
     static string FlagText(byte[] xtv2) => string.Join(" ", GapCheck.Xtv2Flags(xtv2).Select(f => $"0x{f:X}"));
 
-    /// <summary>The bytes of a field in two versions, as hex; of a long one its size and the bytes from the first that differs.</summary>
-    static (string Sig, string From, string To) Values(string sig, List<byte[]> from, List<byte[]> to)
+    /// <summary>The bytes of a field in two versions, as hex; of a long one its size and the first 16 bytes (whole: all) from the
+    /// first that differs.</summary>
+    static (string Sig, string From, string To) Values(string sig, List<byte[]> from, List<byte[]> to, bool whole = false)
     {
-        const int Short = 64, Shown = 16;
+        const int Short = 64;
+        int shown = whole ? int.MaxValue : 16;
         if (from.Sum(f => f.Length) <= Short && to.Sum(f => f.Length) <= Short) return (sig, Hex(from), Hex(to));
         var (a, b) = (from.SelectMany(f => f).ToArray(), to.SelectMany(f => f).ToArray());
         var at = a.AsSpan().CommonPrefixLength(b);
         string Text(List<byte[]> fields, byte[] all) => fields.Count == 0 ? None
-            : $"{all.Length} bytes{(at < all.Length ? $", from byte {at}: {Convert.ToHexString(all.AsSpan(at, Math.Min(Shown, all.Length - at)))}{(all.Length - at > Shown ? "..." : "")}" : "")}";
+            : $"{all.Length} bytes{(at < all.Length ? $", from byte {at}: {Convert.ToHexString(all.AsSpan(at, Math.Min(shown, all.Length - at)))}{(all.Length - at > shown ? $"... ({all.Length - at - shown:N0}{CutShort.MoreBytes}" : "")}" : "")}";
         return (sig, Text(from, a), Text(to, b));
     }
 

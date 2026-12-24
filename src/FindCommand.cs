@@ -1016,7 +1016,7 @@ public static class FindCommand
         else items = null;
         var pair = new PairSettings(new(first.Key, first.Copies), new(second.Key, second.Copies), l => LinkText(l, ids)) { Skip = items };
         first.Pair = PairDiff.Compare(pair);
-        PairDiff.AddStored(first.Pair, pair, lo.Plugins);
+        PairDiff.AddStored(first.Pair, pair, lo.Plugins, first.FieldCut.All);
         Log.Write($"compare: {first.Key} and {second.Key}: {PairDiff.Summary(first.Pair)}, {sw.Elapsed.TotalSeconds:F1} s");
     }
 
@@ -1211,7 +1211,7 @@ public static class FindCommand
     {
         var all = Stopwatch.StartNew();
         Analyzer.Where = "comparing the copies in the plugin files";
-        var stored = RecordVersions.Stored(matches.Select(m => m.Copies), lo);
+        var stored = RecordVersions.Stored(matches.Select(m => m.Copies), lo, matches.Any(m => m.FieldCut.All));
         Log.Write($"versions: {stored.Count} copies differ in fields Mutagen doesn't read, {all.Elapsed.TotalSeconds:F1} s");
         foreach (var m in matches)
         {

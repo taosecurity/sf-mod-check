@@ -3107,7 +3107,7 @@ Run it when a mod you use or build on has a new version, to see what changed bet
 
     sf-mod-check diff MyMod-1.0.zip MyMod-1.1.zip
 
-    sf-mod-check diff <old> <new> [--data <Data folder>] [--json] [--out <file>] [--all] [--quiet] [--verbose] [--log <file>]
+    sf-mod-check diff <old> <new> [--data <Data folder>] [--json] [--out <file>] [--all | --max 0] [--quiet] [--verbose] [--log <file>]
     sf-mod-check diff <old plugin> <new plugin> --raw [--type <SIG>] [--max <n>]
                       [--copies [--prefix <text>] [--pair <old>=<new>]... [--only-pairs]]
     sf-mod-check diff <old plugin> <new plugin> --renamed [--map <old>=<new>]... [--max <n>]
@@ -3118,7 +3118,8 @@ Run it when a mod you use or build on has a new version, to see what changed bet
   removed. Two plugins you name directly are compared whatever their names.
 - `--data <folder>`: the game's Data folder, for the EditorIDs of records in the masters (default: Steam's usual
   folder).
-- `--json`: the report as JSON instead of text. The JSON always lists everything. On stdout the RESULT line still
+- `--json`: the report as JSON instead of text. The JSON lists every row, but a changed record gets at most 200 detail lines
+  and a value 2,000 characters unless you add `--max 0` (`cut_short` says what is left out). On stdout the RESULT line still
   comes last, after the JSON, as for every command. For a file that holds only the JSON (to load in a script), add
   `--out diff.json`: the file gets the JSON and stdout gets only the RESULT line.
 - `--out <file>`: write the report to this file; stdout then gets only the RESULT line. It never writes over a
@@ -3126,6 +3127,9 @@ Run it when a mod you use or build on has a new version, to see what changed bet
 - `--all`: list everything in the text report. Without it, long lists stop after a set number of lines (40 cells,
   25 leveled lists, 20 entries per list, 50 base-object swaps, 100 changed records) and say how many were left out.
   With it, each cell's records are listed too.
+- `--max 0` (0.37.1): cut nothing. It lists everything, as `--all` does, and also lifts the limits that `--all` and `--json`
+  keep: 200 detail lines of a changed record, and 300 characters of a value (2,000 in the JSON). A big plugin can give a very
+  long report, so use `--out`. Any other number goes only with `--raw` or `--renamed`.
 - `--quiet`, `--verbose`, `--log <file>`: as for `check`. Like `--out`, the log never goes onto an input, a plugin,
   an archive or a script, or inside an input folder, and `--out` and `--log` must be different files.
 - `--raw` and the options that go with it: see "Compare two plugins byte by byte" below.
@@ -3147,14 +3151,16 @@ and +0, as a resave in the Creation Kit or xEdit leaves them) is counted as nois
 result DIFFERENCES. Since 0.37.0 a change in something Mutagen doesn't read is a difference too, compared in the plugin files and
 named by its field type: a field it doesn't know (a spell's MDOB), a REFL of more than 65,535 bytes, a placed object's traversal
 flags 1 and 2 (XTV2) and its light layer bits (XLLD). Version 0.36.1 and older count such a change as noise. The values are shown as hex; of a field of more than
-64 bytes the report gives the size and the bytes from the first one that differs.
+64 bytes the report gives the size and the first 16 bytes from the first one that differs (`--max 0` gives them all).
 
 **Field detail (0.22.0).** Under each changed record the text report names what changed field by field, as `triage`
-does and in the format of `find --versions`: `Path: kind: before -> after` (values cut at 300 characters). A list that
+does and in the format of `find --versions`: `Path: kind: before -> after` (a value longer than
+300 characters ends in `... (N more characters)`; `--max 0` shows it all). A list that
 holds the same entries in another order is named once as a reordered list, and when one version stores the text in
 the translation files and the other doesn't, the translations that were dropped or added are named. Each record shows
-up to 10 detail lines and then `... and N more detail lines`; `--all` shows them all. In `--json` each `changed`
-entry gains `detail` and `detail_not_shown`. The summary lines, the counts and the field list are the same as before.
+up to 10 detail lines and then `... and N more detail lines`; `--all` shows up to 200, and `--max 0` all. In `--json` each `changed`
+entry gains `detail` and `detail_not_shown`, and since 0.37.1 `cut_short`: null, or how many values were cut (`values`), how
+many lines are left out (`detail_lines`) and how to see everything (`see_all`). The summary lines, the counts and the field list are the same as before.
 A record whose only difference is dropped translations is still noise, since the field compare reads the English text.
 
 Scripts attached to a record, and each script's properties, are matched by name, because the game
@@ -3203,7 +3209,7 @@ record order, form versions and version control bytes are listed apart, and they
 plugins, not two mods.
 
 - `--type <SIG>`: compare only this record type.
-- `--max <n>`: rows of each list (default 20, 0 = all). `--json` always lists them all.
+- `--max <n>`: rows of each list (default 20). 0 lists them all and cuts nothing. `--json` always lists them all.
 - `--copies`: the new plugin holds records copied from the old one under new FormIDs. Each copy is compared with its
   original, the record of the same type and EditorID.
 - `--prefix <text>`: with `--copies`, what the copies' EditorIDs have before the original's name.
@@ -3233,7 +3239,7 @@ as pairs. Those are guesses, so check each one. It takes two plugins, not two mo
 
 - `--map <old>=<new>`: an expected rename: a plugin (`Old.esm=New.esm`), an EditorID prefix (`Old_=New_`), a script
   namespace (`Old:=New:`) or any other text. It can be given more than once. The two file names are mapped without it.
-- `--max <n>`: rows of each list (default 20, 0 = all). `--json` always lists them all.
+- `--max <n>`: rows of each list (default 20). 0 lists them all and cuts nothing. `--json` always lists them all.
 
 Expected renames, and a new description or author, give exit code 0. When a record couldn't be read, the result is
 `RESULT: NOT COMPLETE (...)` with exit code 2.

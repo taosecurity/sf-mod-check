@@ -12,6 +12,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using SfModCheck.Conflict;
 
 namespace SfModCheck;
 
@@ -29,7 +30,7 @@ public sealed class DiffOptions
     public bool Quiet { get; set; }
     /// <summary>--all: the text report lists everything (no caps), and each cell's records.</summary>
     public bool All { get; set; }
-    /// <summary>--max: rows of each list of --raw and --renamed (0 = all).</summary>
+    /// <summary>--max: rows of each list of --raw and --renamed (0 = all). Without them only 0, which cuts nothing.</summary>
     public int? Max { get; set; }
     /// <summary>--raw and what goes with it (0.37.1, ByteDiff.cs).</summary>
     public bool Raw { get; set; }
@@ -84,7 +85,7 @@ public sealed class DiffPairing
 public static class DiffCommand
 {
     public static readonly string Usage =
-        "usage: sf-mod-check diff <old> <new> [--data <Data folder>] [--json] [--out <file>] [--all] [--quiet] [--verbose] [--log <file>]\n" +
+        "usage: sf-mod-check diff <old> <new> [--data <Data folder>] [--json] [--out <file>] [--all | --max 0] [--quiet] [--verbose] [--log <file>]\n" +
         "       sf-mod-check diff <old plugin> <new plugin> --raw [--type <SIG>] [--max <n>]\n" +
         "                         [--copies [--prefix <text>] [--pair <old>=<new>]... [--only-pairs]]\n" +
         "       sf-mod-check diff <old plugin> <new plugin> --renamed [--map <old>=<new>]... [--max <n>]\n" +
@@ -99,8 +100,10 @@ public static class DiffCommand
         "         FormID but moved (by more than 0.01 m or 0.01 radians, or to another cell, unless only the persistent flag\n" +
         "         flipped within one world); a save that has seen one keeps its old place.\n" +
         "         --data      the game's Data folder, for the EditorIDs of records in the masters (default: Steam's usual folder)\n" +
-        "         --json      the report as JSON instead of text (always complete); on stdout the RESULT line follows\n" +
-        "                     the JSON, so use --out for a file that holds only the JSON\n" +
+        "         --json      the report as JSON instead of text; on stdout the RESULT line follows the JSON, so use\n" +
+        "                     --out for a file that holds only the JSON. It has every row, but of a changed record's\n" +
+        "                     detail only 200 lines, and 2,000 characters of a value, unless --max 0 is given.\n" +
+        "                     \"cut_short\" says what a record leaves out\n" +
         "         --out       write the report to this file (stdout then gets only the RESULT line)\n" +
         "         --all       list everything in the text report (long lists are cut short otherwise), and each cell's records\n" +
         "         --raw       compare two plugins byte by byte and name each subrecord that differs (0.37.1). A link is\n" +
@@ -108,7 +111,9 @@ public static class DiffCommand
         "                     difference. Compression, group and record order, form versions and version control bytes are\n" +
         "                     listed apart and don't count. exit 2 = also when something couldn't be compared\n" +
         "         --type      with --raw: compare only this record type, such as WEAP\n" +
-        $"         --max       with --raw or --renamed: rows of each list (default {DefaultMax}, 0 = all; --json always lists them all)\n" +
+        "         --max       0 cuts nothing: it lists everything, as --all does, with every detail line of a changed\n" +
+        "                     record and every value in full, also in --json (0.37.1). Another number goes only with\n" +
+        $"                     --raw or --renamed: rows of each list (default {DefaultMax}; their --json always lists them all)\n" +
         "         --copies    with --raw: <new> holds records copied from <old> under new FormIDs. Each copy is compared\n" +
         "                     with its original, the record of the same type and EditorID\n" +
         "         --prefix    with --copies: what the copies' EditorIDs have before the original's name\n" +
@@ -138,7 +143,7 @@ public static class DiffCommand
         Options =
         [
             CommonOptions.Data with { Help = "The game's Data folder, for the EditorIDs of records in the masters. Without it, Steam's usual folder is used." },
-            new("--json", "Report as JSON instead of text. It always lists everything.", Accepts.Switch),
+            new("--json", "Report as JSON instead of text. It lists every row. Without --max 0 a changed record has at most 200 detail lines and a value 2,000 characters, and cut_short says what is left out.", Accepts.Switch),
             new("--out", "Write the report to this file. Standard output then gets only the RESULT line.", Accepts.File)
                 { What = "a file name for the report", Example = "diff-report.txt", Output = true },
             new("--all", "List everything in the text report, where long lists are otherwise cut short, and each cell's records.", Accepts.Switch) { Excludes = ["--raw", "--renamed"] },
@@ -156,8 +161,8 @@ public static class DiffCommand
                 { Excludes = ["--all", "--raw"] },
             new("--map", "With --renamed: an expected rename: a plugin (Old.esm=New.esm), an EditorID prefix (Old_=New_), a script namespace (Old:=New:) or any other text. The two file names are mapped without it.", Accepts.Text)
                 { What = "an old name and its new one, as OLD=NEW", Example = "Old_=New_", ValueName = "old=new", Repeatable = true, Needs = ["--renamed"] },
-            new("--max", "With --raw or --renamed: rows of each list. 0 lists them all. --json always lists them all.", Accepts.Integer)
-                { What = "a number of rows (0 = all)", Example = "50", Minimum = 0, Default = $"{DefaultMax}", Needs = ["--raw", "--renamed"] },
+            new("--max", $"0 cuts nothing: every row, line and value, also in --json. Any other number goes only with --raw or --renamed: rows of each list. Without it their limit is {DefaultMax}, and their --json always lists every row.", Accepts.Integer)
+                { What = "a number of rows (0 = all)", Example = "0", Minimum = 0 },
             CommonOptions.Quiet,
             CommonOptions.Verbose,
             CommonOptions.Log,
@@ -249,7 +254,7 @@ public static class DiffCommand
         var ofRaw = o.Copies ? "--copies" : o.Type != null ? "--type" : ofCopies;
         if (o.Raw && o.Renamed) return "--raw and --renamed are two ways to compare: give one of them.";
         if (!o.Renamed && o.Map.Count > 0) return "--map goes with --renamed: add --renamed, or leave --map out.";
-        if (o.Max != null && !o.Raw && !o.Renamed) return "--max goes with --raw or --renamed: leave it out, or use --all to list everything.";
+        if (o.Max > 0 && !o.Raw && !o.Renamed) return $"--max {o.Max} goes with --raw or --renamed: leave it out, or use --max 0 to list everything.";
         if (!o.Raw && ofRaw != null) return $"{ofRaw} goes with --raw, the byte compare: add --raw, or leave {ofRaw} out.";
         if (!o.Copies && ofCopies != null) return $"{ofCopies} goes with --copies: add --copies, or leave {ofCopies} out.";
         if (o.OnlyPairs && o.Pairs.Count == 0) return $"--only-pairs compares only the records given with --pair, and there is none. Give one, for example: --pair {PairExample}";
@@ -695,7 +700,8 @@ public static class DiffCommand
             foreach (var pp in pairing.Removed) SfModCheck.Log.Write($"only in the old version: {pp.OldRel} (listed as removed; its records aren't compared)");
             foreach (var pp in pairing.Added) SfModCheck.Log.Write($"only in the new version: {pp.NewRel} (listed as added; its records aren't compared)");
 
-            var report = new DiffReport { Tool = $"sf-mod-check {version}", Old = oldIn, New = newIn, Pairing = pairing, All = o.All };
+            var cut = new CutShort(o.Max == 0);
+            var report = new DiffReport { Tool = $"sf-mod-check {version}", Old = oldIn, New = newIn, Pairing = pairing, All = o.All || cut.All, Cut = cut };
             foreach (var pp in pairing.Paired)
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -720,7 +726,7 @@ public static class DiffCommand
                 var byBytes = d.Changed.Count;
                 SfModCheck.Log.Write($"{pp.Name}: {byBytes} records changed by bytes; reading them with Mutagen to compare their fields ({sw.Elapsed.TotalSeconds:F1} s)");
                 var newPaths = MasterPaths(newIn, pluginData); var oldPaths = MasterPaths(oldIn, pluginData);
-                DiffFields.Apply(d, pp.Name, newMaster: newPaths, oldMaster: oldPaths);
+                DiffFields.Apply(d, pp.Name, newMaster: newPaths, oldMaster: oldPaths, cut: cut, longest: o.Json ? TriageDetail.MaxValue : RecordVersions.MaxTextValue);
                 foreach (var c in d.Changed)
                     SfModCheck.Log.Write($"{pp.Name}: changed {c.Old.Sig} {c.Key.Show(pp.Name)} {c.New.EditorId ?? "(no EditorID)"}: " +
                                          (c.NotCompared ?? string.Join(", ", c.Fields)));
@@ -939,8 +945,10 @@ public sealed class DiffReport
     public required DiffInput Old { get; init; }
     public required DiffInput New { get; init; }
     public required DiffPairing Pairing { get; init; }
-    /// <summary>--all: no caps in the text report.</summary>
+    /// <summary>--all or --max 0: no caps in the text report.</summary>
     public bool All { get; init; }
+    /// <summary>What cut the detail lines and their values (DiffFields.Apply).</summary>
+    internal CutShort Cut { get; init; } = new();
     /// <summary>Each paired plugin, its status ("same": no real header change and no record added, removed, changed by
     /// bytes or renumbered; else "changed") and the record compare.</summary>
     public List<(PluginPair Pair, string Status, PluginDiff Diff)> Plugins { get; } = [];
@@ -976,12 +984,12 @@ public sealed class DiffReport
         foreach (var pp in Pairing.Removed) sb.AppendLine($"  removed  {pp.Name} (only in the old version: {FilesDiff.Spell(Old, pp.OldRel!)})");
         foreach (var pp in Pairing.Added) sb.AppendLine($"  added    {pp.Name} (only in the new version: {FilesDiff.Spell(New, pp.NewRel!)})");
         if (Plugins.Count == 0 && Pairing.Removed.Count == 0 && Pairing.Added.Count == 0) sb.AppendLine("  (no plugins in either version)");
-        foreach (var (pp, status, d) in Plugins) PluginText(sb, pp, d, All);
+        foreach (var (pp, status, d) in Plugins) PluginText(sb, pp, d, All, Cut);
         Files?.Text(sb, All);
         return sb.ToString();
     }
 
-    static void PluginText(StringBuilder sb, PluginPair pp, PluginDiff d, bool all)
+    static void PluginText(StringBuilder sb, PluginPair pp, PluginDiff d, bool all, CutShort cut)
     {
         sb.AppendLine();
         sb.AppendLine($"== {pp.Name} ==");
@@ -1016,13 +1024,15 @@ public sealed class DiffReport
         if (d.Changed.Count > 0)
         {
             sb.AppendLine($"  changed records ({d.Changed.Count:N0}; the fields that differ):");
+            bool valuesCut = false;
             foreach (var c in all ? d.Changed : d.Changed.Take(ChangedShown))
             {
                 sb.AppendLine($"    {c.Old.Sig} {c.Key.Show(pp.Name)} {c.New.EditorId ?? "(no EditorID)"}{(c.Key.Own ? "" : " (override)")}: " +
                               (c.NotCompared ?? string.Join(", ", c.Fields)));
-                DetailText(sb, c, all);
+                valuesCut |= DetailText(sb, c, all);
             }
             if (!all && d.Changed.Count > ChangedShown) sb.AppendLine($"    ... and {d.Changed.Count - ChangedShown:N0} more (--all or --json lists them all)");
+            if (valuesCut) sb.AppendLine($"  {cut.Note}");
         }
         if (d.Renumbered.Count > 0)
         {
@@ -1046,25 +1056,26 @@ public sealed class DiffReport
     /// <summary>How many changed records the text report lists per plugin (--all and the JSON list all).</summary>
     public const int ChangedShown = 100;
     /// <summary>0.22.0: detail lines the text report shows under each changed record (--all and the JSON show every line
-    /// kept, up to TriageDetail.MaxPerRecord).</summary>
+    /// kept, up to TriageDetail.MaxPerRecord, and --max 0 every line).</summary>
     public const int DetailShown = 10;
 
     /// <summary>0.22.0: a changed record's field-by-field detail, one line each ("Path: kind: before -> after", as
-    /// find --versions writes them), under its line in the changed records list.</summary>
-    static void DetailText(StringBuilder sb, ChangedRecord c, bool all)
+    /// find --versions writes them), under its line in the changed records list. True when a value on them is cut short.</summary>
+    static bool DetailText(StringBuilder sb, ChangedRecord c, bool all)
     {
-        var shown = all ? c.Detail : c.Detail.Take(DetailShown);
-        foreach (var (field, l) in shown)
-            sb.AppendLine("      " + RecordVersions.ChangeText(new VersionChange(field, l.Path, l.Kind, l.Before, l.After, ""), null));
+        var shown = (all ? c.Detail : c.Detail.Take(DetailShown)).ToList();
+        foreach (var (field, l) in shown)   // DiffFields has cut the values
+            sb.AppendLine("      " + RecordVersions.ChangeText(new VersionChange(field, l.Path, l.Kind, l.Before, l.After, ""), null, new CutShort(all: true)));
         int hidden = all ? 0 : Math.Max(0, c.Detail.Count - DetailShown);
         int more = hidden + c.DetailNotShown;
         if (more > 0)
         {
             var why = new List<string>();
+            if (c.DetailNotShown > 0) why.Add("--max 0 lists them all");
             if (hidden > 0) why.Add($"--all or --json lists {(c.DetailNotShown > 0 ? $"{hidden:N0} of them" : "them all")}");
-            if (c.DetailNotShown > 0) why.Add($"{c.DetailNotShown:N0} past the limit of {SfModCheck.Conflict.TriageDetail.MaxPerRecord:N0} per record");
             sb.AppendLine($"      ... and {more:N0} more detail line{(more == 1 ? "" : "s")} ({string.Join("; ", why)})");
         }
+        return shown.Any(x => x.Line.Cut > 0 && x.Line.Kind is not (TriageDetail.Reordered or TriageDetail.Moved));   // those show no value
     }
 
     static string Kind(TriageInputKind k) => k switch
@@ -1097,6 +1108,7 @@ public sealed class DiffReport
                         ["field"] = x.Field, ["path"] = x.Line.Path, ["kind"] = x.Line.Kind, ["before"] = x.Line.Before, ["after"] = x.Line.After,
                     }).ToArray()),
                     ["detail_not_shown"] = c.DetailNotShown,
+                    ["cut_short"] = CutJson(c),
                 }).ToArray()),
                 ["renumbered"] = new JsonArray(d.Renumbered.Select(r => (JsonNode)new JsonObject
                 {
@@ -1126,6 +1138,10 @@ public sealed class DiffReport
         root["exit_code"] = Differences ? 1 : 0;
         return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine;
     }
+
+    /// <summary>What a changed record's detail leaves out and how to see it, or null.</summary>
+    JsonObject? CutJson(ChangedRecord c) => c.Detail.Sum(x => x.Line.Cut) is var values && values + c.DetailNotShown == 0 ? null
+        : new() { ["values"] = values, ["detail_lines"] = c.DetailNotShown, ["see_all"] = $"{Cut.Shows} everything" };
 
     static JsonObject CountsJson(DiffCounts c) => new()
     {

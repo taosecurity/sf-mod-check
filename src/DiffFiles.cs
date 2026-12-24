@@ -48,9 +48,20 @@ public sealed class PexObjectDiff
     public List<string> FunctionsAdded { get; } = [];
     public List<string> FunctionsRemoved { get; } = [];
     public List<string> FunctionsChanged { get; } = [];
-    /// <summary>Other parts that differ: "variables: 1 added (X)", "properties: 1 changed (Y)", "auto state", ...</summary>
-    public List<string> Other { get; } = [];
-    public bool Any => ParentChange != null || StatesAdded.Count + StatesRemoved.Count + FunctionsAdded.Count + FunctionsRemoved.Count + FunctionsChanged.Count + Other.Count > 0;
+    /// <summary>Variables, properties and structs added, removed or changed, by name.</summary>
+    public List<(string What, List<string> Added, List<string> Removed, List<string> Changed)> Members { get; } = [];
+    /// <summary>"the auto state differs" and the like.</summary>
+    public List<string> Notes { get; } = [];
+    /// <summary>Other parts that differ: "variables: 1 added (X)", "properties: 1 changed (Y)", "the auto state differs", ...</summary>
+    public List<string> Other => OtherText(all: true);
+    /// <summary>The same for the text report, which names 10 of each without --all.</summary>
+    public List<string> OtherText(bool all)
+    {
+        string Names(List<string> l, string change) => l.Count == 0 ? "" : $"{l.Count} {change} (" + string.Join(", ", all ? l : l.Take(10)) +
+            (!all && l.Count > 10 ? $", and {l.Count - 10:N0} more; --all or --json lists them all" : "") + ")";
+        return [.. Members.Select(m => $"{m.What}: " + string.Join(", ", new[] { Names(m.Added, "added"), Names(m.Removed, "removed"), Names(m.Changed, "changed") }.Where(s => s.Length > 0))), .. Notes];
+    }
+    public bool Any => ParentChange != null || StatesAdded.Count + StatesRemoved.Count + FunctionsAdded.Count + FunctionsRemoved.Count + FunctionsChanged.Count + Members.Count + Notes.Count > 0;
 }
 
 /// <summary>A script whose bytes differ: where it is, and its objects compared (or why they couldn't be).</summary>
@@ -295,7 +306,7 @@ public sealed class FilesDiff
     {
         var l = items.ToList();
         var shown = all ? l : l.Take(cap).ToList();
-        return string.Join(", ", shown) + (l.Count > shown.Count ? $", and {l.Count - shown.Count:N0} more" : "");
+        return string.Join(", ", shown) + (l.Count > shown.Count ? $", and {l.Count - shown.Count:N0} more (--all or --json lists them all)" : "");
     }
 
     static void Folders(StringBuilder sb, string indent, IEnumerable<(string Path, string Change)> items, bool all)
@@ -379,7 +390,7 @@ public sealed class FilesDiff
                 if (o.FunctionsChanged.Count > 0) sb.AppendLine($"      functions changed ({o.FunctionsChanged.Count:N0}): {ShowList(o.FunctionsChanged, all)}");
                 if (o.FunctionsAdded.Count > 0) sb.AppendLine($"      functions added ({o.FunctionsAdded.Count:N0}): {ShowList(o.FunctionsAdded, all)}");
                 if (o.FunctionsRemoved.Count > 0) sb.AppendLine($"      functions removed ({o.FunctionsRemoved.Count:N0}): {ShowList(o.FunctionsRemoved, all)}");
-                foreach (var t in o.Other) sb.AppendLine($"      {t}");
+                foreach (var t in o.OtherText(all)) sb.AppendLine($"      {t}");
             }
         }
         if (!all && Scripts.Count > ScriptsShown) sb.AppendLine($"  ... and {Scripts.Count - ScriptsShown:N0} more scripts (--all or --json lists them all)");
@@ -452,11 +463,7 @@ public static class PexCompare
     static void Other<T>(PexObjectDiff d, string what, IEnumerable<T> a, IEnumerable<T> b, Func<T, string> name, Func<T, T, bool> same)
     {
         var (ad, rm, ch) = Named(a, b, name, same);
-        var parts = new List<string>();
-        if (ad.Count > 0) parts.Add($"{ad.Count} added ({string.Join(", ", ad.Take(10))}{(ad.Count > 10 ? ", ..." : "")})");
-        if (rm.Count > 0) parts.Add($"{rm.Count} removed ({string.Join(", ", rm.Take(10))}{(rm.Count > 10 ? ", ..." : "")})");
-        if (ch.Count > 0) parts.Add($"{ch.Count} changed ({string.Join(", ", ch.Take(10))}{(ch.Count > 10 ? ", ..." : "")})");
-        if (parts.Count > 0) d.Other.Add($"{what}: {string.Join(", ", parts)}");
+        if (ad.Count + rm.Count + ch.Count > 0) d.Members.Add((what, ad, rm, ch));
     }
 
     public static List<PexObjectDiff> Objects(PexFile a, PexFile b)
@@ -479,9 +486,9 @@ public static class PexCompare
             Other(d, "properties", oa.Properties, nb.Properties, p => p.Name,
                   (x, y) => x.Type == y.Type && x.Flags == y.Flags && x.UserFlags == y.UserFlags && x.AutoVar == y.AutoVar);
             Other(d, "structs", oa.Structs, nb.Structs, s => s.Name, (x, y) => x.Members.Select(m => m with { Doc = "" }).SequenceEqual(y.Members.Select(m => m with { Doc = "" })));   // doc comments aren't code
-            if (!oa.Guards.SequenceEqual(nb.Guards, Ci)) d.Other.Add("guards differ");
-            if (!Ci.Equals(oa.AutoState, nb.AutoState)) d.Other.Add("the auto state differs");
-            if (oa.Const != nb.Const || oa.UserFlags != nb.UserFlags) d.Other.Add("the object's flags differ");
+            if (!oa.Guards.SequenceEqual(nb.Guards, Ci)) d.Notes.Add("guards differ");
+            if (!Ci.Equals(oa.AutoState, nb.AutoState)) d.Notes.Add("the auto state differs");
+            if (oa.Const != nb.Const || oa.UserFlags != nb.UserFlags) d.Notes.Add("the object's flags differ");
             if (d.Any) result.Add(d);
         }
         return result;

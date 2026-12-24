@@ -59,7 +59,7 @@ public class DiffStoredTests
     [InlineData("B_Hazard", "OPDS", "HAZD", "OPDS", "OPDS: changed: 01080000 -> 02080000")]
     [InlineData("B_Ref", "XTV2", "REFR", "XTV2 traversal flags", "XTV2 traversal flags: changed: 0x0 0x0 -> 0x0 0x2")]
     [InlineData("B_Ref", "XLLD", "REFR", "XLLD", "XLLD: changed: 01000000 -> 0F000000")]
-    [InlineData("B_Weather", "REFL", "WTHS", "REFL", "REFL: changed: 76024 bytes, from byte 24: 07070707070707070707070707070707... -> 76024 bytes, from byte 24: 08080808080808080808080808080808...")]
+    [InlineData("B_Weather", "REFL", "WTHS", "REFL", "REFL: changed: 76024 bytes, from byte 24: 07070707070707070707070707070707... (75,984 more bytes) -> 76024 bytes, from byte 24: 08080808080808080808080808080808... (75,984 more bytes)")]
     public void A_change_mutagen_doesnt_read_is_a_difference(string record, string sig, string type, string field, string detail)
     {
         using var game = new Game();
@@ -196,11 +196,14 @@ public class DiffStoredTests
         var weather = Find("B_Weather");
         Assert.True(!weather.Contains("[]"), weather);
         Assert.Contains("    2. Early.esm: built on Base.esm, 1 change\n         REFL: added: 76024 bytes, from byte 0: 42455448", weather);
-        Assert.Contains("    3. Late.esm (winner): built on Early.esm, 1 change\n         REFL: changed: 76024 bytes, from byte 24: 07070707070707070707070707070707... -> 76024 bytes, from byte 24: 09", weather);
+        Assert.Contains("    3. Late.esm (winner): built on Early.esm, 1 change\n         REFL: changed: 76024 bytes, from byte 24: 07070707070707070707070707070707... (75,984 more bytes) -> 76024 bytes, from byte 24: 09", weather);
         var spell = Find("B_Spell");
         Assert.Contains("    2. Early.esm: built on Base.esm, 1 change\n         MDOB: added: 01080000", spell);
         Assert.Contains("    3. Late.esm (winner): built on Early.esm, no changes (an identical copy)", spell);
-        Assert.Contains("\"field\": \"REFL\"", Find("B_Weather", "--json"));
+        weather = Find("B_Weather", "--json");
+        Assert.Contains("\"field\": \"REFL\"", weather);
+        Assert.Contains(" more bytes)", weather);
+        Assert.DoesNotContain(" more bytes)", Find("B_Weather", "--json", "--max", "0"));
     }
 
     /// <summary>Moves a field to the end of its record: another order of the same fields.</summary>

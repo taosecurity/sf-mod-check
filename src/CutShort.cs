@@ -1,5 +1,6 @@
-// What find leaves out of a long list or value, and how to see it (0.37.1). Nothing is cut without saying so, and --max 0
-// cuts nothing. The limits themselves stay where the text is made (FindTree, FindCommand, FindWhere, FindVersions).
+// What find and diff leave out of a long list or value, and how to see it (0.37.1). Nothing is cut without saying so, and
+// --max 0 cuts nothing. The limits themselves stay where the text is made (FindTree, FindCommand, FindWhere, FindVersions,
+// TriageDetail for diff, RenameDiff).
 namespace SfModCheck;
 
 /// <summary>The cutting of one record's output. all: --max 0, nothing is cut.</summary>
@@ -20,12 +21,23 @@ internal sealed class CutShort(bool all = false, string shows = CutShort.MaxShow
     /// <summary>A text of at most max characters, then how many more it has.</summary>
     public string Text(string s, int max) => Cut(s, max, "");
 
+    /// <summary>The same for a text that ends in a note, which stays whole.</summary>
+    public string Text(string s, int max, string note) => Cut(s[..^note.Length], max, "") + note;
+
     /// <summary>The same for a text in quotes.</summary>
     public string Quoted(string s, int max) => "\"" + (all || s.Length <= max ? s + "\"" : Cut(s, max, "\""));
 
+    /// <summary>The end of a value that ItmFields cut (its bytes), which Text counts.</summary>
+    public const string MoreBytes = " more bytes)";
+
     string Cut(string s, int max, string end)
     {
-        if (all || s.Length <= max) return s;
+        if (all) return s;
+        if (s.Length <= max)
+        {
+            if (s.EndsWith(MoreBytes, StringComparison.Ordinal)) Values++;
+            return s;
+        }
         Values++;
         int keep = char.IsHighSurrogate(s[max - 1]) ? max - 1 : max;
         return $"{s[..keep]}...{end} ({s.Length - keep:N0} more character{(s.Length - keep == 1 ? "" : "s")})";

@@ -41,7 +41,7 @@ public sealed class ChangedRecord
     public (RecKey? Old, RecKey? New)? BaseSwap { get; set; }
     /// <summary>0.22.0: the field-by-field detail of the change, as triage has it since 0.17.0 (TriageDetail): one line
     /// per changed value or list entry, a reordered list and dropped or added translations named. DetailNotShown counts
-    /// the lines past TriageDetail.MaxPerRecord.</summary>
+    /// the lines past TriageDetail.MaxPerRecord (none with --max 0).</summary>
     public List<(string Field, DetailLine Line)> Detail { get; } = [];
     public int DetailNotShown { get; set; }
 }
@@ -222,9 +222,9 @@ public static class DiffFields
     /// <summary>0.22.0: fills c.Detail with TriageDetail's walk of each field that differs, and (when only one version is
     /// localized) of the equal fields too, for the translation kinds. A field the walk can't read keeps its name in
     /// c.Fields and gets no detail lines (logged).</summary>
-    static void FieldDetail(ChangedRecord c, IMajorRecordGetter a, IMajorRecordGetter b, string? translations, string name)
+    static void FieldDetail(ChangedRecord c, IMajorRecordGetter a, IMajorRecordGetter b, string? translations, string name, (CutShort By, int Max) shorten)
     {
-        var detail = new TriageDetail();
+        var detail = new TriageDetail { Shorten = shorten, Limit = shorten.By.All ? int.MaxValue : TriageDetail.MaxPerRecord };
         var differ = c.Fields.ToHashSet(StringComparer.Ordinal);
         foreach (var p in Compared(a.GetType()))
         {
@@ -282,9 +282,12 @@ public static class DiffFields
     /// for both.</param>
     /// <param name="newMaster">The path of a master of the new version by its name, or null when it isn't found.</param>
     /// <param name="oldMaster">The same for the old version; null: newMaster for both.</param>
-    public static void Apply(PluginDiff d, string? name = null, IReadOnlySet<(string Sig, uint FormId)>? masked = null, IReadOnlySet<(string Sig, uint FormId)>? maskedOld = null,
-                             Func<string, string?>? newMaster = null, Func<string, string?>? oldMaster = null)
+    /// <param name="cut">(0.37.1) What cuts the detail lines and their values; null: the usual limits.</param>
+    /// <param name="longest">The characters a value keeps.</param>
+    internal static void Apply(PluginDiff d, string? name = null, IReadOnlySet<(string Sig, uint FormId)>? masked = null, IReadOnlySet<(string Sig, uint FormId)>? maskedOld = null,
+                             Func<string, string?>? newMaster = null, Func<string, string?>? oldMaster = null, CutShort? cut = null, int longest = TriageDetail.MaxValue)
     {
+        var shorten = (By: cut ?? new(), Max: longest);
         name ??= Path.GetFileName(d.New.Path);
         if (d.Changed.Count == 0) return;
         maskedOld ??= masked;
@@ -331,7 +334,7 @@ public static class DiffFields
                 }
                 c.Fields.AddRange(Differ(a, b, by));
                 List<(string Sig, string From, string To)> stored = [];
-                try { stored = ItmFields.Between(a, oldFile, b, newFile); }
+                try { stored = ItmFields.Between(a, oldFile, b, newFile, whole: shorten.By.All); }
                 catch (Exception e) when (Fatal.Recoverable(e))
                 {
                     var problem = $"its stored fields can't be read ({e.GetType().Name}: {SafeText.OneLine(e.Message)})";
@@ -344,9 +347,9 @@ public static class DiffFields
                 if (c.Fields.Contains("Base")) BaseSwap(c, a, b, d.Old.Path, d.New.Path, name);
                 if (c.Fields.Count > 0)
                 {
-                    FieldDetail(c, a, b, translations, name);
+                    FieldDetail(c, a, b, translations, name, shorten);
                     if (stored.Any(s => s.Sig == "REFL")) c.Detail.RemoveAll(l => ItmFields.ShownEmpty(l.Line));
-                    c.Detail.AddRange(stored.Select(s => (SafeText.OneLine(s.Sig), ItmFields.Line(s))));
+                    c.Detail.AddRange(stored.Select(s => (SafeText.OneLine(s.Sig), TriageDetail.Short(ItmFields.Line(s), shorten))));
                     keep.Add(c);
                     continue;
                 }

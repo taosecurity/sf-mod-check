@@ -277,7 +277,8 @@ public static class PairDiff
     /// <summary>Compares in the plugin files what Mutagen doesn't read of the two records (a spell's MDOB, a REFL of more than
     /// 65,535 bytes), as diff and --versions do since 0.37.0 (ItmFields.Between), and adds what differs to r. A partial form
     /// leaves such a field to the newest full copy; one that holds such a field itself is named as not compared.</summary>
-    internal static void AddStored(PairResult r, PairSettings s, IReadOnlyList<PluginInfo> plugins)
+    /// <param name="whole">no value is cut (--max 0)</param>
+    internal static void AddStored(PairResult r, PairSettings s, IReadOnlyList<PluginInfo> plugins, bool whole = false)
     {
         if (r.TypesDiffer || s.First.Copies[^1].Rec.GetType() != s.Second.Copies[^1].Rec.GetType()) return;
         try
@@ -294,7 +295,7 @@ public static class PairDiff
                         r.NotRead.Add((held[0], $"the {who} record's {string.Join(", ", held)}, which the partial form in {c.Plugin.FileName} holds and Mutagen doesn't read"));
             var (a, b) = (read[0][0], read[1][0]);
             foreach (var (sig, from, to) in ItmFields.Between(a.Rec, files[a.Plugin.FileName], b.Rec, files[b.Plugin.FileName], onePlugin: false,
-                         new Dictionary<FormKey, FormKey> { [s.First.Key] = s.Second.Key }))
+                         new Dictionary<FormKey, FormKey> { [s.First.Key] = s.Second.Key }, whole))
                 if (sig != "EDID")
                     r.Differ.Add((sig, [new(sig, from == ItmFields.None ? OnlySecond : to == ItmFields.None ? OnlyFirst : Differs, from == ItmFields.None ? "" : from, to == ItmFields.None ? "" : to)]));
         }

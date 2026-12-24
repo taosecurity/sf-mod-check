@@ -658,7 +658,7 @@ public class PairDiffTests
     [InlineData("MDOB", 0x800u, 0x800u, null)]
     [InlineData("MDOB", 0x802u, 0x803u, null)]
     [InlineData("MDOB", 0x802u, 0x802u, "MDOB: 02080001 -> 02080001")]
-    [InlineData("REFL", 7u, 8u, "REFL: 76024 bytes, from byte 24: 07070707070707070707070707070707... -> 76024 bytes, from byte 24: 08080808080808080808080808080808...")]
+    [InlineData("REFL", 7u, 8u, "REFL: 76024 bytes, from byte 24: 07070707070707070707070707070707... (75,984 more bytes) -> 76024 bytes, from byte 24: 08080808080808080808080808080808... (75,984 more bytes)")]
     [InlineData("REFL", 7u, 7u, null)]
     public void Exe_compare_sees_what_mutagen_does_not_read(string sig, uint first, uint second, string? line)
     {
@@ -676,6 +676,10 @@ public class PairDiffTests
         {
             Assert.Contains("; DIFFERENT: 1 field differs, ", ExeTests.ResultLine(stdout));
             Assert.Contains("      " + line, stdout.Replace("\r", "").Split('\n'));
+            if (sig != "REFL") return;
+            stdout = ExeTests.RunSplit("find", "M_A", "--compare", "M_B", "--max", "0", "--plugin", Path.Combine(game.Data, "Mod.esm"), "--data", game.Data).Stdout;
+            Assert.Contains($"from byte 24: {string.Concat(Enumerable.Repeat("07", 76000))} -> ", stdout);
+            Assert.DoesNotContain("more bytes", stdout);
         }
     }
 

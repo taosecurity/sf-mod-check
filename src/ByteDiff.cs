@@ -511,6 +511,7 @@ public static class ByteDiff
 
     static IEnumerable<string> Text(ByteDiffResult r, int max)
     {
+        int cap = max == int.MaxValue ? max : MaxChanges;   // of one record
         yield return r.Copies ? $"copies in {r.New} against their originals in {r.Old}" : $"{r.Old} -> {r.New}";
         if (r.Error != null) { yield return $"  can't be compared: {r.Error}"; yield break; }
         foreach (var p in r.Problems.Take(max)) yield return $"  NOT COMPARED  {p}";
@@ -531,17 +532,17 @@ public static class ByteDiff
         {
             yield return $"  DIFFERS  {x.Sig} {x.Old}{Edid(x.OldEditorId)}" + (x.Old == x.New && x.OldEditorId == x.NewEditorId ? "" : $" -> {x.New}{Edid(x.NewEditorId)}");
             foreach (var (f, o, n) in x.Header) yield return $"    {f}: {o} -> {n}";
-            foreach (var c in x.Changes.Take(MaxChanges))
+            foreach (var c in x.Changes.Take(cap))
             {
                 yield return $"    {Change(c.Raw)}" + (c.OtherBytes is > 0 && c.Links.Count > 0 ? $"; {c.OtherBytes:N0} of them outside its links" : "")
                              + (c.NotMapped != null ? $"; links not mapped ({c.NotMapped})" : "");
-                foreach (var l in c.Links.Take(MaxChanges))
+                foreach (var l in c.Links.Take(cap))
                     yield return $"      link at byte {l.Offset}: {l.Old} -> {l.New}" + (l.Expected != null ? $" (expected {l.Expected})" : "");
-                if (c.Links.Count > MaxChanges) yield return $"      ... and {c.Links.Count - MaxChanges:N0} more links (--json lists all)";
+                if (c.Links.Count > cap) yield return $"      ... and {c.Links.Count - cap:N0} more links (--max 0 lists all)";
                 if (c.LookAlikes > 0)
                     yield return $"      {(c.LookAlikes == 1 ? "1 number here looks" : $"{c.LookAlikes:N0} numbers here look")} like a renumbered FormID, but not in a link field Mutagen knows; check it by hand";
             }
-            if (x.Changes.Count > MaxChanges) yield return $"    ... and {x.Changes.Count - MaxChanges:N0} more changes (--json lists all)";
+            if (x.Changes.Count > cap) yield return $"    ... and {x.Changes.Count - cap:N0} more changes (--max 0 lists all)";
         }
         if (differ.Count > max) yield return More(differ.Count - max);
 

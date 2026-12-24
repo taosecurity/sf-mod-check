@@ -11,7 +11,11 @@ using SfModCheck.Conflict;
 namespace SfModCheck;
 
 /// <summary>One changed value of a copy. Base: the plugin whose copy the field was compared with ("" when none had it).</summary>
-public sealed record VersionChange(string Field, string Path, string Kind, string Before, string After, string Base);
+public sealed record VersionChange(string Field, string Path, string Kind, string Before, string After, string Base)
+{
+    /// <summary>(0.37.1) The end of After that is no part of the value (DetailLine.Note).</summary>
+    public string Note { get; init; } = "";
+}
 
 /// <summary>One copy of the record, in load order.</summary>
 public sealed class VersionInfo
@@ -40,7 +44,8 @@ public static class RecordVersions
 
     /// <summary>(0.37.0) What the copies of these records change in fields Mutagen doesn't know or reads as empty, compared in the
     /// plugin files with the copy each is built on. All records at once: every plugin is read through once.</summary>
-    internal static Dictionary<IMajorRecordGetter, ItmFields.Change> Stored(IEnumerable<List<(PluginInfo Plugin, IMajorRecordGetter Rec)>> records, LoadOrderSetup lo)
+    /// <param name="whole">no value is cut (--max 0)</param>
+    internal static Dictionary<IMajorRecordGetter, ItmFields.Change> Stored(IEnumerable<List<(PluginInfo Plugin, IMajorRecordGetter Rec)>> records, LoadOrderSetup lo, bool whole = false)
     {
         var candidates = new List<ItmFields.Candidate>();
         var holders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // by name: Mutagen compares two plugins by what they hold
@@ -54,7 +59,7 @@ public static class RecordVersions
             }
         var found = new Dictionary<IMajorRecordGetter, ItmFields.Change>(ReferenceEqualityComparer.Instance);
         if (candidates.Count > 0)
-            foreach (var c in ItmFields.Find(candidates, ItmFields.Sources(lo.Plugins, p => holders.Contains(p.FileName)))) found[c.Of.Copy] = c;
+            foreach (var c in ItmFields.Find(candidates, ItmFields.Sources(lo.Plugins, p => holders.Contains(p.FileName)), whole)) found[c.Of.Copy] = c;
         return found;
     }
 
@@ -157,7 +162,7 @@ public static class RecordVersions
                     continue;
                 }
                 var basePlugin = b >= 0 ? versions[b].Plugin.FileName : "";
-                foreach (var l in lines) infos[i].Changes.Add(new(fields[f].Name, l.Path, l.Kind, l.Before, l.After, basePlugin));
+                foreach (var l in lines) infos[i].Changes.Add(new(fields[f].Name, l.Path, l.Kind, l.Before, l.After, basePlugin) { Note = l.Note });
             }
             infos[i].NotShown = detail.NotShown;
             if (stored?.GetValueOrDefault(versions[i].Rec) is { } st)
@@ -196,13 +201,14 @@ public static class RecordVersions
     internal static string ChangeText(VersionChange c, string? builtOn, CutShort? cut = null)
     {
         cut ??= new();
-        string Cut(string s) => cut.Text(s, MaxTextValue);
+        string Before() => cut.Text(c.Before, MaxTextValue);
+        string After() => cut.Text(c.After, MaxTextValue, c.Note);
         var text = c.Kind switch
         {
-            TriageDetail.Added => $"{c.Path}: added: {Cut(c.After)}",
-            TriageDetail.Removed => $"{c.Path}: removed: {Cut(c.Before)}",
+            TriageDetail.Added => $"{c.Path}: added: {After()}",
+            TriageDetail.Removed => $"{c.Path}: removed: {Before()}",
             TriageDetail.Reordered or TriageDetail.Moved => $"{c.Path}: {c.Kind}",
-            _ => $"{c.Path}: {c.Kind}: {Cut(c.Before)} -> {Cut(c.After)}",
+            _ => $"{c.Path}: {c.Kind}: {Before()} -> {After()}",
         };
         if (c.Base != (builtOn ?? "")) text += c.Base.Length > 0 ? $" (against {c.Base})" : " (no earlier copy among its masters has it)";
         return SafeText.OneLine(text);
@@ -266,7 +272,7 @@ public static class RecordVersions
             ["noChanges"] = v.NoChanges,
             ["changes"] = new JsonArray(v.Changes.Select(c => (JsonNode)new JsonObject
             {
-                ["field"] = c.Field, ["path"] = c.Path, ["kind"] = c.Kind, ["before"] = cut.Text(c.Before, TriageDetail.MaxValue), ["after"] = cut.Text(c.After, TriageDetail.MaxValue),
+                ["field"] = c.Field, ["path"] = c.Path, ["kind"] = c.Kind, ["before"] = cut.Text(c.Before, TriageDetail.MaxValue), ["after"] = cut.Text(c.After, TriageDetail.MaxValue, c.Note),
                 ["against"] = c.Base != (v.BuiltOn ?? "") ? c.Base : null,
             }).ToArray()),
             ["notShown"] = v.NotShown,

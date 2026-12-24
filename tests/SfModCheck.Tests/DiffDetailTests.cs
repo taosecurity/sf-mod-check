@@ -192,7 +192,7 @@ public class DiffDetailTests
         Assert.True(c.DetailNotShown > 0, $"{c.DetailNotShown} past the limit");
         var text = Run("diff", a, b, "--quiet", "--data", s.Sub("nodata"));
         Assert.Contains($"      ... and {c.Detail.Count - DiffReport.DetailShown + c.DetailNotShown:N0} more detail lines " +
-                        $"(--all or --json lists {c.Detail.Count - DiffReport.DetailShown:N0} of them; {c.DetailNotShown:N0} past the limit of {TriageDetail.MaxPerRecord:N0} per record)", text.Stdout);
+                        $"(--max 0 lists them all; --all or --json lists {c.Detail.Count - DiffReport.DetailShown:N0} of them)", text.Stdout);
     }
 
     [Fact]

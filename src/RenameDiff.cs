@@ -436,7 +436,8 @@ public static class RenameDiff
                 map.Counting = false;
                 bool left = y != null && map.Apply(y, true) != y;   // a new version's text is no change, an old name left in it is
                 map.Counting = true;
-                r.Header.Add(new($"{what}{(left ? " still has an old name" : "")}: {(x == y ? "" : Window(x, y, true) + " -> ")}{Window(y, x, true)}", left));
+                static string Text(string? v) => v == null ? "(not set)" : SafeText.OneLine($"\"{v}\"");
+                r.Header.Add(new($"{what}{(left ? " still has an old name" : "")}: {(x == y ? "" : Text(x) + " -> ")}{Text(y)}", left));
             }
         }
     }
@@ -473,18 +474,19 @@ public static class RenameDiff
     static string Edid(string? e) => string.IsNullOrEmpty(e) ? "" : " " + SafeText.OneLine(e);
 
     /// <summary>A value on one line. A long one is cut to the part where it starts to differ from the other.</summary>
-    static string Window(string? v, string? other, bool quote = false)
+    static string Window(string? v, string? other, CutShort by)
     {
         const int Max = 160, Before = 40;
         if (v == null) return "(not set)";
+        if (by.All || v.Length <= Max) return SafeText.OneLine(v);
+        by.Count();
         int from = 0;
-        if (v.Length > Max && other != null)
+        if (other != null)
         {
             while (from < v.Length && from < other.Length && v[from] == other[from]) from++;
             from = Math.Clamp(from - Before, 0, v.Length - Max);
         }
-        var cut = v.Length > Max ? $"{(from > 0 ? "..." : "")}{v.Substring(from, Max)}{(from + Max < v.Length ? "..." : "")} ({v.Length:N0} characters)" : v;
-        return SafeText.OneLine(quote ? $"\"{cut}\"" : cut);
+        return SafeText.OneLine($"{(from > 0 ? "..." : "")}{v.Substring(from, Max)}{(from + Max < v.Length ? "..." : "")} ({v.Length:N0} characters)");
     }
 
     static string Count(int n, string one, string? many = null) => $"{n:N0} {(n == 1 ? one : many ?? one + "s")}";
@@ -494,6 +496,7 @@ public static class RenameDiff
     {
         if (r.Error != null) return [SafeText.OneLine(r.Error)];
         var l = new List<string> { $"{r.Old} -> {r.New}, records matched by FormID" };
+        var by = new CutShort(max == 0);
         void Rows<T>(string head, IReadOnlyCollection<T> rows, Func<T, IEnumerable<string>> show)
         {
             if (rows.Count == 0) return;
@@ -501,19 +504,21 @@ public static class RenameDiff
             foreach (var x in max > 0 ? rows.Take(max) : rows) l.AddRange(show(x));
             if (max > 0 && rows.Count > max) l.Add($"  ... and {rows.Count - max:N0} more; --max 0 shows all");
         }
+        int alike = by.All ? int.MaxValue : 5;   // of each side, in a group of records that are all alike
         Rows("expected renames:", r.Map, m => [$"  {SafeText.OneLine(m.Pair.ToString())}  ({Kind(m.Pair.Kind)}{(m.Automatic ? ", from the file names" : "")}): {(m.Used == 0 ? "matched nothing" : $"matched {Count(m.Used, "name")}")}"]);
         Rows("plugin header:", r.Header, h => [$"  {(h.Real ? "" : "(for information) ")}{SafeText.OneLine(h.Text)}"]);
         Rows($"EditorIDs ({r.EditorIds.Count:N0}):", r.EditorIds.OrderBy(e => e.Expected).ToList(),
             e => [$"  {e.Sig} {e.Key} {SafeText.OneLine(e.Old) ?? "(none)"}{(e.Kept ? "  STILL THE OLD NAME" : $" -> {SafeText.OneLine(e.New) ?? "(none)"}{(e.Expected ? "" : "  NOT EXPECTED")}")}"]);
-        Rows($"records that differ ({r.Records.Count:N0}):", r.Records, rec => Record(rec, max));
+        Rows($"records that differ ({r.Records.Count:N0}):", r.Records, rec => Record(rec, by));
         Rows($"new FormID, same type and name ({r.Renumbered.Count:N0}):", r.Renumbered, x => [$"  {x.Sig} {x.OldKey} -> {x.NewKey}{Edid(x.EditorId)}"]);
         Rows($"FormIDs used for another record type now ({r.Reused.Count:N0}):", r.Reused, x => [$"  {x.Key} {x.OldSig}{Edid(x.OldEditorId)} -> {x.NewSig}{Edid(x.NewEditorId)}"]);
         Rows($"only in {r.Old} ({r.OnlyOld.Count:N0}):", r.OnlyOld, x => ["  " + Show(x)]);
         Rows($"only in {r.New} ({r.OnlyNew.Count:N0}):", r.OnlyNew, x => ["  " + Show(x)]);
         Rows($"GUESSES: the same content under another FormID and name ({r.Guesses.Count:N0}). Check each one:", r.Guesses, g =>
             g.Old.Count == 1 && g.New.Count == 1 ? [$"  {Show(g.Old[0])} -> {Show(g.New[0])}  ({Count(g.Values, "set value agrees", "set values agree")})"]
-            : [$"  {g.Sig}: {Count(g.Old.Count, "old record")} and {Count(g.New.Count, "new record")} are all alike, so none is paired: {string.Join(", ", g.Old.Take(5).Concat(g.New.Take(5)).Select(x => x.Key))}{(g.Old.Count > 5 || g.New.Count > 5 ? ", ..." : "")}"]);
+            : [$"  {g.Sig}: {Count(g.Old.Count, "old record")} and {Count(g.New.Count, "new record")} are all alike, so none is paired: {string.Join(", ", g.Old.Take(alike).Concat(g.New.Take(alike)).Select(x => x.Key))}{(Math.Max(0, g.Old.Count - alike) + Math.Max(0, g.New.Count - alike) is > 0 and var more ? $", and {more:N0} more; --max 0 shows all" : "")}"]);
         Rows("NOT COMPARED:", r.Problems, p => ["  " + SafeText.OneLine(p)]);
+        if (by.Values > 0) l.Add($"  {by.Note}");
         return l;
     }
 
@@ -521,20 +526,20 @@ public static class RenameDiff
 
     static string Kind(RenameKind k) => k switch { RenameKind.Plugin => "plugin", RenameKind.Namespace => "script namespace", RenameKind.Prefix => "prefix", _ => "text" };
 
-    static IEnumerable<string> Record(RenameDiffRecord rec, int max)
+    static IEnumerable<string> Record(RenameDiffRecord rec, CutShort by)
     {
         yield return $"  {rec.Sig} {rec.Key}{Edid(rec.EditorId)}{(rec.OldKey != null ? $"  (was {rec.OldKey})" : "")}";
-        int cap = max > 0 ? MaxChanges : int.MaxValue;
+        int cap = by.All ? int.MaxValue : MaxChanges;
         foreach (var c in rec.Changes.Take(cap))
             yield return $"    {SafeText.OneLine(c.Path)}: " + c.Kind switch
             {
-                "changed" => $"{Window(c.Old, c.New)} -> {Window(c.New, c.Old)}{(c.ToGuess ? "  (a guessed pair)" : "")}",
-                "added" => $"added {Window(c.New, null)}",
-                "removed" => $"removed {Window(c.Old, null)}",
+                "changed" => $"{Window(c.Old, c.New, by)} -> {Window(c.New, c.Old, by)}{(c.ToGuess ? "  (a guessed pair)" : "")}",
+                "added" => $"added {Window(c.New, null, by)}",
+                "removed" => $"removed {Window(c.Old, null, by)}",
                 _ => c.Kind,
             };
         if (rec.Changes.Count > cap) yield return $"    ... and {rec.Changes.Count - cap:N0} more; --max 0 shows all";
-        foreach (var (path, value) in rec.OldNames.Take(cap)) yield return $"    {SafeText.OneLine(path)}: STILL AN OLD NAME: {Window(value, null)}";
+        foreach (var (path, value) in rec.OldNames.Take(cap)) yield return $"    {SafeText.OneLine(path)}: STILL AN OLD NAME: {Window(value, null, by)}";
         if (rec.OldNames.Count > cap) yield return $"    ... and {Count(rec.OldNames.Count - cap, "more old name")}; --max 0 shows all";
     }
 

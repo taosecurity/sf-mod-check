@@ -18,7 +18,13 @@ namespace SfModCheck.Conflict;
 /// <summary>One line of a field's detail: where in the field (Path, such as "Aliases[ID 3].Factions"), what kind of
 /// difference (<see cref="TriageDetail.Changed"/> and the other kinds), and the values before and after (one line each,
 /// at most <see cref="TriageDetail.MaxValue"/> characters).</summary>
-public record DetailLine(string Path, string Kind, string Before, string After);
+public record DetailLine(string Path, string Kind, string Before, string After)
+{
+    /// <summary>(0.37.1) The end of After that says something about the line and is no part of the value, so it is never cut.</summary>
+    public string Note { get; init; } = "";
+    /// <summary>(0.37.1) How many of the two values <see cref="TriageDetail.Shorten"/> cut.</summary>
+    public int Cut { get; init; }
+}
 
 public sealed class TriageDetail
 {
@@ -34,6 +40,9 @@ public sealed class TriageDetail
     public int Limit { get; init; } = MaxPerRecord;
     /// <summary>(0.37.1) Keeps each value whole, for a caller that cuts it when it prints it.</summary>
     public bool WholeValues { get; init; }
+    /// <summary>(0.37.1) Cuts each value at Max characters as it is kept, instead of at <see cref="MaxValue"/> (diff: it holds
+    /// the lines of every changed record at once, and a list's value can be megabytes long).</summary>
+    internal (CutShort By, int Max)? Shorten { get; init; }
     /// <summary>Characters kept of each value; a longer one says how many it left out.</summary>
     public const int MaxValue = 2000;
 
@@ -104,8 +113,17 @@ public sealed class TriageDetail
         bool tr = kind == TranslationsDropped || kind == TranslationsAdded;
         if (!tr) real++;
         var to = tr ? trLines : lines;
-        if (to.Count < Limit) to.Add(new(path, kind, Show(before, WholeValues), Show(after, WholeValues) + afterNote));
-        else NotShown++;
+        if (to.Count >= Limit) NotShown++;
+        else if (Shorten is { } s) to.Add(Short(new(path, kind, Show(before, true), Show(after, true) + afterNote) { Note = afterNote }, s));
+        else to.Add(new(path, kind, Show(before, WholeValues), Show(after, WholeValues) + afterNote) { Note = afterNote });
+    }
+
+    /// <summary>A line of whole values with each cut at Max characters.</summary>
+    internal static DetailLine Short(DetailLine l, (CutShort By, int Max) s)
+    {
+        int was = s.By.Values;
+        var (before, after) = (s.By.Text(l.Before, s.Max), s.By.Text(l.After, s.Max, l.Note));
+        return l with { Before = before, After = after, Cut = s.By.Values - was };
     }
 
     /// <summary>A value on one line, cut at <see cref="MaxValue"/> characters with how many were left out, or whole.</summary>

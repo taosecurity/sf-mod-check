@@ -436,8 +436,9 @@ public class RenameDiffTests
     {
         using var f = new Files();
         string Build(string folder, string end) => f.Write("Mod.esm", m => Misc(m, 0x801, "M", text: new string('x', 3000) + end + new string('y', 500)), folder: folder);
-        var text = Show(f.Run(Build("a", "ONE"), Build("b", "TWO")));
-        Assert.Matches(@"    Name: \.\.\.x{40}ONEy+\.\.\. \(3,505 characters\) -> \.\.\.x{40}TWOy+\.\.\. \(3,505 characters\)\n", text);
+        var r = f.Run(Build("a", "ONE"), Build("b", "TWO"));
+        Assert.Matches(@"    Name: \.\.\.x{40}ONEy+\.\.\. \(3,505 characters\) -> \.\.\.x{40}TWOy+\.\.\. \(3,505 characters\)\n", Show(r, 20));
+        Assert.Contains($"    Name: \"{new string('x', 3000)}ONE{new string('y', 500)}\" -> \"", Show(r));   // 0: nothing is cut
     }
 
     // ---- what isn't known, and the report ----
