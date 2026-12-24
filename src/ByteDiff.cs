@@ -120,7 +120,8 @@ public static class ByteDiff
             if (same) return;
 
             mapping = renumbered.Count > 0 || s.Copies || a.Index.Header.Style != b.Index.Header.Style
-                      || !a.Index.Header.Masters.SequenceEqual(b.Index.Header.Masters, StringComparer.OrdinalIgnoreCase);
+                      || !a.Index.Header.Masters.SequenceEqual(b.Index.Header.Masters, StringComparer.OrdinalIgnoreCase)
+                      || a.Index.MasterStyles.Any(m => b.Index.MasterStyles[m.Key] != m.Value);   // a master of another type now moves the numbers of the others
             if (mapping)
                 foreach (var f in new[] { a, b }.DistinctBy(f => f.Index.Path))
                     foreach (var m in f.Index.UnknownMasters)
@@ -138,7 +139,7 @@ public static class ByteDiff
                 foreach (var p in part) Record(p.Old, p.New, p.OldKey, p.NewKey, la[p.Old.Offset], lb[p.New.Offset]);
             }
             if (s.Copies) return;
-            Header();
+            if (s.Type == null) Header();
             Layout();
             if (s.Type == null && !Named()) r.Problems.Add("the files differ in bytes this compare can't name");
         }
@@ -165,7 +166,7 @@ public static class ByteDiff
         void PairBuilds()
         {
             var d = PluginDiff.Compare(a.Index, b.Index);
-            r.Header = d.Header;
+            if (s.Type == null) r.Header = d.Header;
             foreach (var x in d.Renumbered)
             {
                 renumbered[x.OldKey] = x.NewKey;

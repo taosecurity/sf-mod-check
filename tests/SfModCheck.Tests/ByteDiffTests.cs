@@ -492,6 +492,51 @@ public class ByteDiffTests
         Assert.True(ByteDiff.Run(new(a, b, m => RawHeader.Read(Path.Combine(Path.GetDirectoryName(b)!, m)))).ContentDiffers);
     }
 
+    [Fact]
+    public void Exe_a_link_left_with_its_number_when_a_master_became_light_names_another_record()
+    {
+        using var f = new Files();
+        f.Write("a", "BdOne.esm", 1, []);
+        f.Write("b", "BdOne.esm", 0x101, []);   // light now, so BdTwo.esm is 00 and the plugin's own records are 01
+        var a = f.Write("a", "BdMod.esm", 1, OneTwo, Top("FLST", List(0x02000800, "L", 0x01000801)));
+        var b = f.Write("b", "BdMod.esm", 1, OneTwo, Top("FLST", List(0x01000800, "L", 0x01000801)));
+        var r = Diff(f, a, b, "--raw");
+        Assert.Equal((1, "RESULT: DIFFERENCES (1 record compared, 0 with no difference found, 1 differs)"), (r.Code, ExeTests.ResultLine(r.Out)));
+        Assert.Contains("link at byte 0: 000801:bdtwo.esm -> 000801:BdMod.esm", r.Out);
+    }
+
+    [Fact]
+    public void Exe_the_plugin_header_does_not_count_when_one_type_is_compared()
+    {
+        using var f = new Files();
+        var a = Build(f, "a", Top("MISC", Misc(0x02000800, "M", 1)));
+        var b = Build(f, "b", Top("MISC", Misc(0x02000800, "M", 1)));
+        var bytes = File.ReadAllBytes(b);
+        bytes[bytes.AsSpan().IndexOf("test"u8)] = (byte)'T';   // the author
+        File.WriteAllBytes(b, bytes);
+        var r = Diff(f, a, b, "--raw");
+        Assert.Equal((1, "RESULT: DIFFERENCES (1 record compared, 1 with no difference found, 0 differ; the plugin header differs)"), (r.Code, ExeTests.ResultLine(r.Out)));
+        r = Diff(f, a, b, "--raw", "--type", "MISC");
+        Assert.Equal((0, "RESULT: NO DIFFERENCES (1 record compared, 1 with no difference found, 0 differ)"), (r.Code, ExeTests.ResultLine(r.Out)));
+        Assert.DoesNotContain("plugin header", r.Out);
+    }
+
+    [Fact]
+    public void Exe_a_new_master_order_or_FormID_is_a_difference_and_the_help_says_so()
+    {
+        using var f = new Files();
+        var a = f.Write("a", "BdMod.esm", 1, ["BdOne.esm", "BdTwo.esm"], Top("FLST", List(0x02000800, "L", 0x00000801)));
+        var b = f.Write("b", "BdMod.esm", 1, ["BdTwo.esm", "BdOne.esm"], Top("FLST", List(0x02000800, "L", 0x01000801)));
+        var r = Diff(f, a, b, "--raw");
+        Assert.Equal((1, "RESULT: DIFFERENCES (1 record compared, 1 with no difference found, 0 differ; the plugin header differs)"), (r.Code, ExeTests.ResultLine(r.Out)));
+        var c = f.Write("c", "BdMod.esm", 1, ["BdOne.esm", "BdTwo.esm"], Top("FLST", List(0x02000900, "L", 0x00000801)));
+        r = Diff(f, a, c, "--raw");
+        Assert.Equal((1, "RESULT: DIFFERENCES (1 record compared, 1 with no difference found, 0 differ; 1 renumbered)"), (r.Code, ExeTests.ResultLine(r.Out)));
+        static string Flat(string s) => string.Join(" ", s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        Assert.Contains("The new order or FormID itself is a difference", Flat(DiffCommand.Usage));
+        Assert.Contains("The new order or FormID itself is a difference", DiffCommand.Spec.Options.Single(o => o.Name == "--raw").Help);
+    }
+
     [Theory]
     [InlineData("--copies goes with --raw", "--copies")]
     [InlineData("--max 5 goes with --raw or --renamed", "--max", "5")]

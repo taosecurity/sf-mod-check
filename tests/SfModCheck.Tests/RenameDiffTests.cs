@@ -130,6 +130,7 @@ public class RenameDiffTests
     [Theory]
     [InlineData("Om_Rock", "Nm_Rock", false)]
     [InlineData("QF_Om_Rock_01000800", "QF_Nm_Rock_01000800", false)]
+    [InlineData("LL_Om_Rock", "LL_Nm_Rock", false)]            // after an underscore, as the README says
     [InlineData("MyOm_Rock", "MyOm_Rock", false)]              // not where a name starts
     [InlineData("Om:Sub:Script", "Nm:Sub:Script", false)]
     [InlineData("say Om_ and Old Mod", "say Om_ and New Mod", true)]   // a player's text: no prefixes

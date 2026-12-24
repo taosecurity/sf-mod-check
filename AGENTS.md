@@ -457,8 +457,9 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
         sf-mod-check diff OldCopy\SomeMod.esm SomeMod.esm --all --out diff.txt
 
     `--raw` (0.37.1) compares two plugins byte by byte instead. It names each subrecord that differs and compares each link by the
-    record it names, so a new master order or a renumbered record is no difference. Compression, order, form versions and version
-    control bytes are listed apart and give exit 0. `--type <SIG>` keeps one record type, and `--max <n>` cuts the lists (default 20,
+    record it names, so a link that only follows a new master order or a new FormID is no difference. The new order or FormID itself
+    is one (exit 1). Compression, order, form versions and version control bytes are listed apart and give exit 0. `--type <SIG>`
+    compares only one record type and not the plugin header, and `--max <n>` cuts the lists (default 20,
     0 = cut nothing). `--copies` compares records copied into the new plugin under new FormIDs with their originals, paired by type and
     EditorID: `--prefix <text>` is what the copies' names have in front, `--pair <old>=<new>` gives one pair, and `--only-pairs`
     compares nothing else. Exit 2 also means that something wasn't compared (`RESULT: NOT COMPLETE (...)`):
@@ -468,7 +469,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     `--renamed` (0.37.1) compares two builds after the plugin or its records were renamed. Records are matched by FormID, and each
     `--map <old>=<new>` names an expected rename (a plugin, an EditorID prefix that ends in `_`, a script namespace that ends in `:`, or
     any other text), which is then no difference. An old name that is still there is one. The GUESSES it lists are never used to
-    compare anything, so check each one. `--max` and exit 2 are as for `--raw`:
+    compare anything, so check each one. It compares only the values Mutagen reads, so exit 0 says nothing about other bytes
+    (`--raw` is for those). `--max` and exit 2 are as for `--raw`:
 
         sf-mod-check diff OldMod.esm NewMod.esm --renamed --map Old_=New_ --map "Old Mod=New Mod"
 

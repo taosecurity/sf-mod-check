@@ -903,7 +903,7 @@ What it can't do:
 - An entry given only by its FormID isn't held to its level, count or conditions.
 - A path with a position (`Conditions[3].ComparisonValue`) can shift when a master adds entries. The proof then fails
   instead of passing.
-- A record with more than 200 changed values is "not checked", and so is a field or a master's copy that Mutagen can't read.
+- A field or a master's copy that Mutagen can't read is "not checked".
 - When the two plugins number their masters differently, a subrecord whose links can't be placed is "not checked".
 - A master the patch doesn't list isn't compared. A patch rebuilt without one is compared with an older copy, and the
   "compared with" line says which.
@@ -3217,11 +3217,11 @@ differences, 2 bad input or setup.
 ### Compare two plugins byte by byte: `diff --raw` (0.37.1)
 
 It names each subrecord that changed, moved, was added or was removed, and each link that names another record. Links are
-compared by the record they name, so a new master order or a renumbered record isn't a difference. Compression, group and
-record order, form versions and version control bytes are listed apart, and they alone give exit code 0. It takes two
-plugins, not two mods.
+compared by the record they name, so a link that only follows a new master order or a new FormID isn't a difference. The new
+order or FormID itself is a difference and gives exit code 1. Compression, group and record order, form versions and version
+control bytes are listed apart, and they alone give exit code 0. It takes two plugins, not two mods.
 
-- `--type <SIG>`: compare only this record type.
+- `--type <SIG>`: compare only this record type, and not the plugin header.
 - `--max <n>`: rows of each list (default 20). 0 lists them all and cuts nothing. `--json` always lists them all.
 - `--copies`: the new plugin holds records copied from the old one under new FormIDs. Each copy is compared with its
   original, the record of the same type and EditorID.
@@ -3290,8 +3290,9 @@ What it can't do:
   for those.
 - A prefix can be swapped but not added to names that had none (`=New_` is refused). Such records still pair by FormID, and
   their EditorIDs are listed as not expected.
-- Prefixes and script namespaces apply only where a name starts, match upper and lower case exactly, and are left alone in
-  texts a player reads. A `--map` of plain text applies everywhere.
+- Prefixes and script namespaces apply where a name starts and after an underscore (`Old_` also in `LL_Old_Sword`), but not
+  after a letter or digit. They match upper and lower case exactly and are left alone in texts a player reads. A `--map` of
+  plain text applies everywhere.
 - A guess needs content that is exactly equal apart from the EditorID. A record that was also edited isn't suggested, and a
   guess is never used to compare anything.
 - Without `--map`, a FormID now used by another record of the same type looks like a rename, unless the old content is found

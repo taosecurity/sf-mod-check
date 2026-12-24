@@ -214,7 +214,7 @@ public static class PatchProof
             o.EditorId ??= EditorId(bases[^1].Rec);   // a deleted override often keeps none
             var mine = copies.Single(c => c.Plugin.Index == patch.Index);
             var versions = bases.Append(mine).OrderBy(c => c.Plugin.Index).ToList();
-            var infos = RecordVersions.Compare(o.Key, versions, s.Order.Plugins, out var typesDiffer);
+            var infos = RecordVersions.Compare(o.Key, versions, s.Order.Plugins, out var typesDiffer, all: true);
             var v = infos.Single(i => i.Index == patch.Index);
             o.Against = v.BuiltOn ?? bases[^1].Plugin.FileName;
             if (typesDiffer) { o.TypeChanged = true; return; }
@@ -242,7 +242,6 @@ public static class PatchProof
                     o.NotChecked.Add($"{i.Plugin}'s copy, field {u}");
                     o.UnreadFields.Add(u.Split(' ')[0]);
                 }
-            if (v.NotShown > 0) o.NotChecked.Add($"it has {v.NotShown:N0} more changes than the {TriageDetail.MaxPerRecord} the field compare lists");
             foreach (var c in v.Changes)
             {
                 if (c.After.EndsWith(TriageDetail.PaddingOnly, StringComparison.Ordinal)) continue;   // the bytes say it

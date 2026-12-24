@@ -718,6 +718,17 @@ public class PatchProofTests
     }
 
     [Fact]
+    public void A_record_with_more_than_200_changes_is_proven_in_full()
+    {
+        using var g = new Game(b => { for (int i = 0; i < 250; i++) b.Keywords.AddNew($"PB_Many{i}"); });
+        g.WritePatch((p, b, s) => p.FormLists.GetOrAddAsOverride(b.FormLists.Single()).Items.AddRange(
+            b.Keywords.Where(k => k.EditorID!.StartsWith("PB_Many")).Select(k => k.ToLink<IStarfieldMajorRecordGetter>())));
+        var r = g.Run();
+        Assert.Equal(250, Assert.Single(r.Overrides).Changes.Count);
+        Clean(g.Run(PatchProof.Starter(r)));
+    }
+
+    [Fact]
     public void A_list_that_moved_and_gained_an_entry_is_not_only_an_added_entry()
     {
         using var g = new Game(b => { b.FormLists.Single().Items.Add(b.Keywords.Last().ToLink<IStarfieldMajorRecordGetter>()); });

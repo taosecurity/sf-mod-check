@@ -107,10 +107,11 @@ public static class DiffCommand
         "         --out       write the report to this file (stdout then gets only the RESULT line)\n" +
         "         --all       list everything in the text report (long lists are cut short otherwise), and each cell's records\n" +
         "         --raw       compare two plugins byte by byte and name each subrecord that differs (0.37.1). A link is\n" +
-        "                     compared by the record it names, so a new master order or a renumbered record isn't a\n" +
-        "                     difference. Compression, group and record order, form versions and version control bytes are\n" +
-        "                     listed apart and don't count. exit 2 = also when something couldn't be compared\n" +
-        "         --type      with --raw: compare only this record type, such as WEAP\n" +
+        "                     compared by the record it names, so a link that only follows a new master order or a new\n" +
+        "                     FormID isn't a difference. The new order or FormID itself is a difference. Compression, group\n" +
+        "                     and record order, form versions and version control bytes are listed apart and don't count.\n" +
+        "                     exit 2 = also when something couldn't be compared\n" +
+        "         --type      with --raw: compare only this record type, such as WEAP, and not the plugin header\n" +
         "         --max       0 cuts nothing: it lists everything, as --all does, with every detail line of a changed\n" +
         "                     record and every value in full, also in --json (0.37.1). Another number goes only with\n" +
         $"                     --raw or --renamed: rows of each list (default {DefaultMax}; their --json always lists them all)\n" +
@@ -147,9 +148,9 @@ public static class DiffCommand
             new("--out", "Write the report to this file. Standard output then gets only the RESULT line.", Accepts.File)
                 { What = "a file name for the report", Example = "diff-report.txt", Output = true },
             new("--all", "List everything in the text report, where long lists are otherwise cut short, and each cell's records.", Accepts.Switch) { Excludes = ["--raw", "--renamed"] },
-            new("--raw", "Compare two plugins byte by byte and name each subrecord that differs. A link is compared by the record it names, so a new master order or a renumbered record isn't a difference.", Accepts.Switch)
+            new("--raw", "Compare two plugins byte by byte and name each subrecord that differs. A link is compared by the record it names, so a link that only follows a new master order or a new FormID isn't a difference. The new order or FormID itself is a difference.", Accepts.Switch)
                 { Excludes = ["--all", "--renamed"] },
-            new("--type", "With --raw: compare only this record type.", Accepts.RecordType) { What = "a four-letter record type", Example = "WEAP", Needs = ["--raw"] },
+            new("--type", "With --raw: compare only this record type, and not the plugin header.", Accepts.RecordType) { What = "a four-letter record type", Example = "WEAP", Needs = ["--raw"] },
             new("--copies", "With --raw: the new plugin holds records copied from the old one under new FormIDs. Compare each copy with its original, the record of the same type and EditorID.", Accepts.Switch)
                 { Needs = ["--raw"] },
             new("--prefix", "With --copies: what the copies' EditorIDs have before the original's name.", Accepts.Text)
