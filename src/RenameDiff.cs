@@ -142,7 +142,7 @@ sealed class NameMap(IEnumerable<RenamePair> pairs)
         if (p.Kind != RenameKind.Text && i > 0 && char.IsLetterOrDigit(s[i - 1])) return false;
         if (p.Kind == RenameKind.Plugin && i > 1 && s[i - 1] is '-' or '_' or '.' && char.IsLetterOrDigit(s[i - 2])) return false;   // Patch-OldMod.esm is another plugin
         if (p.Kind == RenameKind.Plugin && i + p.Old.Length < s.Length && char.IsLetterOrDigit(s[i + p.Old.Length])) return false;
-        // the new name can hold the old one (CSC_ -> BejCSC_): a name that is already new stays
+        // the new name can hold the old one (Ab_ -> BejAb_): a name that is already new stays
         for (int k = p.New.IndexOf(p.Old, Case(p)); k >= 0; k = p.New.IndexOf(p.Old, k + 1, Case(p)))
             if (i >= k && string.Compare(s, i - k, p.New, 0, p.New.Length, Case(p)) == 0) return false;
         return true;

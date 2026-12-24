@@ -825,4 +825,18 @@ public class PatchProofTests
         Assert.Equal((2, $"RESULT: CANNOT CHECK ({why})"), (r.Code, ExeTests.ResultLine(r.Out)));
         Assert.NotEqual("", r.Err);
     }
+
+    [Fact]
+    public void Exe_a_damaged_expectation_file_is_named_in_clean_sentences()
+    {
+        using var g = new Game();
+        g.WritePatch(MiscTo9);
+        var bad = Path.Combine(g.Dir, "bad.json");
+        File.WriteAllText(bad, "{bad");
+        var r = Proof(g, "--expect", bad);
+        Assert.Equal((2, "RESULT: CANNOT CHECK (the expectation file can't be used)"), (r.Code, ExeTests.ResultLine(r.Out)));
+        Assert.Contains("not a usable expectation file", r.Err);
+        Assert.Contains(". Correct it, or write a new one with --write-expect.", r.Err);
+        Assert.DoesNotContain(".. ", r.Err);
+    }
 }

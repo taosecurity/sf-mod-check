@@ -183,7 +183,7 @@ public static class PatchProofCommand
 
         PatchExpectations? expected = null;
         if (expect != null && (expected = PatchExpectations.Read(expect, out var badFile)) == null)
-            return Cant("the expectation file can't be used", $"can't use the expectation file: {SafeText.OneLine(badFile!)}. Correct it, or write a new one with --write-expect.", out cantWhy);
+            return Cant("the expectation file can't be used", $"can't use the expectation file: {SafeText.OneLine(badFile!).TrimEnd('.')}. Correct it, or write a new one with --write-expect.", out cantWhy);
         // a patch named by path has to be there; a bare name may be the load order's own
         bool isFile = File.Exists(patch);
         if (inOrder && !isFile && Path.GetFileName(patch) != patch)
