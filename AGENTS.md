@@ -458,7 +458,9 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
 
     `--raw` (0.37.1) compares two plugins byte by byte instead. It names each subrecord that differs and compares each link by the
     record it names, so a link that only follows a new master order or a new FormID is no difference. The new order or FormID itself
-    is one (exit 1). Compression, order, form versions and version control bytes are listed apart and give exit 0. `--type <SIG>`
+    is one (exit 1). Compression, order, form versions and version control bytes are listed apart and give exit 0.
+    A FormID in data that Mutagen keeps as plain bytes (a ship arrival's XSAD) is compared as a number, so one that kept its number
+    under another master order counts as the same. `--type <SIG>`
     compares only one record type and not the plugin header, and `--max <n>` cuts the lists (default 20,
     0 = cut nothing). `--copies` compares records copied into the new plugin under new FormIDs with their originals, paired by type and
     EditorID: `--prefix <text>` is what the copies' names have in front, `--pair <old>=<new>` gives one pair, and `--only-pairs`
@@ -1352,9 +1354,9 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   needed; an existing file is never replaced), `--against <master>` (with `--write-expect`: compare with this master's copy when it
   has the record), `--masters-dir`, `--data`, or a load order that holds the patch (`--plugins`, `--mo2` with `--profile`,
   `--extra-data`), `--max <n>` (default 20, 0 = all), `--json`, `--quiet`, `--verbose`, `--log <file>`. Never changes a plugin.
-  Expectation file: `format` 1, `patch`, `against`, `records` [{`record` (EditorID or `000801:BaseMod.esm`), `against`, `changes`
-  [{`field`, `change`, `value`, `adds`, `removes`}], `subrecords`}], `newRecords` [{`record`}]; a misspelled name or a `null` is
-  refused. Without `subrecords` a changed record is NOT CHECKED. Lines: UNEXPECTED, NOT MET, NO MASTER, NOT CHECKED, `note:`
+  Expectation file: `format` 1, `patch`, `against`, `records` [{`record` (EditorID or `000801:BaseMod.esm`; use the
+  FormID when the record has its own `against`), `against`, `changes` [{`field`, `change`, `value`, `adds`, `removes`}],
+  `subrecords`}], `newRecords` [{`record`}]; a misspelled name or a `null` is refused. Without `subrecords` a changed record is NOT CHECKED. Lines: UNEXPECTED, NOT MET, NO MASTER, NOT CHECKED, `note:`
   and `compared with <master>: <n> overrides`. RESULT: `AS EXPECTED`, `NOT AS EXPECTED`, `NOT PROVEN`, `WRITTEN`,
   `WRITTEN, NOT COMPLETE` or `CANNOT CHECK`. `--json` prints one object: `tool`, `version`, `result`, `exitCode`, `written`, `patch`,
   `complete`, `asExpected` (null with `--write-expect`), `unexpected`, `notMet`, `noMaster`, `notChecked` (counts), `rows` [{`kind`,

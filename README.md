@@ -879,7 +879,9 @@ An expectation file (made-up names):
 - `subrecords` lists every subrecord type whose bytes may differ. Without it the bytes can't be judged, and the result is
   `NOT PROVEN`.
 - `newRecords` lists the records the patch adds, each as `{"record": "<name>"}`.
-- `against`, for the whole file or for one record, names the master to compare with. `null` is refused.
+- `against`, for the whole file or for one record, names the master to compare with. `null` is refused. Give a record that has
+  its own `against` by its FormID, because a partial form in the patch may store no EditorID. By name, its
+  `against` isn't used then, and the "compared with" line shows which master was.
 
 From made-up plugins, after `BaseMod.esm` got a new weight for `Widget` (`patch proof MyPatch.esm --expect
 MyPatch-expect.json`, with the file above):
@@ -3165,6 +3167,10 @@ named by its field type: a field it doesn't know (a spell's MDOB), a REFL of mor
 flags 1 and 2 (XTV2) and its light layer bits (XLLD). Version 0.36.1 and older count such a change as noise. The values are shown as hex; of a field of more than
 64 bytes the report gives the size and the first 16 bytes from the first one that differs (`--max 0` gives them all).
 
+A record with the same bytes in both versions counts as the same. When the header line says that the masters changed, run
+`diff --raw` too. It compares links by the record they name, so it finds a link that kept its number and now names another
+master's record (its limits are listed there).
+
 **Field detail (0.22.0).** Under each changed record the text report names what changed field by field, as `triage`
 does and in the format of `find --versions`: `Path: kind: before -> after` (a value longer than
 300 characters ends in `... (N more characters)`; `--max 0` shows it all). A list that
@@ -3221,7 +3227,8 @@ compared by the record they name, so a link that only follows a new master order
 order or FormID itself is a difference and gives exit code 1. Compression, group and record order, form versions and version
 control bytes are listed apart, and they alone give exit code 0. It takes two plugins, not two mods.
 
-- `--type <SIG>`: compare only this record type, and not the plugin header.
+- `--type <SIG>`: compare only this record type, and not the plugin header. Nothing then says that the masters changed. The
+  lines about group and record order are still about the whole files.
 - `--max <n>`: rows of each list (default 20). 0 lists them all and cuts nothing. `--json` always lists them all.
 - `--copies`: the new plugin holds records copied from the old one under new FormIDs. Each copy is compared with its
   original, the record of the same type and EditorID.
@@ -3245,8 +3252,9 @@ From made-up plugins, where `MyWidget` is a copy of `Widget` with another value 
 What it can't do:
 
 - It maps only links in fields Mutagen knows as links. A FormID inside data Mutagen keeps as plain bytes, such as part of a
-  navmesh, is compared as a number. When a number that differs would be a renumbered FormID, the row says so. A subrecord
-  whose links couldn't be placed is listed as "compared without mapping links".
+  navmesh or a ship arrival's target (XSAD), is compared as a number. If it kept its number while the masters changed places,
+  it counts as the same, although it names another record now. When a number that differs would be a renumbered
+  FormID, the row says so. A subrecord whose links couldn't be placed is listed as "compared without mapping links".
 - Two builds pair by FormID first. When a rebuild shifted the FormIDs, use `--copies` without `--prefix`, which pairs by type
   and EditorID.
 - A copy's own EditorID is never a difference. Nor is another form version, although the game may read the same bytes in
