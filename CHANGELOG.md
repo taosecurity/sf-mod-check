@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.37.1 (unreleased)
+## 0.37.1 (2026-12-24)
 
 Ways to compare lists, builds and patches, a plugin's text in every language, a `--max 0` that cuts nothing, and fixes.
 
