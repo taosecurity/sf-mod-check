@@ -10,7 +10,8 @@
 // NOTES.md "0.28.0 (Followups)", part (a), has the design.
 // 0.36.1: --lint judges those strings instead of listing them (TextLint.cs).
 // 0.37.0: --export writes every text of the plugin to a table for translation (TextTable.cs), which `edit --import-text` reads.
-// Exit 0 = listed (also when nothing is found), 1 = --lint-fail and a finding, 2 = could not run. Text ends with one RESULT line; --json prints one object.
+// 0.37.1: --languages and --string-id read the string tables of every language instead (Languages.cs).
+// Exit 0 = listed (also when nothing is found), 1 = --lint-fail and a finding, or a string missing in a language, 2 = could not run. Text ends with one RESULT line; --json prints one object.
 using System.Collections;
 using System.Diagnostics;
 using System.Globalization;
@@ -32,6 +33,7 @@ public static class TextCommand
     public const string Usage =
         "usage: sf-mod-check text <plugin | archive> [--data <Data folder>] [--masters-dir <folder>]... [--type <SIG>,...]\n" +
         "                         [--lint [--lint-rules <file>] [--lint-only <rule>,...] [--lint-fail] [--max <n>]]\n" +
+        "                         [--languages [--lang <language>] | --string-id <ID> [--used-by]] [--max <n>]\n" +
         "                         [--export <new table>] [--json] [--out <file>] [--quiet] [--verbose] [--log <file>]\n" +
         "  Lists every string a player can see that a plugin adds or changes: item, book, message and terminal text, quest\n" +
         "  names and objectives, dialogue, and every other text the game translates. A new record lists all its strings;\n" +
@@ -52,7 +54,15 @@ public static class TextCommand
         "               name in the plugin or its masters; it runs only when named here)\n" +
         "  --lint-fail  a finding fails the check (exit 1), for a release script; exit 2 when there is none but\n" +
         "               something couldn't be checked\n" +
-        "  --max        with --lint: the most rows of each list (default 100; 0 lists them all); --json is never cut\n" +
+        "  --languages  read a localized plugin's string files in every language, loose or in its archives, and report the\n" +
+        "               strings that one language has and another lacks, and each record's text in one language\n" +
+        "  --lang       the language for the records' text with --languages: a file code (en, de, es, fr, it, ja, pl, ptbr,\n" +
+        "               zhhans) or a name (French). The default is en. It turns --languages on\n" +
+        "  --string-id  find one string ID (0xDF62, or 57186) in those files instead: which file holds it, and its text in\n" +
+        "               each language. It doesn't go with --type or --lang\n" +
+        "  --used-by    with --string-id: also read the records and name those that use the string\n" +
+        "  --max        with --lint, --languages or --string-id: the most rows of each list (default 100; 0 lists them all);\n" +
+        "               --json is never cut\n" +
         "  --export     write a table for translation to this new file instead of listing the text: every text of the plugin, also\n" +
         "               those an override keeps from its master, one row each, with an empty Translation column. Fill that in with a\n" +
         "               spreadsheet or an editor, and `edit --import-text` puts it into the plugin. The file is tab-separated UTF-8. An\n" +
@@ -60,12 +70,13 @@ public static class TextCommand
         "  --json       print one JSON object instead of the text\n" +
         "  --out        write the text (or the JSON) to this file, replacing it, and print only the counts\n" +
         "               (a mod file, a program, an .ini, a loose asset, a link to one, the --log file or a folder is refused)\n" +
-        "Exit 0 = listed (also when nothing is found), 1 = with --lint-fail, a finding, 2 = could not run (or, with --lint-fail, not all checked).";
+        "Exit 0 = listed (also when nothing is found), 1 = with --lint-fail, a finding; with --languages, a string\n" +
+        "missing in a language; with --string-id, no such string, 2 = could not run, or with one of the three, not all checked.";
 
     public static readonly CommandSpec Spec = new("text", "List every string a player can see that a plugin adds or changes.")
     {
         Help = "A new record lists all its strings. An override lists only the strings it changes, each with the master's text. " +
-               "An archive with several plugins gets one section for each. With --lint it reports typos and wording slips in that text instead. It changes nothing.",
+               "An archive with several plugins gets one section for each. With --lint it reports typos and wording slips in that text instead, and with --languages the strings that a language lacks. It changes nothing.",
         Arguments = [new("plugin", "The plugin or mod archive to read. Its masters are found in its folder, then each --masters-dir, then the Data folder.", Accepts.Plugin, Accepts.Archive)
             { Required = true, Extensions = [".esm", ".esp", ".esl", ".zip", ".7z", ".rar"] }],
         Options =
@@ -80,8 +91,15 @@ public static class TextCommand
             new("--lint-only", $"Only these built-in rules, with commas between them: {string.Join(", ", TextLint.AllRules)}. The rule title-case runs only when it is named here.", Accepts.Text)
                 { What = "rule names, comma-separated", Example = "misspelling", Separator = ',', ValueName = "rules", Needs = ["--lint"] },
             new("--lint-fail", "A finding fails the check, for a release script.", Accepts.Switch) { Needs = ["--lint"] },
-            new("--max", "With --lint, print at most this many rows of each list. 0 prints them all. The JSON is never cut.", Accepts.Integer)
-                { What = "a number of rows (0 = all)", Example = "20", Minimum = 0, Default = $"{DefaultMax}", Needs = ["--lint"] },
+            new("--languages", "Read the plugin's string files in every language, and report the strings that a language lacks and each record's text in one language.", Accepts.Switch)
+                { Excludes = ["--lint", Export] },
+            new("--lang", "With --languages, which it turns on: the language the records' text is shown in, as a file code (fr) or a name (French).", Accepts.Text)
+                { What = "a language", Example = "fr", ValueName = "language", Default = "en", Excludes = ["--lint", Export, "--string-id"] },
+            new("--string-id", "Find one string ID in the plugin's string files: which file holds it, and its text in each language.", Accepts.Text)
+                { What = "a string ID, as 0xDF62 or 57186", Example = "0xDF62", ValueName = "ID", Excludes = ["--lint", Export, "--type", "--lang"] },
+            new("--used-by", "With --string-id: also read the records, and name those that use the string.", Accepts.Switch) { Needs = ["--string-id"] },
+            new("--max", "With --lint, --languages or --string-id, print at most this many rows of each list. 0 prints them all. The JSON is never cut.", Accepts.Integer)
+                { What = "a number of rows (0 = all)", Example = "20", Minimum = 0, Default = $"{DefaultMax}", Needs = ["--lint", "--languages", "--lang", "--string-id"] },
             new(Export, "Write every text of the plugin to this new file, a table with an empty Translation column, instead of listing the text. edit --import-text puts the filled table into the plugin. " +
                         "An existing file is never replaced, and a localized plugin is refused.", Accepts.File)
                 { What = "a new file name", Example = "MyMod-texts.tsv", ValueName = "new table", Output = true, Excludes = ["--lint", "--out"] },
@@ -104,14 +122,14 @@ public static class TextCommand
         ExitCodes =
         [
             new(0, ExitResult.Ok, "The strings were listed. There can be none. With --lint: the text was checked, and a finding is a warning."),
-            new(1, ExitResult.Attention, "With --lint-fail: there is a finding."),
-            new(2, ExitResult.Failed, "It could not run, or with --lint-fail there is no finding but something couldn't be checked."),
+            new(1, ExitResult.Attention, "With --lint-fail: there is a finding. With --languages: a language lacks a string. With --string-id: no string file holds it."),
+            new(2, ExitResult.Failed, "It could not run, or with --lint-fail there is no finding but something couldn't be checked, or with --languages or --string-id something couldn't be read."),
         ],
     };
 
     const string Export = "--export";
 
-    /// <summary>The rows of each list that --lint prints by default (--max changes it).</summary>
+    /// <summary>The rows of each list that --lint and --languages print by default (--max changes it).</summary>
     public const int DefaultMax = 100;
 
     /// <summary>One string of a record: its path (Name, MenuButtons[2].Text), its text, and for a changed override the
@@ -184,6 +202,9 @@ public static class TextCommand
         bool lint = false, lintFail = false;   // 0.36.1: --lint (TextLint.cs)
         string? lintRules = null, lintOnly = null;
         int? max = null;
+        bool languages = false, usedBy = false;   // 0.37.1: --languages and --string-id (Languages.cs)
+        string? lang = null;
+        uint? stringId = null;
         using var input = new LoadOrderInput(allowPlugin: true, ArchiveInput.Use.PluginsOnly, "text", positionalPlugin: true);
         var reader = new OptionReader(Spec);
         input.Register(reader, "--data", "--masters-dir");
@@ -202,6 +223,21 @@ public static class TextCommand
             max = n;
             return null;
         });
+        reader.Switch("--languages", () => languages = true);
+        reader.Value("--lang", v =>
+        {
+            lang = Languages.Code(v);
+            return lang != null ? null : new($"--lang: \"{SafeText.OneLine(v)}\" isn't a language of the game's string files. Give one of {string.Join(", ", Languages.GameCodes)}, or a name such as French.", $"--lang: unknown language {SafeText.OneLine(v)}");
+        });
+        reader.Value("--string-id", v =>
+        {
+            bool hex = v.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+            if (!uint.TryParse(hex ? v[2..] : v, hex ? NumberStyles.AllowHexSpecifier : NumberStyles.None, CultureInfo.InvariantCulture, out var n))
+                return new($"--string-id needs a string ID, as a hex number that starts with 0x (0xDF62) or a decimal number (57186), not \"{SafeText.OneLine(v)}\".", "--string-id needs a string ID");
+            stringId = n;
+            return null;
+        });
+        reader.Switch("--used-by", () => usedBy = true);
         reader.Value("--out", v => { outFile = v; });
         reader.Value(Export, v => { exportFile = v; });
         reader.Value("--log", v => { logFile = v; });
@@ -228,10 +264,36 @@ public static class TextCommand
             cantWhy = "no plugin or archive given";
             return 2;
         }
-        if (!lint && (lintRules != null ? "--lint-rules" : lintOnly != null ? "--lint-only" : lintFail ? "--lint-fail" : max != null ? "--max" : null) is { } needsLint)
+        var languagesBy = stringId != null ? "--string-id" : lang != null ? "--lang" : languages ? "--languages" : null;   // the option that asked for the string files
+        languages = languagesBy != null;
+        if (!lint && (lintRules != null ? "--lint-rules" : lintOnly != null ? "--lint-only" : lintFail ? "--lint-fail" : null) is { } needsLint)
         {
             Console.Error.WriteLine($"{needsLint} goes with --lint, which checks the text instead of listing it: add --lint, or leave out {needsLint}.");
             cantWhy = $"{needsLint} without --lint";
+            return 2;
+        }
+        if (max != null && !lint && !languages)
+        {
+            Console.Error.WriteLine("--max goes with --lint, --languages or --string-id: the plain list is never cut. Add one of them, or leave out --max.");
+            cantWhy = "--max without --lint, --languages or --string-id";
+            return 2;
+        }
+        if (usedBy && stringId == null)
+        {
+            Console.Error.WriteLine("--used-by goes with --string-id, which finds one string: add --string-id <ID>, or leave out --used-by.");
+            cantWhy = "--used-by without --string-id";
+            return 2;
+        }
+        if (languages && (lint ? "--lint" : exportFile != null ? Export : null) is { } notWithLanguages)
+        {
+            Console.Error.WriteLine($"{languagesBy} and {notWithLanguages} don't go in one run: run text once for each.");
+            cantWhy = $"{languagesBy} with {notWithLanguages}";
+            return 2;
+        }
+        if (stringId != null && (typeArg != null ? "--type" : lang != null ? "--lang" : null) is { } notWithId)
+        {
+            Console.Error.WriteLine($"--string-id looks in the string files of every language and shows each one's text, so {notWithId} doesn't go with it: leave out {notWithId}.");
+            cantWhy = $"--string-id with {notWithId}";
             return 2;
         }
         if (exportFile != null && (lint ? "--lint" : outFile != null ? "--out" : null) is { } notWithExport)
@@ -328,7 +390,7 @@ public static class TextCommand
             }
             var archiveName = input.PluginArchive is { } arc ? Path.GetFileName(arc) : null;
             var all = new List<PluginText>();
-            foreach (var t in targets)
+            foreach (var t in languages ? [] : targets)
             {
                 Analyzer.Where = $"listing the text of {t.FileName}";
                 var psw = Stopwatch.StartNew();
@@ -341,7 +403,22 @@ public static class TextCommand
             var result = ResultText(all);
             int code = 0;
             string body;
-            if (lint)
+            if (languages)
+            {
+                var read = new List<Languages.Result>();
+                foreach (var t in targets)
+                {
+                    Analyzer.Where = $"reading the string files of {t.FileName}";
+                    var r = Languages.Read(new(t.Path, DataFolder.AssetDirOf(t.Path), stringId == null || usedBy ? t : null, lang, stringId, types) { Archive = archiveName });
+                    if (r.RecordsRead) r.NotChecked.AddRange(lo.NotRead.Where(l => l.StartsWith(SafeText.OneLine(t.FileName) + ": ", StringComparison.OrdinalIgnoreCase)));
+                    read.Add(r);
+                }
+                foreach (var w in wanted.Where(w => !targets.Any(t => t.FileName.Equals(w, StringComparison.OrdinalIgnoreCase)))) read.Add(Languages.NotOpened(w, "can't be opened"));
+                code = read.Max(r => r.ExitCode);
+                result = string.Join(" | ", read.OrderByDescending(r => r.ExitCode).Select(Languages.Summary));   // the worst first: it gave the exit code
+                body = json ? LanguagesJson(version, read, code, result, lo) : LanguagesBody(version, lo.OrderSource, read, max ?? DefaultMax, quiet && outFile == null);
+            }
+            else if (lint)
             {
                 Analyzer.Where = "checking the wording of the text";
                 var r = TextLint.Run(all, lo, new TextLintSettings { RulesFile = lintRules, Fail = lintFail,
@@ -367,7 +444,7 @@ public static class TextCommand
                     return 2;
                 }
                 resultPrinted = true;
-                Console.WriteLine(lint ? $"Wrote {SafeText.OneLine(Path.GetFullPath(outFile))}."
+                Console.WriteLine(lint || languages ? $"Wrote {SafeText.OneLine(Path.GetFullPath(outFile))}."
                     : $"Wrote {SafeText.OneLine(Path.GetFullPath(outFile))}: {Plural(all.Sum(p => p.Strings), "string", "strings")} in {Plural(all.Sum(p => p.Records.Count), "record", "records")}.");
                 Console.WriteLine("RESULT: " + result);
             }
@@ -377,6 +454,8 @@ public static class TextCommand
                 if (json) Console.WriteLine(body);
                 else
                 {
+                    if (languages && LosesLetters(body, Console.Out.Encoding))
+                        Console.Error.WriteLine("note: this console can't show some letters of these languages and prints ? for them. --out <file> or --json has every letter.");
                     Console.Write(body);
                     Console.WriteLine("RESULT: " + result);
                 }
@@ -441,10 +520,10 @@ public static class TextCommand
 
     internal static bool IsLocalized(PluginInfo p) => (Convert.ToInt64(p.Mod.ModHeader.Flags) & Flags.Localized) != 0;
 
-    static string SigOf(IMajorRecordGetter r) =>
+    internal static string SigOf(IMajorRecordGetter r) =>
         Checker.SigsOf(r.GetType())?.Order(StringComparer.Ordinal).FirstOrDefault() ?? Analyzer.TypeShort(r.GetType());
 
-    static string? EditorIdOf(IMajorRecordGetter r)
+    internal static string? EditorIdOf(IMajorRecordGetter r)
     {
         try { return r.EditorID; }
         catch (Exception e) when (Fatal.Recoverable(e)) { return null; }
@@ -649,14 +728,31 @@ public static class TextCommand
         return seen;
     }
 
-    /// <summary>A record's non-empty translated strings by path, in field order. Child records are left out (each is
-    /// a record of its own), as are padding members; the walk stops at FindTree's depth cap. seen counts every string
-    /// value met (empty ones too), nonEmpty the ones with text; notRead gets each value that can't be read and could hold text.</summary>
+    /// <summary>A record's non-empty translated strings by path, in field order (EachString). seen counts every string value
+    /// met (empty ones too), nonEmpty the ones with text; notRead gets each value that can't be read and could hold text.</summary>
     internal static List<Str> Strings(IMajorRecordGetter rec, ref int seen, ref int nonEmpty, Action<string>? notRead = null)
     {
         var l = new List<Str>();
-        var t = rec.GetType();
         int s = 0, n = 0;
+        EachString(rec, (path, ts) =>
+        {
+            s++;
+            var text = ts.String;
+            if (string.IsNullOrEmpty(text)) return;
+            n++;
+            l.Add(new Str(path, text, null));
+        }, notRead);
+        seen += s;
+        nonEmpty += n;
+        return l;
+    }
+
+    /// <summary>Gives visit each translated string value of a record with its path, empty ones too. Child records are left
+    /// out (each is a record of its own), as are padding members; the walk stops at FindTree's depth cap. notRead gets each
+    /// value that can't be read (visit's own read included) and could hold text.</summary>
+    internal static void EachString(IMajorRecordGetter rec, Action<string, ITranslatedStringGetter> visit, Action<string>? notRead)
+    {
+        var t = rec.GetType();
         void Skip(string path, Type type, Exception e)
         {
             var what = $"[{rec.FormKey}] {path} can't be read ({e.GetType().Name})";
@@ -669,33 +765,23 @@ public static class TextCommand
             object? v;
             try { v = FieldCompare.Get(p, rec); }
             catch (Exception e) when (Fatal.Recoverable(e)) { Skip(p.Name, p.PropertyType, e); continue; }
-            Walk(p.Name, v, 0, l, ref s, ref n, Skip);
+            Walk(p.Name, v, 0, visit, Skip);
         }
-        seen += s;
-        nonEmpty += n;
-        return l;
     }
 
     /// <summary>Whether a field of this type holds no translated string: a number, a link, or a list of those.</summary>
     static bool HoldsNoText(Type t) => t.IsValueType || t == typeof(string) || typeof(IFormLinkGetter).IsAssignableFrom(t) || typeof(IAssetLinkGetter).IsAssignableFrom(t)
                                   || t.IsGenericType && t.GetGenericArguments().All(HoldsNoText);
 
-    static void Walk(string path, object? v, int depth, List<Str> into, ref int seen, ref int nonEmpty, Action<string, Type, Exception> skip)
+    static void Walk(string path, object? v, int depth, Action<string, ITranslatedStringGetter> visit, Action<string, Type, Exception> skip)
     {
         switch (v)
         {
             case null: return;
             case ITranslatedStringGetter ts:
-            {
-                seen++;
-                string? text;
-                try { text = ts.String; }
-                catch (Exception x) when (Fatal.Recoverable(x)) { skip(path, typeof(ITranslatedStringGetter), x); return; }
-                if (string.IsNullOrEmpty(text)) return;
-                nonEmpty++;
-                into.Add(new Str(path, text, null));
+                try { visit(path, ts); }
+                catch (Exception x) when (Fatal.Recoverable(x)) { skip(path, typeof(ITranslatedStringGetter), x); }
                 return;
-            }
             case string or IFormLinkGetter or IAssetLinkGetter or IMajorRecordGetter: return;
         }
         var t = v.GetType();
@@ -707,7 +793,7 @@ public static class TextCommand
             List<object?> items;
             try { items = e.Cast<object?>().ToList(); }
             catch (Exception x) when (Fatal.Recoverable(x)) { skip(path, t, x); return; }
-            for (int i = 0; i < items.Count; i++) Walk($"{path}[{i}]", items[i], depth + 1, into, ref seen, ref nonEmpty, skip);
+            for (int i = 0; i < items.Count; i++) Walk($"{path}[{i}]", items[i], depth + 1, visit, skip);
             return;
         }
         foreach (var p in FieldCompare.NestedProperties(t))
@@ -716,7 +802,7 @@ public static class TextCommand
             object? pv;
             try { pv = p.GetValue(v); }
             catch (Exception x) when (Fatal.Recoverable(x)) { skip($"{path}.{p.Name}", p.PropertyType, x); continue; }
-            Walk($"{path}.{p.Name}", pv, depth + 1, into, ref seen, ref nonEmpty, skip);
+            Walk($"{path}.{p.Name}", pv, depth + 1, visit, skip);
         }
     }
 
@@ -779,6 +865,32 @@ public static class TextCommand
         foreach (var (name, value) in TextLint.Json(r).ToList()) if (name != "error") root[name] = value?.DeepClone();   // a run with an error ends in CannotRun
         return root.ToJsonString(Indented);
     }
+
+    /// <summary>Whether a console with this encoding prints ? for some of the text's letters (Japanese in code page 437).</summary>
+    internal static bool LosesLetters(string text, Encoding console) => console.GetString(console.GetBytes(text)).Count(c => c == '?') > text.Count(c => c == '?');
+
+    /// <summary>--languages' and --string-id's report without its RESULT line (0.37.1).</summary>
+    static string LanguagesBody(string version, string orderSource, List<Languages.Result> read, int max, bool quiet)
+    {
+        var sb = new StringBuilder();
+        if (!quiet) sb.Append($"sf-mod-check {version} text {(read[0].Id != null ? "--string-id" : "--languages")} of {SafeText.OneLine(orderSource)}\n");
+        foreach (var r in read)
+        {
+            if (!quiet || sb.Length > 0) sb.Append('\n');
+            foreach (var l in Languages.Lines(r, max)) sb.Append(l).Append('\n');
+        }
+        return sb.ToString();
+    }
+
+    static string LanguagesJson(string version, List<Languages.Result> read, int code, string summary, LoadOrderSetup lo) => new JsonObject
+    {
+        ["tool"] = "sf-mod-check text", ["version"] = version,
+        ["result"] = code == 2 ? "not checked" : read[0].Id != null ? code == 1 ? "not found" : "found" : code == 1 ? "missing" : "nothing missing",
+        ["summary"] = summary,
+        ["plugins"] = new JsonArray(read.Select(r => (JsonNode)Languages.Json(r)).ToArray()),
+        ["loadOrderProblems"] = new JsonArray(lo.Problems.Select(p => (JsonNode)p).ToArray()),
+        ["recordsNotRead"] = new JsonArray(lo.NotRead.Select(p => (JsonNode)p).ToArray()),
+    }.ToJsonString(Indented);
 
     internal static string Json(string version, List<PluginText> all, LoadOrderSetup lo)
     {

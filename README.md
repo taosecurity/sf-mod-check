@@ -56,7 +56,8 @@ commands:
   records by type, ITMs, the fields its overrides change, and the cells and placed references it touches.
 - [`text`](#the-text-a-plugin-adds-or-changes-sf-mod-check-text) (0.28.0) lists every string a player can see that a
   plugin adds or changes (item, book, message and terminal text, quest names, dialogue), each with its field path.
-  Since 0.36.1 `--lint` reports typos and wording slips in it.
+  Since 0.36.1 `--lint` reports typos and wording slips in it, and since 0.37.1
+  [`--languages`](#every-language-text---languages-and---string-id-since-0371) reports the strings that a language lacks.
 - [`cell`](#whats-in-a-cell-or-near-a-point-sf-mod-check-cell) (0.27.0) lists what is in a cell or near a point: each
   placed reference with its base, position, enable parent and who added and changed it, and the persistent anchors a
   quest alias or a MoveTo can use. Since 0.36.1 `--near-ref` and `--at` list what is near a reference or a point,
@@ -2060,6 +2061,7 @@ changes nothing (0.28.0).
     sf-mod-check text MyMod.esm --json --out MyMod-text.json
 
     sf-mod-check text <plugin | archive> [--data <Data folder>] [--masters-dir <folder>]... [--type <SIG>,...]
+                      [--languages [--lang <language>] | --string-id <ID> [--used-by]] [--max <n>]
                       [--export <new table>] [--json] [--out <file>] [--quiet] [--verbose] [--log <file>]
 
 - **The input, masters and refusals** are the same as for `summary` above: one plugin or archive, masters found in the
@@ -2075,7 +2077,7 @@ changes nothing (0.28.0).
   an override adds or leaves out lists only that entry. An override that changes no string is left out, and so is a
   deleted one. An override whose master has no record of that type is listed in full and marked `no master`.
 - **Localized plugins** are read from their string files (`Strings\<plugin>_en.STRINGS`, `.DLSTRINGS`, `.ILSTRINGS`,
-  loose or in the plugin's own BA2), English only. If a localized plugin's strings all read empty, a `WARNING` says its
+  loose or in the plugin's own BA2), English only (`--languages` below reads the others). If a localized plugin's strings all read empty, a `WARNING` says its
   string files weren't found; if the strings of a localized master's versions all read empty, a second `WARNING` names
   each such master: its string files weren't found, so no `was:` text could be shown from it.
 - `--type <SIG>,<SIG>`: only these record types (an unknown signature is refused). `--json`: one object with `tool`,
@@ -2130,6 +2132,56 @@ puts the texts into a new plugin. A localized plugin is refused both ways.
 
 `--json` of the export has `tool`, `version`, `result`, `plugin`, `export`, `texts`, `records`, `notExported`,
 `loadOrderProblems` and `recordsNotRead`.
+
+### Every language: `text --languages` and `--string-id` (since 0.37.1)
+
+A localized plugin keeps its text in string files, three for each language: `.strings`, `.dlstrings` and `.ilstrings`.
+`text <plugin> --languages` reads them in every language, from the Strings folder or the plugin's own archives. It
+reports the strings that one language has and another lacks, files whose counts differ, and each record's text in one
+language. `--lang <language>` picks that language, by file code (`en`, `de`, `es`, `fr`, `it`, `ja`, `pl`, `ptbr`,
+`zhhans`) or name (`French`); without it the text is English. `--lang` alone is enough.
+
+    sf-mod-check text MyMod.esm --languages
+    sf-mod-check text MyMod.esm --lang fr --type MISC,BOOK
+
+From a made-up plugin whose French file is empty (`text MyMod.esm --lang fr`, the list of files left out):
+
+      .strings counts differ: en 1, de 1, es 1, fr 0, it 1, ja 1, pl 1, ptbr 1, zhhans 1
+      missing strings (1):
+        0x00000001 .strings not in fr; en: "Lucky Rock" (used by MISC My_Rock [000800:MyMod.esm] Name)
+      records with text: 1
+      MISC My_Rock [000800:MyMod.esm]
+        Name 0x00000001 .strings: MISSING in "fr" (in en, de, es, it, ja, pl, ptbr, zhhans)
+    RESULT: MISSING: MyMod.esm: 9 languages, 27 tables; 1 string missing in some language, 1 record string missing in "fr"
+
+**`--string-id <ID>`** looks up one string ID, as a hex number (`0xDF62`) or a decimal one (`57186`): which of the three
+files holds it, and its text in each language. With `--used-by` it also reads the records and names those that use it.
+
+    sf-mod-check text Starfield.esm --string-id 0xDF62
+    sf-mod-check text MyMod.esm --string-id 0x1 --used-by
+
+- **Exit codes:** 0 nothing is missing, or the ID was found; 1 a language lacks a string, or no file holds the ID; 2
+  something couldn't be read (`RESULT: NOT CHECKED`, with `not checked:` lines) or the run couldn't start. A plugin that
+  isn't localized has one language, so nothing can be missing in it.
+- `--max` limits the rows of each list (default 100; 0 lists them all). `--json` is never cut. It has `result` (`missing`,
+  `nothing missing`, `found`, `not found` or `not checked`), `summary` (the RESULT line's words) and `plugins`, each with
+  `plugin`, `localized`, `language`, `result`, `languages`, `gameLanguagesWithoutTables`, `tables`, `countsDiffer`, `missing`,
+  `undecoded`, `recordsRead`, `records` (or `id`, `foundIn` and `usedBy`), `ignored` and `notChecked`.
+- A Windows console often can't show Japanese, Chinese or Polish letters and prints `?` for them. A note says so;
+  `--out <file>` and `--json` keep every letter.
+- `--lint` and `--export` don't go with these options, and `--string-id` doesn't go with `--type` or `--lang`.
+- All of Starfield.esm takes about two minutes with `--languages`, and a few seconds with `--string-id` alone.
+
+What it can't do:
+
+- It doesn't tell whether a text was translated: the same text in every language passes.
+- It lists every string of the plugin's own records, overrides included, and doesn't compare them with the masters. Plain
+  `text` does that, in English.
+- It reads string files in the plugin's Strings folder and in archives named after the plugin, not in archives that only an
+  `.ini` file names. A loose file wins over one in an archive.
+- Each language is read in the encoding Mutagen uses for it: English as Windows-1252, so UTF-8 text in an English file
+  shows wrong letters and isn't reported. Bytes that don't fit the encoding are listed, but don't change the exit code,
+  because what the game shows for them isn't tested.
 
 ### Typos and wording slips: `text --lint` (since 0.36.1)
 

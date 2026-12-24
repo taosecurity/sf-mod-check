@@ -929,7 +929,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     version's left-out fields are read from the version under it for `was:`. List entries are
     matched by text, so an added or left-out entry lists only that entry. An override that changes no
     string or is deleted is left out; one with no master version is listed in full as `no master`. A localized plugin
-    is read from its string files (English only); if they all read empty, a `WARNING` says its string files weren't
+    is read from its string files (English only; task 46 reads every language); if they all read empty, a `WARNING` says its string files weren't
     found, and a second `WARNING` names each localized master whose strings all read empty (no `was:` text from it). `--type <SIG>,...` keeps those record types (unknown ones are refused). `--json` has `tool`, `version`,
     `result`, `plugins` (`name`, `localized`, `fromArchive`, `warning`, `masterWarning`, `records` with `type`, `formKey`, `editorId`,
     `kind` and `strings` with `field`, `text`, `was`), `unread`, `loadOrderProblems` and `recordsNotRead`. `--out <file>` writes the
@@ -1083,6 +1083,22 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     (counts) and `paths`. A new order of conditions, packages or stages is never hidden.
     `--max` limits the differences shown for each record (default 100, 0 = all); `--json` lists them all. List entries are
     all printed unless `--max` is given.
+46. Check a localized plugin's text in every language, or find a string ID (0.37.1):
+
+        sf-mod-check text MyMod.esm --languages --json
+        sf-mod-check text MyMod.esm --lang fr --type MISC --json
+        sf-mod-check text MyMod.esm --string-id 0xDF62 --used-by --json
+
+    Reads the `.strings`, `.dlstrings` and `.ilstrings` files, loose or in the plugin's archives. `--lang` (a file code or a
+    name, default `en`) is the language of the records' text and turns `--languages` on. `--string-id` takes hex with `0x`
+    or decimal, shows every language, and doesn't go with `--type` or `--lang`; `--used-by` also reads the records. None goes
+    with `--lint` or `--export`. Exit 0 = nothing missing, or found, 1 = a language lacks a string, or no file holds the ID,
+    2 = something wasn't read or couldn't run. JSON: `result` (`missing`, `nothing missing`, `found`, `not found`, `not
+    checked`, or `cannot run` with `error`), `summary`, `plugins` (`plugin`, `localized`, `language`, `result`, `languages`,
+    `gameLanguagesWithoutTables`, `tables`, `countsDiffer`, `missing` with `table`, `id`, `notIn`, `shownIn`, `text`,
+    `usedBy`, `undecoded`, `recordsRead`, `records` with `strings` (`field`, `id`, `table`, `text`, `onlyIn`, `notRead`), or
+    `id`, `foundIn` and `usedBy`, then `ignored` and `notChecked`). IDs are decimal in the JSON. Read `--json` or `--out`, not
+    the console text: a console can print `?` for letters it lacks. The same text in two languages isn't reported.
 
 ## 6. Inputs and outputs
 

@@ -631,7 +631,7 @@ public class TextCommandTests
     public void The_lint_options_need_lint_and_a_known_rule_name()
     {
         using var s = Slips();
-        foreach (var extra in new string[][] { ["--lint-fail"], ["--lint-only", "brackets"], ["--lint-rules", "words.txt"], ["--max", "5"] })
+        foreach (var extra in new string[][] { ["--lint-fail"], ["--lint-only", "brackets"], ["--lint-rules", "words.txt"] })
         {
             var (code, stdout, stderr) = s.Text(s.Mod, extra);
             Assert.True(code == 2, stdout + stderr);
@@ -640,6 +640,157 @@ public class TextCommandTests
         var r = s.Text(s.Mod, "--lint", "--lint-only", "spelling");
         Assert.Equal(2, r.Code);
         Assert.Contains("\"spelling\" isn't a text rule", r.Stdout);
+    }
+
+    // ---- --languages and --string-id (0.37.1, Languages.cs) ----
+
+    /// <summary>loc\Mod.esm, localized, with its string files: a misc item "Lucky Rock" and a book "Field Guide" whose text
+    /// is in the .dlstrings files. drop names string files to delete ("fr.dlstrings").</summary>
+    static (string Data, string Mod) Loc(Sandbox s, params string[] drop)
+    {
+        var (data, dir) = (s.Sub("Data"), s.Sub("loc"));
+        using (var g = new GameData(data)) PluginWriter.Write(Plugin.New("Starfield.esm", PluginStyle.Full, "test", "made-up base game"), data, g, NoGap);
+        var m = Plugin.New("Mod.esm", PluginStyle.Full, "test", "made-up localized mod", localized: true);
+        m.MiscItems.AddNew("L_Rock").Name = Localized.Text("Lucky Rock");
+        var book = m.Books.AddNew("L_Book");
+        book.Name = Localized.Text("Field Guide");
+        book.Text = Localized.Text("Page one.");
+        using (var g = new GameData(data, [dir])) PluginWriter.Write(m, dir, g, NoGap);
+        foreach (var f in Directory.GetFiles(Path.Combine(dir, "Strings")))
+            if (drop.Any(d => Path.GetFileName(f).Equals("Mod_" + d, StringComparison.OrdinalIgnoreCase))) File.Delete(f);
+        return (data, Path.Combine(dir, "Mod.esm"));
+    }
+
+    [Fact]
+    public void Languages_reports_the_string_a_language_lacks_and_the_text_in_one_language()
+    {
+        using var s = new Sandbox();
+        var (data, mod) = Loc(s, "fr.dlstrings", "de.dlstrings");
+        (int Code, string Stdout, string Stderr) Text(params string[] extra) => ExeTests.RunSplit(new[] { "text", mod, "--data", data }.Concat(extra).ToArray());
+
+        var (code, stdout, stderr) = Text("--languages");
+        Assert.True(code == 1, stdout + stderr);
+        var l = Lines(stdout);
+        Assert.Contains("Mod.esm: localized, shown in \"en\"", l);
+        Assert.Contains("  missing strings (1):", l);
+        Assert.Contains(l, x => x.Contains(".dlstrings not in de, fr; en: \"Page one.\" (used by BOOK L_Book [", StringComparison.Ordinal));
+        Assert.Contains(l, x => x.StartsWith("    Name 0x", StringComparison.Ordinal) && x.EndsWith(" .strings: \"Lucky Rock\"", StringComparison.Ordinal));
+        Assert.Contains(l, x => x.StartsWith("RESULT: MISSING: Mod.esm: 9 languages, ", StringComparison.Ordinal) && x.EndsWith("; 1 string missing in some language", StringComparison.Ordinal));
+
+        // --lang turns it on, by code or by name; --type keeps the records of that type
+        (code, stdout, stderr) = Text("--lang", "French");
+        Assert.True(code == 1, stdout + stderr);
+        Assert.Contains("MISSING in \"fr\" (in en, es, ", stdout);
+        Assert.Contains("1 string missing in some language, 1 record string missing in \"fr\"", stdout);
+        (_, stdout, _) = Text("--lang", "fr", "--type", "MISC");
+        Assert.Contains("  records with text: 1", Lines(stdout));
+        Assert.DoesNotContain("BOOK L_Book", stdout);
+
+        // --max cuts the lists of the text only, and --out takes either
+        (_, stdout, _) = Text("--languages", "--max", "1");
+        Assert.Contains("  ... 1 more records not shown (--max 0 shows all)", Lines(stdout));
+        var file = Path.Combine(s.Dir, "report.json");
+        (code, stdout, _) = Text("--languages", "--max", "1", "--json", "--out", file);
+        Assert.Equal(1, code);
+        Assert.Contains("RESULT: MISSING: ", stdout);
+        var o = JsonNode.Parse(File.ReadAllText(file))!;
+        Assert.Equal("missing", (string)o["result"]!);
+        var p = Assert.Single(o["plugins"]!.AsArray())!;
+        Assert.Equal(2, p["records"]!.AsArray().Count);
+        Assert.Equal(["de", "fr"], Assert.Single(p["missing"]!.AsArray())!["notIn"]!.AsArray().Select(x => (string)x!));
+    }
+
+    [Fact]
+    public void Languages_with_nothing_missing_is_exit_0_and_an_archive_is_read_under_its_own_name()
+    {
+        using var s = new Sandbox();
+        var (data, mod) = Loc(s);
+        var (code, stdout, stderr) = ExeTests.RunSplit("text", mod, "--data", data, "--languages");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("; every language has the same string IDs", stdout);
+        var zip = Path.Combine(s.Dir, "Some.zip");
+        ZipFile.CreateFromDirectory(Path.GetDirectoryName(mod)!, zip);
+        (code, stdout, stderr) = ExeTests.RunSplit("text", zip, "--data", data, "--languages");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains(Lines(stdout), x => x.EndsWith(" tables from Some.zip: Strings", StringComparison.Ordinal));
+        // without its string files it isn't called complete, and the message names the archive
+        zip = Path.Combine(s.Dir, "Bare.zip");
+        using (var z = ZipFile.Open(zip, ZipArchiveMode.Create)) z.CreateEntryFromFile(mod, "Mod.esm");
+        (code, stdout, _) = ExeTests.RunSplit("text", zip, "--data", data, "--languages", "--json");
+        Assert.Equal(2, code);
+        Assert.Equal("not checked", (string)JsonNode.Parse(stdout)!["result"]!);
+        Assert.Contains(" under Bare.zip, or in an archive named after the plugin there", stdout);
+    }
+
+    [Fact]
+    public void String_id_finds_a_string_in_every_language_and_used_by_names_its_records()
+    {
+        using var s = new Sandbox();
+        var (data, mod) = Loc(s, "en.strings", "en.dlstrings", "en.ilstrings");   // a lookup needs no English files
+        (int Code, string Stdout, string Stderr) Text(params string[] extra) => ExeTests.RunSplit(new[] { "text", mod, "--data", data }.Concat(extra).ToArray());
+        var j = JsonNode.Parse(Text("--lang", "fr", "--json").Stdout)!["plugins"]![0]!["records"]!.AsArray();
+        var id = j.Single(r => (string)r!["editorId"]! == "L_Rock")!["strings"]![0]!["id"]!.GetValue<uint>();
+
+        var (code, stdout, stderr) = Text("--string-id", $"0x{id:x}");
+        Assert.True(code == 0, stdout + stderr);
+        var l = Lines(stdout);
+        Assert.Contains("Mod.esm: localized", l);
+        Assert.Contains("    fr     .strings: \"Lucky Rock\"", l);
+        Assert.Contains("  records were not read, so this doesn't say which record uses it", l);
+        Assert.Contains($"RESULT: ID 0x{id:X8} is in .strings of Mod.esm, 8 languages", l);
+        (code, stdout, stderr) = Text("--string-id", $"{id}", "--used-by");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains(Lines(stdout), x => x.StartsWith("    MISC L_Rock [", StringComparison.Ordinal) && x.EndsWith("] Name (read from .strings)", StringComparison.Ordinal));
+        (code, stdout, _) = Text("--string-id", "0x7FFFFFFF");
+        Assert.Equal(1, code);
+        Assert.Contains("RESULT: NOT FOUND: no table of Mod.esm holds ID 0x7FFFFFFF", stdout);
+        (code, stdout, _) = Text("--string-id", "0x7FFFFFFF", "--json");
+        Assert.Equal((1, "not found"), (code, (string)JsonNode.Parse(stdout)!["result"]!));
+
+        // the list needs its language: the message names those there are
+        (code, stdout, _) = Text("--languages");
+        Assert.Equal(2, code);
+        Assert.Contains("RESULT: NOT CHECKED: Mod.esm has no string table for \"en\": it has de, es, fr, it, ja, pl, ptbr, zhhans (--lang takes one of them)", stdout);
+    }
+
+    [Theory]
+    [InlineData("--lang: unknown language klingon", "--lang", "klingon")]
+    [InlineData("--string-id needs a string ID", "--string-id", "DF62")]
+    [InlineData("--string-id needs a string ID", "--string-id", "0x1FFFFFFFF")]
+    [InlineData("--used-by without --string-id", "--languages", "--used-by")]
+    [InlineData("--max without --lint, --languages or --string-id", "--max", "5")]
+    [InlineData("--string-id with --type", "--string-id", "5", "--type", "BOOK")]
+    [InlineData("--string-id with --lang", "--string-id", "5", "--lang", "fr")]
+    [InlineData("--languages with --lint", "--languages", "--lint")]
+    [InlineData("--lang with --lint", "--lang", "fr", "--lint")]
+    [InlineData("--string-id with --export", "--string-id", "5", "--export", "new.tsv")]
+    public void The_language_options_refuse_what_they_dont_go_with(string why, params string[] extra)
+    {
+        using var s = new Set();
+        var (code, stdout, stderr) = s.Text(s.Mod, extra);
+        Assert.True(code == 2, stdout + stderr);
+        Assert.Contains($"RESULT: CANNOT CHECK ({why})", stdout);
+    }
+
+    [Fact]
+    public void Letters_a_console_cant_show_are_told_from_those_it_can()
+    {
+        var western = System.Text.CodePagesEncodingProvider.Instance.GetEncoding(437)!;
+        Assert.True(TextCommand.LosesLetters("Why? \u5e78\u904b", western));
+        Assert.False(TextCommand.LosesLetters("Why? \u00e9t\u00e9", western));
+        Assert.False(TextCommand.LosesLetters("Why? \u5e78\u904b", System.Text.Encoding.UTF8));
+    }
+
+    /// <summary>Records that Mutagen can't read may use a missing string, so the answer isn't called complete.</summary>
+    [Fact]
+    public void Languages_says_a_record_it_couldnt_read_wasnt_checked()
+    {
+        using var w = new World();
+        var (path, _) = CleanUnreadableTests.Build(w, "stray", stray: true);
+        var (code, stdout, stderr) = ExeTests.RunSplit("text", path, "--data", w.Dir, "--languages");
+        Assert.True(code == 2, stdout + stderr);
+        Assert.Contains("  not checked: stray.esm: Mutagen can't read 2 records of this plugin (2 ARMO)", stdout);
+        Assert.Contains("RESULT: NOT CHECKED: stray.esm: Mutagen can't read 2 records", stdout);
     }
 
     /// <summary>Two armors Mutagen can't read are left out when the plugin is opened: the lint never calls that clean.</summary>
