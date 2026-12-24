@@ -40,7 +40,7 @@ public class EditFormIdsTests
     /// <summary>Mod.esm with six keywords, and with links of each kind to K1 and K4: one Mutagen lists, one it keeps as bytes, one in the full
     /// form, one in a script's struct, one in a perk's text and one in a condition.</summary>
     /// <param name="ids">the keywords' IDs, in the plugin's order</param>
-    static Game Mod(PluginStyle style, params uint[] ids)
+    internal static Game Mod(PluginStyle style, params uint[] ids)
     {
         var game = new Game();
         uint own = First(style);
@@ -71,7 +71,7 @@ public class EditFormIdsTests
     }
 
     /// <summary>The own record each of those links names, by its EditorID.</summary>
-    static string[] Links(string path)
+    internal static string[] Links(string path)
     {
         var own = Records(path).Where(r => r.FormId >> 24 != 0).ToDictionary(r => Local(r.FormId), PatchLinksTests.Edid);
         string Of(uint number) => own.GetValueOrDefault(Local(number), $"{number:X8}");

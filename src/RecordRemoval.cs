@@ -1,8 +1,7 @@
 // `edit --remove <record>...` (0.37.0): takes records out of the plugin, new ones and overrides. Refused while a record that stays
 // links to one that would be lost: a new record, or an override of a record its master doesn't have. An override whose
 // master has the record can always go, because links to it then find the master's.
-// Every use is looked for in the stored bytes (each place that holds a lost record's number), and then LinkPlaces and Mutagen
-// say what each place is: a link refuses the edit, data is left alone, and bytes nobody reads give a WARNING.
+// RecordUses finds what names a lost record: a link refuses the edit, data is left alone, and bytes nobody reads give a WARNING.
 // Design: NOTES.md, "0.37.0", "Step 12".
 using System.Text;
 using BuildKit;
@@ -50,10 +49,8 @@ sealed class RecordRemoval
 
     RecordRemoval(byte[] input, IdMap ids) => (this.input, this.ids) = (input, ids);
 
-    (string File, uint Local) Decode(uint number) =>
-        ids.DecodeAsRead(number) is var (file, local, _, _) ? (file, IdMap.Mask(local, file == ids.Self ? ids.SelfStyle : PluginEdit.StyleOf(ids, file))) : default;
-
-    FormKey KeyOf(uint number) => Decode(number) is var (file, local) ? new(ModKey.FromFileName(file), local) : default;
+    (string File, uint Local) Decode(uint number) => PluginEdit.DecodeFor(ids, number);
+    FormKey KeyOf(uint number) => PluginEdit.KeyFor(ids, number);
 
     string? EditorId(RawRecord r)
     {
@@ -64,9 +61,7 @@ sealed class RecordRemoval
     string Shown(RawRecord r) => CopyRecords.Shown(r.Sig, EditorId(r), KeyOf(r.FormId));
 
     /// <summary>The key the diff proof knows a record by.</summary>
-    public RecKey DiffKey(RawRecord r) =>
-        ids.Decode(r.FormId) is var (file, _, written) && file == null ? RecordIndex.PastEndKey(written, r.FormId)
-        : Decode(r.FormId) is var (name, local) && name == ids.Self ? new("", local) : new(name.ToLowerInvariant(), local);
+    public RecKey DiffKey(RawRecord r) => PluginEdit.DiffKey(ids, r.FormId);
 
     /// <summary>What the names mean. Throws EditRefusedException when a record can't go.</summary>
     /// <param name="names">EditorIDs, FormKeys or console FormIDs</param>
@@ -144,100 +139,35 @@ sealed class RecordRemoval
     {
         var lost = Removed.Where(r => !r.MasterStays).ToList();
         if (lost.Count == 0) return;
-        var byKey = lost.DistinctBy(r => Decode(r.Rec.FormId)).ToDictionary(r => Decode(r.Rec.FormId));
-        // every form a number is stored in keeps the last 12 bits of the ID, so most places need no further look
-        var ends = new bool[0x1000];
-        foreach (var (_, local) in byKey.Keys) ends[local & 0xFFF] = true;
-        // an index past the master list counts only when the plugin stores its own records so, and an own ID only when it fits the
-        // plugin's style: nearly every float would be a record otherwise
-        var ownFirsts = Staying.Concat(Removed.Select(r => r.Rec)).Where(r => ids.DecodeAsRead(r.FormId).File == ids.Self).Select(r => LinkPlaces.Source.FirstOf(r.FormId)).ToHashSet();
-        RemovedRecord? Lost(uint number)
-        {
-            if (!ends[number & 0xFFF]) return null;
-            var (file, local, _, pastEnd) = ids.DecodeAsRead(number);
-            if (pastEnd && !ownFirsts.Contains(LinkPlaces.Source.FirstOf(number)) || file == ids.Self && local != IdMap.Mask(local, ids.SelfStyle)) return null;
-            return byKey.GetValueOrDefault(Decode(number));
-        }
-        // AVMD records link to each other by EditorID
-        var colors = lost.Where(r => r.Rec.Sig == "AVMD" && r.EditorId != null).ToLookup(r => r.EditorId!, StringComparer.OrdinalIgnoreCase);
-
-        var uses = new HashSet<(long By, string Text)>();   // a record can link to another in many places
-        var hits = new List<(RawRecord Rec, int Field, int At)>();
-        foreach (var r in Staying)
-        {
-            var fields = Subrecords.Parse(PluginEdit.Body(input, r), out var why);
-            if (why != null) throw new EditRefusedException($"{r.Sig} {r.FormId:X8}'s fields don't add up ({why}), so it can't be told whether it links to a removed record.", "Run `sf-mod-check check` on the plugin; the record is damaged.");
-            for (int f = 0; f < fields.Count; f++)
+        var byKey = lost.DistinctBy(r => r.Key).ToDictionary(r => r.Key);
+        var found = new RecordUses(input, ids, Staying.Concat(Removed.Select(r => r.Rec)), byKey.ToDictionary(r => r.Key, r => (r.Value.Rec.Sig, r.Value.EditorId)));
+        foreach (var r in Staying.Where(r => r.Sig == Topics))
+            foreach (var (_, data) in Subrecords.Parse(PluginEdit.Body(input, r), out _).Where(f => f.Type == LineList))
             {
-                var (type, data) = fields[f];
-                if (r.Sig == Topics && type == LineList)
-                {
-                    var lines = Enumerable.Range(0, data.Length / 4).Select(i => LinkPlaces.U32(data, i * 4)).ToList();
-                    var left = lines.Where(l => Lost(l) == null).ToArray();
-                    if (left.Length < lines.Count) ShorterTopics.Add((r, left));
-                    continue;
-                }
-                for (int at = 0; at + 4 <= data.Length; at++)
-                    if (Lost(LinkPlaces.U32(data, at)) != null) hits.Add((r, f, at));
-                if (type == PerkActivityLinks.Field)
-                    foreach (var (_, _, id) in PerkActivityLinks.Places(data))
-                        if (Lost(id) is { } form) uses.Add((r.Offset, $"{Shown(r)} names {form.Shown} in an activity's Stream text (ATAV)"));
-                if (r.Sig == "AVMD" && type == "VNAM")
-                    foreach (var named in colors[Encoding.UTF8.GetString(data).TrimEnd('\0')])
-                        uses.Add((r.Offset, $"{Shown(r)} links to {named.Shown} by its EditorID (VNAM)"));
+                var lines = Enumerable.Range(0, data.Length / 4).Select(i => LinkPlaces.U32(data, i * 4)).ToList();
+                var left = lines.Where(l => found.Named(l) == null).ToArray();
+                if (left.Length < lines.Count) ShorterTopics.Add((r, left));
             }
-        }
-        Log.Write($"edit: remove: {lost.Count} records would be lost, {hits.Count} places in {hits.Select(h => h.Rec.Offset).Distinct().Count()} staying records hold one of their numbers");
-        if (hits.Count > 0) hits = NotLinks(hits, Lost, uses, inputPath, folders);
-        if (uses.Count > 0)
+        found.Find(Staying, inputPath, folders, "a removed record", (sig, field) => sig == Topics && field == LineList);
+        if (found.Uses.Count > 0)
         {
+            // a record can link to another in many places
+            var uses = found.Uses.Select(u => (By: u.By.Offset, Text: (Shown(u.By), byKey[u.Of].Shown) is var (by, target) ? u.Kind switch
+            {
+                UseKind.Text => $"{by} names {target} in an activity's Stream text (ATAV)",
+                UseKind.Name => $"{by} links to {target} by its EditorID (VNAM)",
+                _ => $"{by} {(u.Kind == UseKind.Unsure ? "seems to link" : "links")} to {target}{(u.Field != null ? $" ({SafeText.OneLine(u.Field)})" : "")}",
+            } : "")).Distinct().ToList();
             foreach (var (_, u) in uses) Log.Write($"edit: remove: {u}");
             int by = uses.Select(u => u.By).Distinct().Count();
             throw new EditRefusedException($"{by} record{(by == 1 ? " that stays links" : "s that stay link")} to what would be removed: {string.Join("; ", uses.Take(5).Select(u => u.Text))}{(uses.Count > 5 ? $"; and {uses.Count - 5} more links" : "")}.",
-                $"Remove the records that link too (another {Option} in the same run), or change their links in the Creation Kit or xEdit first.{(uses.Count > 5 ? " --log lists every link." : "")}");
+                $"Remove the records that link too (another {Option} in the same run), or point their links at another record first ({LinkRedirect.Option} in an earlier run).{(uses.Count > 5 ? " --log lists every link." : "")}");
         }
-        if (hits.Count == 0) return;
-        foreach (var (r, field, at) in PluginEdit.UnreadHits(input, Header(), hits, r => ids.Decode(r.FormId) is var d && d.File != null ? (d.File.ToLowerInvariant(), d.Local) : null,
-                     ids.Self, PluginEdit.MutagenStyles(PluginEdit.Layout(input).Masters, masterStyle), false, out _))
-        {
-            var (type, data) = Subrecords.Parse(PluginEdit.Body(input, r), out _)[field];
-            Unread.Add(new(r.Sig, Shown(r), $"{SafeText.OneLine(type)} at byte {at}: {Lost(LinkPlaces.U32(data, at))!.Shown}"));
-        }
+        foreach (var (r, field, at, of) in found.Unread(masterStyle))
+            Unread.Add(new(r.Sig, Shown(r), $"{SafeText.OneLine(field)} at byte {at}: {byKey[of].Shown}"));
     }
 
     byte[] Header() => input.AsSpan(0, 24 + (int)LinkPlaces.U32(input, 4)).ToArray();
-
-    /// <summary>Asks LinkPlaces what the places are: adds the links, sure or not, to uses, and returns the places that are neither.</summary>
-    List<(RawRecord Rec, int Field, int At)> NotLinks(List<(RawRecord Rec, int Field, int At)> hits, Func<uint, RemovedRecord?> lost, HashSet<(long By, string Text)> uses, string inputPath, IReadOnlyList<string> folders)
-    {
-        var rest = new List<(RawRecord Rec, int Field, int At)>();
-        List<string> all = [Path.GetDirectoryName(Path.GetFullPath(inputPath))!, .. folders];
-        var source = LinkPlaces.Open(inputPath, all);
-        source.Load(hits.Select(h => KeyOf(h.Rec.FormId)).Distinct().ToList());
-        var work = Directory.CreateTempSubdirectory("sf-mod-check-edit-").FullName;
-        try
-        {
-            var found = PatchCommand.Quietly(() => LinkPlaces.Find(source, all, work, "edit"));
-            foreach (var g in hits.GroupBy(h => h.Rec.Offset))
-            {
-                var r = g.First().Rec;
-                var types = Subrecords.Parse(PluginEdit.Body(input, r), out _).Select(f => f.Type).ToList();
-                var at = Enumerable.Range(0, types.Count).Where(i => types[i] != "EDID").ToList();   // LinkPlaces doesn't count the EDID
-                var (links, unsure) = found[KeyOf(r.FormId)];
-                foreach (var (p, sure) in links.Select(p => (p, true)).Concat(unsure.Select(p => (p, false))))
-                    if (p.Text == 0 && lost(p.Number) is { } target && !(r.Sig == Topics && p.Field >= 0 && types[at[p.Field]] == LineList))
-                        uses.Add((r.Offset, $"{Shown(r)} {(sure ? "links" : "seems to link")} to {target.Shown}{(p.Field >= 0 ? $" ({SafeText.OneLine(types[at[p.Field]])})" : "")}"));
-                var taken = links.Concat(unsure).Where(p => p.Field >= 0).Select(p => (at[p.Field], p.At)).ToHashSet();
-                rest.AddRange(g.Where(h => !Enumerable.Range(h.At - 3, 7).Any(near => taken.Contains((h.Field, near)))));
-            }
-        }
-        finally
-        {
-            try { Directory.Delete(work, true); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Write($"edit: {work} can't be deleted: {e.Message}"); }
-        }
-        return rest;
-    }
 
     /// <summary>The header without the removed records: its ONAM entries for them go, and INCC counts the interior cells that stay. The
     /// record count comes after the writing (SetCount).</summary>

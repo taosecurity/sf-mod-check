@@ -49,6 +49,8 @@ public sealed class EditPlan
     /// <summary>`--compact light|medium` and `--renumber <from>` (0.37.0; FormIdChange.cs), or null.</summary>
     public Style? Compact;
     public uint? RenumberFrom;
+    /// <summary>`--redirect <old>=<new>` (0.37.0; LinkRedirect.cs).</summary>
+    public List<RedirectNames> Redirects = new();
 }
 
 /// <summary>What one edit changed, for the report: the edit ("set-light", "set-text"), the record it touched (a
@@ -61,6 +63,8 @@ public sealed record EditChange(string Edit, string? Record, string What)
     public (string Type, string? EditorId, bool Override)? Removed { get; init; }
     /// <summary>--compact and --renumber: the record's type and name, and its new FormKey (Record has the old one).</summary>
     public (string Type, string? EditorId, string NewRecord)? Moved { get; init; }
+    /// <summary>--redirect: the type and name of the record that links, the field, how many links in it change, and the FormKeys they name before and after.</summary>
+    public (string Type, string? EditorId, string Field, int Links, string From, string To)? Redirected { get; init; }
 }
 
 /// <summary>One --set-text or new EditorID as made, for the proof: the record's stored FormID in the output, its type, the
@@ -85,6 +89,8 @@ public sealed record EditResult(byte[] Output, List<EditChange> Changes)
     public List<string> IdWarnings { get; init; } = [];
     /// <summary>--add-master, --sort-masters, --compact and --renumber: the plugin under its new master list or with its new IDs, or null.</summary>
     internal RemasteredPlugin? Masters { get; init; }
+    /// <summary>--redirect: the links that change, or null.</summary>
+    internal LinkRedirect? Redirect { get; init; }
 }
 
 public static class PluginEdit
@@ -114,12 +120,12 @@ public static class PluginEdit
     /// <summary>Applies the plan to a plugin's bytes. selfName is the plugin's file name (what FormKeys name it by);
     /// masterStyle gives a master's style by name (null = not found, taken as full). --drop-master also needs
     /// inputPath (the same bytes on disk, which Mutagen reads for the FormLink use check) and masterPath (a master's
-    /// file by name, null = not found). --remove and the edits that renumber need both too, and the folders with the masters. Throws EditRefusedException.</summary>
+    /// file by name, null = not found). --remove, --redirect and the edits that renumber need both too, and the folders with the masters. Throws EditRefusedException.</summary>
     public static EditResult Apply(byte[] input, string selfName, Func<string, Style?> masterStyle, EditPlan plan,
         string? inputPath = null, Func<string, string?>? masterPath = null, IReadOnlyList<string>? folders = null)
     {
-        if (!plan.SetLight && plan.Texts.Count == 0 && plan.DropMaster == null && plan.Rename == null && plan.Remove.Count == 0 && plan.AddMasters.Count == 0 && !plan.SortMasters && plan.Compact == null && plan.RenumberFrom == null)
-            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --add-master, --sort-masters, --compact, --renumber, --set-light, --set-text, --rename-editorids or --remove.");
+        if (!plan.SetLight && plan.Texts.Count == 0 && plan.DropMaster == null && plan.Rename == null && plan.Remove.Count == 0 && plan.AddMasters.Count == 0 && !plan.SortMasters && plan.Compact == null && plan.RenumberFrom == null && plan.Redirects.Count == 0)
+            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --add-master, --sort-masters, --compact, --renumber, --set-light, --set-text, --rename-editorids, --redirect or --remove.");
         var h = ReadHeader(input);
         var ids = new IdMap(selfName, h.Style, h.Masters.Select(m => (m, masterStyle(m) ?? Style.Full)));
         var records = Index(input, h.Size);
@@ -144,6 +150,8 @@ public static class PluginEdit
         var newIds = plan.Compact != null || plan.RenumberFrom != null;
         var remastered = newIds ? FormIdChange.Plan(inputPath!, plan.Compact, plan.RenumberFrom, masterPath!, folders!)
             : plan.AddMasters.Count == 0 && !plan.SortMasters ? null : MasterList.Plan(inputPath!, plan.AddMasters, plan.SortMasters, masterPath!, folders!);
+        var redirect = plan.Redirects.Count == 0 ? null : LinkRedirect.Plan(input, records, ids, plan.Redirects, inputPath!, masterPath!, masterStyle, folders!);
+        if (redirect != null) changes.AddRange(redirect.Changes);
         Func<uint, uint>? remap = drop != null ? drop.Remap : remastered != null ? remastered.Move : null;
         uint Remapped(uint number) => remap?.Invoke(number) ?? number;
 
@@ -256,7 +264,7 @@ public static class PluginEdit
             ? (rec, _) =>
             {
                 RecordChange? edit = recordEdits.TryGetValue(rec.Offset, out var c) ? c : null;
-                if (remastered?.Change(rec) is not { } moved) return edit;
+                if ((remastered?.Change(rec) ?? redirect?.Change(rec)) is not { } moved) return edit;
                 if (edit?.Body is not { } text) return moved;
                 return moved with { Body = b => text(moved.Body?.Invoke(b) ?? b) };   // the links' places are those of the old body
             }
@@ -287,7 +295,7 @@ public static class PluginEdit
         if (remastered != null) changes.InsertRange(0, newIds ? FormIdChange.Changes(remastered, plan.Compact, plan.SetLight) : MasterList.Changes(remastered, plan.SortMasters));
         var newNames = EditorIdRenamer.InMessages(renamed);
         if (newIds) newNames = FormIdChange.InMessages(remastered!) is var withIds && newNames is { } names ? m => names(withIds(m)) : withIds;
-        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], Removal = removal, Masters = remastered };
+        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], Removal = removal, Masters = remastered, Redirect = redirect };
     }
 
     /// <summary>The files of these masters and of their masters, to any depth, each once. One that isn't found is left out: the
@@ -1029,6 +1037,18 @@ public static class PluginEdit
         var (file, local, _, _) = ids.DecodeAsRead(fid);
         return $"{local & 0xFFFFFF:X6}:{file}";
     }
+
+    /// <summary>The file and local ID a stored number names, with the ID as that file's own records have it.</summary>
+    internal static (string File, uint Local) DecodeFor(IdMap ids, uint number) =>
+        ids.DecodeAsRead(number) is var (file, local, _, _) ? (file, IdMap.Mask(local, file == ids.Self ? ids.SelfStyle : StyleOf(ids, file))) : default;
+
+    /// <summary>The same as a FormKey.</summary>
+    internal static FormKey KeyFor(IdMap ids, uint number) => DecodeFor(ids, number) is var (file, local) ? new(ModKey.FromFileName(file), local) : default;
+
+    /// <summary>The key the diff proof knows a record by.</summary>
+    internal static RecKey DiffKey(IdMap ids, uint formId) =>
+        ids.Decode(formId) is var (file, _, written) && file == null ? RecordIndex.PastEndKey(written, formId)
+        : DecodeFor(ids, formId) is var (name, local) && name == ids.Self ? new("", local) : new(name.ToLowerInvariant(), local);
 
     /// <summary>The records stored in this plugin that the user named: an EditorID, a FormKey (000800:MyMod.esm, own record
     /// or override) or a console FormID (8 hex digits; only the local part counts, and it names an own record, since the

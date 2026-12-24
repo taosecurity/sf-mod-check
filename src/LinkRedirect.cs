@@ -1,0 +1,329 @@
+// `edit --redirect <old>=<new>` (0.37.0): what links to one record links to another of the same type after it. Both records stay as they are.
+// Only links Mutagen reads are changed. RecordUses finds them, and also what looks like a link and isn't one to Mutagen: that stays,
+// with a WARNING that names the record, because the old record is still there and the link still works.
+// Problem is the second reader: it compares the two files raw, and asks Mutagen for every link of every record in both.
+// Design: NOTES.md, "0.37.0", "Step 15".
+using BuildKit;
+using Mutagen.Bethesda.Plugins;
+using Mutagen.Bethesda.Plugins.Binary.Parameters;
+using Mutagen.Bethesda.Plugins.Records;
+using Mutagen.Bethesda.Starfield;
+using SfModCheck.Conflict;
+
+namespace SfModCheck;
+
+/// <summary>One --redirect as given: the two records' names.</summary>
+public sealed record RedirectNames(string Old, string New)
+{
+    /// <summary>The option's value, or null and what is wrong with it.</summary>
+    public static RedirectNames? Parse(string value, out string error)
+    {
+        var parts = value.Split('=', StringSplitOptions.TrimEntries);
+        error = parts.Length == 2 && parts.All(p => p.Length > 0) ? ""
+            : $"{LinkRedirect.Option} takes <old>=<new> with one = in it, not \"{SafeText.OneLine(value)}\", for example: {LinkRedirect.Option} MyMod_OldSword=MyMod_NewSword.";
+        return error == "" ? new(parts[0], parts[1]) : null;
+    }
+
+    public override string ToString() => $"{Old}={New}";
+}
+
+/// <summary>A link to the old record that stays, for the report.</summary>
+public sealed record LeftLink(string Sig, string Name, string Target, string Field, string Why)
+{
+    public override string ToString() => $"{Name} still holds {Target} ({Field}): {Why}";
+}
+
+/// <summary>What --redirect changes.</summary>
+sealed class LinkRedirect
+{
+    public const string Option = "--redirect";
+    const string InTheKit = "; change it in the Creation Kit or xEdit if it has to follow";
+    /// <summary>The records other records stand under.</summary>
+    static readonly HashSet<string> Parents = ["CELL", "WRLD", "QUST", "DIAL"];
+    /// <summary>A location's lists of placed references and cells: persistent, unique, special and disabled ones, enable parents, encounter cells.</summary>
+    static readonly System.Text.RegularExpressions.Regex PlacedLists = new("^[ALR]C(PR|UN|SR|ID|EP|EC)$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>Whether a use says where the old record is, or what is in it: navmesh data, a worldspace's list of large objects (RNAM), a location's lists.</summary>
+    static bool SaysWhere(RecordUse use, string oldSig) => use.By.Sig is "NAVM" or "NAVI" || use is { By.Sig: "WRLD", Field: "RNAM" }
+        || use.By.Sig == "LCTN" && (oldSig is "CELL" or "WRLD" || LinkPlaces.Rewritten.InCell.Contains(oldSig)) && PlacedLists.IsMatch(use.Field ?? "");
+
+    sealed record Target(FormKey Key, string Sig, string? EditorId)
+    {
+        public string Shown => CopyRecords.Shown(Sig, EditorId, Key);
+    }
+
+    /// <param name="Number">the new record's number as the plugin stores it</param>
+    sealed record Pair(Target Old, Target New, uint Number);
+
+    readonly byte[] input;
+    readonly IdMap ids;
+    readonly List<RawRecord> records;
+    readonly Func<string, string?> masterPath;
+    readonly Func<string, Style?> masterStyle;
+    readonly List<Pair> pairs = [];
+    readonly Dictionary<long, List<(LinkPlaces.Place Place, FormKey Of, uint New)>> moved = [];
+    readonly HashSet<(FormKey By, FormKey Of)> stay = [];   // records whose links to an old one stay
+
+    public List<EditChange> Changes { get; } = [];
+    public List<LeftLink> Left { get; } = [];
+    /// <summary>How many links change, and in how many records.</summary>
+    public (int Links, int Records) Count => (moved.Values.Sum(m => m.Count), moved.Count);
+
+    LinkRedirect(byte[] input, IdMap ids, List<RawRecord> records, Func<string, string?> masterPath, Func<string, Style?> masterStyle) =>
+        (this.input, this.ids, this.records, this.masterPath, this.masterStyle) = (input, ids, records, masterPath, masterStyle);
+
+    string Self => SafeText.OneLine(ids.Self);
+
+    /// <summary>Finds both records of each redirect and the links that change. Throws EditRefusedException when one can't be done.</summary>
+    /// <param name="folders">where the plugin's masters are, the Data folder last</param>
+    public static LinkRedirect Plan(byte[] input, List<RawRecord> records, IdMap ids, IReadOnlyList<RedirectNames> names,
+        string inputPath, Func<string, string?> masterPath, Func<string, Style?> masterStyle, IReadOnlyList<string> folders)
+    {
+        var plan = new LinkRedirect(input, ids, records, masterPath, masterStyle);
+        MasterList.RefuseUnreadable(plan.Self, PluginEdit.Layout(input).Masters, masterPath);
+        foreach (var n in names) plan.Add(n);
+        plan.FindLinks(inputPath, folders);
+        return plan;
+    }
+
+    void Add(RedirectNames names)
+    {
+        var (old, now) = (Find(names.Old, isNew: false), Find(names.New, isNew: true));
+        if (old.Key == now.Key)
+            throw new EditRefusedException($"{Option} {SafeText.OneLine(names.ToString())} names one record twice, {old.Shown}.", "Name two records.");
+        if (old.Sig != now.Sig)
+            throw new EditRefusedException($"{old.Shown} and {now.Shown} have different types, and a link made for one type can't be relied on to take the other.", $"Name a new record of the type {old.Sig}.");
+        if (old.Sig is "NAVM" or "INFO")
+            throw new EditRefusedException($"{old.Shown} is a {(old.Sig == "NAVM" ? "navmesh, and links to one say where it is" : "dialogue line, and links to one say where it stands in its topic")}, so they can't go to another.", "Change them in the Creation Kit.");
+        foreach (var key in new[] { old, now })
+            if (pairs.Find(p => p.Old.Key == key.Key || p.New.Key == old.Key) is { } other)
+                throw new EditRefusedException($"{key.Shown} is in two {Option} options of one run ({other.Old.Shown} to {other.New.Shown} is the other), so it isn't clear where its links should go.",
+                    "Run edit once for the first, then again on the new file for the second.");
+        // as the plugin stores it: a light plugin can write its own records in two ways
+        var number = records.Where(r => PluginEdit.KeyFor(ids, r.FormId) == now.Key).Select(r => (uint?)r.FormId).FirstOrDefault()
+            ?? PluginEdit.Encode(ids, now.Key.ModKey.FileName, now.Key.ID, PluginEdit.StyleOf(ids, now.Key.ModKey.FileName))!.Value;
+        pairs.Add(new(old, now, number));
+    }
+
+    /// <summary>The record a name means: one the plugin holds, or one of a master's.</summary>
+    Target Find(string name, bool isNew)
+    {
+        var hits = PluginEdit.Named(input, records, ids, ids.Self, name, Option, out var what);
+        Target? found = null;
+        if (hits.Count > 0)
+        {
+            if (hits.Count > 1) throw Several(what, hits.Select(r => PluginEdit.KeyFor(ids, r.FormId)));
+            found = new(PluginEdit.KeyFor(ids, hits[0].FormId), hits[0].Sig, EditorId(hits[0]));
+        }
+        else if (FindCommand.ForcedEditorId(name) == null && FormKey.TryFactory(name, out var key))
+        {
+            var file = key.ModKey.FileName.String;
+            if (!file.Equals(ids.Self, StringComparison.OrdinalIgnoreCase))
+            {
+                RefuseNoMaster(key, isNew);
+                var its = RecordIndex.FindOwn(masterPath(file)!, m => masterPath(m) is { } p ? RawHeader.Read(p) : null, new Dictionary<uint, RecordIndex.Want> { [key.ID] = RecordIndex.Want.EditorId }, out _);
+                if (its?.TryGetValue(key.ID, out var rec) == true) found = new(key, rec.Sig, rec.EditorId);
+            }
+        }
+        else if (what.StartsWith("EditorID ", StringComparison.Ordinal))
+        {
+            var inMasters = InMasters(FindCommand.ForcedEditorId(name) ?? name.Trim());
+            if (inMasters.Count > 1) throw Several(what, inMasters.Select(r => r.Key));
+            if (inMasters.Count == 1) RefuseNoMaster((found = inMasters[0]).Key, isNew);
+        }
+        return found ?? throw new EditRefusedException($"neither {Self} nor a master of it holds {what}.",
+            what.StartsWith("console", StringComparison.Ordinal) ? "A console FormID names only the plugin's own records here: name a master's record by its FormKey (six hex digits, a colon and the plugin's file name) or its EditorID."
+            : $"Check the name with `sf-mod-check find <record>`.{(isNew ? $" A record of another plugin needs that plugin as a master first ({MasterList.Add} in an earlier run)." : "")}");
+    }
+
+    static EditRefusedException Several(string what, IEnumerable<FormKey> keys) =>
+        new($"{what} names more than one record ({string.Join(", ", keys.Take(5).Select(k => SafeText.OneLine(k.ToString())))}).", "Name the record by its FormKey (six hex digits, a colon and the plugin's file name).");
+
+    void RefuseNoMaster(FormKey key, bool isNew)
+    {
+        var file = key.ModKey.FileName.String;
+        if (new[] { Style.Full, Style.Medium, Style.Light }.Any(s => ids.List(s).Contains(file, StringComparer.OrdinalIgnoreCase))) return;
+        var shown = SafeText.OneLine(file);
+        throw new EditRefusedException($"{shown} isn't a master of {Self}, so {(isNew ? "nothing in it can link to" : "nothing in it links to")} {SafeText.OneLine(key.ToString())}.",
+            isNew ? $"Run edit with {MasterList.Add} {shown} first, then again on the new file with {Option}." : "Check the FormKey.");
+    }
+
+    string? EditorId(RawRecord r) => RecordIndex.EditorId(PluginEdit.Body(input, r)) is { Length: > 0 } name ? name : null;
+
+    /// <summary>The masters' records with an EditorID, each once.</summary>
+    List<Target> InMasters(string name)
+    {
+        var found = new List<Target>();
+        foreach (var master in new[] { Style.Full, Style.Medium, Style.Light }.SelectMany(ids.List))
+        {
+            var path = masterPath(master)!;
+            if (!EditorIds.Of(path).Contains(name.ToLowerInvariant())) continue;
+            var head = RawHeader.Read(path)!;
+            var its = new IdMap(master, head.Style, head.Masters.Select(m => (m, masterStyle(m) ?? Style.Full)));
+            using var f = new RawFile(path);
+            new RawWalker(f, deep: false, (_, _, _) => { })
+            {
+                OnRecord = r =>
+                {
+                    var body = f.Span(r.Offset + 24, (int)r.Size);
+                    if ((r.Flags & Flags.Compressed) != 0) body = Subrecords.Decompress(body, out _);
+                    if (RecordIndex.EditorId(body) is { } edid && edid.Equals(name, StringComparison.OrdinalIgnoreCase)) found.Add(new(PluginEdit.KeyFor(its, r.FormId), r.Sig, edid));
+                },
+            }.Walk();
+        }
+        return found.DistinctBy(t => t.Key).ToList();
+    }
+
+    void FindLinks(string inputPath, IReadOnlyList<string> folders)
+    {
+        var byOld = pairs.ToDictionary(p => p.Old.Key);
+        var uses = new RecordUses(input, ids, records, byOld.ToDictionary(p => p.Key, p => (p.Value.Old.Sig, p.Value.Old.EditorId)));
+        uses.Find(records, inputPath, folders, "a record to redirect");
+        var under = Under(byOld);
+        var inside = pairs.ToDictionary(p => p.Old.Key, _ => 0);   // links that stay in the old record and in what belongs to it
+        var changes = pairs.ToDictionary(p => p.Old.Key, _ => new List<EditChange>());
+        foreach (var g in uses.Uses.GroupBy(u => (u.By.Offset, u.Of)))
+        {
+            var (by, pair) = (g.First().By, byOld[g.Key.Of]);
+            var key = PluginEdit.KeyFor(ids, by.FormId);
+            if (key == pair.Old.Key || under.Contains((by.Offset, pair.Old.Key)))
+            {
+                inside[pair.Old.Key] += g.Count();
+                stay.Add((key, pair.Old.Key));
+                Log.Write($"edit: redirect: {g.Count()} links to {pair.Old.Shown} stay in {Shown(by)}, which it is or which belongs to it");
+                continue;
+            }
+            var whole = g.Any(u => SaysWhere(u, pair.Old.Sig)) ? "this says where things are placed, so edit leaves it alone" + InTheKit
+                : key == pair.New.Key ? "this is the new record itself, and it would link to itself" + InTheKit
+                : g.Any(u => u.Kind == UseKind.Unsure) ? "edit can't tell which of its bytes are the link" + InTheKit : null;
+            if (whole != null) stay.Add((key, pair.Old.Key));
+            foreach (var f in g.GroupBy(u => (u.Field, Why: whole ?? u.Kind switch
+                     {
+                         UseKind.Link => null,
+                         UseKind.Name => "this names the record by its EditorID and not by a link" + InTheKit,
+                         _ => "Mutagen doesn't read this as a link, so edit leaves it alone" + InTheKit,
+                     })))
+            {
+                if (f.Key.Why != null)
+                {
+                    Left.Add(new(by.Sig, Shown(by), pair.Old.Shown, SafeText.OneLine(f.Key.Field ?? "its place isn't known"), f.Key.Why));
+                    continue;
+                }
+                if (!moved.TryGetValue(by.Offset, out var its)) moved[by.Offset] = its = [];
+                its.AddRange(f.Select(u => (u.Place, u.Of, pair.Number)));
+                int n = f.Count();
+                changes[pair.Old.Key].Add(new(Option[2..], key.ToString(), $"{Shown(by)} ({SafeText.OneLine(f.Key.Field)}, {n} link{(n == 1 ? "" : "s")})")
+                    { Redirected = (by.Sig, EditorId(by), f.Key.Field!, n, pair.Old.Key.ToString(), pair.New.Key.ToString()) });
+            }
+        }
+        foreach (var (by, field, at, of) in uses.Unread(masterStyle))
+            Left.Add(new(by.Sig, Shown(by), byOld[of].Old.Shown, $"{SafeText.OneLine(field)} at byte {at}", "it may be a link, in bytes sf-mod-check can't read; look at it in xEdit"));
+
+        const string Elsewhere = "`sf-mod-check find <record> --refs` lists the links in other plugins, and `sf-mod-check copy` brings a master's record into this one";
+        foreach (var p in pairs)
+        {
+            var (its, kept) = (changes[p.Old.Key], inside[p.Old.Key]);
+            var left = Left.Where(l => l.Target == p.Old.Shown).ToList();
+            var staying = kept == 0 ? "" : $"{kept} link{(kept == 1 ? " stays" : "s stay")} in {p.Old.Sig} {(p.Old.EditorId is { } name ? SafeText.OneLine(name) : p.Old.Key.ToString())} itself or in what belongs to it";
+            if (its.Count == 0)
+                throw new EditRefusedException(kept + left.Count == 0 ? $"nothing in {Self} links to {p.Old.Shown}."
+                    : $"{Self} has no link to {p.Old.Shown} that can be redirected: {string.Join("; ", left.Take(3).Select(l => l.ToString()).Prepend(staying).Where(t => t != ""))}{(left.Count > 3 ? $"; and {left.Count - 3} more" : "")}.",
+                    $"Leave out this {Option}. {Elsewhere}.");
+            int links = its.Sum(c => c.Redirected!.Value.Links), by = its.Select(c => c.Record).Distinct().Count();
+            Changes.Add(new(Option[2..], p.Old.Key.ToString(), $"{p.Old.Shown} -> {p.New.Shown}: {links} link{(links == 1 ? "" : "s")} in {by} record{(by == 1 ? "" : "s")} changed{(staying == "" ? "" : "; " + staying)}"
+                + (p == pairs[^1] ? $". Only this plugin's records are changed: {Elsewhere}" : "")));
+        }
+        Changes.AddRange(pairs.SelectMany(p => changes[p.Old.Key]));
+        Log.Write($"edit: redirect: {Count.Links} links in {Count.Records} records change, {Left.Count} places stay with a warning");
+    }
+
+    string Shown(RawRecord r) => CopyRecords.Shown(r.Sig, EditorId(r), PluginEdit.KeyFor(ids, r.FormId));
+
+    /// <summary>The records that stand under an old one: a topic names its quest, for example, and stays in its group.</summary>
+    HashSet<(long By, FormKey Of)> Under(Dictionary<FormKey, Pair> byOld)
+    {
+        var under = new HashSet<(long, FormKey)>();
+        if (!pairs.Any(p => Parents.Contains(p.Old.Sig))) return under;
+        using var f = new RawFile(input, ids.Self);
+        var walker = new RawWalker(f, deep: false, (_, _, _) => { });
+        walker.OnRecord = r =>
+        {
+            foreach (var g in walker.CurrentGroups)
+                if (PluginEdit.ChildGroups.Contains(g.Type) && PluginEdit.KeyFor(ids, g.Label) is var parent && byOld.ContainsKey(parent)) under.Add((r.Offset, parent));
+        };
+        walker.Walk();
+        return under;
+    }
+
+    /// <summary>A record's fields with its new links; null when none changes.</summary>
+    public PluginEdit.RecordChange? Change(RawRecord rec) =>
+        moved.TryGetValue(rec.Offset, out var its) ? new(rec.FormId, body => CopyRecords.Renumber(body, its.Select(m => (m.Place, m.New)).ToList(), null, null)) : null;
+
+    /// <summary>Tells the diff proof which records change. Problem then reads them again.</summary>
+    public DiffAllowance Allow(DiffAllowance allow)
+    {
+        foreach (var r in records.Where(r => moved.ContainsKey(r.Offset))) allow.Changed[PluginEdit.DiffKey(ids, r.FormId)] = "with redirected links";
+        return allow;
+    }
+
+    /// <summary>What is wrong with the new file, or null: each changed record must have the new number at exactly the planned places and be the same
+    /// otherwise, and Mutagen must read no link to an old record but those that were left, and each other link and value as before.</summary>
+    /// <param name="file">the new file, under the input's name</param>
+    /// <param name="edited">fields that other edits of the run change; the diff proof looks at those</param>
+    public string? Problem(string file, IReadOnlyList<TextTarget> edited)
+    {
+        var now = File.ReadAllBytes(file);
+        var made = PluginEdit.Layout(now).Records.ToLookup(r => (r.Sig, r.FormId));
+        var recode = new IdRecode(ids, ids, f => f == ids.Self ? ids.SelfStyle : PluginEdit.StyleOf(ids, f), pairs.ToDictionary(p => (p.Old.Key.ModKey.FileName.String.ToLowerInvariant(), p.Old.Key.ID), p => p.Number));
+        foreach (var rec in records.Where(r => moved.ContainsKey(r.Offset)))
+        {
+            var shown = Shown(rec);
+            if (made[(rec.Sig, rec.FormId)].ToList() is not [var r]) return $"{shown} isn't in the new file once";
+            if (!input.AsSpan((int)rec.Offset + 8, 16).SequenceEqual(now.AsSpan((int)r.Offset + 8, 16))) return $"{shown}'s record header changed";
+            var (a, b) = (Subrecords.Parse(PluginEdit.Body(input, rec), out _), Subrecords.Parse(PluginEdit.Body(now, r), out _));
+            if (a.Count != b.Count) return $"{shown} has {b.Count} fields, not {a.Count}";
+            var seen = new Dictionary<string, int>();
+            for (int i = 0; i < a.Count; i++)
+            {
+                int nth = seen[a[i].Type] = seen.GetValueOrDefault(a[i].Type, -1) + 1;
+                if (edited.Any(t => t.OutFormId == rec.FormId && t.Field == a[i].Type && t.Index == nth)) continue;
+                if (a[i].Type != b[i].Type || !CleanRenumber.OnlyRenumbered(a[i].Data, b[i].Data, recode)) return $"{shown}'s {SafeText.OneLine(a[i].Type)} field changed in more than its links to a redirected record";
+            }
+            var fields = b.Where(f => f.Type != "EDID").ToList();
+            foreach (var (place, _, number) in moved[rec.Offset])
+                if (LinkPlaces.U32(fields[place.Field].Data, place.At) != number) return $"{shown}'s {SafeText.OneLine(fields[place.Field].Type)} field doesn't link to the new record";
+        }
+
+        // the same through Mutagen, which knows nothing of the places
+        var read = new BinaryReadParameters { MasterFlagsLookup = PluginEdit.MutagenStyles(PluginEdit.Layout(input).Masters, masterStyle) };
+        IStarfieldModDisposableGetter Open(byte[] bytes) => StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(bytes, writable: false), StarfieldRelease.Starfield, ModKey.FromFileName(ids.Self), read);
+        using var was = Open(input);
+        using var has = Open(now);
+        var maps = records.Where(r => moved.ContainsKey(r.Offset)).ToDictionary(r => PluginEdit.KeyFor(ids, r.FormId),
+            r => moved[r.Offset].Select(m => m.Of).Distinct().ToDictionary(k => k, k => pairs.First(p => p.Old.Key == k).New.Key));
+        var before = was.EnumerateMajorRecords().Where(r => maps.ContainsKey(r.FormKey)).ToDictionary(r => r.FormKey);
+        int checkedLinks = 0;
+        foreach (var r in has.EnumerateMajorRecords())
+        {
+            List<FormKey> links;
+            static List<FormKey> Links(IMajorRecordGetter r) => r.EnumerateFormLinks(iterateNestedRecords: false).Select(l => l.FormKey).ToList();
+            try { links = Links(r); }
+            catch (Exception e) when (Fatal.Recoverable(e) && !maps.ContainsKey(r.FormKey))
+            {
+                Log.Write($"edit: redirect: the links of {r.FormKey} can't be listed, and it didn't change: {SafeText.OneLine(e.Message)}");
+                continue;
+            }
+            checkedLinks += links.Count;
+            var name = $"{r.GetType().Name.Replace("BinaryOverlay", "")} {SafeText.OneLine(r.EditorID)} [{SafeText.OneLine(r.FormKey.ToString())}]";
+            if (pairs.Find(p => links.Contains(p.Old.Key) && !stay.Contains((r.FormKey, p.Old.Key))) is { } missed) return $"{name} still links to {missed.Old.Shown}";
+            if (!maps.TryGetValue(r.FormKey, out var map)) continue;
+            if (!before.Remove(r.FormKey, out var old)) return $"Mutagen doesn't find {name} in the input";
+            if (!Links(old).Select(k => map.GetValueOrDefault(k, k)).SequenceEqual(links)) return $"{name} links to other records than planned";
+            var texts = edited.Where(t => PluginEdit.KeyFor(ids, t.OutFormId) == r.FormKey).Select(EditProof.MutagenName).ToList();
+            if (DiffFields.Differ(old, r, DeepCompare.DiffWith(map)).Except(texts).ToList() is { Count: > 0 } other) return $"{name} reads otherwise in {string.Join(", ", other)}";
+        }
+        if (before.Count > 0) return $"Mutagen doesn't find {before.Keys.First()} in the new file";
+        Log.Write($"edit: redirect: second reader: {moved.Count} records and {checkedLinks} links of the new file are right");
+        return null;
+    }
+}

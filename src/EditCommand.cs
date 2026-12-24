@@ -28,7 +28,7 @@ public sealed class EditOutcome
     public List<string> Warnings { get; init; } = [];
     /// <summary>Every warning of the run.</summary>
     public IEnumerable<string> AllWarnings =>
-        [.. Warnings, .. Edit.Links.Select(l => l.ToString()), .. Edit.IdWarnings, .. Edit.Removal?.LossWarning() is { } loss ? [loss] : Array.Empty<string>(), .. Edit.Removal?.Unread.Select(u => u.ToString()) ?? []];
+        [.. Warnings, .. Edit.Links.Select(l => l.ToString()), .. Edit.IdWarnings, .. Edit.Removal?.LossWarning() is { } loss ? [loss] : Array.Empty<string>(), .. Edit.Removal?.Unread.Select(u => u.ToString()) ?? [], .. Edit.Redirect?.Left.Select(l => l.ToString()) ?? []];
     /// <summary>The first proof that failed, or null.</summary>
     public ProofResult? Failed => Proof.FirstOrDefault(p => !p.Passed);
 }
@@ -88,14 +88,14 @@ public sealed class DiffAllowance
     /// <summary>What the messages call a change ("edit" or "fix"), as in "no edit touches it".</summary>
     public string Word { get; init; } = "edit";
 
-    /// <summary>edit's rules: --set-light, --drop-master, the --set-text targets, the new EditorIDs, the records of --remove, the new master list and the new IDs.</summary>
+    /// <summary>edit's rules: --set-light, --drop-master, the --set-text targets, the new EditorIDs, the records of --remove, the new master list, the new IDs and the links of --redirect.</summary>
     public static DiffAllowance ForEdit(EditPlan plan, EditResult result)
     {
         var a = new DiffAllowance { SetLight = plan.SetLight, Texts = result.Texts, HeaderCounts = result.Removal != null || result.Masters?.NewNextId != null, NewIds = result.Masters?.NewIds, NextId = result.Masters?.NewNextId, InteriorsRemoved = result.Removal?.TakesInteriors == true,
-            NumbersMoved = result.Masters?.Moves == true, MasterOrder = result.Masters?.NewMasters, ReproveChanged = result.Masters == null ? null : (_, _, _) => null };
+            NumbersMoved = result.Masters?.Moves == true, MasterOrder = result.Masters?.NewMasters, ReproveChanged = result.Redirect is { } redirect ? (_, file, _) => redirect.Problem(file, result.Texts) : result.Masters == null ? null : (_, _, _) => null };
         foreach (var r in result.Removal?.Removed ?? []) a.Removed[result.Removal!.DiffKey(r.Rec)] = RecordRemoval.Option;
         if (plan.DropMaster != null) a.MastersRemoved.Add(plan.DropMaster);
-        return result.Masters?.Allow(a) ?? a;
+        return result.Masters?.Allow(a) ?? result.Redirect?.Allow(a) ?? a;
     }
 }
 
@@ -279,6 +279,9 @@ public static class EditProof
         }
     }
 
+    /// <summary>What Mutagen calls the field of a target.</summary>
+    internal static string MutagenName(TextTarget t) => t.Field switch { "EDID" => "EditorID", "NAM1" => "Responses", "TIFL" => "TopicInfoList", "TIFC" => "TIFC", _ => "Description" };
+
     static string Shown(RecKey k, RecInfo r, string self) =>
         $"{r.Sig} {(r.EditorId is { Length: > 0 } e ? SafeText.OneLine(e) + " " : "")}[{k.Local:X6}:{(k.Own ? self : k.File)}]";
 
@@ -343,7 +346,7 @@ public static class EditProof
             {
                 seen.Add(c.Key);
                 if (c.NotCompared != null) return new("diff", false, $"{Shown(c.Key, c.New, self)}: {c.NotCompared}");
-                var allowed = t.Select(x => x.Field switch { "EDID" => "EditorID", "NAM1" => "Responses", "TIFL" => "TopicInfoList", "TIFC" => "TIFC", _ => "Description" }).ToList();
+                var allowed = t.Select(MutagenName).ToList();
                 if (c.Fields.FirstOrDefault(f => !allowed.Contains(f)) is { } other)
                     return new("diff", false, $"{Shown(c.Key, c.New, self)} changed in {other}, not only its {(allowed is ["EditorID"] ? "EditorID" : allowed.Contains("TIFC") ? "list of lines" : "text")}");
                 if (RawTextProblem(oldBytes, c.Old, newBytes, c.New, t, allow.Renumbering) is { } why)
@@ -362,7 +365,7 @@ public static class EditProof
             if (seen.Contains(key)) continue;
             if (!newIx.Records.TryGetValue(key, out var n) || !oldIx.Records.TryGetValue(key, out var o))
                 return new("diff", false, $"the {(t[0].Field == "EDID" ? "renamed record" : "--set-text target")} {t[0].Sig} {t[0].OutFormId:X8} isn't in the new file");
-            if (RawTextProblem(oldBytes, o, newBytes, n, t, allow.Renumbering) is { } why)
+            if (RawTextProblem(oldBytes, o, newBytes, n, t, allow.Renumbering || allow.Changed.ContainsKey(key)) is { } why)
                 return new("diff", false, $"{Shown(key, n, self)}: {why}");
         }
         if (allow.Changed.Keys.FirstOrDefault(k => !seenChanged.Contains(k)) is { File: not null } same)

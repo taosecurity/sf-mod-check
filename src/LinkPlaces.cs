@@ -224,7 +224,7 @@ static class LinkPlaces
     /// <param name="withLinks">whether Both.Listed is filled (patch doesn't need it)</param>
     internal sealed class Rewritten(Source source, GameData game, IReadOnlyList<string> order, string work, string command, bool withLinks)
     {
-        static readonly HashSet<string> InCell = ["REFR", "ACHR", "NAVM", "PGRE", "PHZD", "PMIS", "PARW", "PBAR", "PBEA", "PCON", "PFLA"];
+        internal static readonly HashSet<string> InCell = ["REFR", "ACHR", "NAVM", "PGRE", "PHZD", "PMIS", "PARW", "PBAR", "PBEA", "PCON", "PFLA"];
         static readonly HashSet<string> InQuest = ["DIAL", "SCEN", "DLBR"];
         int folders;
 
