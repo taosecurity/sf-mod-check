@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.37.0 (unreleased)
+## 0.37.0 (2026-12-24)
 
 A new command, `copy`, that puts records into a new plugin; ten new things `edit` can do; translation tables; a check of script property values; and fixes for links that Mutagen, the library sf-mod-check writes with, misreads or doesn't list.
 
