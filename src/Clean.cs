@@ -201,6 +201,8 @@ public sealed class MasterFix
     public required byte[] Output { get; set; }
     public List<string> Dropped { get; } = [];
     public List<(string Master, string Why)> Kept { get; } = [];
+    /// <summary>The kept ones that nothing in the plugin names, but whose changes it undoes (0.37.1, Clean.Undone).</summary>
+    public List<(string Master, string Why)> Undone { get; } = [];
     /// <summary>A stored FormID of the input as the output stores it, through every drop in turn (null when nothing was
     /// dropped). The proofs use it to match the input's gap and check messages to the output's.</summary>
     public Func<uint, uint>? Remap { get; set; }
@@ -241,10 +243,7 @@ public static class Clean
                     var hidden = result.Unreadable.Select(u => u.FormKey).ToHashSet(StringComparer.Ordinal);
                     var seen = new HashSet<FormKey>();
                     var overrides = mod.EnumerateMajorRecords().Where(r => r.FormKey.ModKey != self && seen.Add(r.FormKey) && !hidden.Contains(r.FormKey.ToString())).Cast<IMajorRecordGetter>().ToList();
-                    var (found, notCompared) = Overrides.FindItms(mod, overrides, masters.LinkCache, () => ItmFields.Sources(masters, (pathOf, styles) =>
-                        new(selfName, () => new RawFile(cur, selfName), style, masterNames, SeparatedMasterPackage.Factory(GameRelease.Starfield, self,
-                            style switch { Style.Light => MasterStyle.Small, Style.Medium => MasterStyle.Medium, _ => MasterStyle.Full },
-                            new MasterReferenceCollection(self, mod.MasterReferences), styles), pathOf)));
+                    var (found, notCompared) = Itms(cur, mod, overrides, masters, masters);
                     result.NotCompared = notCompared;
                     itms = found.Select(r => (r.FormKey.ToString(), r.EditorID, (r.FormKey.ModKey.FileName.String.ToLowerInvariant(), r.FormKey.ID))).ToList();
                     break;
@@ -281,6 +280,17 @@ public static class Clean
         }
         result.Output = cur;
         return result;
+    }
+
+    /// <summary>Overrides.FindItms for a plugin in memory (bytes, and mod read from them), against the masters open in against: all of the plugin's, or fewer (Undone).</summary>
+    static (List<IMajorRecordGetter> Itms, int NotCompared) Itms(byte[] bytes, IStarfieldModGetter mod, List<IMajorRecordGetter> overrides, MasterSet all, MasterSet against)
+    {
+        var (self, name) = (mod.ModKey, mod.ModKey.FileName.String);
+        var (style, masterNames, _, _) = PluginEdit.Layout(bytes);
+        return Overrides.FindItms(mod, overrides, against.LinkCache, () => ItmFields.Sources(against, (pathOf, _) =>
+            new(name, () => new RawFile(bytes, name), style, masterNames, SeparatedMasterPackage.Factory(GameRelease.Starfield, self,
+                style switch { Style.Light => MasterStyle.Small, Style.Medium => MasterStyle.Medium, _ => MasterStyle.Full },
+                new MasterReferenceCollection(self, mod.MasterReferences), all.ReadParams().MasterFlagsLookup!), pathOf)));
     }
 
     /// <summary>Every raw record of a plugin by the FormKey Mutagen gives it: (file, local ID masked to that file's style).</summary>
@@ -467,8 +477,9 @@ public static class Clean
     /// again (the first one finds the input's bytes, so it takes the use check's result). The first use check stops at the
     /// first raw use when Mutagen finds none (EditPlan.StopAtFirstUse): the master is kept either way, and the drops still run the full check. selfName is the plugin's file name; masters
     /// must be able to locate every master. unreadable (the ITM passes' Unreadable count) above 0 keeps every master:
-    /// the use check can't tell links from other values in a record Mutagen can't read, and a drop renumbers them.</summary>
-    public static MasterFix DropUnusedMasters(byte[] input, string selfName, MasterSet masters, int unreadable = 0)
+    /// the use check can't tell links from other values in a record Mutagen can't read, and a drop renumbers them.
+    /// A master whose changes the plugin undoes is kept too (0.37.1, Undone). stringsFrom: as in RemoveItms.</summary>
+    public static MasterFix DropUnusedMasters(byte[] input, string selfName, MasterSet masters, int unreadable = 0, string? stringsFrom = null)
     {
         var result = new MasterFix { Output = input };
         var StyleOf = Styles(masters);
@@ -537,6 +548,14 @@ public static class Clean
                     Log.Write($"clean: masters: {m} is kept: {e.Reason}");
                 }
             }
+            foreach (var (m, why) in Undone(input, selfName, masters, names, unused, Required, stringsFrom))
+            {
+                used.Add(m);
+                unused.Remove(m);
+                result.Kept.Add((m, why));
+                result.Undone.Add((m, why));
+                Log.Write($"clean: masters: {m} is kept: {why}");
+            }
             var required = Required(used);
             foreach (var m in names.Where(n => !used.Contains(n) && required.Contains(n)))
             {
@@ -577,6 +596,68 @@ public static class Clean
         }
         if (result.Dropped.Count == 0) Log.Write($"clean: masters: none of {names.Count} dropped");
         return result;
+    }
+
+    /// <summary>0.37.1: the unused masters fix 3 must keep, with why. An override that equals the base game's version undoes a later
+    /// master's change; without that master it would equal its master version, an ITM. For each such record the master
+    /// whose version wins stays. Only records that a master about to go also holds are compared, so most plugins cost
+    /// a walk of the unused masters. required gives every master of the masters it is given.</summary>
+    static List<(string Master, string Why)> Undone(byte[] input, string selfName, MasterSet masters, List<string> names, List<string> unused, Func<IEnumerable<string>, HashSet<string>> required, string? stringsFrom)
+    {
+        var result = new List<(string, string)>();
+        var going = unused.ToList();
+        var StyleOf = Styles(masters);
+        var (style, masterNames, _, records) = PluginEdit.Layout(input);
+        var raw = RawByKey(selfName, style, masterNames, records, StyleOf);
+        var held = new Dictionary<string, HashSet<(string, uint)>>(StringComparer.OrdinalIgnoreCase);
+        // the plugin's records that a master overrides as well
+        HashSet<(string, uint)> Held(string master)
+        {
+            if (held.TryGetValue(master, out var keys)) return keys;
+            held[master] = keys = [];
+            if (masters.Locate(master) is not { } path || RawHeader.Read(path) is not { Masters.Count: > 0 }) return keys;
+            PluginEdit.WalkMaster(master, path, m => StyleOf(m), (ids, _, r) =>
+            {
+                var d = ids.Decode(r.FormId);
+                if (d.File == null || d.File == master) return;
+                var key = (d.File.ToLowerInvariant(), IdMap.Mask(d.Local, StyleOf(d.File)));
+                if (raw.ContainsKey(key)) keys.Add(key);
+            });
+            return keys;
+        }
+        while (true)
+        {
+            var staying = names.Except(going, StringComparer.OrdinalIgnoreCase).ToList();
+            var stay = required(staying);
+            stay.UnionWith(staying);
+            going.RemoveAll(stay.Contains);
+            // what the drops take away, a dropped master's own masters included, the last to load first
+            var gone = required(going);
+            gone.UnionWith(going);
+            gone.ExceptWith(stay);
+            var last = masters.LoadOrder.Select(m => m.ModKey.FileName.String).Where(gone.Contains).Reverse().ToList();
+            if (last.All(m => Held(m).Count == 0)) return result;
+
+            using var left = DataFolder.MastersFrom(masters);
+            foreach (var m in staying) left.TryOpen(m);
+            using var view = new BytesView(input, selfName, masters.ReadParams(), stringsFrom);
+            static (string, uint) Key(IMajorRecordGetter r) => (r.FormKey.ModKey.FileName.String.ToLowerInvariant(), r.FormKey.ID);
+            var seen = new HashSet<FormKey>();
+            var overrides = view.Mod.EnumerateMajorRecords().Where(r => last.Any(m => Held(m).Contains(Key(r))) && seen.Add(r.FormKey)).Cast<IMajorRecordGetter>().ToList();
+            var itms = Itms(input, view.Mod, overrides, masters, left).Itms;
+            if (itms.Count == 0) return result;
+            foreach (var of in itms.GroupBy(r => last.First(m => Held(m).Contains(Key(r)))).ToList())
+            {
+                // a master the plugin doesn't list itself comes with one that it does
+                var keep = going.Contains(of.Key, StringComparer.OrdinalIgnoreCase) ? of.Key : going.LastOrDefault(m => required([m]).Contains(of.Key));
+                if (keep == null) continue;   // it stays already, with one kept for another record
+                going.RemoveAll(m => m.Equals(keep, StringComparison.OrdinalIgnoreCase));
+                var r = of.First();
+                var eg = $"{(string.IsNullOrEmpty(r.EditorID) ? "" : SafeText.OneLine(r.EditorID) + " ")}[{SafeText.OneLine(r.FormKey.ToString())}]";
+                result.Add((keep, of.Count() == 1 ? $"the plugin undoes its change to {eg}, and without this master that record would be an ITM"
+                    : $"the plugin undoes its changes to {of.Count()} records, e.g. {eg}, and without this master they would be ITMs"));
+            }
+        }
     }
 
     /// <summary>Fix 4, the header (NOTES "(f)" Fix order, "(b)" Our rule): HEDR's record count becomes the records plus

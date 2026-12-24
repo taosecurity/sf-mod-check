@@ -557,7 +557,7 @@ public static class CleanCommand
             itm.Partly = SfModCheck.Clean.PartlyReadIn(itm.Output, name, set, itm.Masked);
             SfModCheck.Clean.SettleUndeleted(udr, itm);
             var head = SfModCheck.Clean.FixHeader(bytes, itm.Output, name, set);
-            var mast = SfModCheck.Clean.DropUnusedMasters(head.Output, name, set, itm.Unreadable.Count);
+            var mast = SfModCheck.Clean.DropUnusedMasters(head.Output, name, set, itm.Unreadable.Count, stringsFrom: readFrom);
             run.Udr = udr; run.Restore = restore; run.Noise = noise; run.Itm = itm; run.Masters = mast; run.Header = head;
             run.Light = CleanReports.JudgeLight(mast.Output, name, SfModCheck.Clean.Styles(set));
             run.Recommended = CleanReports.Recommend(restore, noise);
@@ -845,7 +845,10 @@ public static class CleanCommand
         if (r.Itm is { Unreadable.Count: > 0 } ui) yield return $"  {UnreadableText(ui.Unreadable)}";
         if (r.Itm is { Partly.Count: > 0 } pi) yield return $"  {PartlyText(pi.Partly)}";
         if (r.Masters is { } m)
+        {
             yield return $"  masters dropped: {(m.Dropped.Count == 0 ? "none" : string.Join(", ", m.Dropped.Select(SafeText.OneLine)))}";
+            foreach (var (master, why) in m.Undone) yield return $"  master kept: {SafeText.OneLine(master)}: {why}";
+        }
         if (r.Header is { } h)
         {
             var parts = new List<string>();

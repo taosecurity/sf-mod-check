@@ -322,7 +322,8 @@ public sealed class CleanReport
             yield return Fix("Masters no longer used",
                 "a master is a plugin this one needs to be installed. After cleaning, some masters may not be used by any record.",
                 "an unused master still has to be installed and loaded, so it costs a requirement and a plugin slot for nothing.",
-                [m.Dropped.Count == 0 ? "no master was dropped; every master is still used." : $"{N(m.Dropped.Count, "master was", "masters were")} dropped: {Join(m.Dropped.Select(x => C(x)))}."]);
+                [m.Dropped.Count == 0 ? m.Undone.Count > 0 ? "no master was dropped." : "no master was dropped; every master is still used." : $"{N(m.Dropped.Count, "master was", "masters were")} dropped: {Join(m.Dropped.Select(x => C(x)))}.",
+                 .. m.Undone.Select(x => $"{C(x.Master)} was kept: {x.Why}.")]);
         if (r.Header is { } h)
         {
             var parts = new List<string>();
@@ -683,6 +684,7 @@ public sealed class CleanReport
                     partlyRead = i.Partly.Select(x => new { sig = x.Sig, formKey = x.FormKey.ToString(), editorId = x.EditorId, fields = x.Fields, why = x.Why }),
                 } : null,
                 mastersDropped = r.Masters?.Dropped,
+                mastersKept = r.Masters?.Undone.Select(x => new { master = x.Master, why = x.Why }),
                 header = r.Header is { } h ? new { hedrBefore = h.CountBefore, hedrAfter = h.CountAfter, nextIdBefore = h.NextBefore, nextIdAfter = h.NextAfter, onamRemoved = h.OnamRemoved.Count, tnamRemoved = h.TnamRemoved } : null,
                 proofs = r.Proof?.Proof.Select(p => new { name = p.Name, passed = p.Passed, reason = p.Reason }),
                 givesBack = r.GivesBack is { } g ? new

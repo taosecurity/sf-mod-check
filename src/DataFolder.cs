@@ -201,7 +201,7 @@ public static class DataFolder
     public static MasterSet MastersFor(string pluginDir, IEnumerable<string>? extraDirs = null) => new(pluginDir, extraDirs);
 
     /// <summary>A set with its own masters only, whose open copies come from pool (a MastersFor set over the same
-    /// folders); the pool must stay open while the set is used.</summary>
+    /// folders, or a set over one: then that set's pool is used); the pool must stay open while the set is used.</summary>
     public static MasterSet MastersFrom(MasterSet pool) => new(pool);
 }
 
@@ -230,8 +230,7 @@ public sealed class MasterSet : IDisposable
     /// <summary>A set over a pool: the same folders as the pool, its own masters only.</summary>
     internal MasterSet(MasterSet pool)
     {
-        if (pool.pool != null) throw new ArgumentException("a pool can't itself be made over a pool", nameof(pool));
-        this.pool = pool;
+        this.pool = pool = pool.pool ?? pool;
         game = pool.game;
         mine = pool.mine;
     }
