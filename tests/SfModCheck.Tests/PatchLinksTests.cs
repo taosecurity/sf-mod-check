@@ -722,6 +722,7 @@ public class PatchLinksTests
         }
         Assert.True(code == 1, said.ToString());
         Assert.Contains("ERROR [patch] made to differ by a test", said.ToString());
+        Assert.Contains("no patch was written", PatchCommand.Spec.ExitCodes.Single(e => e.Code == 1).ToString());
         Assert.StartsWith("RESULT: FAILED, 1 read-back difference, no patch written" + (before ? $"; the old patch {game.PatchFile} is unchanged (" : " ("), ExeTests.ResultLine(said.ToString()));
         if (before)
         {

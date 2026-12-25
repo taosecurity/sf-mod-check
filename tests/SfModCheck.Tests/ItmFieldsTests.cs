@@ -168,6 +168,34 @@ public class ItmFieldsTests
         Assert.Contains($"{record}: 000801:Early.esm -> 000801:Extra.esm", stdout);
     }
 
+    /// <summary>A link Mutagen reads that keeps its number and names another mod's record is one change, not two (0.37.1, code
+    /// review round 12): a patch that takes one mod's keyword over another's, each the first record of its plugin. A link that
+    /// Mutagen keeps as bytes still gets its line beside it.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Find_versions_shows_a_changed_link_with_the_same_number_once(bool alsoBytes)
+    {
+        using var game = new Game();
+        void Records(PatchLinksTests.Builder b, string keywordOf)
+        {
+            b.Fill(4);
+            b.Top<MiscItem>("B_Misc").Keywords = [new FormLink<IKeywordGetter>(new FormKey(ModKey.FromFileName(keywordOf), 0x800))];
+        }
+        (string, string, Func<uint, byte[]>)[] bytes = alsoBytes ? [("B_Misc", "DSDL", _ => Id(0x01000801))] : [];
+        game.Mod("Extra.esm", PluginStyle.Full, b => b.Fill(4));
+        game.Mod("Early.esm", PluginStyle.Full, b => Records(b, "Early.esm"), null, bytes);
+        game.Mod("Late.esm", PluginStyle.Full, b => Records(b, "Extra.esm"), ["Extra.esm", "Early.esm"], bytes);
+        foreach (var plugin in new[] { "Early.esm", "Late.esm" }) Assert.Equal("00080001", Hex(Path.Combine(game.Data, plugin), "B_Misc", "KWDA"));
+        var txt = Path.Combine(game.Dir, "Plugins.txt");
+        File.WriteAllLines(txt, ["*Base.esm", "*Extra.esm", "*Early.esm", "*Late.esm"]);
+        var (code, stdout, stderr) = ExeTests.RunSplit(["find", "B_Misc", "--versions", "--data", game.Data, "--plugins", txt]);
+        Assert.True(code == 0, stdout + stderr);
+        var late = stdout.Replace("\r", "")[stdout.Replace("\r", "").IndexOf("Late.esm (winner)", StringComparison.Ordinal)..];
+        Assert.StartsWith($"Late.esm (winner): built on Early.esm, {(alsoBytes ? "2 changes" : "1 change")}\n         Keywords[0]: changed: 000800:Early.esm -> 000800:Extra.esm\n"
+            + (alsoBytes ? "         DSDL: changed: 000801:Early.esm -> 000801:Extra.esm\n" : "RESULT: "), late);
+    }
+
     /// <summary>The number of the same record, and a number that is no record's, are no change in such a field.</summary>
     [Theory]
     [InlineData(0x00000801u)]   // Base.esm is master 00 in both

@@ -824,8 +824,9 @@ patch or load order that can't be read, a bad argument). `--help` prints the usa
 
 **For your own game only:** the patch holds other authors' data, so don't publish it.
 
-**Exit codes:** 0 = patch written (or nothing to patch: the RESULT line says so and no plugin is written); 1 = the
-patch was written but reading it back found a difference: don't use it, and report it with a `--log` file; 2 = it
+**Exit codes:** 0 = patch written (or nothing to patch: the RESULT line says so and no plugin is written); 1 =
+reading the new patch back found a difference, so no patch was written and an old one is unchanged (0.37.0 and older
+wrote it: don't use that one): report it with a `--log` file; 2 = it
 left out records you have to do by hand, or couldn't compare every plugin in full (since 0.36.1; the line starts with
 `RESULT: OK`, or with `RESULT: INCOMPLETE` when a record would have lost a field or held a wrong link, and says
 `<n> to do by hand` or `<n> plugins not fully compared`, and the patch, if there was anything to

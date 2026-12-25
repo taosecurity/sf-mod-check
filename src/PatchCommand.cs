@@ -17,7 +17,7 @@
 //                      [--name <Patch.esm>] [--only <a.esm>[,<b.esm>...]]... [--pick <FormKey>[:<Field>]=<plugin>]...
 //                      [--include-official] [--max-memory <GB>] [--quiet] [--verbose] [--log <file>]
 // --include-official (0.10.0, off by default) also restores changes one official plugin loses to another.
-// Exit 0 = patch written (or nothing to patch), 1 = written, but reading it back found a difference (don't use it),
+// Exit 0 = patch written (or nothing to patch), 1 = reading it back found a difference, so nothing was written (0.37.1),
 // 2 = could not run, or (0.36.1) the patch is good but left out records to do by hand or couldn't compare every plugin in
 // full, 3 = stopped at --max-memory.
 // Every run ends with one RESULT line.
@@ -85,7 +85,7 @@ public static class PatchCommand
         ExitCodes =
         [
             new(0, ExitResult.Ok, "The patch was written, or there was nothing to patch."),
-            new(1, ExitResult.Failed, "Reading the patch back found a difference, so don't use it."),
+            new(1, ExitResult.Failed, "Reading the new patch back found a difference, so no patch was written. An old patch is unchanged."),
             new(2, ExitResult.Failed, "It could not run, or it left out records to do by hand or couldn't compare every plugin in full. In those two cases the RESULT line says OK or INCOMPLETE, and the patch holds the rest."),
             new(3, ExitResult.Failed, "It stopped at --max-memory, so no patch was written."),
         ],

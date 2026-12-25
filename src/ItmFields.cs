@@ -101,12 +101,13 @@ static class ItmFields
         foreach (var sig in ReadInPart.Except(unknown))
             if (InPart(sig, Of(Holder(sig).Records[fk], sig), Of(mine, sig)) is { } part) changed.Add(part);
         var listed = new Lazy<HashSet<(string, uint)>>(() => Listed(c.Master));
+        var listedHere = new Lazy<HashSet<(string, uint)>>(() => Listed(c.Copy));
         foreach (var sig in mine.Fields.Select(f => f.Sig).Distinct().Except(unknown).Except(NoBytesLink))
         {
             if (sig == "MNAM" && mine.Sig == "NAVM") continue;   // triangle numbers, as in NVNM; other records keep something else in an MNAM
             var from = Holder(sig);
             var (a, b) = (Of(from.Records[fk], sig), Of(mine, sig));
-            if (a.Count == b.Count && a.Zip(b).Select(p => OtherRecord(p.First, from, p.Second, self, listed)).FirstOrDefault(o => o != null) is { } other)
+            if (a.Count == b.Count && a.Zip(b).Select(p => OtherRecord(p.First, from, p.Second, self, listed, listedHere)).FirstOrDefault(o => o != null) is { } other)
                 changed.Add((sig, other.From, other.To));
         }
         return changed;
@@ -222,7 +223,8 @@ static class ItmFields
     /// <summary>The records that the first link stored as the same number in two plugins means in each, when they aren't the same one.
     /// The number has to be an existing record's in the master version, or a value that is no link would count.</summary>
     /// <param name="listed">the links Mutagen reads in the master version. A number that overlaps one is made of its bytes and the next value's</param>
-    static (string From, string To)? OtherRecord(byte[] a, LinkPlaces.Source from, byte[] b, LinkPlaces.Source other, Lazy<HashSet<(string, uint)>> listed)
+    /// <param name="listedHere">the links Mutagen reads in the other version</param>
+    static (string From, string To)? OtherRecord(byte[] a, LinkPlaces.Source from, byte[] b, LinkPlaces.Source other, Lazy<HashSet<(string, uint)>> listed, Lazy<HashSet<(string, uint)>> listedHere)
     {
         if (a.Length != b.Length) return null;
         for (int i = 0; i + 4 <= a.Length; i++)
@@ -230,12 +232,18 @@ static class ItmFields
             var number = LinkPlaces.U32(a, i);
             if (number != LinkPlaces.U32(b, i)) continue;
             var (p, q) = (from.Decode(number), other.Decode(number));
-            if (!p.File.Equals(q.File, StringComparison.OrdinalIgnoreCase) && from.MayBeLink(number) && !InListed(i)) return (Shown(p), Shown(q));
+            if (!p.File.Equals(q.File, StringComparison.OrdinalIgnoreCase) && from.MayBeLink(number) && !InListed(i) && !Seen(Key(p), Key(q))) return (Shown(p), Shown(q));
         }
         return null;
 
         bool InListed(int at) => Enumerable.Range(at - 3, 7).Any(s => s != at && s >= 0 && s + 4 <= a.Length
-            && from.Decode(LinkPlaces.U32(a, s)) is { Local: >= LinkPlaces.FirstModId } r && listed.Value.Contains((r.File.ToUpperInvariant(), r.Local)));
+            && from.Decode(LinkPlaces.U32(a, s)) is { Local: >= LinkPlaces.FirstModId } r && listed.Value.Contains(Key(r)));
+
+        // Mutagen's own compare shows this change (find --versions). Never so for an ITM, whose two versions have the same links to Mutagen.
+        bool Seen((string, uint) was, (string, uint) now) => listed.Value.Contains(was) && listedHere.Value.Contains(now)
+            && (!listedHere.Value.Contains(was) || !listed.Value.Contains(now));
+
+        static (string, uint) Key((string File, uint Local) record) => (record.File.ToUpperInvariant(), record.Local);
 
         static string Shown((string File, uint Local) record) => $"{record.Local:X6}:{SafeText.OneLine(record.File)}";
     }
