@@ -843,9 +843,38 @@ public class ScenesTests
         }
         var (text, _, j) = ScenesOf(g, "MyNpc", "AddNpc.esm");
         var remark = Assert.Single(Remarks(j));
-        Assert.Equal("4 of the 4 scenes of MyNpc are left out: --plugin shows only scenes added or changed by AddNpc.esm. AddNpc.esm changes their quest, so the file that adds them may not have MyNpc in them. To see them, look up the quest in that file: scenes ScQuest --plugin ScBase.esm.", remark);
+        Assert.Equal("4 of the 4 scenes of MyNpc are left out: --plugin shows only scenes added or changed by AddNpc.esm. Their quest is also changed by AddNpc.esm, so the file that adds them may not have MyNpc in them. To see them, look up the quest in that file: scenes ScQuest --plugin ScBase.esm.", remark);
         Assert.Contains("- " + remark, text);
         Assert.Equal(5, ScenesOf(g, "ScQuest", "ScBase.esm").Json.GetProperty("scenes").GetArrayLength());   // what the remark says to run
+    }
+
+    /// <summary>The NPC can also come into the quest through another master of the plugin, which doesn't touch the quest itself.</summary>
+    [Fact]
+    public void An_npc_that_another_master_puts_in_the_quest_gets_the_quest_to_look_up()
+    {
+        using var g = new Game();
+        var m = Plugin.New("AddNpc.esm", PluginStyle.Full, "test", "made-up add-on");
+        var third = Plugin.New("Third.esm", PluginStyle.Full, "test", "made-up patch for the add-on");
+        using (var data = new GameData(g.Data))
+        {
+            var q = data.Open("ScBase.esm").Quests.Single(x => x.EditorID == "ScQuest").DeepCopy();
+            q.Scenes.Clear(); q.DialogTopics.Clear();
+            ((QuestReferenceAlias)q.Aliases![0]).UniqueActor.SetTo(m.Npcs.AddNew("MyNpc"));
+            m.Quests.Add(q);
+            PluginWriter.Write(m, g.Data, data, NoGap);
+        }
+        using (var data = new GameData(g.Data))
+        {
+            var npc = data.Open("AddNpc.esm").Npcs.Single().DeepCopy();
+            npc.Name = "Patched";
+            third.Npcs.Add(npc);
+            data.Open("ScBase.esm");
+            PluginWriter.Write(third, g.Data, data, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName("ScBase.esm"), ModKey.FromFileName("AddNpc.esm")] });
+        }
+        var remark = Assert.Single(Remarks(ScenesOf(g, "MyNpc", "Third.esm").Json));
+        Assert.Equal("4 of the 4 scenes of MyNpc are left out: --plugin shows only scenes added or changed by Third.esm. Their quest is also changed by AddNpc.esm, so the file that adds them may not have MyNpc in them. To see them, look up the quest in that file: scenes ScQuest --plugin ScBase.esm.", remark);
+        var (code, text, err) = ExeTests.RunSplit(["scenes", "MyNpc", "--plugin", Path.Combine(g.Data, "ScBase.esm"), "--data", g.Data, "--quiet"]);
+        Assert.True(code == 1, text + err);   // so naming the file alone would be no help
     }
 
     /// <summary>A file name with a space stands in quotes in the command that the remark gives.</summary>

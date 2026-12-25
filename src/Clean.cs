@@ -654,8 +654,10 @@ public static class Clean
                 going.RemoveAll(m => m.Equals(keep, StringComparison.OrdinalIgnoreCase));
                 var r = of.First();
                 var eg = $"{(string.IsNullOrEmpty(r.EditorID) ? "" : SafeText.OneLine(r.EditorID) + " ")}[{SafeText.OneLine(r.FormKey.ToString())}]";
-                result.Add((keep, of.Count() == 1 ? $"the plugin undoes its change to {eg}, and without this master that record would be an ITM"
-                    : $"the plugin undoes its changes to {of.Count()} records, e.g. {eg}, and without this master they would be ITMs"));
+                var (change, changes) = keep.Equals(of.Key, StringComparison.OrdinalIgnoreCase) ? ("its change", "its changes")
+                    : ($"the change of its master {SafeText.OneLine(of.Key)}", $"the changes of its master {SafeText.OneLine(of.Key)}");
+                result.Add((keep, of.Count() == 1 ? $"the plugin undoes {change} to {eg}, and without this master that record would be an ITM"
+                    : $"the plugin undoes {changes} to {of.Count()} records, e.g. {eg}, and without this master they would be ITMs"));
             }
         }
     }

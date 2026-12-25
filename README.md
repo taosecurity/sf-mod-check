@@ -1680,8 +1680,8 @@ scene windows (0.24.0). It reads your load order and changes nothing.
   Since 0.37.1 a remark says so when such a quest has stages and its scenes are shown, and how to see them.
 - `--plugin <file>`: read only that plugin and its masters, and show only the scenes it adds or overrides. For a quest
   or NPC of a master, that can be no scene at all. Since 0.37.1 a remark says how many scenes are left out and names the
-  file to give to `--plugin` instead; for an NPC in scenes whose quest the plugin changes, it names the quest to look up
-  in that file (with `--out`, stderr has these remarks too):
+  file to give to `--plugin` instead; for an NPC in scenes whose quest the plugin or another of its masters changes, it
+  names the quest to look up in that file (with `--out`, stderr has these remarks too):
 
       > sf-mod-check scenes ScQuest --plugin AddScene.esm
       ...
@@ -2420,8 +2420,8 @@ change that the plugin was undoing; the report lists it under "What cleaning giv
   master (or any master whose FormIDs the plugin writes another way): the version's FormIDs are renumbered for the
   plugin's master list, and only the values Mutagen reads as links change.
 - **Masters nothing uses any more are dropped**, with the same proofs as `edit --drop-master`. Since 0.37.1 a master is
-  kept when the plugin would hold an ITM without it (the plugin undoes that master's change and needs it for nothing else):
-  a line `master kept: <master>: <why>`, a sentence in the reports, and `mastersKept` (`master`, `why`) in `--json`.
+  kept when the plugin would hold an ITM without it (the plugin undoes a change of that master, or of one of its own
+  masters, and needs it for nothing else): a line `master kept: <master>: <why>`, a sentence in the reports, and `mastersKept` (`master`, `why`) in `--json`.
 - **Header bookkeeping:** the ONAM and TNAM lists lose records the plugin no longer holds, the record count is set
   right, and the next free ID is raised above the plugin's highest own FormID.
 

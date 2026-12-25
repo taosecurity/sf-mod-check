@@ -785,7 +785,7 @@ internal static class FindWhere
             string t;
             try
             {
-                t = v is Enum en ? EnumText(en) : FindTree.LeafText(v, link, out _, cut, 300) ?? Whole(v);
+                t = v is Enum en ? EnumText(en) : FindTree.LeafText(v, link, out _, cut, 300) ?? SafeText.OneLine(Whole(v));
                 if (v is not (string or ITranslatedStringGetter or IAssetLinkGetter or IEnumerable<byte>)) t = cut.Text(t, 300);   // those LeafText cuts
             }
             catch (Exception e) when (Fatal.Recoverable(e)) { t = $"(unreadable: {e.GetType().Name})"; }

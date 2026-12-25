@@ -299,10 +299,12 @@ public static class ScenesCommand
                 var others = picked.Where(s => !ownScenes.Contains(s.Key)).ToList();
                 picked = picked.Where(s => ownScenes.Contains(s.Key)).ToList();
                 Log.Write($"scenes: --plugin: {picked.Count} of {before} scenes are {string.Join(", ", targetFile)}'s own or changed by it");
-                // an NPC can be in a master's scenes only through the plugin's own copy of their quest
-                var changed = isNpc ? lo.Plugins.Where(p => targetFile.Contains(p.FileName)).SelectMany(p => p.Mod.EnumerateMajorRecords<IQuestGetter>().Select(r => r.FormKey)).ToHashSet() : [];
-                foreach (var g in others.GroupBy(s => changed.Contains(s.Quest)))
-                    scope.Add(LeftOutRemark(g.ToList(), before, targetName, targetFile, g.Key ? tree : null));
+                // an NPC can be in the scenes only through a copy of their quest that loads after the file that adds them
+                var quests = isNpc && others.Count > 0 ? lo.Plugins.Select(p => (p.FileName, Keys: p.Mod.EnumerateMajorRecords<IQuestGetter>().Select(r => r.FormKey).ToHashSet())).ToList() : [];
+                IEnumerable<string> ChangedBy(SceneNode s) => quests.SkipWhile(p => !p.FileName.Equals(s.Key.ModKey.FileName.String, StringComparison.OrdinalIgnoreCase)).Skip(1)
+                    .Where(p => p.Keys.Contains(s.Quest)).Select(p => p.FileName);
+                foreach (var g in others.GroupBy(s => ChangedBy(s).Any()))
+                    scope.Add(LeftOutRemark(g.ToList(), before, targetName, targetFile, Files(g.SelectMany(ChangedBy).Distinct()), g.Key ? tree : null));
             }
             Log.Write($"scenes: {picked.Count} scenes picked in {pickSw.Elapsed.TotalSeconds:F1} s");
 
@@ -357,16 +359,16 @@ public static class ScenesCommand
     static string Files(IEnumerable<string> files) => string.Join(", ", files.Select(f => SafeText.OneLine(f)));
 
     /// <summary>0.37.1: the scenes --plugin leaves out, and the files that add them (such a file loads its own masters, so
-    /// --plugin with it shows them). byQuest: name is an NPC and the plugin changes the scenes' quest, so that file may not
-    /// know the NPC, and the remark names the quest to look up there.</summary>
-    static string LeftOutRemark(List<SceneNode> others, int all, string name, HashSet<string> targetFile, SceneTree? byQuest)
+    /// --plugin with it shows them). byQuest: name is an NPC and later files (changedBy) change the scenes' quest, so the file
+    /// that adds them may not know the NPC, and the remark names the quest to look up there.</summary>
+    static string LeftOutRemark(List<SceneNode> others, int all, string name, HashSet<string> targetFile, string changedBy, SceneTree? byQuest)
     {
         var from = others.GroupBy(s => (File: s.Key.ModKey.FileName.String, Quest: byQuest?.Name(s.Quest, typeof(IQuestGetter))))
             .Select(g => g.Key.Quest is { } q ? $"scenes {q} --plugin {LinesCommand.Quoted(g.Key.File)}" : $"{SafeText.OneLine(g.Key.File)} ({g.Count()})");
-        var (are, them, their) = others.Count == 1 ? ("is", "it", "its") : ("are", "them", "their");
+        var (are, them, their) = others.Count == 1 ? ("is", "it", "Its") : ("are", "them", "Their");
         return $"{others.Count} of the {all} scene{(all == 1 ? "" : "s")} of {name} {are} left out: --plugin shows only scenes added or changed by {Files(targetFile)}. " +
                (byQuest == null ? $"To see {them}, give --plugin the file that adds {them}: "
-                   : $"{Files(targetFile)} changes {their} quest, so the file that adds {them} may not have {name} in {them}. To see {them}, look up the quest in that file: ") +
+                   : $"{their} quest is also changed by {changedBy}, so the file that adds {them} may not have {name} in {them}. To see {them}, look up the quest in that file: ") +
                $"{string.Join(" or ", from)}.";
     }
 

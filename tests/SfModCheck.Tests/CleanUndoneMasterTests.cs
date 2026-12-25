@@ -81,6 +81,20 @@ public class CleanUndoneMasterTests
         Assert.Equal(["Base.esm", "First.esm", "Mid.esm"], masters);
     }
 
+    /// <summary>The change can be one of a master's own master, which the plugin doesn't list: the reason names the file that made it.</summary>
+    [Fact]
+    public void The_reason_names_the_file_whose_change_is_undone()
+    {
+        using var game = new Game();
+        game.Mod("Hidden.esm", PluginStyle.Full, b => Value(b, 9));
+        game.Mod("Mid.esm", PluginStyle.Full, b => b.Fill(1), ["Hidden.esm"]);
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(1); b.Top<MiscItem>("B_Misc"); b.Top<ObjectEffect>("B_Ench"); }, ["Mid.esm"]);
+        var (records, masters, stdout, _) = Cleaned(game);
+        Assert.Equal(["B_Misc", "Late_K0"], records);
+        Assert.Equal(["Base.esm", "Mid.esm"], masters);
+        Assert.Contains("  master kept: Mid.esm: the plugin undoes the change of its master Hidden.esm to B_Misc [", stdout);
+    }
+
     /// <summary>A cleaned load order shares its open masters between plugins (SharedMasters).</summary>
     [Fact]
     public void A_whole_load_order_too()

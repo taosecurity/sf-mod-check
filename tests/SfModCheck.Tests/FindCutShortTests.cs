@@ -40,6 +40,7 @@ public sealed class CutShortGame : IDisposable
         var button = new MessageButton { Text = "many" };
         for (int i = 0; i < 25; i++) button.Conditions.Add(new ConditionFloat { Data = new GetIsIDConditionData(), ComparisonValue = 7000 + i });
         b.Messages.AddNew("CUT_Buttons").MenuButtons.Add(button);
+        b.Quests.AddNew("CUT_Quest").Aliases = new() { new QuestReferenceAlias { ID = 0, Name = "two\nlines" } };
         Write(b);
         var mod = Plugin.New("CutMod.esm", PluginStyle.Light, "test", "made-up mod");
         using (var g = new GameData(data))
@@ -290,6 +291,15 @@ public class FindCutShortTests(CutShortGame g) : IClassFixture<CutShortGame>
         Assert.Equal("a... (2 more characters)", cut.Text("a\U0001F680", 2));
         Assert.Equal(3, cut.Values);
         Assert.Equal("\"abcd\"", new CutShort(all: true).Quoted("abcd", 2));
+    }
+
+    /// <summary>A text inside a nested value can't start a line of its own.</summary>
+    [Fact]
+    public void Where_prints_a_nested_text_on_one_line()
+    {
+        var o = g.Find("--type", "QUST", "--where", "Aliases exists");
+        Assert.Contains("Name=two\\nlines", o);
+        Assert.DoesNotContain("two\nlines", o);
     }
 
     /// <summary>--where compares every byte of a value, not only the 64 that are shown.</summary>
