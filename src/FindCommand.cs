@@ -892,8 +892,12 @@ public static class FindCommand
     {
         var idCache = lo.Plugins.Select(p => (IStarfieldModGetter)p.Mod).ToImmutableLinkCache<IStarfieldMod, IStarfieldModGetter>(LinkCachePreferences.OnlyIdentifiers());
         string Link(IFormLinkGetter link) => LinkText(link, idCache);
+        var unknown = UnknownComponents(lo);
         return m =>
         {
+            // 0.38.0: a component Mutagen doesn't know isn't in the fields or the tree, so it is named
+            m.NotRead = m.Copies.SelectMany(c => (unknown.GetValueOrDefault(c.Plugin.FileName)?[m.Key] ?? []).Distinct().Select(n => (Name: n, c.Plugin.FileName)))
+                .GroupBy(x => x.Name, x => x.FileName, StringComparer.Ordinal).Select(g => (g.Key, g.ToList())).ToList();
             // 0.32.0 (partial-winner guard): a partial winning copy's left-out fields come from the earlier copies
             var from = new HashSet<int>();
             (m.FieldCut, m.TreeCut) = (cut.Fresh(), cut.Fresh());
@@ -938,6 +942,27 @@ public static class FindCommand
             }
         };
         static int Count(List<TreeNode> ns) => ns.Sum(n => 1 + (n.Children != null ? Count(n.Children) : 0));
+    }
+
+    /// <summary>0.38.0: by plugin, the components Mutagen doesn't know (ReadRepair leaves them out of the read), by record.</summary>
+    static Dictionary<string, ILookup<FormKey, string>> UnknownComponents(LoadOrderSetup lo)
+    {
+        var result = new Dictionary<string, ILookup<FormKey, string>>(StringComparer.OrdinalIgnoreCase);
+        var plugins = lo.Plugins.Select(p => (Plugin: p, Plan: ReadRepair.UnknownIn(p.Mod))).Where(x => x.Plan != null).ToList();
+        if (plugins.Count == 0) return result;
+        var (files, masters) = PatchSources.Styles(lo);
+        foreach (var (p, plan) in plugins)
+        {
+            if (!files.TryGetValue(p.FileName, out var self)) continue;
+            var ids = new IdMap(p.FileName, self.Style, masters[p.FileName].Select(m => (m, files.TryGetValue(m, out var x) ? x.Style : Style.Full)));
+            result[p.FileName] = plan!.Unknown.ToLookup(u =>
+            {
+                var (file, local, _, _) = ids.DecodeAsRead(u.FormId);
+                var (key, style) = files.GetValueOrDefault(file, self);
+                return new FormKey(key, IdMap.Mask(local, style));
+            }, u => u.Name);
+        }
+        return result;
     }
 
     /// <summary>--layout (0.22.0): the winning copy's raw subrecords (FindLayout.cs), read from its plugin file.</summary>
@@ -1331,6 +1356,8 @@ public static class FindCommand
         public List<string> FieldsFrom = new();
         /// <summary>0.36.0: the fields a partial form holds only part of.</summary>
         public List<FieldCompare.PartOnly> InPart = new();
+        /// <summary>0.38.0: each component Mutagen doesn't know, with the plugins whose copy has it.</summary>
+        public List<(string Component, List<string> Plugins)> NotRead = new();
     }
 
     /// <summary>The plugin a console FormID points at, by the load order's runtime index: full plugins 00 to FC, medium
@@ -1693,6 +1720,8 @@ public static class FindCommand
         foreach (var h in m.InPart)
             Console.WriteLine($"  held in part: {h.Field}: the partial form in {SafeText.OneLine(m.Copies[h.At].Plugin.FileName)} leaves out {h.Text}, which " +
                               $"{SafeText.OneLine(m.Copies[h.From].Plugin.FileName)}'s copy has; find shows the partial form's part");
+        foreach (var (component, plugins) in m.NotRead)
+            Console.WriteLine($"  not read: the component {SafeText.OneLine(component)} in {string.Join(", ", plugins.Select(p => SafeText.OneLine(p)))}, which Mutagen doesn't know");
         if (m.Tree != null)
         {
             // --full (0.20.0) replaces the fields block
@@ -1765,6 +1794,11 @@ public static class FindCommand
                     ["field"] = h.Field, ["plugin"] = m.Copies[h.At].Plugin.FileName, ["leavesOut"] = h.Text, ["heldBy"] = m.Copies[h.From].Plugin.FileName,
                 }).ToArray());
         }
+        if (m.NotRead.Count > 0)   // 0.38.0: only when there is one
+            o["componentsNotRead"] = new JsonArray(m.NotRead.Select(n => (JsonNode)new JsonObject
+            {
+                ["component"] = n.Component, ["plugins"] = new JsonArray(n.Plugins.Select(p => (JsonNode)p).ToArray()),
+            }).ToArray());
         if (m.Tree != null)
         {
             // --full (0.20.0): only with the flag, so the JSON without it is unchanged

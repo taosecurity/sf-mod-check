@@ -3344,12 +3344,13 @@ Each finding names its check in brackets.
     without that component; before, the whole record was left out. The plugin file isn't changed. The mark
     `BGSCustomShipForm`, which some ship records (GBFM) have, holds no fields and is a `read` NOTE. Any other such
     component is a `read` WARNING that names it, and the component itself isn't checked. Load-order commands count
-    these records as not read in full. On a plugin with such a record, `check`, `release`, `triage`, `find`, `text`,
+    these records as not read in full, and `find` names the component on the record it shows (`not read:`; `--json`:
+    `componentsNotRead`). On a plugin with such a record, `check`, `release`, `triage`, `find`, `text`,
     `diff`, `summary`, `overrides` and `conflict` run, `edit --rename-editorids`, `--set-text`, `--import-text` and
     `--fix-lists` write it with every component byte for byte, and `clean` cleans the rest but leaves such a record
     that is an ITM and says so. These still stop with nothing written: `copy` (of any record of such a plugin, or into
-    it), `edit --restore-names` and `--drop-master`, and `edit --redirect`, `--renumber` and `--add-master` when they
-    would change a link in such a record. `patch` doesn't build such a record when an override has the component
+    it), `edit --restore-names` and `--drop-master`, and `edit --redirect`, `--renumber`, `--compact`, `--add-master`
+    and `--sort-masters` when they would change a link in such a record. `patch` doesn't build such a record when an override has the component
     (`fields BFCB, BFCE from <plugin> can't be written`).
 - **links**: every link points to a record that exists in the plugin or its masters, of a type that field can hold.
   The types a field can hold are the ones Mutagen lists for that kind of link, and the ones the official masters use in
@@ -3541,7 +3542,7 @@ What each check's findings mean and how to fix them. These are the same lines sf
 - **structure**: The file itself is damaged (or a tool wrote it wrongly). Open it in xEdit: if it loads, save it again from xEdit or the Creation Kit; if it doesn't, rebuild it from your CK project, a backup or your builder.
 - **header**: xEdit: select the File Header record. Missing master: install it, or remove it with Clean Masters (only when nothing uses it). Master order: right-click > Sort Masters. Flags: an .esm needs the ESM (Master) flag, and only one of Light (ESL) or Medium. Next Object ID: edit HEDR > Next Object ID in the File Header so it is above the plugin's highest own FormID.
 - **ids**: Own FormIDs must fit the plugin type (light 000-FFF, medium 0000-FFFF). xEdit: Compact FormIDs for ESL / for Medium, or take the Light or Medium flag off. A record whose master index is past the master list is read as the plugin's own (xEdit calls it a HITME): give it an ID in the plugin's own range (xEdit: right-click > Change FormID), or add the master it was meant to name.
-- **read**: Mutagen (the library sf-mod-check reads plugins with) can't read this record, so the game may not either. Look at the named record in xEdit for errors in red, fields from another game or a wrong field size, then fix the field or make the record again in the CK.
+- **read**: Mutagen (the library sf-mod-check reads plugins with) can't read this record or a part of it, so the game may not either. Look at the named record in xEdit for errors in red, fields from another game or a wrong field size, then fix the field or make the record again in the CK. A component Mutagen doesn't know isn't a fault by itself: leave it in, and check its fields in xEdit or the CK.
 - **links**: A field points at a record that doesn't exist (often a missing master), is the wrong type or is deleted. xEdit: point the named record's field at an existing record of the right type, or clear it. CK: re-pick it in the form's drop-down and save. 'Injected record': the plugin adds a record in a master's FormID range, fine only if you meant it. 'Overrides ..., which is a <type>': the record has a master record's FormID but another type. The game keeps whichever record loads first and silently drops the other (armor and armor addon may replace each other). Give it its own FormID (xEdit: right-click > Change FormID) or remove it.
 - **navi**: The navmesh info map (NAVI) points at a navmesh that doesn't exist, isn't a navmesh or is deleted. CK: load the cell, select its navmesh and Finalize it, then save. If the plugin deletes a navmesh that others link to, restore it instead. xEdit can't safely fix navmesh data by hand.
 - **conditions**: A condition leaves its form parameter empty, where the game's own uses of that function always fill it, uses a function number the game doesn't have, or names an alias its quest doesn't have. CK: open the record's condition list, edit the condition and pick the form, a real function or one of the quest's aliases (or remove the condition). xEdit: fill in the condition's Parameter #1/#2 field, or fix its Function or alias number.

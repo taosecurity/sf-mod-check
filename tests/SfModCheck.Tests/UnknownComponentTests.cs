@@ -4,6 +4,7 @@
 // Every plugin is made up: a ship record (GBFM) with a keyword component, and the unknown component put in after it.
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json;
 using BuildKit;
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
@@ -28,7 +29,7 @@ public class UnknownComponentTests
         public readonly string Data, Ships, Plain;
         public readonly FormKey Ship;
 
-        public Game(string? script = null, bool brokenLink = false, bool editable = false)
+        public Game(string? script = null, bool brokenLink = false, bool editable = false, PluginStyle style = PluginStyle.Full)
         {
             Data = Sub("Data");
             var s = Plugin.New("Starfield.esm", PluginStyle.Full, "test", "made-up base game");
@@ -36,7 +37,7 @@ public class UnknownComponentTests
             using (var g = new GameData(Data)) PluginWriter.Write(s, Data, g, NoGap);
             using (var g = new GameData(Data))
             {
-                var m = Plugin.New("Ships.esm", PluginStyle.Full, "test", "made-up mod");
+                var m = Plugin.New("Ships.esm", style, "test", "made-up mod");
                 var kw = m.Keywords.AddNew("M_Kw");
                 var ship = m.GenericBaseForms.AddNew("M_Ship");
                 ship.Components.Add(new FullNameComponent { Name = "Made-up ship" });
@@ -159,6 +160,7 @@ public class UnknownComponentTests
         Assert.StartsWith("WARNING [read] 1 record (GBFM ", w);
         Assert.Contains($" M_Ship) has the component {name}, which Mutagen doesn't know", w);
         Assert.Contains(says, w);
+        Assert.Contains("A component Mutagen doesn't know isn't a fault by itself", Assert.Single(r.Findings, f => f.StartsWith("HINT [read]")));
     }
 
     // A component with no end mark can't be told from what follows it: the record is left out and named, as before
@@ -290,6 +292,29 @@ public class UnknownComponentTests
         Assert.True(code == 0, stdout + stderr);
         Assert.Contains("RESULT: FOUND 1 record", stdout);
         Assert.Contains("Made-up ship", ExeTests.RunSplit("text", g.Ships, "--data", g.Data).Stdout);
+    }
+
+    // The component isn't in find's fields or --full's tree, so find names it, with the copies that have it
+    [Theory]
+    [InlineData(PluginStyle.Full)]
+    [InlineData(PluginStyle.Light)]
+    public void Find_names_the_unknown_component_of_the_record_it_shows(PluginStyle style)
+    {
+        using var g = new Game(style: style);
+        var named = g.Override("Named.esm", s => ((FullNameComponent)s.Components[0]).Name = "Other name");
+        g.Override("NoKw.esm", s => s.Components.RemoveAt(1));
+        var txt = g.PluginsTxt("Ships.esm", "Named.esm", "NoKw.esm");
+        string Find(params string[] more) => ExeTests.RunSplit(["find", "M_Ship", "--data", g.Data, "--plugins", txt, .. more]).Stdout;
+        Assert.DoesNotContain("not read", Find("--full"));
+        Assert.DoesNotContain("componentsNotRead", Find("--json"));
+        Put(g.Ships, Other, fields: OneField);
+        Put(named, Other, fields: OneField);
+        Assert.Contains($"  not read: the component {Other} in Ships.esm, Named.esm, which Mutagen doesn't know", Lines(Find("--full")));
+        using var json = JsonDocument.Parse(Find("--json"));
+        var part = Assert.Single(json.RootElement.GetProperty("matches")[0].GetProperty("componentsNotRead").EnumerateArray());
+        Assert.Equal(Other, part.GetProperty("component").GetString());
+        Assert.Equal(["Ships.esm", "Named.esm"], part.GetProperty("plugins").EnumerateArray().Select(p => p.GetString()));
+        Assert.DoesNotContain("not read:", ExeTests.RunSplit("find", "M_Kw", "--data", g.Data, "--plugins", txt).Stdout);
     }
 
     // conflict compares the ship and says which component it read past; patch can't write the component, so it doesn't build

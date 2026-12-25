@@ -21,9 +21,10 @@ public static class Hints
             "is read as the plugin's own (xEdit calls it a HITME): give it an ID in the plugin's own range (xEdit: " +
             "right-click > Change FormID), or add the master it was meant to name.",
         ["read"] =
-            "Mutagen (the library sf-mod-check reads plugins with) can't read this record, so the game may not either. " +
+            "Mutagen (the library sf-mod-check reads plugins with) can't read this record or a part of it, so the game may not either. " +
             "Look at the named record in xEdit for errors in red, fields from another game or a wrong field size, " +
-            "then fix the field or make the record again in the CK.",
+            "then fix the field or make the record again in the CK. A component Mutagen doesn't know isn't a fault by itself: " +
+            "leave it in, and check its fields in xEdit or the CK.",
         ["assets"] =
             "A missing script means the record's script never runs; a missing model shows as an empty or error " +
             "mesh. Pack the file into the mod's own archive (<plugin name> - Main.ba2), install it as a loose file " +
