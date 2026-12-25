@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.38.0 (unreleased)
+
+sf-mod-check reads a record that has a component Mutagen, the library it reads plugins with, doesn't know. Some ship records (GBFM) have such a component, the mark `BGSCustomShipForm`.
+
+### Example
+
+Part of the real output of `check` on a made-up plugin, `Ships.esm`, with one ship record that has the mark (the `--data` option is left out):
+
+    sf-mod-check 0.38.0 check: Ships.esm (full master, 1 masters, 3 records, 0 overrides (0 ITM), 3 links, 2 with no type to test)
+    NOTE [read] 1 record (GBFM 01000801 M_Ship) has the component BGSCustomShipForm, which Mutagen doesn't know. It is an empty mark, and the rest of the record was read
+    RESULT: OK, 0 errors, 0 warnings (Ships.esm: 3 records, 3 links, 2 with no type to test; 1.7 s)
+
+0.37.1 said `Mutagen can't read 1 record of this plugin (1 GBFM), so sf-mod-check left it out`, ended with 1 warning and tested 2 links instead of 3.
+
+### Fixes
+
+- **A record with a component Mutagen doesn't know was left out whole.** `check` and `find` left it out, so an error inside a ship was missed, `release` could fail the zip with `script-missing`, and a plugin with such a plugin as its master couldn't be checked. Now only the component is left out of the read, the rest of the record is read, and the plugin file isn't changed. The mark `BGSCustomShipForm` is a NOTE. Any other such component is a WARNING that names it and says that the component itself wasn't checked. 0.36.1, 0.37.0 and 0.37.1 were run.
+- **`edit` writes such a plugin in more cases.** `--rename-editorids`, `--set-text`, `--import-text` and `--fix-lists` now write the file, with every component byte for byte. `copy`, `edit --restore-names`, `edit --drop-master` and `patch` still stop on some of these records, with nothing written (README, "Components Mutagen doesn't know").
+
+### Known limit
+
+- **`edit --add-master`, `--drop-master` and `--sort-masters`, `copy`, and `clean` when it drops a master can leave a link that the file stores as a plain number (such as a condition's gameplay option or linked-reference keyword) at its old number when the record it names has an ID below 000800, and still say KEPT or CLEANED.** It is fixed in the next release: then run the same command again on the original plugin with it, or look at those conditions in xEdit now. 0.37.0, 0.37.1 and 0.38.0 have this.
+
 ## 0.37.1 (2026-12-25)
 
 A way to compare two plugins byte by byte, a `--max 0` that lifts the limits on long output, and fixes.

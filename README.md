@@ -3340,6 +3340,17 @@ Each finding names its check in brackets.
   the rest of the plugin. A localized plugin read from a repaired copy keeps its text. Since 0.36.0 `check` also reads
   every field once, and one more `read` WARNING names up to 10 records with a field that stops Mutagen. Those records
   are checked like any other, apart from the named fields.
+  - **Components Mutagen doesn't know** (0.38.0). A record whose component has a name Mutagen has no class for is read
+    without that component; before, the whole record was left out. The plugin file isn't changed. The mark
+    `BGSCustomShipForm`, which some ship records (GBFM) have, holds no fields and is a `read` NOTE. Any other such
+    component is a `read` WARNING that names it, and the component itself isn't checked. Load-order commands count
+    these records as not read in full. On a plugin with such a record, `check`, `release`, `triage`, `find`, `text`,
+    `diff`, `summary`, `overrides` and `conflict` run, `edit --rename-editorids`, `--set-text`, `--import-text` and
+    `--fix-lists` write it with every component byte for byte, and `clean` cleans the rest but leaves such a record
+    that is an ITM and says so. These still stop with nothing written: `copy` (of any record of such a plugin, or into
+    it), `edit --restore-names` and `--drop-master`, and `edit --redirect`, `--renumber` and `--add-master` when they
+    would change a link in such a record. `patch` doesn't build such a record when an override has the component
+    (`fields BFCB, BFCE from <plugin> can't be written`).
 - **links**: every link points to a record that exists in the plugin or its masters, of a type that field can hold.
   The types a field can hold are the ones Mutagen lists for that kind of link, and the ones the official masters use in
   that same field (`data\link-types-seen.txt`). Any other type is an ERROR that names the field: a recipe that makes a
@@ -3677,6 +3688,8 @@ What the run prints on stderr (unless `--quiet`), and writes to the log:
 
 Things found and left alone, because they need an unusual file or setup and no wrong answer has been seen in normal use.
 
+- `edit --add-master`, `--drop-master` and `--sort-masters`, `copy`, and `clean` when it drops a master can leave a link that the file stores as a plain number (such as a condition's gameplay option or linked-reference keyword) at its old number when the record it names has an ID below 000800, and still say KEPT or CLEANED (0.37.0, 0.37.1 and 0.38.0). It is fixed in the next release: then run the same command again on the original plugin with it, or look at those conditions in xEdit now.
+- On Linux, a localized master that has a component Mutagen doesn't know, and whose file or Strings folder is spelled in other letter case, is read without its text.
 - **By design:** `ba2 find` marks the loose file as the winner, with a note when the INI files it read don't set `bInvalidateOlderFiles=1` and `sResourceDataDirsFinal=`. It will let the INI pick the winner only if an in-game test with those settings unset shows the archived copy winning.
 - A sound-bank manifest that lists two banks makes events of the second bank read as misses. Wwise writes one manifest per bank, so only a hand-made manifest does this.
 - A mod-archive input folder that is fully left out stays in the internal override and asset folder lists. No wrong output has been seen.
