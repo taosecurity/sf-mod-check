@@ -821,9 +821,11 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     shows: a `not read:` line, in `--json` `componentsNotRead` [{`component`, `plugins`}]. `conflict` doesn't compare
     it: "Tool limits hit" names it when a later mod doesn't have it as an earlier mod does. `text --export` names the
     text fields in it (`notExported`), and `find --stage-checks` lists it as not checked. On such a plugin `copy`,
-    `edit --restore-names` and `--drop-master` stop with nothing written, as do `edit --redirect`, `--renumber`,
-    `--compact`, `--add-master` and `--sort-masters` when they would change a link in such a record, and `patch` doesn't build such a record when an
-    override has the component. Don't work around it by removing the component.
+    `edit --restore-names` and `--drop-master` stop with nothing written, as do `edit --renumber`, `--compact`,
+    `--add-master` and `--sort-masters` when they would change a link in such a record. `edit --redirect` leaves a
+    link in such a record at the old record, with a WARNING that names it (read the warnings before you call a
+    redirect complete), and stops when no other link would change. `clean` keeps every master of such a plugin, and
+    `patch` doesn't build such a record when an override has the component. Don't work around it by removing the component.
 
 27. Give a downloaded mod to a command without unpacking it (0.26.0). `find`, `conflict`, `lines`, `scenes`,
     `overrides` and `summary` take a `.zip`, `.7z` or `.rar` in `--plugin` and `--extra-data`:

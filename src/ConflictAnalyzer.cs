@@ -725,27 +725,28 @@ public static class Analyzer
                         string.Join(" ", Enumerable.Range(0, nf).Select(f => $"{fields[f].Name}{(prov[i, f] ? "" : "(none)")}={FieldCompare.Show(versions[i].Rec, fields[f].Name, 40)}")));
 
             // 0.38.0: a component Mutagen doesn't know is in no field. One that a mod added, changed or dropped (against the version
-            // its author saw, as for a field above) is said when the last full version has it otherwise.
+            // its author saw, as for a field above) is said when the last version has it otherwise. A partial form without one says nothing of it.
             if (unknown.Values.Any(u => u.Contains(formKey)))
             {
                 List<ReadRepair.UnknownComponent> Of(int i) => (unknown.GetValueOrDefault(versions[i].Plugin.FileName)?[formKey] ?? []).ToList();
                 // a link has the number its plugin's master list gives it
                 bool One(ReadRepair.UnknownComponent a, int i, ReadRepair.UnknownComponent b, int j) =>
-                    a.Name == b.Name && ItmFields.Same(a.Data, StoredIn(i), b.Data, StoredIn(j));
+                    a.Name == b.Name && ItmFields.Same(a.Data, StoredIn(i), b.Data, StoredIn(j), low: true);
                 LinkPlaces.Source StoredIn(int i) => storedIn.TryGetValue(versions[i].Plugin.FileName, out var s) ? s
                     : storedIn[versions[i].Plugin.FileName] = ItmFields.Sources(plugins, p => p.Index == versions[i].Plugin.Index).Single();
                 bool Alike(int i, int j) => Of(i) is var a && Of(j) is var b && a.Count == b.Count && a.Zip(b).All(p => One(p.First, i, p.Second, j));
+                bool Silent(int i) => FieldCompare.IsPartial(versions[i].Rec) && Of(i).Count == 0;
                 int last = n - 1;
-                while (last > 0 && FieldCompare.IsPartial(versions[last].Rec)) last--;
+                while (last > 0 && Silent(last)) last--;
                 var (winner, its) = (versions[last].Plugin, Of(last));
                 for (int i = 0; i < last; i++)
                 {
                     var (loser, own) = (versions[i].Plugin, Of(i));
-                    if (i == origin || FieldCompare.IsPartial(versions[i].Rec) || Alike(i, last)) continue;
+                    if (i == origin || Silent(i) || Alike(i, last)) continue;
                     var seen = MastersOf(loser);
                     int from = -1;
                     for (int j = last; j >= 0 && from < 0; j--)
-                        if (j != i && seen.Contains(versions[j].Plugin.Mod.ModKey) && !FieldCompare.IsPartial(versions[j].Rec)
+                        if (j != i && seen.Contains(versions[j].Plugin.Mod.ModKey) && !Silent(j)
                             && (j < i && i > origin || LoadOrderSetup.IsBlueprint(versions[j].Plugin.FileName))) from = j;
                     if (Alike(i, from < 0 ? origin : from)) continue;
                     if (loser.Official && winner.Official && !withOfficial || MastersOf(winner).Contains(loser.Mod.ModKey)) continue;

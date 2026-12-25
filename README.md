@@ -3348,12 +3348,15 @@ Each finding names its check in brackets.
     `text --export` names the text fields in it as not exported, `find --stage-checks` lists it as not checked, and
     `triage` doesn't look for unused masters in that plugin. `find` names each unknown component, the mark too, on the
     record it shows (`not read:`; `--json`: `componentsNotRead`). `conflict` doesn't compare these components: when a
-    later mod doesn't have one as an earlier mod does, it says so under "Tool limits hit". On a plugin with such a record, `check`, `release`, `triage`, `find`, `text`,
-    `diff`, `summary`, `overrides` and `conflict` run, `edit --rename-editorids`, `--set-text`, `--import-text` and
-    `--fix-lists` write it with every component byte for byte, and `clean` cleans the rest but leaves such a record
-    that is an ITM and says so. These still stop with nothing written: `copy` (of any record of such a plugin, or into
-    it), `edit --restore-names` and `--drop-master`, and `edit --redirect`, `--renumber`, `--compact`, `--add-master`
-    and `--sort-masters` when they would change a link in such a record. `patch` doesn't build such a record when an override has the component
+    later mod doesn't have one as an earlier mod does, it says so under "Tool limits hit".
+    On a plugin with such a record, `check`, `release`, `triage`, `find`, `text`, `diff`, `summary`, `overrides` and
+    `conflict` run. `edit --rename-editorids`, `--set-text`, `--import-text`, `--fix-lists`, `--set-light`,
+    `--persistent` and `--remove` write it with every component byte for byte. `edit --redirect` does too, but it
+    leaves a link in such a record at the old record, with a WARNING that names it, and stops when no other link would
+    change. `clean` cleans the rest, leaves such a record that is an ITM, keeps every master, and says so.
+    These still stop with nothing written: `copy` (of any record of such a plugin, or into it), `edit --restore-names`
+    and `--drop-master`, and `edit --renumber`, `--compact`, `--add-master` and `--sort-masters` when they would change
+    a link in such a record. `patch` doesn't build such a record when an override has the component
     (`fields BFCB, BFCE from <plugin> can't be written`).
 - **links**: every link points to a record that exists in the plugin or its masters, of a type that field can hold.
   The types a field can hold are the ones Mutagen lists for that kind of link, and the ones the official masters use in

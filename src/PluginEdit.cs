@@ -893,10 +893,13 @@ public static class PluginEdit
         // each record's hits, field by field; pass p changes each record's p-th field
         var groups = hits.GroupBy(x => x.Rec.Offset).Select(g => g.GroupBy(x => x.Field).Select(f => f.ToList()).ToList()).ToList();
         UnreadPasses = 0;
-        // the original, read twice: a record counts as comparable only when its two reads compare equal
-        using var origStream = new MemoryStream(input, writable: false);
+        // the original, read twice: a record counts as comparable only when its two reads compare equal. Without the components Mutagen
+        // doesn't know (0.38.0), which stop its read: a value in one changes nothing it reads, so it counts
+        var known = ReadRepair.PluginWithoutUnknown(input);
+        bool unknown = !known.AsSpan().SequenceEqual(input);
+        using var origStream = new MemoryStream(known, writable: false);
         using var orig = StarfieldMod.CreateFromBinaryOverlay(origStream, StarfieldRelease.Starfield, ModKey.FromFileName(selfName), read);
-        using var againStream = new MemoryStream(input, writable: false);
+        using var againStream = new MemoryStream(known, writable: false);
         using var again = StarfieldMod.CreateFromBinaryOverlay(againStream, StarfieldRelease.Starfield, ModKey.FromFileName(selfName), read);
         var origByKey = new Dictionary<(string, uint), List<(IMajorRecordGetter Rec, IMajorRecordGetter Again)>>();
         foreach (var (rec, rec2) in orig.EnumerateMajorRecords().Zip(again.EnumerateMajorRecords()))
@@ -957,7 +960,7 @@ public static class PluginEdit
             var seen = new HashSet<(string, uint)>();
             try
             {
-                using var ms = new MemoryStream(probe, writable: false);
+                using var ms = new MemoryStream(unknown ? ReadRepair.PluginWithoutUnknown(probe) : probe, writable: false);
                 using var mod = StarfieldMod.CreateFromBinaryOverlay(ms, StarfieldRelease.Starfield, ModKey.FromFileName(selfName), read);
                 foreach (var rec in mod.EnumerateMajorRecords())
                 {

@@ -532,13 +532,15 @@ public class UnknownComponentTests
         }
         // the writer takes no ID below 000800: the keyword and the ship's link to it get theirs here
         Low(path, "GBFM", null, f => f.Type == "KWDA" ? BitConverter.GetBytes(0x01000700) : null);
-        static void Low(string file, string sig, uint? id, Func<(string Type, byte[] Data), byte[]?> other)
-        {
-            var bytes = File.ReadAllBytes(file);
-            File.WriteAllBytes(file, PluginEdit.Rewrite(bytes, bytes[..(24 + (int)Bytes.U32(bytes, 4))], (rec, _) => rec.Sig != sig ? null :
-                new PluginEdit.RecordChange(id ?? rec.FormId, body => PluginEdit.PackFields(Subrecords.Parse(body, out string? _).Select(f => (f.Type, other(f) ?? f.Data)).ToList()))));
-        }
         return path;
+    }
+
+    /// <summary>Gives every record of a type in a plugin file this FormID (null: it keeps its own), and its fields the bytes that other returns.</summary>
+    static void Low(string file, string sig, uint? id, Func<(string Type, byte[] Data), byte[]?> other)
+    {
+        var bytes = File.ReadAllBytes(file);
+        File.WriteAllBytes(file, PluginEdit.Rewrite(bytes, bytes[..(24 + (int)Bytes.U32(bytes, 4))], (rec, _) => rec.Sig != sig ? null :
+            new PluginEdit.RecordChange(id ?? rec.FormId, body => PluginEdit.PackFields(Subrecords.Parse(body, out string? _).Select(f => (f.Type, other(f) ?? f.Data)).ToList()))));
     }
 
     // A link to a record below 000800 looks like a count, and only Mutagen's list of the ship's links tells it apart
@@ -771,5 +773,141 @@ public class UnknownComponentTests
         var report = File.ReadAllText(Path.Combine(s.Dir, "report", "report.md")).Replace("\\_", "_");
         Assert.Contains(Other, report);
         Assert.Contains("PlanetID", report);
+    }
+
+    // ---- code review round 3 of 0.38.0
+
+    // A color, a count or a text can hold the number of the record too. Mutagen then says whether it reads it as data, and it has to read
+    // the plugin for that
+    [Theory]
+    [InlineData(Mark, "--redirect", "S_A=C_New")]
+    [InlineData(Other, "--redirect", "S_A=C_New")]
+    [InlineData(Mark, "--remove", "C_Old")]
+    [InlineData(Other, "--remove", "C_Old")]
+    public void Edit_tells_a_number_from_a_link_in_a_plugin_with_a_marked_ship(string component, string option, string value)
+    {
+        using var g = new Game();
+        var path = Path.Combine(g.Data, "Color.esm");
+        uint old;
+        using (var data = new GameData(g.Data))
+        {
+            var m = Plugin.New("Color.esm", PluginStyle.Full, "test", "made-up mod with a ship and a color");
+            old = m.Keywords.AddNew("C_Old").FormKey.ID;
+            m.Keywords.AddNew("C_New");
+            m.FormLists.AddNew("C_List").Items.Add(data.Open("Starfield.esm").Keywords.First().ToLink<IStarfieldMajorRecordGetter>());
+            m.Messages.AddNew("C_Msg").Description = "Text";
+            m.GenericBaseForms.AddNew("C_Ship").Components.Add(new FullNameComponent { Name = "Made-up ship" });
+            PluginWriter.Write(m, g.Data, data, NoGap);
+        }
+        Low(path, "KYWD", null, f => f.Type == "CNAM" ? Number(option == "--remove" ? 0x01000000 | old : 0x800) : null);
+        Assert.Contains(PluginEdit.Layout(File.ReadAllBytes(path)).Records, r => r.Sig == "KYWD" && Subrecords.Parse(PluginEdit.Body(File.ReadAllBytes(path), r), out _).Any(f => f.Type == "CNAM"));
+        var made = Path.Combine(g.Sub("made"), "Color.esm");
+        (int, string) Edit() { var (c, o, e) = ExeTests.RunSplit("edit", path, option, value, "--out", made, "--data", g.Data); return (c, o + e); }
+        var (code, plain) = Edit();
+        Assert.True(code == 0, plain);
+        File.Delete(made);
+        Put(path, component, fields: component == Other ? OneField : []);
+        (code, var text) = Edit();
+        Assert.True(code == 0, text);
+        Assert.Equal(Ship(path), Ship(made));
+        Assert.Equal(plain.Contains("WARNING"), text.Contains("WARNING"));
+    }
+
+    // A partial form that has the component brings it, as it does a known field
+    [Fact]
+    public void Conflict_names_an_unknown_component_that_a_partial_form_adds()
+    {
+        using var g = new Game();
+        var first = g.Override("First.esm", s => s.MajorRecordFlagsRaw |= FieldCompare.PartialFormFlag);
+        var last = g.Override("Last.esm");
+        string Report() => Conflict(g, "Ships.esm", "First.esm", "Last.esm").Report;
+        Put(first, Mark);
+        Assert.Contains($"{NotCompared}, and Last.esm, which loads later, doesn't have it as First.esm does", Report());
+        Put(last, Mark);
+        Assert.DoesNotContain(NotCompared, Report());
+        // the last one is partial and hasn't it: the earlier one stays
+        var end = g.Override("End.esm", s => s.MajorRecordFlagsRaw |= FieldCompare.PartialFormFlag);
+        Assert.DoesNotContain(NotCompared, Conflict(g, "Ships.esm", "First.esm", "Last.esm", "End.esm").Report);
+    }
+
+    // A link to a record below 000800 in the component is compared as any other link
+    [Fact]
+    public void Conflict_knows_a_low_link_in_an_unknown_component()
+    {
+        using var g = new Game();
+        var more = Path.Combine(g.Data, "More.esm");
+        File.Copy(Path.Combine(g.Data, "Starfield.esm"), more);
+        var first = g.Override("First.esm", null, "Starfield.esm", "More.esm", "Ships.esm");
+        var last = g.Override("Last.esm", null, "Starfield.esm", "Ships.esm");
+        var other = g.Override("Other.esm", null, "Starfield.esm", "More.esm", "Ships.esm");
+        Low(more, "KYWD", 0x700, _ => null);
+        Low(g.Ships, "KYWD", 0x01000700, _ => null);
+        Put(first, Other, fields: ("BTST", Number(0x02000700)));
+        Put(last, Other, fields: ("BTST", Number(0x01000700)));    // Ships.esm's
+        Put(other, Other, fields: ("BTST", Number(0x01000700)));   // More.esm's
+        Assert.DoesNotContain(NotCompared, Conflict(g, "Ships.esm", "More.esm", "First.esm", "Last.esm").Report);
+        Assert.Contains(NotCompared, Conflict(g, "Ships.esm", "More.esm", "Other.esm", "Last.esm").Report);
+    }
+
+    // README, "Components Mutagen doesn't know": a link in such a record stays with a WARNING when --redirect changes others
+    [Fact]
+    public void Redirect_names_the_link_in_a_marked_ship_that_stays()
+    {
+        using var g = new Game();
+        using (var data = new GameData(g.Data))
+        {
+            var m = Plugin.New("Two.esm", PluginStyle.Full, "test", "made-up mod with a ship and a list that use one keyword");
+            var kw = m.Keywords.AddNew("T_Kw");
+            m.Keywords.AddNew("T_New");
+            m.FormLists.AddNew("T_List").Items.Add(kw.ToLink<IStarfieldMajorRecordGetter>());
+            m.GenericBaseForms.AddNew("T_Ship").Components.Add(new KeywordFormComponent { Keywords = new ExtendedList<IFormLinkGetter<IKeywordGetter>> { kw.ToLink<IKeywordGetter>() } });
+            PluginWriter.Write(m, g.Data, data, NoGap);
+        }
+        var path = Path.Combine(g.Data, "Two.esm");
+        Put(path, Mark);
+        var made = Path.Combine(g.Sub("redirected"), "Two.esm");
+        var (code, stdout, stderr) = ExeTests.RunSplit("edit", path, "--redirect", "T_Kw=T_New", "--out", made, "--data", g.Data);
+        Assert.True(File.Exists(made), $"exit {code}\n" + stdout + stderr);
+        Assert.Equal(Ship(path), Ship(made));
+        Assert.True(code == 0 && Lines(stdout).Any(l => l.Contains("WARNING") && l.Contains("T_Ship")), $"exit {code}\n" + stdout + stderr);
+    }
+
+    // README: --persistent and --set-light write such a plugin, and clean keeps a master that nothing uses
+    [Theory]
+    [InlineData(Mark)]
+    [InlineData(Other)]
+    public void Edit_and_clean_do_what_the_README_says_with_a_marked_ship(string component)
+    {
+        using var g = new Game();
+        File.Copy(Path.Combine(g.Data, "Starfield.esm"), Path.Combine(g.Data, "More.esm"));
+        var path = Path.Combine(g.Data, "Room.esm");
+        using (var data = new GameData(g.Data))
+        {
+            var m = Plugin.New("Room.esm", PluginStyle.Full, "test", "made-up mod with a ship and a room");
+            var thing = m.MiscItems.AddNew("R_Thing");
+            m.GenericBaseForms.AddNew("R_Ship").Components.Add(new FullNameComponent { Name = "Made-up ship" });
+            var r = new PlacedObject(m) { EditorID = "R_Ref", Base = new FormLinkNullable<IPlaceableObjectGetter>(thing.FormKey) };
+            m.Cells.Add(new CellBlock { SubBlocks = new ExtendedList<CellSubBlock> { new CellSubBlock { Cells = [new Cell(m) { EditorID = "R_Room", Flags = Cell.Flag.IsInteriorCell, Temporary = [r] }] } } });
+            foreach (var x in new[] { "Starfield.esm", "More.esm" }) data.Open(x);
+            PluginWriter.Write(m, g.Data, data, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName("Starfield.esm"), ModKey.FromFileName("More.esm")] });
+        }
+        var cleaned = Path.Combine(g.Dir, "cleaned");
+        (int Code, string Text) Clean() { var (c, o, e) = ExeTests.RunSplit("clean", path, "--data", g.Data, "--out", cleaned); return (c, o + e); }
+        List<string> Masters(string file) => PluginEdit.Layout(File.ReadAllBytes(file)).Masters.ToList();
+        var plain = Clean();
+        Assert.True(plain.Code == 0, plain.Text);
+        Assert.DoesNotContain("More.esm", Masters(Path.Combine(cleaned, "Room.esm")));
+        Directory.Delete(cleaned, true);
+        Put(path, component, fields: component == Other ? OneField : []);
+        foreach (var edit in new[] { "--persistent on R_Ref", "--set-light" })
+        {
+            var made = Path.Combine(g.Sub("made" + edit.Length), "Room.esm");
+            var (code, stdout, stderr) = ExeTests.RunSplit(["edit", path, .. edit.Split(' '), "--out", made, "--data", g.Data]);
+            Assert.True(code == 0, stdout + stderr);
+            Assert.Equal(Ship(path), Ship(made));
+        }
+        var marked = Clean();
+        Assert.True(marked.Code == 0 && marked.Text.Contains("no master is dropped while it is there"), marked.Text);
+        Assert.False(File.Exists(Path.Combine(cleaned, "Room.esm")));   // there was nothing else to clean
     }
 }

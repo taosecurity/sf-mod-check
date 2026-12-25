@@ -222,8 +222,9 @@ static class ItmFields
 
     /// <summary>Whether two fields hold the same value. A link has the number its own plugin's master list gives it, so
     /// two numbers can be one record, and one number two.</summary>
+    /// <param name="low">a link to a record with an ID below 000800 counts too (LinkPlaces.Source.MayBeLink)</param>
     /// <param name="onePlugin">the two are versions of one plugin, so a link to a record of its own is the same one, whatever the files' names</param>
-    internal static bool Same(byte[] a, LinkPlaces.Source from, byte[] b, LinkPlaces.Source other, bool onePlugin = false, IReadOnlyDictionary<FormKey, FormKey>? copies = null)
+    internal static bool Same(byte[] a, LinkPlaces.Source from, byte[] b, LinkPlaces.Source other, bool onePlugin = false, IReadOnlyDictionary<FormKey, FormKey>? copies = null, bool low = false)
     {
         if (a.Length != b.Length) return false;
         for (int i = 0; i < a.Length; i++)
@@ -235,8 +236,8 @@ static class ItmFields
                 if (copies != null && copies.TryGetValue(new FormKey(ModKey.FromFileName(p.File), p.Local), out var copy)) p = (copy.ModKey.FileName, copy.ID);
                 bool one = p.Local == q.Local && (onePlugin && (p.File == from.Name || q.File == other.Name) ? p.File == from.Name && q.File == other.Name
                     : p.File.Equals(q.File, StringComparison.OrdinalIgnoreCase));
-                if (x != y && one && from.MayBeLink(x)) { i += 3; continue; }
-                if (x == y && !one && (from.MayBeLink(x) || other.MayBeLink(y))) return false;
+                if (x != y && one && from.MayBeLink(x, low)) { i += 3; continue; }
+                if (x == y && !one && (from.MayBeLink(x, low) || other.MayBeLink(y, low))) return false;
             }
             if (a[i] != b[i]) return false;
         }
