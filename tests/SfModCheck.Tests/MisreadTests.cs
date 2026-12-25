@@ -152,9 +152,9 @@ public class MisreadTests
     {
         using var g = new Game();
         var (old, now) = (Path.Combine(g.Old, "MisBuild.esm"), Path.Combine(g.New, "MisBuild.esm"));
-        foreach (var o in new[] { g.Run("diff", old, now, "--data", g.Data), g.Run("diff", old, now, "--data", g.Data, "--renamed") })
-            foreach (var (path, a, b) in Changes.Select(c => o.Contains("ObjectBoundsMin.x") && c.Path == "ObjectBoundsMin" ? ("ObjectBoundsMin.x", "-500", "-700") : c))
-                Assert.Matches($@"{path}: .*\b{a} -> {b}\n".Replace("\\b-", "-"), o);
+        var o = g.Run("diff", old, now, "--data", g.Data);
+        foreach (var (path, a, b) in Changes)
+            Assert.Matches($@"{path}: .*\b{a} -> {b}\n".Replace("\\b-", "-"), o);
     }
 
     [Fact]

@@ -2942,7 +2942,6 @@ Run it when a mod you use or build on has a new version, to see what changed bet
     sf-mod-check diff <old> <new> [--data <Data folder>] [--json] [--out <file>] [--all | --max 0] [--quiet] [--verbose] [--log <file>]
     sf-mod-check diff <old plugin> <new plugin> --raw [--type <SIG>] [--max <n>]
                       [--copies [--prefix <text>] [--pair <old>=<new>]... [--only-pairs]]
-    sf-mod-check diff <old plugin> <new plugin> --renamed [--map <old>=<new>]... [--max <n>]
 
 - `<old>` and `<new>`: two plugins (`.esm`, `.esp` or `.esl`), or two mods, each a `.zip`, `.7z` or `.rar` download
   or a mod folder (a zip and a folder can be compared). An archive is unpacked into a temp folder that is always
@@ -2961,7 +2960,7 @@ Run it when a mod you use or build on has a new version, to see what changed bet
   With it, each cell's records are listed too.
 - `--max 0` (0.37.1): cut nothing. It lists everything, as `--all` does, and also lifts the limits that `--all` and `--json`
   keep: 200 detail lines of a changed record, and 300 characters of a value (2,000 in the JSON). A big plugin can give a very
-  long report, so use `--out`. Any other number goes only with `--raw` or `--renamed`.
+  long report, so use `--out`. Any other number goes only with `--raw`.
   From two made-up versions of a plugin, `diff old\CutMod.esm new\CutMod.esm` leaves lines out and says so; with
   `--max 0` every line and value is there:
 
@@ -2970,7 +2969,6 @@ Run it when a mod you use or build on has a new version, to see what changed bet
 - `--quiet`, `--verbose`, `--log <file>`: as for `check`. Like `--out`, the log never goes onto an input, a plugin,
   an archive or a script, or inside an input folder, and `--out` and `--log` must be different files.
 - `--raw` and the options that go with it: see "Compare two plugins byte by byte" below.
-- `--renamed` and `--map`: see "Compare two builds after a rename" below.
 
 For each plugin the report counts the records added, removed, changed and renumbered per record type, split into the
 plugin's own records and its overrides of master records, lists the changed records with the fields that differ, and
@@ -3083,53 +3081,6 @@ What it can't do:
 - A copy's own EditorID is never a difference. Nor is another form version, although the game may read the same bytes in
   another way.
 - It never prints a field's value. `diff` without `--raw` names the fields.
-
-### Compare two builds after a rename: `diff --renamed` (0.37.1)
-
-Records are matched by FormID, whatever the plugin is called now, and every changed EditorID is listed. Tell it the names you
-changed with `--map`, and those renames are no longer differences, also inside script properties and conditions. What is left
-is the real change, plus any old name you missed. Records with the same content under another FormID and name are suggested
-as pairs. Those are guesses, so check each one. It takes two plugins, not two mods.
-
-From two made-up builds (`diff old\OldMod.esm new\MyMod.esm --renamed --map Old_=My_`, the lines about the map and
-the header left out):
-
-    EditorIDs (2):
-      KYWD 000800:MyMod.esm Old_Keyword -> My_Keyword
-      MISC 000801:MyMod.esm Old_Widget -> My_Widget
-    records that differ (1):
-      MISC 000801:MyMod.esm My_Widget
-        Value: 77 -> 79
-    only in OldMod.esm (1):
-      MISC 000802:OldMod.esm Spare
-    only in MyMod.esm (1):
-      MISC 000805:MyMod.esm My_Extra
-    GUESSES: the same content under another FormID and name (1). Check each one:
-      MISC 000802:OldMod.esm Spare -> MISC 000805:MyMod.esm My_Extra  (1 set value agrees)
-    RESULT: DIFFERENCES (2 records compared: 0 the same, 1 with only expected renames, 1 changed; 1 only in the old build; 1 only in the new build)
-
-- `--map <old>=<new>`: an expected rename: a plugin (`Old.esm=New.esm`), an EditorID prefix (`Old_=New_`), a script
-  namespace (`Old:=New:`) or any other text. It can be given more than once. The two file names are mapped without it.
-- `--max <n>`: rows of each list (default 20). 0 lists them all and cuts nothing. `--json` always lists them all.
-
-Expected renames, and a new description or author, give exit code 0. When a record couldn't be read, the result is
-`RESULT: NOT COMPLETE (...)` with exit code 2.
-
-What it can't do:
-
-- It compares the values Mutagen reads, in the default language. Bytes Mutagen doesn't read aren't compared; `diff --raw` is
-  for those.
-- A prefix can be swapped but not added to names that had none (`=New_` is refused). Such records still pair by FormID, and
-  their EditorIDs are listed as not expected.
-- Prefixes and script namespaces apply where a name starts and after an underscore (`Old_` also in `LL_Old_Sword`), but not
-  after a letter or digit. They match upper and lower case exactly and are left alone in texts a player reads. A `--map` of
-  plain text applies everywhere.
-- A guess needs content that is exactly equal apart from the EditorID. A record that was also edited isn't suggested, and a
-  guess is never used to compare anything.
-- Without `--map`, a FormID now used by another record of the same type looks like a rename, unless the old content is found
-  elsewhere.
-- The order of dialogue lines within a topic isn't compared. The topic a line sits under is.
-- It reads the plugins only, not the scripts, voice files or archives.
 
 ### Example
 

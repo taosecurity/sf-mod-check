@@ -88,7 +88,7 @@ public sealed class DeepCompare
     public IReadOnlyDictionary<FormKey, FormKey>? NewKeys { get; init; }
 
     /// <summary>Whether a member's list is matched by name (rule 8); holder: the type that holds the member.</summary>
-    internal static bool NamedList(Type holder, string member) => member is "Scripts" or "Properties"
+    static bool NamedList(Type holder, string member) => member is "Scripts" or "Properties"
         || (member == "Members" && typeof(IScriptEntryStructsGetter).IsAssignableFrom(holder));
 
     /// <summary>A script's or script property's name; null for anything else.</summary>

@@ -539,7 +539,7 @@ public class ByteDiffTests
 
     [Theory]
     [InlineData("--copies goes with --raw", "--copies")]
-    [InlineData("--max 5 goes with --raw or --renamed", "--max", "5")]
+    [InlineData("--max 5 goes with --raw", "--max", "5")]
     [InlineData("--prefix goes with --copies", "--raw", "--prefix", "New_")]
     [InlineData("--only-pairs compares only the records given with --pair", "--raw", "--copies", "--only-pairs")]
     [InlineData("--pair needs an original and its copy, as OLD=NEW", "--raw", "--copies", "--pair", "Thing")]

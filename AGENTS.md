@@ -452,7 +452,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     place). Long text lists are cut short; `--all` lists every row (the JSON always does). Two limits stay with both: 200 detail
     lines of a changed record, and 300 characters of a value (2,000 in the JSON). `--max 0` (0.37.1) lifts these too, in the text and in
     `--json`. Without it the text says `... and <n> more detail lines (--max 0 lists them all)` and `... (<n> more characters)`, and
-    a changed record in the JSON has `cut_short`. Another number needs `--raw` or `--renamed` (exit 2):
+    a changed record in the JSON has `cut_short`. Another number needs `--raw` (exit 2):
 
         sf-mod-check diff OldCopy\SomeMod.esm SomeMod.esm --all --out diff.txt
 
@@ -467,14 +467,6 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     compares nothing else. Exit 2 also means that something wasn't compared (`RESULT: NOT COMPLETE (...)`):
 
         sf-mod-check diff OldMod.esm MyMod.esm --raw --copies --prefix My
-
-    `--renamed` (0.37.1) compares two builds after the plugin or its records were renamed. Records are matched by FormID, and each
-    `--map <old>=<new>` names an expected rename (a plugin, an EditorID prefix that ends in `_`, a script namespace that ends in `:`, or
-    any other text), which is then no difference. An old name that is still there is one. The GUESSES it lists are never used to
-    compare anything, so check each one. It compares only the values Mutagen reads, so exit 0 says nothing about other bytes
-    (`--raw` is for those). `--max` and exit 2 are as for `--raw`:
-
-        sf-mod-check diff OldMod.esm NewMod.esm --renamed --map Old_=New_ --map "Old Mod=New Mod"
 
     Check a plugin a Mutagen-based tool wrote for the data Mutagen loses (found on 0.54.4; 0.55.0 loses the same fields) (0.15.0; the same check as the
     `release` command's `mutagen-gap` rule):
@@ -1154,9 +1146,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   and the JSON. With `--json` and no `--out`, the RESULT line follows the JSON on stdout, so stdout is not pure JSON:
   use `--json --out diff.json` and load the file (stdout then gets only the RESULT line). `--raw --json` (0.37.1) has a shape of its
   own: `mode` (`builds` or `copies`), `complete`, `content_differs`, `problems`, `records` (each with its `changes`), `apart` (what isn't
-  content) and `exit_code`. `--renamed --json` has `mode` `renamed`, `complete`, `differs`, `renames` (each with the names it `matched`),
-  `counts`, `editor_ids`, `records` (each with its `changes` and `old_names`), `only_old`, `only_new`, `guesses`, `problems` and `exit_code`.
-  Without either, the JSON shape (`schema` 1; a key that doesn't apply is null, not left out):
+  content) and `exit_code`. Without `--raw`, the JSON shape (`schema` 1; a key that doesn't apply is null, not left out):
   - Top level: `schema`, `tool`, `old` and `new` (each `path`, `kind` plugin, folder, zip, 7z or rar, `files` (a
     count), `skipped` (a count)), `plugins`, `files`, `archives`, `scripts`, `differences` (true or false),
     `exit_code`.

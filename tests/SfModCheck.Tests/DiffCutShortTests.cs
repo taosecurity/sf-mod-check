@@ -1,5 +1,5 @@
 // diff never cuts a list, a line or a value without saying so, and --max 0 shows all of it (0.37.1), on made-up plugins and
-// mods that go past every limit. Each test fails on 0.37.0, which refuses --max without --raw or --renamed.
+// mods that go past every limit. Each test fails on 0.37.0, which has no --max.
 using System.Text.Json.Nodes;
 using BuildKit;
 using Mutagen.Bethesda;
@@ -181,24 +181,12 @@ public class DiffCutShortTests(DiffCutGame g) : IClassFixture<DiffCutGame>
     }
 
     [Fact]
-    public void Raw_and_renamed_cut_nothing_with_max_0()
+    public void Raw_cuts_nothing_with_max_0()
     {
         // one subrecord of each of the 260 entries differs
         Assert.Contains($"    ... and {DiffCutGame.Links - ByteDiff.MaxChanges} more changes (--max 0 lists all)\n", g.Diff("--raw"));
         var o = g.Diff("--raw", "--max", "0");
         Assert.DoesNotContain(" more ", o);
-
-        o = g.Diff("--renamed");
-        Assert.Matches(@"\n    Description: ""short"" -> ""words [a-z ]+\.\.\. \([\d,]+ characters\)\n", o);
-        Assert.Contains(Note, o);
-        o = g.Diff("--renamed", "--max", "0");
-        Assert.Equal(2, Count(o, "Description: \"short\" -> \"words "));
-        Assert.Equal(2, Count(o, "words " + DiffCutGame.End + "\"\n"));
-        Assert.DoesNotContain("note: long values", o);
-        // the plugin's own description is whole, also in the JSON, which --max doesn't change
-        Assert.Contains("description: \"older ", o);
-        Assert.Contains("newer " + DiffCutGame.End, o);
-        Assert.Contains("newer " + DiffCutGame.End, DiffCutGame.Json(g.Diff("--renamed", "--json"))["header"]!.ToJsonString());
     }
 
     [Fact]
@@ -225,10 +213,10 @@ public class DiffCutShortTests(DiffCutGame g) : IClassFixture<DiffCutGame>
     }
 
     [Fact]
-    public void Max_above_0_needs_raw_or_renamed()
+    public void Max_above_0_needs_raw()
     {
         var (code, stdout, stderr) = ExeTests.RunSplit("diff", g.Old, g.New, "--max", "5");
         Assert.Equal((2, "RESULT: CANNOT DIFF (bad arguments; see the message above)"), (code, ExeTests.ResultLine(stdout)));
-        Assert.Contains("--max 5 goes with --raw or --renamed: leave it out, or use --max 0 to list everything.", stderr);
+        Assert.Contains("--max 5 goes with --raw: leave it out, or use --max 0 to list everything.", stderr);
     }
 }
