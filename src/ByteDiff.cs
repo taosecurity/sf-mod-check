@@ -52,6 +52,10 @@ public sealed class ByteDiffResult
     /// <summary>Why nothing was compared, or null.</summary>
     public string? Error;
     public bool FilesIdentical;
+    /// <summary>Builds: the masters with another type beside each file, so the same number can name another record.</summary>
+    public List<(string Name, Style Old, Style New)> MasterTypes = [];
+    /// <summary>Two builds with the same bytes and the same master types: nothing can differ.</summary>
+    public bool Same => FilesIdentical && !Copies && MasterTypes.Count == 0;
     /// <summary>The plugin header (builds only): its changes in words, and its subrecords that differ.</summary>
     public List<HeaderChange> Header = [];
     public List<RawChange> HeaderBytes = [];
@@ -110,17 +114,19 @@ public static class ByteDiff
         public void Run()
         {
             r.FilesIdentical = SameBytes();
-            bool same = r.FilesIdentical && !s.Copies;   // then nothing is left uncompared
+            if (!s.Copies)
+                foreach (var (m, old) in a.Index.MasterStyles)
+                    if (b.Index.MasterStyles.TryGetValue(m, out var now) && now != old) r.MasterTypes.Add((m, old, now));
             foreach (var f in new[] { a, b }.DistinctBy(f => f.Index.Path))
-                if (!same && f.Index.Duplicates > 0) r.Problems.Add($"{Side(f)} stores {f.Index.Duplicates:N0} record(s) more than once; only the first copy of each was compared");
+                if (!r.Same && f.Index.Duplicates > 0) r.Problems.Add($"{Side(f)} stores {f.Index.Duplicates:N0} record(s) more than once; only the first copy of each was compared");
             if (s.Copies) PairCopies(); else PairBuilds();
             if (s.Type != null) pairs = pairs.Where(p => p.Old.Sig == s.Type).ToList();
             r.Compared = pairs.Count;
-            if (same) return;
+            if (r.Same) return;
 
             mapping = renumbered.Count > 0 || s.Copies || a.Index.Header.Style != b.Index.Header.Style
                       || !a.Index.Header.Masters.SequenceEqual(b.Index.Header.Masters, StringComparer.OrdinalIgnoreCase)
-                      || a.Index.MasterStyles.Any(m => b.Index.MasterStyles[m.Key] != m.Value);   // a master of another type now moves the numbers of the others
+                      || r.MasterTypes.Count > 0;   // a master of another type now moves the numbers of the others
             if (mapping)
                 foreach (var f in new[] { a, b }.DistinctBy(f => f.Index.Path))
                     foreach (var m in f.Index.UnknownMasters)
@@ -146,7 +152,7 @@ public static class ByteDiff
         string Side(ByteFile f) => f == a ? r.OldSide : r.NewSide;
 
         bool Named() => r.ContentDiffers || r.LayoutDiffers || r.Header.Count + r.HeaderBytes.Count + r.FormVersions.Count + r.MappedLinks + r.VersionControl
-            + r.OnlyOldCompressed + r.OnlyNewCompressed + r.PackedDifferently + r.OtherSizeField + r.StoredIdDiffers + r.GroupStamps + r.Problems.Count > 0 || r.HeaderStamp;
+            + r.OnlyOldCompressed + r.OnlyNewCompressed + r.PackedDifferently + r.OtherSizeField + r.StoredIdDiffers + r.GroupStamps + r.MasterTypes.Count + r.Problems.Count > 0 || r.HeaderStamp;
 
         bool SameBytes()
         {
@@ -408,9 +414,24 @@ public static class ByteDiff
         void Header()
         {
             var d = new RawDiff { Plugin = r.NewSide, Against = r.OldSide };
-            if (!RawDiffs.Compare(d, a.Raw.Span(24, (int)a.HeaderEnd - 24).ToArray(), b.Raw.Span(24, (int)b.HeaderEnd - 24).ToArray())) r.Problems.Add($"the plugin header: {d.Problem}");
+            byte[] Fields(ByteFile f, bool old)
+            {
+                var body = f.Raw.Span(24, (int)f.HeaderEnd - 24).ToArray();
+                return mapping ? Named(f, body, HeaderLinks(body), old) : body;
+            }
+            if (!RawDiffs.Compare(d, Fields(a, true), Fields(b, false))) r.Problems.Add($"the plugin header: {d.Problem}");
             r.HeaderBytes = d.Changes;
             r.HeaderStamp = !Stamp(a, 0).SequenceEqual(Stamp(b, 0)) || a.Raw.U16(22) != b.Raw.U16(22) || a.Raw.U32(12) != b.Raw.U32(12);
+        }
+
+        /// <summary>The header's own links: ONAM lists FormIDs, and TNAM a record type and then FormIDs.</summary>
+        static RecordLinks HeaderLinks(byte[] body)
+        {
+            var links = new RecordLinks();
+            foreach (var sub in RecordLayouts.Parse(body, int.MaxValue).Fields)
+                if (sub.Sig is "ONAM" or "TNAM" && sub.Size % 4 == 0)
+                    for (long at = sub.Sig == "TNAM" ? 4 : 0; at < sub.Size; at += 4) links.At.Add(sub.Offset + 6 + at);
+            return links;
         }
 
         /// <summary>The records a node sits under (world, cell, topic, quest, persistent or temporary): a path to compare,
@@ -516,7 +537,10 @@ public static class ByteDiff
         if (r.Error != null) { yield return $"  can't be compared: {r.Error}"; yield break; }
         foreach (var p in r.Problems.Take(max)) yield return $"  NOT COMPARED  {p}";
         if (r.Problems.Count > max) yield return More(r.Problems.Count - max);
-        if (r.FilesIdentical && !r.Copies) { yield return "  the files are identical byte for byte"; yield break; }
+        if (r.FilesIdentical && !r.Copies) yield return "  the files are identical byte for byte";
+        if (r.Same) yield break;
+        foreach (var (m, old, now) in r.MasterTypes)
+            yield return $"  master {m} is {old.ToString().ToLowerInvariant()} beside {r.OldSide} and {now.ToString().ToLowerInvariant()} beside {r.NewSide}, so the same number can name another record";
 
         foreach (var h in r.Header) yield return $"  plugin header: {h.Text}";
         foreach (var c in r.HeaderBytes) yield return $"  plugin header: {Change(c)}";
@@ -589,7 +613,7 @@ public static class ByteDiff
     {
         if (r.Error != null) return $"CANNOT CHECK ({SafeText.OneLine(r.Error)})";
         var s = new StringBuilder();
-        if (r.FilesIdentical && !r.Copies) s.Append($"identical files, {N(r.Compared, "record")}");
+        if (r.Same) s.Append($"identical files, {N(r.Compared, "record")}");
         else
         {
             s.Append($"{N(r.Compared, r.Copies ? "copied record" : "record")} compared, {r.Compared - r.Differ:N0} with no difference found, {r.Differ:N0} differ{(r.Differ == 1 ? "s" : "")}");
@@ -622,6 +646,7 @@ public static class ByteDiff
         o["problems"] = List(r.Problems, p => p);
         o["compared"] = r.Compared;
         o["differ"] = r.Differ;
+        o["master_types"] = List(r.MasterTypes, m => new JsonObject { ["name"] = m.Name, ["old"] = m.Old.ToString().ToLowerInvariant(), ["new"] = m.New.ToString().ToLowerInvariant() });
         o["header"] = List(r.Header, h => new JsonObject { ["text"] = h.Text, ["real"] = h.Real });
         o["header_bytes"] = List(r.HeaderBytes, Raw);
         o[r.Copies ? "no_original" : "added"] = List(r.OnlyNew, Rec);

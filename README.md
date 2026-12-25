@@ -3061,7 +3061,10 @@ compared by the record they name, so a link that only follows a new master order
 order or FormID itself is a difference and gives exit code 1. Compression, group and record order, form versions and version
 control bytes are listed apart, and they alone give exit code 0. It takes two plugins, not two mods.
 
-- `--type <SIG>`: compare only this record type, and not the plugin header. Nothing then says that the masters changed. The
+A master can be full beside one plugin and light beside the other. That changes the numbers of the records, so the report
+names such a master and still compares by record. Two identical files can then differ: the same number names another record.
+
+- `--type <SIG>`: compare only this record type, and not the plugin header. Nothing then says that the master list changed. The
   line about group order is still about the whole files, and the one about record order only about this type.
 - `--max <n>`: rows of each list (default 20). 0 lists them all. `--json` always lists them all.
 - `--copies`: the new plugin holds records copied from the old one under new FormIDs. Each copy is compared with its

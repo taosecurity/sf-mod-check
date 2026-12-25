@@ -410,7 +410,7 @@ public class ByteDiffTests
 
         using var doc = JsonDocument.Parse(ByteDiff.Json(r).ToJsonString());
         var o = JsonShape.Exactly(doc.RootElement, "result", "old:string", "new:string", "mode:string", "complete:bool", "error:string?", "files_identical:bool",
-            "content_differs:bool", "layout_differs:bool", "problems:array", "compared:number", "differ:number", "header:array", "header_bytes:array", "added:array",
+            "content_differs:bool", "layout_differs:bool", "problems:array", "compared:number", "differ:number", "master_types:array", "header:array", "header_bytes:array", "added:array",
             "removed:array", "renumbered:array", "records:array", "mapped_links:number", "apart:object");
         Assert.Equal(5, o.GetProperty("records").GetArrayLength());
         var rec = JsonShape.Exactly(o.GetProperty("records")[0], "record", "type:string", "old:string", "new:string", "old_editor_id:string", "new_editor_id:string",
@@ -503,6 +503,56 @@ public class ByteDiffTests
         var r = Diff(f, a, b, "--raw");
         Assert.Equal((1, "RESULT: DIFFERENCES (1 record compared, 0 with no difference found, 1 differs)"), (r.Code, ExeTests.ResultLine(r.Out)));
         Assert.Contains("link at byte 0: 000801:bdtwo.esm -> 000801:BdMod.esm", r.Out);
+    }
+
+    /// <summary>A build whose header also has a list of FormIDs.</summary>
+    static string WithHeaderList(string path, string sig, params uint[] words)
+    {
+        var bytes = File.ReadAllBytes(path);
+        var end = 24 + (int)BitConverter.ToUInt32(bytes, 4);
+        var field = Field(sig, words.SelectMany(U32).ToArray());
+        U32((uint)(end - 24 + field.Length)).CopyTo(bytes, 4);
+        File.WriteAllBytes(path, [.. bytes[..end], .. field, .. bytes[end..]]);
+        return path;
+    }
+
+    [Theory]
+    [InlineData("ONAM", 0x00000900u, 0)]
+    [InlineData("TNAM", 0x00000900u, 0)]
+    [InlineData("ONAM", 0x00000901u, 1)]
+    [InlineData("ONAM", 0x01000900u, 1)]   // the old number, another record now
+    public void Exe_the_header_lists_are_compared_by_the_record_they_name(string sig, uint now, int code)
+    {
+        using var f = new Files();
+        f.Write("a", "BdOne.esm", 1, []);
+        f.Write("b", "BdOne.esm", 0x101, []);   // light now, so BdTwo.esm is 00 and the plugin's own records are 01
+        uint[] type = sig == "TNAM" ? [BitConverter.ToUInt32(Sig4("SCEN"))] : [];
+        var a = WithHeaderList(f.Write("a", "BdMod.esm", 1, OneTwo, Top("FLST", List(0x02000800, "L", 0x01000801))), sig, [.. type, 0x01000900]);
+        var b = WithHeaderList(f.Write("b", "BdMod.esm", 1, OneTwo, Top("FLST", List(0x01000800, "L", 0x00000801))), sig, [.. type, now]);
+        var r = Diff(f, a, b, "--raw");
+        Assert.True(code == r.Code, r.Out);
+        Assert.Equal(code == 1, r.Out.Contains($"plugin header: changed  {sig}"));
+        Assert.Contains("  master BdOne.esm is full beside the old file and light beside the new file, so the same number can name another record", r.Out);
+    }
+
+    [Theory]
+    [InlineData(0x01000801u, 1)]   // BdTwo.esm's record, and then the plugin's own number
+    [InlineData(0u, 0)]
+    public void Exe_identical_files_are_compared_when_a_master_changed_its_type(uint link, int code)
+    {
+        using var f = new Files();
+        f.Write("a", "BdTwo.esm", 1, []);
+        f.Write("b", "BdTwo.esm", 0x101, []);   // the numbers of BdOne.esm stay
+        var a = f.Write("a", "BdMod.esm", 1, OneTwo, Top("FLST", List(0x00000800, "L", link)));
+        var b = f.Write("b", "BdMod.esm", 1, OneTwo, Top("FLST", List(0x00000800, "L", link)));
+        var r = Diff(f, a, a, "--raw");
+        Assert.Equal((0, "RESULT: NO DIFFERENCES (identical files, 1 record)"), (r.Code, ExeTests.ResultLine(r.Out)));
+        r = Diff(f, a, b, "--raw");
+        Assert.True(code == r.Code, r.Out);
+        Assert.Contains("  the files are identical byte for byte", r.Out);
+        Assert.Contains("  master BdTwo.esm is full beside the old file and light beside the new file", r.Out);
+        Assert.DoesNotContain("identical files", ExeTests.ResultLine(r.Out));
+        Assert.DoesNotContain("NOT COMPARED", r.Out);
     }
 
     [Fact]

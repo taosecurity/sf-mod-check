@@ -460,6 +460,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     `--raw` (0.37.1) compares two plugins byte by byte instead. It names each subrecord that differs and compares each link by the
     record it names, so a link that only follows a new master order or a new FormID is no difference. The new order or FormID itself
     is one (exit 1). Compression, order, form versions and version control bytes are listed apart and give exit 0.
+    A master that is full beside one plugin and light beside the other is named (`master_types` in `--json`). Identical files can
+    then differ, because the same number names another record.
     A FormID in data that Mutagen keeps as plain bytes (a ship arrival's XSAD) is compared as a number, so one that kept its number
     under another master order counts as the same. `--type <SIG>`
     compares only one record type and not the plugin header, and `--max <n>` cuts the lists (default 20,
