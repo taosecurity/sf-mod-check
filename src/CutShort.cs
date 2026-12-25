@@ -1,5 +1,5 @@
 // What find and diff leave out of a long list or value, and how to see it (0.37.1). Nothing is cut without saying so, and
-// --max 0 cuts nothing but the previews of --layout, which are short by design. The limits themselves stay where the text is made (FindTree, FindCommand, FindWhere, FindVersions,
+// --max 0 cuts nothing but the previews of --layout, the nested calls of --stage-effects and the lines quoted by --stage-checks, which are short by design. The limits themselves stay where the text is made (FindTree, FindCommand, FindWhere, FindVersions,
 // TriageDetail for diff).
 namespace SfModCheck;
 

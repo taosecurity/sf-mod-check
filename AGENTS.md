@@ -583,8 +583,9 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     lists every record). Text: `... and <n> more ... (--max 0 shows them all)` where a list stops, `... (<n> more characters)`
     where a value stops, and one line `note: long values are cut short ("..."); --max 0 shows them in full`. `--json`: a match
     that isn't whole has `cutShort` (`values`, `entriesNotShown` by field, `seeAll`), and with `--where` it is beside `matches`.
-    No `cutShort` means nothing was cut, except that a `--layout` preview is always short, also with `--max 0` (its `size` is the
-    whole value's). `--from` doesn't take `--max`: look that record up alone with `--max 0`.
+    No `cutShort` means nothing was cut, except for three things that are always short, also with `--max 0`: a `--layout` preview
+    (its `size` is the whole value's), a call inside another call in `--stage-effects` (300 characters, then `...`), and the text
+    of a dialogue line or message in `--stage-checks` (90, then `...`). `--from` doesn't take `--max`: look that record up alone with `--max 0`.
     In `--full` and `--where`, a location's `Radius` (a whole number in some records and a fraction in most) is shown as it is
     stored, and a worldspace's object bounds are in the file's own units.
     When `--full` text stops at 2,000 lines, its last line also names `--stages` for a quest.

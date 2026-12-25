@@ -245,11 +245,25 @@ public sealed class TriageDetail
         }
         var a = la.Select(Number).ToList();
         var b = lb.Select(Number).ToList();
+        return InOneOrder(a, b) < kept.Count;
+    }
+
+    /// <summary>The longest run of entries that both lists hold in one order, with any others between them.</summary>
+    internal static int InOneOrder<T>(IReadOnlyList<T> a, IReadOnlyList<T> b) where T : IEquatable<T>
+    {
         var run = new int[b.Count + 1];   // run[j]: the longest one of a's entries so far and b's first j
         foreach (var x in a)
             for (int j = 1, corner = 0; j <= b.Count; j++)
-                (corner, run[j]) = (run[j], x == b[j - 1] ? corner + 1 : Math.Max(run[j], run[j - 1]));
-        return run[^1] < kept.Count;
+                (corner, run[j]) = (run[j], x.Equals(b[j - 1]) ? corner + 1 : Math.Max(run[j], run[j - 1]));
+        return run[^1];
+    }
+
+    /// <summary>The line for a list whose kept entries moved, for a caller that matched the entries itself (diff's leveled lists).</summary>
+    internal List<DetailLine> KeptMoved(string field, object? before, object? after)
+    {
+        int start = lines.Count;
+        Add(field, Moved, before, after);
+        return lines.GetRange(start, lines.Count - start);
     }
 
     /// <summary>For each entry of la, the index of an equal entry of lb, each used once (-1: none); null when the lists are

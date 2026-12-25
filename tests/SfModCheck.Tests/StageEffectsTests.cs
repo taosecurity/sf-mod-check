@@ -274,6 +274,18 @@ public class StageEffectsTests
     }
 
     [Fact]
+    public void A_long_call_inside_another_is_cut_and_the_help_says_so()
+    {
+        var m = new Made();
+        m.Stage(10, PIns.CallStatic("Utility", "Make", "::temp2", PV.Str(new string('x', 400))), Call("self", "Use", PV.Id("::temp2")));
+        var text = m.Build().Stages.Single().Effects[^1].Text();
+        Assert.Contains("xxx...", text);
+        Assert.InRange(text.Length, 303, 330);
+        Assert.Contains("always cuts a call inside another call at 300 characters", ExeTests.RunSplit(["find", "--help"]).Item2);
+        Assert.Contains("text of a dialogue line or message at 90", ExeTests.RunSplit(["find", "--help"]).Item2);
+    }
+
+    [Fact]
     public void A_function_runs_as_the_script_the_record_attaches()
     {
         var m = new Made();

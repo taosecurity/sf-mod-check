@@ -62,7 +62,9 @@ public static class FindCommand
         "            with --odds: print at most this many lines of each part (default 20; 0 prints them all);\n" +
         "            with one record, --max 0 also cuts nothing short: every list entry, line and value of the fields, --full,\n" +
         "            --versions, --raw-diff and --navmesh is printed whole, and in a listing those of every record; --layout\n" +
-        "            lists every subrecord, but its values stay short previews (--full shows values whole)\n" +
+        "            lists every subrecord, but its values stay short previews (--full shows values whole);\n" +
+        "            --stage-effects always cuts a call inside another call at 300 characters, and --stage-checks the\n" +
+        "            text of a dialogue line or message at 90 (each ends in \"...\")\n" +
         "  --full    print every nested value of the winning copy as an indented tree (zeros included) instead of the\n" +
         "            main fields; a field that a partial form leaves out comes from the newest earlier copy that holds\n" +
         "            it. --json adds it as \"tree\". On a dialogue topic (DIAL) it also lists the topic's lines\n" +
@@ -193,7 +195,7 @@ public static class FindCommand
             new("--template-chain", "For an NPC or a ship: show the record that supplies each part it takes from a template, the chain to it, and its name.", Accepts.Switch) { Needs = ["record"] },
             new("--npc-names", "List the name of every NPC in a plugin, or in a form list or leveled NPC list given as the record, with the template it comes from.", Accepts.Switch)
                 { Needs = ["record", "--plugin"], Excludes = NotWithNpcNames },
-            new("--max", "List at most this many records. 0 lists them all. Without it the limit is 100, and there is none with --fields or --tsv. With --odds it limits the lines of each part, and without it that limit is 20. 0 also shows every list entry, line and value in full (but for the short previews of --layout), for one record too, where no other number goes without one of those options.", Accepts.Integer)
+            new("--max", "List at most this many records. 0 lists them all. Without it the limit is 100, and there is none with --fields or --tsv. With --odds it limits the lines of each part, and without it that limit is 20. 0 also shows every list entry, line and value in full (but for the short previews of --layout, --stage-effects and --stage-checks), for one record too, where no other number goes without one of those options.", Accepts.Integer)
                 { What = "a number of records (0 = all)", Example = "20", Minimum = 0, Needs = ["record", "--plugin", "--refs", "--stage-checks", "--odds", "--template-chain", "--npc-names", "--where", "--editorid-match", "--fields"] },
             ..LoadOrderInput.Options(allowPlugin: true, ArchiveInput.Use.PluginsOnly),
             new("--tsv", "Print the list as a tab-separated table, and everything else on standard error.", Accepts.Switch)

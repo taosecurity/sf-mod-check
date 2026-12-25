@@ -116,6 +116,34 @@ public class DiffDetailTests
         Assert.Contains("         Keywords[2]: added: ", r.Stdout);
     }
 
+    [Theory]   // 0.37.1, code review round 9: a leveled list's entries take a way of their own in diff, which said nothing of the order
+    [InlineData("1 2 3", "3 1 2 4", true)]
+    [InlineData("1 2 3 4", "3 1 2", true)]
+    [InlineData("1 2 3", "3 1 4", true)]
+    // nothing moved: an entry gained or lost anywhere, equal entries included
+    [InlineData("1 2 3", "4 1 2 3", false)]
+    [InlineData("1 2 3", "1 3", false)]
+    [InlineData("2 1", "1 2 1", false)]
+    public void A_leveled_list_whose_kept_entries_moved_says_so(string before, string after, bool moved)
+    {
+        using var s = new Sandbox();
+        string Make(string sub, string entries)
+        {
+            var mod = Plugin.New("Mod.esm", PluginStyle.Full, "test", "leveled list");
+            var misc = Enumerable.Range(1, 4).Select(i => mod.MiscItems.AddNew($"MOD_Misc{i}")).ToList();
+            var list = mod.LeveledItems.AddNew("MOD_List");
+            list.Entries = [.. entries.Split(' ').Select(e => new LeveledItemEntry { Level = 1, Count = 1, Reference = misc[int.Parse(e) - 1].ToLink<IItemGetter>() })];
+            var dir = s.Sub(sub);
+            using var g = new GameData(s.Sub("data"));
+            PluginWriter.Write(mod, dir, g, NoGap);
+            return Path.Combine(dir, "Mod.esm");
+        }
+        var r = Run("diff", Make("a", before), Make("b", after), "--quiet", "--data", s.Sub("nodata"));
+        Assert.True(r.Code == 1, r.Stdout + r.Stderr);
+        Assert.Contains("MOD_List: Entries", r.Stdout);
+        Assert.Equal(moved, r.Stdout.Contains("      Entries: kept entries, other order", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Dropped_translations_are_named_beside_the_real_change()
     {

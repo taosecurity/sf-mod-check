@@ -184,7 +184,10 @@ public class DiffCutShortTests(DiffCutGame g) : IClassFixture<DiffCutGame>
     public void Raw_cuts_nothing_with_max_0()
     {
         // one subrecord of each of the 260 entries differs
-        Assert.Contains($"    ... and {DiffCutGame.Links - ByteDiff.MaxChanges} more changes (--max 0 lists all)\n", g.Diff("--raw"));
+        Assert.Contains($"    ... and {DiffCutGame.Links - DiffCommand.DefaultMax} more changes (--max 0 lists all)\n", g.Diff("--raw"));
+        // another number holds for a record's own lists too: they stopped at 20 whatever it was (code review round 9)
+        Assert.Contains($"    ... and {DiffCutGame.Links - 5} more changes (--max 0 lists all)\n", g.Diff("--raw", "--max", "5"));
+        Assert.Contains($"    ... and {DiffCutGame.Links - 100} more changes (--max 0 lists all)\n", g.Diff("--raw", "--max", "100"));
         var o = g.Diff("--raw", "--max", "0");
         Assert.DoesNotContain(" more ", o);
     }

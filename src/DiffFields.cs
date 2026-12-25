@@ -37,6 +37,8 @@ public sealed class ChangedRecord
     /// <summary>0.22.0 (code review round 2): the entries in both versions (the old list less EntriesRemoved, the new
     /// less EntriesAdded), so the detail can still show a change inside a kept entry (its conditions or chance).</summary>
     internal (List<object> Old, List<object> New)? EntriesKept { get; set; }
+    /// <summary>0.37.1: the entries in both versions stand in another order (EntriesKept lists both in the new one).</summary>
+    internal bool EntriesMoved { get; set; }
     /// <summary>A placed object whose base object changed: the old and the new base (null when not a swap).</summary>
     public (RecKey? Old, RecKey? New)? BaseSwap { get; set; }
     /// <summary>0.22.0: the field-by-field detail of the change, as triage has it since 0.17.0 (TriageDetail): one line
@@ -200,6 +202,9 @@ public static class DiffFields
         c.EntriesAdded = added;
         c.EntriesRemoved = removed;
         c.EntriesKept = (keptOld, keptNew);
+        var from = matchedOld.Where(i => i >= 0).ToList();
+        c.EntriesMoved = from.Zip(from.Skip(1)).Any(p => p.First > p.Second)
+            && TriageDetail.InOneOrder(ea.Select(e => e.Key).ToList(), eb.Select(e => e.Key).ToList()) < from.Count;
         c.OtherEntryChanges = c.EntriesAdded.Count == 0 && c.EntriesRemoved.Count == 0;
     }
 
@@ -240,6 +245,7 @@ public static class DiffFields
                 object? va = p.GetValue(a), vb = p.GetValue(b);
                 if (keptOnly)
                 {
+                    if (c.EntriesMoved) foreach (var l in detail.KeptMoved(p.Name, va, vb)) c.Detail.Add((p.Name, l));
                     var (ko, kn) = c.EntriesKept!.Value;
                     var (kl, _) = detail.Field(KeptEntries, ko, kn, translations);
                     foreach (var l in kl) c.Detail.Add((p.Name, l));

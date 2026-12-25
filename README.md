@@ -1074,6 +1074,8 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
   `--full`, 200 changes of each copy with `--versions`, and so on, and it says so wherever it stops. `--max 0` prints all of it,
   for one record, for a plugin's listing and for `--where`, `--fields` and `--editorid-match`. In a listing it also lists every
   record. `--layout` then lists every subrecord, but its values stay short previews: use `--full` to see values whole.
+  Two more texts are always cut short and end in `...`, without a note: a call inside another call in `--stage-effects` (after 300 characters),
+  and the text of a dialogue line or message in `--stage-checks` (after 90).
   A number above 0 limits only what the option it goes with lists. `--from` doesn't take `--max`: look the record up alone.
   From a made-up message with a long text, `find CUT_Message --versions` ends a long value like this, and the same run
   with `--max 0` prints it whole:
