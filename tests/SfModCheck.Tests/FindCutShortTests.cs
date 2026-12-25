@@ -240,6 +240,14 @@ public class FindCutShortTests(CutShortGame g) : IClassFixture<CutShortGame>
     }
 
     [Fact]
+    public void Layout_keeps_its_previews_short_with_max_0_and_the_help_says_so()
+    {
+        Assert.Matches(@"DESC\s+2\d\d\d  ""words [a-z ]{42}\.\.\.""\n", g.Find("CUT_Message", "--layout", "--max", "0"));
+        Assert.Contains(CutShortGame.End, g.Find("CUT_Message", "--full", "--max", "0"));
+        Assert.Contains("lists every subrecord, but its values stay short previews", ExeTests.RunSplit(["find", "--help"]).Item2);
+    }
+
+    [Fact]
     public void A_number_above_0_still_needs_a_list()
     {
         var (code, _, stderr) = ExeTests.RunSplit(["find", "CUT_List", "--max", "5", "--plugin", g.Mod]);

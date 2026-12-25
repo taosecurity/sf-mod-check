@@ -1151,7 +1151,8 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
 - `--max 0` (0.37.1): cut nothing. `find` shows at most 50 entries of a list, 40 fields, 300 characters of an entry, 2,000 lines of
   `--full`, 200 changes of each copy with `--versions`, and so on, and it says so wherever it stops. `--max 0` prints all of it,
   for one record, for a plugin's listing and for `--where`, `--fields` and `--editorid-match`. In a listing it also lists every
-  record. A number above 0 limits only what the option it goes with lists. `--from` doesn't take `--max`: look the record up alone.
+  record. `--layout` then lists every subrecord, but its values stay short previews: use `--full` to see values whole.
+  A number above 0 limits only what the option it goes with lists. `--from` doesn't take `--max`: look the record up alone.
   From a made-up message with a long text, `find CUT_Message --versions` ends a long value like this, and the same run
   with `--max 0` prints it whole:
 
@@ -1194,7 +1195,7 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
   signature, size and a short preview (zero-ended text of at most 48 characters, a 1 or 2 byte number, 4 bytes as
   hex, or the first 16 bytes). Use it to survey how a record type is laid out without a throwaway reader. It reads the
   raw bytes, so a damaged record lists the subrecords before the bad spot and a `problem:` line instead of failing.
-  It prints at most 500 subrecords per record (JSON 5,000). With the `--plugin` listing, `--type QUST --layout`
+  It prints at most 500 subrecords per record (JSON 5,000); `--max 0` lists them all, and the previews stay short. With the `--plugin` listing, `--type QUST --layout`
   shows every quest's layout. It works in a load order and with `--plugin`. Since 0.24.0, a file that can't be read
   part way marks only the records the walk never reached ("the record wasn't reached: ..."), not every record, and a
   record that one plugin holds twice shows its first copy with a `note:` line giving the other copy's offset (up to 10
