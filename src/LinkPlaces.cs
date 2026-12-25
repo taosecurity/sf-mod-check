@@ -33,6 +33,20 @@ static class LinkPlaces
         public ushort FormVersion => raw.FormVersion;
         public List<(string Sig, byte[] Data)> Fields => fields ??= raw.Subrecords().Where(s => s.Sig != "EDID" && without?.Contains(s.Sig) != true).ToList();
         public Stored Without(IReadOnlySet<string> sigs) => new(raw, sigs);
+        /// <summary>0.38.0: the fields of the components Mutagen doesn't know, with the marks around them, and all the others.</summary>
+        public ILookup<bool, (string Sig, byte[] Data)> InUnknown => inUnknown ??= Split().ToLookup(f => f.Unknown, f => f.Field);
+        ILookup<bool, (string Sig, byte[] Data)>? inUnknown;
+
+        IEnumerable<(bool Unknown, (string Sig, byte[] Data) Field)> Split()
+        {
+            bool unknown = false;
+            foreach (var f in Fields)
+            {
+                if (f.Sig == "BFCB") unknown = !ReadRepair.Knows(ReadRepair.ComponentName(f.Data));
+                yield return (unknown, f);
+                if (f.Sig == "BFCE") unknown = false;
+            }
+        }
     }
 
     internal static uint U32(byte[] d, int at) => BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(at));

@@ -7,6 +7,7 @@
 // 0.37.1: Mutagen keeps some links as plain bytes (a ship arrival's XSAD, a destructible's DSDL, reflection data), and the same number
 // under two master lists can be two records. So an override's known fields are searched for such a number (OtherRecord). It doesn't
 // count where it is only part of a link Mutagen does read, or in a field that holds no link kept as bytes (NoBytesLink).
+// 0.38.0: the components Mutagen doesn't know are compared apart from the record's other fields (Components), all of them at once.
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Cache;
@@ -88,7 +89,7 @@ static class ItmFields
         // a partial version leaves fields to the ones before it, which Mutagen's view of the nearest one doesn't show
         if (!IsPartial(mine))
             foreach (var v in versions.Skip(1))
-                unknown.UnionWith(v.Records[fk].Fields.Select(f => f.Sig).Where(s => mine.Fields.All(f => f.Sig != s)));
+                unknown.UnionWith(v.Records[fk].InUnknown[false].Select(f => f.Sig).Where(s => mine.InUnknown[false].All(f => f.Sig != s)));
         var changed = new List<(string Sig, string From, string To)>();
         foreach (var sig in unknown)
         {
@@ -98,11 +99,17 @@ static class ItmFields
             var b = Of(from.Records[fk], sig);
             if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, self, p.Second, from))) changed.Add(Values(sig, b, a, whole));
         }
+        // a partial form without such a component leaves them to the earlier versions
+        if (!IsPartial(mine) || mine.InUnknown[true].Any())
+        {
+            var from = versions.FirstOrDefault(v => v.Records[fk].InUnknown[true].Any()) ?? versions[^1];
+            changed.AddRange(Components(from.Records[fk], from, mine, self, whole));
+        }
         foreach (var sig in ReadInPart.Except(unknown))
             if (InPart(sig, Of(Holder(sig).Records[fk], sig), Of(mine, sig)) is { } part) changed.Add(part);
         var listed = new Lazy<HashSet<(string, uint)>>(() => Listed(c.Master));
         var listedHere = new Lazy<HashSet<(string, uint)>>(() => Listed(c.Copy));
-        foreach (var sig in mine.Fields.Select(f => f.Sig).Distinct().Except(unknown).Except(NoBytesLink))
+        foreach (var sig in mine.InUnknown[false].Select(f => f.Sig).Distinct().Except(unknown).Except(NoBytesLink))
         {
             if (sig == "MNAM" && mine.Sig == "NAVM") continue;   // triangle numbers, as in NVNM; other records keep something else in an MNAM
             var from = Holder(sig);
@@ -131,6 +138,7 @@ static class ItmFields
             var (a, b) = (Of(was, sig), Of(has, sig));
             if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, oldFile, p.Second, newFile, onePlugin, copies))) changed.Add(Values(sig, a, b, whole));
         }
+        changed.AddRange(Components(was, oldFile, has, newFile, whole, onePlugin, copies));
         foreach (var sig in ReadInPart.Except(unknown))
             if (InPart(sig, Of(was, sig), Of(has, sig)) is { } part) changed.Add(part);
         return WithoutEnds(changed);
@@ -143,9 +151,19 @@ static class ItmFields
         return changed;
     }
 
-    /// <summary>0.38.0: the names of the components (of those Mutagen doesn't know, Of) that only one version has; all of them
-    /// when just their order differs.</summary>
-    static (string Sig, string From, string To) Components(List<byte[]> from, List<byte[]> to)
+    /// <summary>What differs in the components Mutagen doesn't know. Nothing lists the links in them, so a number that names a record
+    /// with an ID below 000800 counts as one.</summary>
+    static List<(string Sig, string From, string To)> Components(LinkPlaces.Stored was, LinkPlaces.Source oldFile, LinkPlaces.Stored now, LinkPlaces.Source newFile, bool whole,
+        bool onePlugin = false, IReadOnlyDictionary<FormKey, FormKey>? copies = null)
+    {
+        var (from, to) = (was.InUnknown[true].ToLookup(f => f.Sig, f => f.Data), now.InUnknown[true].ToLookup(f => f.Sig, f => f.Data));
+        return from.Concat(to).Select(g => g.Key).Distinct().Select(sig => (Sig: sig, A: from[sig].ToList(), B: to[sig].ToList()))
+            .Where(f => f.A.Count != f.B.Count || !f.A.Zip(f.B).All(p => Same(p.First, oldFile, p.Second, newFile, onePlugin, copies, low: true)))
+            .Select(f => f.Sig == "BFCB" ? ComponentNames(f.A, f.B) : Values(f.Sig, f.A, f.B, whole)).ToList();
+    }
+
+    /// <summary>The names of the components that only one version has; all of them when just their order differs.</summary>
+    static (string Sig, string From, string To) ComponentNames(List<byte[]> from, List<byte[]> to)
     {
         static List<string> Names(List<byte[]> fields) => fields.Select(f => SafeText.OneLine(ReadRepair.ComponentName(f))).ToList();
         static string Text(List<string> names) => names.Count == 0 ? None : string.Join(", ", names);
@@ -180,7 +198,6 @@ static class ItmFields
     /// first that differs.</summary>
     static (string Sig, string From, string To) Values(string sig, List<byte[]> from, List<byte[]> to, bool whole = false)
     {
-        if (sig == "BFCB") return Components(from, to);
         const int Short = 64;
         int shown = whole ? int.MaxValue : 16;
         if (from.Sum(f => f.Length) <= Short && to.Sum(f => f.Length) <= Short) return (sig, Hex(from), Hex(to));
@@ -204,19 +221,19 @@ static class ItmFields
 
     static string Hex(List<byte[]> fields) => fields.Count == 0 ? None : string.Join(" ", fields.Select(Convert.ToHexString));
 
-    /// <summary>A field's values in the plugin file. Of the component names (BFCB) only those Mutagen doesn't know: the others are in
-    /// its view of the record.</summary>
+    /// <summary>A field's values in the plugin file, without those in a component Mutagen doesn't know (Components). The names of the other
+    /// components (BFCB) are in Mutagen's view of the record.</summary>
     internal static List<byte[]> Of(LinkPlaces.Stored r, string sig) =>
-        r.Fields.Where(f => f.Sig == sig && (sig != "BFCB" || !ReadRepair.Knows(ReadRepair.ComponentName(f.Data)))).Select(f => f.Data).ToList();
+        sig == "BFCB" ? [] : r.InUnknown[false].Where(f => f.Sig == sig).Select(f => f.Data).ToList();
 
-    /// <summary>The fields Mutagen doesn't know; every field when it can't write the record.</summary>
+    /// <summary>The fields Mutagen doesn't know, but for those in a component it doesn't know; every other field when it can't write the record.</summary>
     static List<string> Unknown(IMajorRecordGetter copy, LinkPlaces.Source source)
     {
-        try { return PatchFields.NotWritten(copy, source); }
+        try { return PatchFields.NotWritten(copy, source, known: true); }
         catch (Exception e) when (Fatal.Recoverable(e))
         {
             Log.Write($"itm: {source.Name}'s copy of {copy.FormKey} can't be written, so all its fields are compared as stored ({SafeText.OneLine((e.InnerException ?? e).Message)})");
-            return source.Records[copy.FormKey].Fields.Select(f => f.Sig).Distinct().ToList();
+            return source.Records[copy.FormKey].InUnknown[false].Select(f => f.Sig).Distinct().ToList();
         }
     }
 

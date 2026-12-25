@@ -276,7 +276,7 @@ sealed class PersistentFlag
         }
 
         foreach (var m in GameData.HeaderMasters(file)) game.Open(m);   // Mutagen reads the new file only with all of its masters open
-        using var mod = game.OpenPlugin(file);
+        using var mod = ReadRepair.OpenPastUnknown(file, game.ReadParams());   // 0.38.0: the cell or a reference in it can have such a component
         var looked = refs.Select(r => PluginEdit.KeyFor(ids, r.To)).ToHashSet();
         var inLists = new Dictionary<FormKey, (FormKey Cell, bool Persistent)>();
         var ofWorlds = new Dictionary<FormKey, ICellGetter>();

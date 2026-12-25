@@ -910,4 +910,140 @@ public class UnknownComponentTests
         Assert.True(marked.Code == 0 && marked.Text.Contains("no master is dropped while it is there"), marked.Text);
         Assert.False(File.Exists(Path.Combine(cleaned, "Room.esm")));   // there was nothing else to clean
     }
+
+    // ---- code review round 4 of 0.38.0, and the sweep of every command after it
+
+    /// <summary>Puts a component after the EditorID of the records of a type whose EditorID this is.</summary>
+    static void PutIn(string path, string sig, string editorId, string name, params (string Type, byte[] Data)[] fields)
+    {
+        var bytes = File.ReadAllBytes(path);
+        int put = 0;
+        File.WriteAllBytes(path, PluginEdit.Rewrite(bytes, bytes[..(24 + (int)Bytes.U32(bytes, 4))], (rec, _) =>
+        {
+            if (rec.Sig != sig) return null;
+            var all = Subrecords.Parse(PluginEdit.Body(bytes, rec), out var problem);
+            Assert.Null(problem);
+            if (all[0].Type != "EDID" || Encoding.ASCII.GetString(all[0].Data).TrimEnd('\0') != editorId) return null;
+            put++;
+            all.InsertRange(1, [("BFCB", [.. Encoding.ASCII.GetBytes(name), 0]), .. fields, ("BFCE", [])]);
+            return new PluginEdit.RecordChange(rec.FormId, _ => PluginEdit.PackFields(all));
+        }));
+        Assert.Equal(1, put);
+    }
+
+    // A link in the component is compared as conflict does: the same number can be two records, and two numbers one, below 000800 too
+    [Theory]
+    [InlineData(0x01000700u, false)]   // More.esm's 000700
+    [InlineData(0x02000700u, true)]    // Ships.esm's, as in the master
+    public void Check_knows_a_low_link_in_an_unknown_component(uint link, bool itm)
+    {
+        using var g = new Game();
+        var more = Path.Combine(g.Data, "More.esm");
+        File.Copy(Path.Combine(g.Data, "Starfield.esm"), more);
+        var mod = g.Override("Mod.esm", null, "Starfield.esm", "More.esm", "Ships.esm");
+        Low(more, "KYWD", 0x700, _ => null);
+        Low(g.Ships, "KYWD", 0x01000700, _ => null);
+        Put(g.Ships, Other, fields: ("BTST", Number(0x01000700)));
+        Put(mod, Other, fields: ("BTST", Number(link)));
+        Assert.Equal(itm, Check(g, mod).Findings.Any(f => f.StartsWith("WARNING [itm]")));
+    }
+
+    // The component has a text of its own: the ship's name can change beside it
+    [Fact]
+    public void Import_changes_the_name_of_a_ship_whose_unknown_component_has_a_text()
+    {
+        using var g = new Game();
+        Put(g.Ships, Other, fields: ("FULL", "Hidden\0"u8.ToArray()));
+        var table = Path.Combine(g.Dir, "texts.tsv");
+        var (code, stdout, stderr) = ExeTests.RunSplit("text", g.Ships, "--export", table, "--data", g.Data);
+        Assert.True(code == 0, stdout + stderr);
+        File.WriteAllText(table, File.ReadAllText(table).Replace("\tMade-up ship\t", "\tMade-up ship\tNeues Schiff"));
+        var made = Path.Combine(g.Sub("translated"), "Ships.esm");
+        (code, stdout, stderr) = ExeTests.RunSplit("edit", g.Ships, "--import-text", table, "--out", made, "--data", g.Data);
+        Assert.True(code == 0, stdout + stderr);
+        var old = Convert.ToHexString("Made-up ship\0"u8);
+        Assert.Equal(Ship(g.Ships).Select(f => f == ("FULL", old) ? (f.Type, Convert.ToHexString("Neues Schiff\0"u8)) : f), Ship(made));
+        // diff shows the name once, and a change in the component's text as its own
+        (_, stdout, _) = ExeTests.RunSplit("diff", g.Ships, made, "--data", g.Data);
+        Assert.DoesNotContain("FULL", stdout);
+    }
+
+    // The component can be in the very records these options read again
+    [Theory]
+    [InlineData("CELL", "R_Room", "--persistent", "on", "R_Ref")]
+    [InlineData("REFR", "R_Ref", "--persistent", "on", "R_Ref")]
+    [InlineData("REFR", "R_Other", "--persistent", "on", "R_Ref")]
+    [InlineData("FLST", "R_List", "--fix-lists")]
+    public void Edit_writes_the_record_that_has_the_unknown_component(string sig, string editorId, params string[] edit)
+    {
+        using var g = new Game();
+        var path = Path.Combine(g.Data, "Room.esm");
+        using (var data = new GameData(g.Data))
+        {
+            var m = Plugin.New("Room.esm", PluginStyle.Full, "test", "made-up mod with a room and a list");
+            var thing = m.MiscItems.AddNew("R_Thing");
+            var list = m.FormLists.AddNew("R_List");
+            list.Items.Add(thing.ToLink<IStarfieldMajorRecordGetter>());
+            list.Items.Add(new FormKey(m.ModKey, 0xFF0).ToLink<IStarfieldMajorRecordGetter>());
+            PlacedObject Ref(string name) => new(m) { EditorID = name, Base = new FormLinkNullable<IPlaceableObjectGetter>(thing.FormKey) };
+            m.Cells.Add(Block(new Cell(m) { EditorID = "R_Room", Flags = Cell.Flag.IsInteriorCell, Temporary = [Ref("R_Ref"), Ref("R_Other")] }));
+            PluginWriter.Write(m, g.Data, data, NoGap);
+        }
+        (int Code, string Text) Edit(string folder) { var (c, o, e) = ExeTests.RunSplit(["edit", path, .. edit, "--out", Path.Combine(g.Sub(folder), "Room.esm"), "--data", g.Data]); return (c, o + e); }
+        var plain = Edit("plain");
+        Assert.True(plain.Code == 0, plain.Text);
+        PutIn(path, sig, editorId, Other, OneField);
+        var made = Edit("made");
+        Assert.True(made.Code == 0, made.Text);
+        List<string> Unknown(string file) => ReadRepair.Scan(file)!.Unknown.Select(u => $"{u.Sig} {u.EditorId} {u.Name} {Convert.ToHexString(u.Data)}").ToList();
+        Assert.Equal(Unknown(path), Unknown(Path.Combine(g.Dir, "made", "Room.esm")));
+        Assert.Single(Unknown(path));
+    }
+
+    static CellBlock Block(Cell cell) => new() { BlockNumber = 0, GroupType = GroupTypeEnum.InteriorCellBlock, SubBlocks = new ExtendedList<CellSubBlock> { new CellSubBlock { BlockNumber = 0, GroupType = GroupTypeEnum.InteriorCellSubBlock, Cells = [cell] } } };
+
+    // README: diff --raw doesn't map the links of such a record, and says so
+    [Fact]
+    public void Raw_diff_says_that_it_maps_no_links_of_a_marked_ship()
+    {
+        using var g = new Game();
+        Put(g.Ships, Mark);
+        var (code, stdout, stderr) = ExeTests.RunSplit("diff", g.Plain, g.Ships, "--raw");
+        Assert.True(code == 1, stdout + stderr);
+        Assert.Contains("  DIFFERS  GBFM ", stdout);
+        Assert.Contains("compared without mapping links", stdout);
+    }
+
+    // README: the master's version of a deleted reference has such a component
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Clean_writes_nothing_when_a_deleted_references_master_version_has_an_unknown_component(bool component)
+    {
+        using var g = new Game();
+        var room = Path.Combine(g.Data, "Room.esm");
+        using (var data = new GameData(g.Data))
+        {
+            data.Open("Starfield.esm");
+            var m = Plugin.New("Room.esm", PluginStyle.Full, "test", "made-up mod with a room");
+            var thing = m.MiscItems.AddNew("R_Thing");
+            m.Cells.Add(Block(new Cell(m) { EditorID = "R_Room", Flags = Cell.Flag.IsInteriorCell, Temporary = [new PlacedObject(m) { EditorID = "R_Ref", Base = new FormLinkNullable<IPlaceableObjectGetter>(thing.FormKey) }] }));
+            PluginWriter.Write(m, g.Data, data, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName("Starfield.esm")] });
+        }
+        var mod = Path.Combine(g.Data, "Deletes.esm");
+        using (var data = new GameData(g.Data))
+        {
+            var m = Plugin.New("Deletes.esm", PluginStyle.Full, "test", "made-up mod that deletes a reference");
+            var cell = data.Open("Room.esm").Cells.Single().SubBlocks.Single().Cells.Single().DeepCopy();
+            cell.Temporary.Single().IsDeleted = true;
+            m.Cells.Add(Block(cell));
+            PluginWriter.Write(m, g.Data, data, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName("Starfield.esm"), ModKey.FromFileName("Room.esm")] });
+        }
+        if (component) PutIn(room, "REFR", "R_Ref", Other, OneField);
+        var cleaned = Path.Combine(g.Dir, "cleaned");
+        var (code, stdout, stderr) = ExeTests.RunSplit("clean", mod, "--data", g.Data, "--out", cleaned);
+        Assert.True(code == (component ? 1 : 0), stdout + stderr);
+        Assert.Equal(!component, File.Exists(Path.Combine(cleaned, "Deletes.esm")));
+        if (component) Assert.Contains("NOT KEPT: the diff proof failed", stdout);
+    }
 }

@@ -129,7 +129,7 @@ sealed class FormListFix
 
         var read = new BinaryReadParameters { MasterFlagsLookup = PluginEdit.MutagenStyles(PluginEdit.Layout(input).Masters, masterStyle) };
         Dictionary<FormKey, IFormListGetter> Lists(IStarfieldModGetter mod) => mod.FormLists.Where(l => lists.Values.Any(x => PluginEdit.KeyFor(ids, x.Rec.FormId) == l.FormKey)).ToDictionary(l => l.FormKey);
-        IStarfieldModDisposableGetter Open(byte[] bytes) => StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(bytes, writable: false), StarfieldRelease.Starfield, ModKey.FromFileName(ids.Self), read);
+        IStarfieldModDisposableGetter Open(byte[] bytes) => StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(ReadRepair.PluginWithoutUnknown(bytes), writable: false), StarfieldRelease.Starfield, ModKey.FromFileName(ids.Self), read);
         using var was = Open(input);
         using var has2 = Open(now);
         var (before, after) = (Lists(was), Lists(has2));

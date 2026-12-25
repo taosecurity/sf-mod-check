@@ -3349,11 +3349,14 @@ Each finding names its check in brackets.
     `triage` doesn't look for unused masters in that plugin. `find` names each unknown component, the mark too, on the
     record it shows (`not read:`; `--json`: `componentsNotRead`). `conflict` doesn't compare these components: when a
     later mod doesn't have one as an earlier mod does, it says so under "Tool limits hit".
-    On a plugin with such a record, `check`, `release`, `triage`, `find`, `text`, `diff`, `summary`, `overrides` and
-    `conflict` run. `edit --rename-editorids`, `--set-text`, `--import-text`, `--fix-lists`, `--set-light`,
-    `--persistent` and `--remove` write it with every component byte for byte. `edit --redirect` does too, but it
-    leaves a link in such a record at the old record, with a WARNING that names it, and stops when no other link would
-    change. `clean` cleans the rest, leaves such a record that is an ITM, keeps every master, and says so.
+    On a plugin with such a record, `check`, `release`, `triage`, `find`, `cell`, `lines`, `scenes`, `text`,
+    `voice-lines`, `diff`, `gap`, `flags`, `summary`, `overrides`, `forbidden-text` and `conflict` run. `diff --raw`
+    compares such a record without mapping its links, and says so. `edit --rename-editorids`, `--set-text`,
+    `--import-text`, `--fix-lists`, `--set-light`, `--persistent` and `--remove` write it with every component byte for
+    byte. `edit --redirect` does too, but it leaves a link in such a record at the old record, with a WARNING that names
+    it, and stops when no other link would change. `clean` cleans the rest, leaves such a record that is an ITM, keeps
+    every master, and says so. When the master's version of a placed reference that the mod deleted has such a
+    component, the diff proof fails and `clean` writes nothing for that plugin.
     These still stop with nothing written: `copy` (of any record of such a plugin, or into it), `edit --restore-names`
     and `--drop-master`, and `edit --renumber`, `--compact`, `--add-master` and `--sort-masters` when they would change
     a link in such a record. `patch` doesn't build such a record when an override has the component
