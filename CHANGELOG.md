@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.37.1 (2026-12-24)
+## 0.37.1 (2026-12-25)
 
 A way to compare two plugins byte by byte, a `--max 0` that lifts the limits on long output, and fixes.
 
