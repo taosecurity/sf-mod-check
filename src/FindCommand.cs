@@ -688,7 +688,7 @@ public static class FindCommand
                 } + (type != null ? $" of type {type}" : "") + $" in {lo.Plugins.Count} plugins" + (notFoundWhy != null ? $": {notFoundWhy}" : "");
                 var hint = (kind == Kind.EditorId ? "EditorIDs must match exactly (letter case doesn't matter). " : "") +
                            $"The load order searched was {source}" +
-                           (lo.Problems.Count + lo.RecordsNotRead > 0 ? $", with {lo.ProblemCounts} (plugins that didn't load, and records Mutagen can't read, are not searched; --verbose lists them)" : "") + ". " +
+                           (lo.Problems.Count + lo.RecordsNotRead > 0 ? $", with {lo.ProblemCounts} (plugins that didn't load, and what Mutagen can't read of a record, are not searched; --verbose lists them)" : "") + ". " +
                            (input.Plugin != null
                                ? "--plugin searches only that plugin and its masters; to search your whole load order, leave out --plugin (and give --plugins or --mo2)."
                                : input.Mo2 != null

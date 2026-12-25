@@ -428,6 +428,7 @@ public static class Analyzer
                     result.NotCompared.Add(new(p.FileName, $"{both} record{(both == 1 ? "" : "s")} that another plugin changes too {(both == 1 ? "was" : "were")} not compared, because Mutagen can't read its {(both == 1 ? "copy" : "copies")}"));
         }
         var unknown = SfModCheck.FindCommand.UnknownComponents(plugins);   // 0.38.0
+        var storedIn = new Dictionary<string, LinkPlaces.Source>(StringComparer.OrdinalIgnoreCase);   // the plugins with such a component, for their links
         // fields that couldn't be read or compared, by plugin and field (0.36.1): the records they are in
         var unreadFields = new Dictionary<(string Plugin, string Field), List<FormKey>>();
         void FieldNotCompared(string plugin, string field, FormKey record)
@@ -723,20 +724,32 @@ public static class Analyzer
                     Console.Error.WriteLine($"DEBUG {versions[i].Plugin.FileName}: intended=[{string.Join(",", intended[i].Select(f => fields[f].Name))}] " +
                         string.Join(" ", Enumerable.Range(0, nf).Select(f => $"{fields[f].Name}{(prov[i, f] ? "" : "(none)")}={FieldCompare.Show(versions[i].Rec, fields[f].Name, 40)}")));
 
-            // 0.38.0: a component Mutagen doesn't know is in no field. One that a mod added, changed or dropped is said when
-            // the last full version has it otherwise (their bytes are compared, so a link stored otherwise counts too).
+            // 0.38.0: a component Mutagen doesn't know is in no field. One that a mod added, changed or dropped (against the version
+            // its author saw, as for a field above) is said when the last full version has it otherwise.
             if (unknown.Values.Any(u => u.Contains(formKey)))
             {
-                List<(string Name, string Data)> Of(int i) => (unknown.GetValueOrDefault(versions[i].Plugin.FileName)?[formKey] ?? []).Select(u => (u.Name, Convert.ToHexString(u.Data))).ToList();
+                List<ReadRepair.UnknownComponent> Of(int i) => (unknown.GetValueOrDefault(versions[i].Plugin.FileName)?[formKey] ?? []).ToList();
+                // a link has the number its plugin's master list gives it
+                bool One(ReadRepair.UnknownComponent a, int i, ReadRepair.UnknownComponent b, int j) =>
+                    a.Name == b.Name && ItmFields.Same(a.Data, StoredIn(i), b.Data, StoredIn(j));
+                LinkPlaces.Source StoredIn(int i) => storedIn.TryGetValue(versions[i].Plugin.FileName, out var s) ? s
+                    : storedIn[versions[i].Plugin.FileName] = ItmFields.Sources(plugins, p => p.Index == versions[i].Plugin.Index).Single();
+                bool Alike(int i, int j) => Of(i) is var a && Of(j) is var b && a.Count == b.Count && a.Zip(b).All(p => One(p.First, i, p.Second, j));
                 int last = n - 1;
                 while (last > 0 && FieldCompare.IsPartial(versions[last].Rec)) last--;
                 var (winner, its) = (versions[last].Plugin, Of(last));
                 for (int i = 0; i < last; i++)
                 {
                     var (loser, own) = (versions[i].Plugin, Of(i));
-                    if (i == origin || FieldCompare.IsPartial(versions[i].Rec) || own.SequenceEqual(its) || own.SequenceEqual(Of(origin))) continue;
+                    if (i == origin || FieldCompare.IsPartial(versions[i].Rec) || Alike(i, last)) continue;
+                    var seen = MastersOf(loser);
+                    int from = -1;
+                    for (int j = last; j >= 0 && from < 0; j--)
+                        if (j != i && seen.Contains(versions[j].Plugin.Mod.ModKey) && !FieldCompare.IsPartial(versions[j].Rec)
+                            && (j < i && i > origin || LoadOrderSetup.IsBlueprint(versions[j].Plugin.FileName))) from = j;
+                    if (Alike(i, from < 0 ? origin : from)) continue;
                     if (loser.Official && winner.Official && !withOfficial || MastersOf(winner).Contains(loser.Mod.ModKey)) continue;
-                    var other = own.Except(its).Concat(its.Except(own)).Select(c => SafeText.OneLine(c.Name)).Distinct().ToList();
+                    var other = own.Where(a => !its.Any(b => One(a, i, b, last))).Concat(its.Where(b => !own.Any(a => One(a, i, b, last)))).Select(c => SafeText.OneLine(c.Name)).Distinct().ToList();
                     if (other.Count == 0) other = own.Select(c => SafeText.OneLine(c.Name)).Distinct().ToList();
                     var text = $"{formKey} ({Impact.TypeName(TypeShort(type))}): the component {string.Join(", ", other)}, which Mutagen doesn't know, was not compared, " +
                                $"and {winner.FileName}, which loads later, doesn't have it as {loser.FileName} does";

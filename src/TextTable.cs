@@ -82,6 +82,11 @@ static class TextPlaces
         foreach (var (key, r) in records.Where(r => !read.Contains(r.Key)))
             if (FieldsOf(r) is var fields && fields.Count(f => f.Data.Length > 1 && HoldsText(r.Sig, f.Type)) is > 0 and var n)
                 unsure.Add($"{CopyRecords.Shown(r.Sig, EditorId(fields), key)}: Mutagen can't read this record, which has {n} text field{(n == 1 ? "" : "s")}");
+        // 0.38.0: a component Mutagen doesn't know is left out of the read, so the walk above didn't list its texts
+        var stored = records.Where(r => read.Contains(r.Key)).ToDictionary(r => (r.Value.Sig, r.Value.FormId), r => r.Key);
+        foreach (var u in ReadRepair.UnknownIn(plugin.Mod)?.Unknown ?? [])
+            if (stored.TryGetValue((u.Sig, u.FormId), out var key) && Subrecords.Parse(u.Data, out _).Count(f => f.Data.Length > 1 && HoldsText(u.Sig, f.Type)) is > 0 and var n)
+                unsure.Add($"{CopyRecords.Shown(u.Sig, u.EditorId, key)}: the component {SafeText.OneLine(u.Name)}, which Mutagen doesn't know, has {n} text field{(n == 1 ? "" : "s")}");
         return ([.. sure.OrderBy(p => p.Place.Rec.Offset).ThenBy(p => p.At).Select(p => p.Place)], unsure);
     }
 

@@ -223,7 +223,7 @@ static class ItmFields
     /// <summary>Whether two fields hold the same value. A link has the number its own plugin's master list gives it, so
     /// two numbers can be one record, and one number two.</summary>
     /// <param name="onePlugin">the two are versions of one plugin, so a link to a record of its own is the same one, whatever the files' names</param>
-    static bool Same(byte[] a, LinkPlaces.Source from, byte[] b, LinkPlaces.Source other, bool onePlugin = false, IReadOnlyDictionary<FormKey, FormKey>? copies = null)
+    internal static bool Same(byte[] a, LinkPlaces.Source from, byte[] b, LinkPlaces.Source other, bool onePlugin = false, IReadOnlyDictionary<FormKey, FormKey>? copies = null)
     {
         if (a.Length != b.Length) return false;
         for (int i = 0; i < a.Length; i++)

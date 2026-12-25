@@ -819,7 +819,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     record was left out). `check` gives `NOTE [read]` for the empty ship mark `BGSCustomShipForm`, which needs no
     action, and `WARNING [read]` for any other such component, which wasn't checked. `find` names it on the record it
     shows: a `not read:` line, in `--json` `componentsNotRead` [{`component`, `plugins`}]. `conflict` doesn't compare
-    it: "Tool limits hit" names it when a later mod doesn't have it as an earlier mod does. On such a plugin `copy`,
+    it: "Tool limits hit" names it when a later mod doesn't have it as an earlier mod does. `text --export` names the
+    text fields in it (`notExported`), and `find --stage-checks` lists it as not checked. On such a plugin `copy`,
     `edit --restore-names` and `--drop-master` stop with nothing written, as do `edit --redirect`, `--renumber`,
     `--compact`, `--add-master` and `--sort-masters` when they would change a link in such a record, and `patch` doesn't build such a record when an
     override has the component. Don't work around it by removing the component.

@@ -170,6 +170,7 @@ public static class StageUsers
         var forms = FormsOf(s, result);
         result.Forms = forms.Keys.Select(k => s.Link(new FormLink<IConditionRecordGetter>(k))).Order(StringComparer.Ordinal).ToList();
         var known = new Dictionary<FormKey, Known>();
+        var unknown = FindCommand.UnknownComponents(s.Plugins);
         // only a plugin that has one of these as a master (or is one) can link the quest or a form, or override a record that does
         var files = forms.Keys.Append(s.Quest).Select(k => k.ModKey.FileName.String).ToHashSet(StringComparer.OrdinalIgnoreCase);
         int i = 0;
@@ -183,6 +184,9 @@ public static class StageUsers
             // records Mutagen can't read aren't in p.Mod at all
             foreach (var fk in ReadRepair.LeftOutOf(p.Mod).OrderBy(k => k.ToString(), StringComparer.Ordinal))
                 result.NotChecked.Add($"[{fk}] in {p.FileName} (Mutagen can't read the record)");
+            foreach (var record in unknown.GetValueOrDefault(p.FileName) ?? Enumerable.Empty<IGrouping<FormKey, ReadRepair.UnknownComponent>>())
+                foreach (var u in record.Where(u => u.Fields.Count > 0))   // 0.38.0: a condition could be in it
+                    result.NotChecked.Add($"{(string.IsNullOrEmpty(u.EditorId) ? "" : SafeText.OneLine(u.EditorId) + " ")}[{record.Key}] {u.Sig} in {p.FileName}, its component {SafeText.OneLine(u.Name)} (Mutagen doesn't know it)");
             var newHits = new HashSet<FormKey>();
             int records = 0;
             try

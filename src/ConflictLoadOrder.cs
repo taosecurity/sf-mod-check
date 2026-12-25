@@ -153,6 +153,7 @@ public class LoadOrderSetup
     /// NotRead. Bethesda's own files are left out: they are far bigger, and ReadRepair reads them as they are too.</summary>
     public void ReadInFull()
     {
+        var unknown = SfModCheck.FindCommand.UnknownComponents(Plugins);   // 0.38.0: Open counted these
         foreach (var p in Plugins.Where(p => !p.Official))
         {
             List<PartlyRead> found;
@@ -162,7 +163,8 @@ public class LoadOrderSetup
                 Log.Write($"full read: {p.FileName}: stopped ({e.GetType().Name}: {SafeText.OneLine(e.Message.Split('\n')[0])})");
                 continue;
             }
-            if (found.Count > 0) AddNotRead($"{p.FileName}: {FullRead.Text(found)}", found.Count);
+            if (found.Count > 0) AddNotRead($"{p.FileName}: {FullRead.Text(found)}",
+                found.Count(f => unknown.GetValueOrDefault(p.FileName)?[f.FormKey].Any(u => !u.IsMark) != true));
         }
     }
     public string OrderSource { get; private set; } = "";

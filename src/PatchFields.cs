@@ -60,6 +60,13 @@ static class PatchFields
                     Add(r.FormKey, $"{(sig == "XTV2" ? ItmFields.TraversalFlags : "XLLD light layer")}: {other.FileName} and {mine.Plugin} have different values, and patch can't tell which one to keep");
                 else kept.Add(new(r.FormKey, sig, mine.Data, mine.Plugin));
             }
+        // 0.38.0: a component Mutagen doesn't know is no field, so nothing above sees that the patch takes it out again when the record is
+        // made from no copy that has one. A record that is there only as a parent changes nothing.
+        var components = FindCommand.UnknownComponents(lo.Plugins);
+        foreach (var r in plan.Records.Where(r => !r.Parent && !why.ContainsKey(r.FormKey)))
+            foreach (var p in lo.Plugins.Where(p => p.Mod.ModKey != r.FormKey.ModKey))
+                if (components.GetValueOrDefault(p.FileName)?[r.FormKey].ToList() is { Count: > 0 } its)
+                    Add(r.FormKey, $"fields {string.Join(", ", its.SelectMany(u => u.Fields).Prepend("BFCB").Append("BFCE").Distinct().Select(f => SafeText.OneLine(f)))} from {p.FileName} can't be written");
         return (plan.Records.Where(r => why.ContainsKey(r.FormKey)).Select(r => (r.FormKey, string.Join("; ", why[r.FormKey]))).ToList(), kept);
 
         void Add(FormKey key, string text)

@@ -162,10 +162,11 @@ static class LinkPlaces
 
         /// <summary>Whether a stored number is that of a record that exists. An index past the end of the master list means the
         /// plugin itself, but counts only when it stores its own records so: nearly every float is such a number.</summary>
-        public bool MayBeLink(uint number)
+        /// <param name="low">also a record with an ID below 000800</param>
+        public bool MayBeLink(uint number, bool low = false)
         {
             var (file, local) = Decode(number);
-            return local >= FirstModId && (file != Name || OwnFirsts.Contains(FirstOf(number))) && Exists(file, local);
+            return (low || local >= FirstModId) && (file != Name || OwnFirsts.Contains(FirstOf(number))) && Exists(file, local);
         }
 
         /// <summary>The numbers in a record that may name records of the plugin's own in the full form, in a light or medium plugin that stores
@@ -582,10 +583,13 @@ static class LinkPlaces
         var nth = new Dictionary<string, int>();
         bool navmesh = record.Sig == "NAVM";
         var counts = new HashSet<uint>();   // numbers Mutagen takes for links
+        bool inUnknown = false;   // 0.38.0: in a component Mutagen doesn't know, where a low number may be a link too: nothing lists its links
         var byField = both.Mutagens?.ToLookup(f => f.Sig, f => f.Data).ToDictionary(g => g.Key, g => g.ToList());   // a navmesh map has tens of thousands of fields
         for (int i = 0; i < record.Fields.Count; i++)
         {
             var (sig, data) = record.Fields[i];
+            if (sig == "BFCB") inUnknown = !ReadRepair.Knows(ReadRepair.ComponentName(data));
+            else if (sig == "BFCE") inUnknown = false;
             int n = nth[sig] = nth.GetValueOrDefault(sig) + 1;
             byte[]? Whole(byte[]? written) => written?.Length == data.Length ? written : null;
             var mutagens = Whole(byField?.GetValueOrDefault(sig)?.ElementAtOrDefault(n - 1));
@@ -664,7 +668,7 @@ static class LinkPlaces
             if (mutagens is null) Take(right, _ => true, sure: false);
             if (right is null && (!navmesh || mutagens is null))
                 for (int s = unknown; s + 4 <= data.Length; s++)
-                    if (!taken.AsSpan(s, 4).Contains(true) && (source.MayBeLink(U32(data, s)) || both.Unsure.Contains(U32(data, s))))
+                    if (!taken.AsSpan(s, 4).Contains(true) && (source.MayBeLink(U32(data, s), low: inUnknown && sig != "BFCB") || both.Unsure.Contains(U32(data, s))))
                     {
                         var (file, local) = source.Decode(U32(data, s));
                         found.Unplaced.Add(new(i, s, U32(data, s), file, local));
