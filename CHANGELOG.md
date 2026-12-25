@@ -2,7 +2,7 @@
 
 ## 0.37.1 (2026-12-24)
 
-Ways to compare two builds, a plugin's text in every language, a `--max 0` that cuts nothing, and fixes.
+Ways to compare two builds, a `--max 0` that cuts nothing, and fixes.
 
 **Check the plugins you cleaned with 0.37.0.** It could remove an override that changed something (the first item under Fixes). Compare each cleaned plugin with its original.
 
@@ -19,19 +19,6 @@ Each block is part of the real output of a run on made-up plugins (the options t
 
     RESULT: DIFFERENCES (2 records compared: 0 the same, 1 with only expected renames, 1 changed; 1 only in the old build; 1 only in the new build)
 
-`text MyMod.esm --languages`:
-
-    RESULT: MISSING: MyMod.esm: 9 languages, 27 tables; 1 string missing in some language
-
-`text MyMod.esm --lang fr`:
-
-    Name 0x00000001 .strings: MISSING in "fr" (in en, de, es, it, ja, pl, ptbr, zhhans)
-
-`text MyMod.esm --string-id 0x1 --used-by`:
-
-    MISC My_Rock [000800:MyMod.esm] Name (read from .strings)
-    RESULT: ID 0x00000001 is in .strings of MyMod.esm, 8 languages
-
 `find CUT_Message --versions`, which `--max 0` prints whole:
 
     note: long values are cut short ("..."); --max 0 shows them in full
@@ -44,7 +31,6 @@ Each block is part of the real output of a run on made-up plugins (the options t
 
 - **Compare two plugins byte by byte.** `diff` with `--raw` names each subrecord that changed, moved, was added or was removed, and each link that names another record. Links are compared by the record they name, so a link that only follows a new master order or a new FormID isn't a difference. The new order or FormID itself is one. A FormID in data that Mutagen keeps as plain bytes is compared as a number. `--type` compares only one record type and not the plugin header, and `--max` sets the rows of each list. With `--copies` it compares records copied into your plugin with their originals: `--prefix` is what the copies' names have in front, `--pair` gives one original and its copy, and `--only-pairs` compares nothing else. Compression, group and record order, form versions and version control bytes are listed apart from content.
 - **Compare two builds after a rename.** `diff` with `--renamed` matches the records by FormID, whatever the plugin is called now, and lists every changed EditorID. Tell it the names you changed with `--map` (a plugin, an EditorID prefix, a script namespace or any text), and those renames are no longer differences, also inside script properties and conditions. What is left is the real change, plus any old name you missed. Records with the same content under another FormID and name are suggested as pairs, as guesses to check.
-- **A plugin's text in every language.** `text` with `--languages` reads a localized plugin's string files in every language, loose or in its archives, and lists the strings that one language has and another lacks. `--lang fr` shows each record's text in French, or says that it is missing. `--string-id 0xDF62` finds one string ID: which file holds it, what it says in each language and, with `--used-by`, which records use it.
 - **See all of a long record.** `find` with `--max 0` cuts nothing: every list entry, line and value, also with `--full`, `--versions`, `--raw-diff`, `--navmesh` and `--where`, in the text and in `--json`. `--layout` then lists every subrecord, and its values stay short previews. Before, `--max` was refused for one record. Wherever `find` still stops, it now says how much is left out and how to see it, and in `--json` such a record has `cutShort`.
 - **See all of a long difference.** `diff` with `--max 0` cuts nothing: every row, detail line and value, in the text and in `--json`. `--all` and `--json` list every row, but still stopped at 200 detail lines of a record and cut long values. Wherever `diff` still stops, it now says how much is left out and how to see it, and in `--json` such a record has `cut_short`.
 
