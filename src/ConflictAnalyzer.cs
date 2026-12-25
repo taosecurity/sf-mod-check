@@ -427,6 +427,7 @@ public static class Analyzer
                 if (keys.Count(fk => changedBy[fk].Any(q => !q.Equals(p.FileName, StringComparison.OrdinalIgnoreCase))) is > 0 and var both)
                     result.NotCompared.Add(new(p.FileName, $"{both} record{(both == 1 ? "" : "s")} that another plugin changes too {(both == 1 ? "was" : "were")} not compared, because Mutagen can't read its {(both == 1 ? "copy" : "copies")}"));
         }
+        var unknown = SfModCheck.FindCommand.UnknownComponents(plugins);   // 0.38.0
         // fields that couldn't be read or compared, by plugin and field (0.36.1): the records they are in
         var unreadFields = new Dictionary<(string Plugin, string Field), List<FormKey>>();
         void FieldNotCompared(string plugin, string field, FormKey record)
@@ -721,6 +722,28 @@ public static class Analyzer
                 for (int i = 0; i < n; i++)
                     Console.Error.WriteLine($"DEBUG {versions[i].Plugin.FileName}: intended=[{string.Join(",", intended[i].Select(f => fields[f].Name))}] " +
                         string.Join(" ", Enumerable.Range(0, nf).Select(f => $"{fields[f].Name}{(prov[i, f] ? "" : "(none)")}={FieldCompare.Show(versions[i].Rec, fields[f].Name, 40)}")));
+
+            // 0.38.0: a component Mutagen doesn't know is in no field. One that a mod added, changed or dropped is said when
+            // the last full version has it otherwise (their bytes are compared, so a link stored otherwise counts too).
+            if (unknown.Values.Any(u => u.Contains(formKey)))
+            {
+                List<(string Name, string Data)> Of(int i) => (unknown.GetValueOrDefault(versions[i].Plugin.FileName)?[formKey] ?? []).Select(u => (u.Name, Convert.ToHexString(u.Data))).ToList();
+                int last = n - 1;
+                while (last > 0 && FieldCompare.IsPartial(versions[last].Rec)) last--;
+                var (winner, its) = (versions[last].Plugin, Of(last));
+                for (int i = 0; i < last; i++)
+                {
+                    var (loser, own) = (versions[i].Plugin, Of(i));
+                    if (i == origin || FieldCompare.IsPartial(versions[i].Rec) || own.SequenceEqual(its) || own.SequenceEqual(Of(origin))) continue;
+                    if (loser.Official && winner.Official && !withOfficial || MastersOf(winner).Contains(loser.Mod.ModKey)) continue;
+                    var other = own.Except(its).Concat(its.Except(own)).Select(c => SafeText.OneLine(c.Name)).Distinct().ToList();
+                    if (other.Count == 0) other = own.Select(c => SafeText.OneLine(c.Name)).Distinct().ToList();
+                    var text = $"{formKey} ({Impact.TypeName(TypeShort(type))}): the component {string.Join(", ", other)}, which Mutagen doesn't know, was not compared, " +
+                               $"and {winner.FileName}, which loads later, doesn't have it as {loser.FileName} does";
+                    result.Errors.Add($"{loser.FileName}: {text}");
+                    result.NotCompared.Add(new(loser.FileName, text));
+                }
+            }
 
             // Changes thrown away: the game uses the last version that supplies each field.
             var lostByPair = new Dictionary<(int Loser, int Winner), List<LostField>>();

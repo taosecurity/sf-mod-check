@@ -317,7 +317,7 @@ public class UnknownComponentTests
         Assert.DoesNotContain("not read:", ExeTests.RunSplit("find", "M_Kw", "--data", g.Data, "--plugins", txt).Stdout);
     }
 
-    // conflict compares the ship and says which component it read past; patch can't write the component, so it doesn't build
+    // conflict compares the ship as one without the mark; patch can't write the component, so it doesn't build
     // the record, and names the plugin that has it
     [Fact]
     public void Conflict_compares_a_marked_ship_and_patch_refuses_it()
@@ -334,7 +334,7 @@ public class UnknownComponentTests
         var outDir = Path.Combine(g.Dir, "conflict");
         (code, stdout, stderr) = ExeTests.RunSplit("conflict", "--data", g.Data, "--plugins", txt, "--out", outDir, "--quiet");
         Assert.True(code == 0 && stdout.Contains("RESULT: OK, 1 lost-change entries"), stdout + stderr);
-        Assert.Contains("Named.esm: 1 record (GBFM", File.ReadAllText(Path.Combine(outDir, "report.md")));
+        Assert.DoesNotContain("not read in full", stdout);   // the mark holds nothing, and the last mod is the one without it
 
         var patchDir = Path.Combine(g.Dir, "patch");
         (code, stdout, stderr) = ExeTests.RunSplit("patch", "--data", g.Data, "--plugins", txt, "--out", patchDir, "--quiet");
@@ -429,5 +429,185 @@ public class UnknownComponentTests
         var before = Ship(g.Ships).Where(f => f.Type != "EDID").ToList();
         Assert.Equal(4, before.Count(f => f.Type == "BFCB"));
         Assert.Equal(before, Ship(made).Where(f => f.Type != "EDID"));
+    }
+
+    // ---- code review round 1 of 0.38.0
+
+    // All of a marked ship's text is read, so the lint of it can pass; another component may hold text, so its lint can't
+    [Fact]
+    public void Lint_passes_a_marked_ship_and_not_one_with_another_unknown_component()
+    {
+        using var g = new Game();
+        (int, string) Lint()
+        {
+            var (code, stdout, _) = ExeTests.RunSplit("text", g.Ships, "--lint", "--lint-fail", "--data", g.Data);
+            return (code, Lines(stdout).Single(l => l.StartsWith("RESULT: ", StringComparison.Ordinal)));
+        }
+        var plain = Lint();
+        Assert.True(plain.Item1 == 0, plain.Item2);
+        Put(g.Ships, Mark);
+        Assert.Equal(plain, Lint());
+        Put(g.Ships, Other, fields: OneField);
+        Assert.Equal(2, Lint().Item1);
+    }
+
+    static (int Code, string Result, string Report) Conflict(Game g, params string[] names)
+    {
+        var outDir = Path.Combine(g.Dir, "conflict-" + Guid.NewGuid().ToString("N"));
+        var (code, stdout, stderr) = ExeTests.RunSplit("conflict", "--data", g.Data, "--plugins", g.PluginsTxt(names), "--out", outDir, "--quiet");
+        Assert.True(File.Exists(Path.Combine(outDir, "report.md")), stdout + stderr);
+        return (code, Lines(stdout).Single(l => l.StartsWith("RESULT: ", StringComparison.Ordinal)), File.ReadAllText(Path.Combine(outDir, "report.md")).Replace("\\_", "_"));
+    }
+
+    // A later mod without a component that an earlier one added or changed undoes that, which Mutagen's view doesn't show
+    [Theory]
+    [InlineData(Mark)]
+    [InlineData(Other)]
+    public void Conflict_says_when_a_later_mod_drops_an_unknown_component(string name)
+    {
+        using var g = new Game();
+        var (first, last) = (g.Override("First.esm"), g.Override("Last.esm"));
+        const string Says = "which Mutagen doesn't know, was not compared";
+        Put(first, name, fields: name == Other ? OneField : []);
+        Assert.Contains($"the component {name}, {Says}", Conflict(g, "Ships.esm", "First.esm", "Last.esm").Report);
+        // the last mod has it too: nothing is lost
+        Put(last, name, fields: name == Other ? OneField : []);
+        Assert.DoesNotContain(Says, Conflict(g, "Ships.esm", "First.esm", "Last.esm").Report);
+    }
+
+    // A record left out whole for another reason isn't called read, and is counted once
+    [Fact]
+    public void A_marked_record_that_is_left_out_is_not_called_read()
+    {
+        using var g = new Game();
+        var mod = g.Override("Bad.esm");
+        Put(mod, Mark);
+        Put(mod, Other, end: false, fields: OneField);
+        var r = Check(g, mod);
+        Assert.Contains("Mutagen can't read 1 record of this plugin (1 GBFM)", Assert.Single(r.Findings, f => f.StartsWith("WARNING [read]")));
+        Assert.DoesNotContain(r.Findings, f => f.Contains("rest of the record was read"));
+        Assert.Contains(", 1 record not read in full", Conflict(g, "Ships.esm", "Bad.esm").Result);
+    }
+
+    // README: --redirect stops only when it would change a link in such a record
+    [Fact]
+    public void Redirect_writes_a_plugin_with_a_marked_ship_when_it_leaves_the_ship_alone()
+    {
+        using var g = new Game();
+        Put(g.Ships, Mark);
+        Put(g.Ships, Other, fields: OneField);
+        var made = Path.Combine(g.Sub("redirected"), "Ships.esm");
+        var (code, stdout, stderr) = ExeTests.RunSplit("edit", g.Ships, "--redirect", "S_A=M_Kw", "--out", made, "--data", g.Data);
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Equal(Ship(g.Ships), Ship(made));
+        File.Delete(made);
+        (code, stdout, stderr) = ExeTests.RunSplit("edit", g.Ships, "--redirect", "M_Kw=S_A", "--out", made, "--data", g.Data);
+        Assert.True(code != 0 && !File.Exists(made), stdout + stderr);
+    }
+
+    // A link to a record below 000800 looks like a count, and only Mutagen's list of the ship's links tells it apart
+    [Fact]
+    public void Sort_masters_never_leaves_a_low_link_of_a_marked_ship_behind()
+    {
+        using var g = new Game();
+        using (var none = new GameData(g.Data))
+        {
+            var low = Plugin.New("Starfield.esm", PluginStyle.Full, "test", "made-up base game");
+            low.Keywords.AddNew("S_Low");
+            PluginWriter.Write(low, g.Data, none, NoGap);
+        }
+        Low(Path.Combine(g.Data, "Starfield.esm"), "KYWD", 0x700, _ => null);
+        Low(g.Ships, "KYWD", 0x01000700, _ => null);   // the old number names a keyword under the new list too, so check finds nothing wrong
+        var path = Path.Combine(g.Data, "Turned.esm");
+        using (var data = new GameData(g.Data))
+        {
+            var m = Plugin.New("Turned.esm", PluginStyle.Full, "test", "made-up mod with its masters in the wrong order");
+            var ship = m.GenericBaseForms.AddNew("T_Ship");
+            ship.Components.Add(new KeywordFormComponent { Keywords = new ExtendedList<IFormLinkGetter<IKeywordGetter>> { new FormKey(ModKey.FromFileName("Starfield.esm"), 0x800).ToLink<IKeywordGetter>() } });
+            data.Open("Ships.esm");
+            PluginWriter.Write(m, g.Data, data, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName("Ships.esm"), ModKey.FromFileName("Starfield.esm")] });
+        }
+        // the writer takes no ID below 000800: the keyword and the ship's link to it get theirs here
+        Low(path, "GBFM", null, f => f.Type == "KWDA" ? BitConverter.GetBytes(0x01000700) : null);
+        static void Low(string file, string sig, uint? id, Func<(string Type, byte[] Data), byte[]?> other)
+        {
+            var bytes = File.ReadAllBytes(file);
+            File.WriteAllBytes(file, PluginEdit.Rewrite(bytes, bytes[..(24 + (int)Bytes.U32(bytes, 4))], (rec, _) => rec.Sig != sig ? null :
+                new PluginEdit.RecordChange(id ?? rec.FormId, body => PluginEdit.PackFields(Subrecords.Parse(body, out string? _).Select(f => (f.Type, other(f) ?? f.Data)).ToList()))));
+        }
+        var made = Path.Combine(g.Sub("sorted"), "Turned.esm");
+        (int, string) Sort() { var (c, o, e) = ExeTests.RunSplit("edit", path, "--sort-masters", "--out", made, "--data", g.Data); return (c, o + e); }
+        var (code, text) = Sort();
+        Assert.True(code == 0, text);
+        Assert.Contains(("KWDA", "00070000"), Ship(made));
+        File.Delete(made);
+        Put(path, Mark);
+        (code, text) = Sort();
+        Assert.True(code != 0 && !File.Exists(made), text);
+        Assert.Contains("T_Ship", text);
+        Assert.Contains("RESULT: REFUSED", text);
+    }
+
+    // The component may hold the plugin's only link to a master
+    [Fact]
+    public void Triage_calls_no_master_unused_when_a_component_wasnt_read()
+    {
+        using var g = new Game();
+        using (var data = new GameData(g.Data))
+        {
+            var m = Plugin.New("Extra.esm", PluginStyle.Full, "test", "made-up mod with a master it doesn't use");
+            data.Open("Ships.esm");
+            m.GenericBaseForms.AddNew("E_Ship").Components.Add(new FullNameComponent { Name = "Made-up ship" });
+            PluginWriter.Write(m, g.Data, data, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName("Starfield.esm"), ModKey.FromFileName("Ships.esm")] });
+        }
+        using var apart = new Sandbox();   // the mod's own folder, outside the game's
+        var mod = Path.Combine(apart.Sub("mod"), "Extra.esm");
+        File.Move(Path.Combine(g.Data, "Extra.esm"), mod);
+        string Triage()
+        {
+            var outDir = Path.Combine(apart.Dir, "triage-" + Guid.NewGuid().ToString("N"));
+            var (_, stdout, stderr) = ExeTests.RunSplit("triage", Path.GetDirectoryName(mod)!, "--game", g.Dir, "--out", outDir, "--quiet");
+            Assert.True(File.Exists(Path.Combine(outDir, "mod-triage.txt")), stdout + stderr);
+            return File.ReadAllText(Path.Combine(outDir, "mod-triage.txt"));
+        }
+        const string Unused = "lists Ships.esm as a master, but none of its records or links uses that file";
+        Assert.Contains(Unused, Triage());
+        Put(mod, Mark);
+        Assert.Contains(Unused, Triage());   // the mark holds nothing
+        Put(mod, Other, fields: OneField);
+        var text = Triage();
+        Assert.DoesNotContain(Unused, text);
+        Assert.Contains("unused masters weren't looked for", text);
+    }
+
+    // clean lists who uses a record it restores, a marked ship of a master too
+    [Fact]
+    public void Clean_counts_a_marked_ship_among_the_users_of_a_restored_record()
+    {
+        using var g = new Game();
+        using (var data = new GameData(g.Data))
+        {
+            var m = Plugin.New("Deletes.esm", PluginStyle.Full, "test", "made-up mod that deletes a keyword");
+            m.Keywords.GetOrAddAsOverride(data.Open("Ships.esm").Keywords.Single()).IsDeleted = true;
+            PluginWriter.Write(m, g.Data, data, NoGap);
+        }
+        Put(g.Ships, Mark);
+        using var set = DataFolder.MastersFor(g.Data);
+        set.Open("Ships.esm");
+        var r = Clean.RestoreDeleted(File.ReadAllBytes(Path.Combine(g.Data, "Deletes.esm")), "Deletes.esm", set, true, false);
+        Clean.FindUsers(r.Restored, r.Output, "Deletes.esm", set);
+        Assert.Contains("M_Ship", Assert.Single(Assert.Single(r.Restored).UsedBy));
+    }
+
+    // a master that is there and can't be opened: the message names the file that is missing
+    [Fact]
+    public void A_missing_master_of_a_master_is_named()
+    {
+        using var g = new Game();
+        g.Override("Child.esm");
+        File.Delete(g.Ships);
+        using var set = DataFolder.MastersFor(g.Data);
+        var e = Assert.ThrowsAny<Exception>(() => set.Open("Child.esm"));
+        Assert.Contains("Ships.esm", e.Message);
     }
 }

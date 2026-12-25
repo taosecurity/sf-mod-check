@@ -293,7 +293,7 @@ public class FindBatchTests
             return new(lo, null) { Entries = [new(1, "FB_Misc", "FB_Misc", null, null)], ListName = "records.txt" };
         });
         Assert.Equal(0, r.ExitCode);
-        Assert.Contains("Records that can't be read (they aren't searched):\n  FbLight.esm: 2 records can't be read\n", text);
+        Assert.Contains("Records that can't be read in full (what isn't read isn't searched):\n  FbLight.esm: 2 records can't be read\n", text);
         Assert.Contains("RESULT: FOUND 1 record for 1 name, 2 records not read in full (", text);
         Assert.Equal(1, json.GetProperty("recordsNotRead").GetArrayLength());
     }

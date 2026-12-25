@@ -932,6 +932,11 @@ public static class TriagePlugins
                 note(p.Rel, "its records couldn't all be read, so unused masters weren't looked for");
                 continue;
             }
+            if (ReadRepair.UnknownIn(info.Mod)?.NotRead().Records > 0)   // 0.38.0: such a component may hold it too
+            {
+                note(p.Rel, "it has a component Mutagen doesn't know, which may hold a link, so unused masters weren't looked for");
+                continue;
+            }
             try
             {
                 foreach (var rec in info.Mod.EnumerateMajorRecords())

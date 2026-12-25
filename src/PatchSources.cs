@@ -88,11 +88,13 @@ public static class PatchSources
     /// record; masters: the patch's masters in load order.</summary>
     /// <summary>Each loaded plugin's ModKey and master style, and its master list, for <see cref="Hashes"/>. A plugin
     /// whose header can't be read is left out (logged).</summary>
-    public static (Dictionary<string, (ModKey Key, Style Style)> Files, Dictionary<string, List<string>> Masters) Styles(LoadOrderSetup lo)
+    public static (Dictionary<string, (ModKey Key, Style Style)> Files, Dictionary<string, List<string>> Masters) Styles(LoadOrderSetup lo) => Styles(lo.Plugins);
+
+    internal static (Dictionary<string, (ModKey Key, Style Style)> Files, Dictionary<string, List<string>> Masters) Styles(IReadOnlyList<PluginInfo> plugins)
     {
         var files = new Dictionary<string, (ModKey Key, Style Style)>(StringComparer.OrdinalIgnoreCase);
         var masterLists = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var p in lo.Plugins)
+        foreach (var p in plugins)
         {
             try
             {

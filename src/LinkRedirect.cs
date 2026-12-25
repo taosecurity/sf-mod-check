@@ -288,7 +288,8 @@ sealed class LinkRedirect
 
         // the same through Mutagen, which knows nothing of the places
         var read = new BinaryReadParameters { MasterFlagsLookup = PluginEdit.MutagenStyles(PluginEdit.Layout(input).Masters, masterStyle) };
-        IStarfieldModDisposableGetter Open(byte[] bytes) => StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(bytes, writable: false), StarfieldRelease.Starfield, ModKey.FromFileName(ids.Self), read);
+        // (without the components it doesn't know: the bytes of the changed records were compared above)
+        IStarfieldModDisposableGetter Open(byte[] bytes) => StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(ReadRepair.PluginWithoutUnknown(bytes), writable: false), StarfieldRelease.Starfield, ModKey.FromFileName(ids.Self), read);
         // a link it doesn't list is a number or bytes to it, which rightly differ. The places were compared above, so its input has those links already
         var known = moved.ToDictionary(m => m.Key, m => m.Value.Where(p => p.Place.Unlisted).ToList());
         using var was = Open(!known.Values.Any(p => p.Count > 0) ? input : PluginEdit.Rewrite(input, input.AsSpan(0, 24 + (int)PluginEdit.Layout(input).HeaderSize).ToArray(),

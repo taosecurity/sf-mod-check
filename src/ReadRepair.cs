@@ -60,6 +60,11 @@ public static class ReadRepair
         /// <summary>The known marks among the unknown components, one text per name, for a NOTE.</summary>
         public List<string> Marks() => UnknownTexts(marks: true);
 
+        /// <summary>The other unknown components, one text per name, and how many records have one. A record that has only
+        /// the mark was read in full.</summary>
+        public (List<string> Texts, int Records) NotRead() =>
+            (UnknownTexts(marks: false), Unknown.Where(u => !u.IsMark).Select(u => (u.Sig, u.FormId)).Distinct().Count());
+
         List<string> UnknownTexts(bool marks) => Unknown.Where(u => u.IsMark == marks).GroupBy(u => u.Name, StringComparer.Ordinal).Select(g =>
         {
             var records = g.Select(u => (u.Sig, u.FormId, u.EditorId)).Distinct().ToList();
@@ -76,8 +81,8 @@ public static class ReadRepair
             + (list.Count > 5 ? $" and {list.Count - 5} more" : "");
     }
 
-    /// <summary>A component Mutagen has no class for: its record, its name and the types of the fields in it.</summary>
-    public sealed record UnknownComponent(string Sig, uint FormId, string? EditorId, string Name, IReadOnlyList<string> Fields)
+    /// <summary>A component Mutagen has no class for: its record, its name, the types of the fields in it and its bytes.</summary>
+    public sealed record UnknownComponent(string Sig, uint FormId, string? EditorId, string Name, IReadOnlyList<string> Fields, byte[] Data)
     {
         /// <summary>A component of the game that is only a mark: known by name, and with no fields.</summary>
         public bool IsMark => Fields.Count == 0 && KnownMarks.Contains(Name);
@@ -168,7 +173,13 @@ public static class ReadRepair
             return mod;
         }
         mod.Dispose();
-        if (plan is { Unknown.Count: > 0 }) plans.AddOrUpdate(next, plan);
+        if (plan is { Unknown.Count: > 0 })
+        {
+            // a record left out whole wasn't read past its component
+            plan.Unknown.RemoveAll(u => found.Masked.Contains((u.Sig, u.FormId)));
+            warnings = plan.Warnings();
+            if (plan.Unknown.Count > 0) plans.AddOrUpdate(next, plan);
+        }
         Remember(next, parents, found.Unreadable.Select(u => FormKey.TryFactory(u.FormKey, out var k) ? k : (FormKey?)null).OfType<FormKey>());
         skipped = SkippedText(found.Unreadable);
         warnings.Add(skipped);
@@ -426,7 +437,7 @@ public static class ReadRepair
                 }
                 foreach (var u in UnknownAt(body))
                 {
-                    plan.Unknown.Add(new(sig, f.U32(pos + 12), EditorIdOf(body), u.Name, u.Fields));
+                    plan.Unknown.Add(new(sig, f.U32(pos + 12), EditorIdOf(body), u.Name, u.Fields, body[u.Start..u.End]));
                     plan.UnknownOffsets.Add(pos);
                 }
             }
@@ -531,6 +542,11 @@ public static class ReadRepair
         ms.Write(body, last, body.Length - last);
         return ms.ToArray();
     }
+
+    /// <summary>A plugin's bytes without the components Mutagen doesn't know: for a proof to read, never to write.</summary>
+    internal static byte[] PluginWithoutUnknown(byte[] plugin) =>
+        PluginEdit.Rewrite(plugin, plugin[..(Hdr + (int)BitConverter.ToUInt32(plugin, 4))], (rec, _) =>
+            !NoComponents.Contains(rec.Sig) && UnknownAt(PluginEdit.Body(plugin, rec)).Count > 0 ? new(rec.FormId, WithoutUnknown) : null);
 
     static string? EditorIdOf(byte[] body)
     {

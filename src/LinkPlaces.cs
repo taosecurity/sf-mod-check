@@ -339,7 +339,25 @@ static class LinkPlaces
                     Write(keys, false, found);
                     found[keys[0]] = found[keys[0]] with { Unsure = source.InFullForm(source.Records[keys[0]]) };
                 }
-                else found[keys[0]] = new(null, null, []);
+                else found[keys[0]] = new(null, null, ListedPastUnknown(keys[0]));
+            }
+        }
+
+        /// <summary>0.38.0: the links Mutagen lists in a record that has a component it doesn't know, without that component; none when
+        /// it can't read the record for another reason. Nothing shows where they are, so PlacesOf counts those it can't find as Unplaced.</summary>
+        HashSet<FormKey> ListedPastUnknown(FormKey key)
+        {
+            if (!withLinks) return [];
+            try
+            {
+                var (donor, standIns) = Donor([key]);
+                using var mod = ReadRepair.PastUnknown(donor, ModKey.FromFileName(source.Name), game.ReadParams());
+                return mod?.EnumerateMajorRecords().Where(r => r.FormKey == standIns[key]).Select(Listed).FirstOrDefault() ?? [];
+            }
+            catch (Exception e) when (Fatal.Recoverable(e))
+            {
+                Log.Write($"{command}: {source.Name}: the links of {key} can't be listed without its component: {SafeText.OneLine(e.Message)}");
+                return [];
             }
         }
 

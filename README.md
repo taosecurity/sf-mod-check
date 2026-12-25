@@ -3344,8 +3344,10 @@ Each finding names its check in brackets.
     without that component; before, the whole record was left out. The plugin file isn't changed. The mark
     `BGSCustomShipForm`, which some ship records (GBFM) have, holds no fields and is a `read` NOTE. Any other such
     component is a `read` WARNING that names it, and the component itself isn't checked. Load-order commands count
-    these records as not read in full, and `find` names the component on the record it shows (`not read:`; `--json`:
-    `componentsNotRead`). On a plugin with such a record, `check`, `release`, `triage`, `find`, `text`,
+    a record with such another component as not read in full, `text --lint` then says that not all was checked, and
+    `triage` doesn't look for unused masters in that plugin. `find` names each unknown component, the mark too, on the
+    record it shows (`not read:`; `--json`: `componentsNotRead`). `conflict` doesn't compare these components: when a
+    later mod doesn't have one as an earlier mod does, it says so under "Tool limits hit". On a plugin with such a record, `check`, `release`, `triage`, `find`, `text`,
     `diff`, `summary`, `overrides` and `conflict` run, `edit --rename-editorids`, `--set-text`, `--import-text` and
     `--fix-lists` write it with every component byte for byte, and `clean` cleans the rest but leaves such a record
     that is an ITM and says so. These still stop with nothing written: `copy` (of any record of such a plugin, or into

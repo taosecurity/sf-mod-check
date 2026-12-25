@@ -892,11 +892,11 @@ public static class FindCommand
     {
         var idCache = lo.Plugins.Select(p => (IStarfieldModGetter)p.Mod).ToImmutableLinkCache<IStarfieldMod, IStarfieldModGetter>(LinkCachePreferences.OnlyIdentifiers());
         string Link(IFormLinkGetter link) => LinkText(link, idCache);
-        var unknown = UnknownComponents(lo);
+        var unknown = UnknownComponents(lo.Plugins);
         return m =>
         {
             // 0.38.0: a component Mutagen doesn't know isn't in the fields or the tree, so it is named
-            m.NotRead = m.Copies.SelectMany(c => (unknown.GetValueOrDefault(c.Plugin.FileName)?[m.Key] ?? []).Distinct().Select(n => (Name: n, c.Plugin.FileName)))
+            m.NotRead = m.Copies.SelectMany(c => (unknown.GetValueOrDefault(c.Plugin.FileName)?[m.Key] ?? []).Select(u => u.Name).Distinct().Select(n => (Name: n, c.Plugin.FileName)))
                 .GroupBy(x => x.Name, x => x.FileName, StringComparer.Ordinal).Select(g => (g.Key, g.ToList())).ToList();
             // 0.32.0 (partial-winner guard): a partial winning copy's left-out fields come from the earlier copies
             var from = new HashSet<int>();
@@ -945,12 +945,12 @@ public static class FindCommand
     }
 
     /// <summary>0.38.0: by plugin, the components Mutagen doesn't know (ReadRepair leaves them out of the read), by record.</summary>
-    static Dictionary<string, ILookup<FormKey, string>> UnknownComponents(LoadOrderSetup lo)
+    internal static Dictionary<string, ILookup<FormKey, ReadRepair.UnknownComponent>> UnknownComponents(IReadOnlyList<PluginInfo> of)
     {
-        var result = new Dictionary<string, ILookup<FormKey, string>>(StringComparer.OrdinalIgnoreCase);
-        var plugins = lo.Plugins.Select(p => (Plugin: p, Plan: ReadRepair.UnknownIn(p.Mod))).Where(x => x.Plan != null).ToList();
+        var result = new Dictionary<string, ILookup<FormKey, ReadRepair.UnknownComponent>>(StringComparer.OrdinalIgnoreCase);
+        var plugins = of.Select(p => (Plugin: p, Plan: ReadRepair.UnknownIn(p.Mod))).Where(x => x.Plan != null).ToList();
         if (plugins.Count == 0) return result;
-        var (files, masters) = PatchSources.Styles(lo);
+        var (files, masters) = PatchSources.Styles(of);
         foreach (var (p, plan) in plugins)
         {
             if (!files.TryGetValue(p.FileName, out var self)) continue;
@@ -960,7 +960,7 @@ public static class FindCommand
                 var (file, local, _, _) = ids.DecodeAsRead(u.FormId);
                 var (key, style) = files.GetValueOrDefault(file, self);
                 return new FormKey(key, IdMap.Mask(local, style));
-            }, u => u.Name);
+            });
         }
         return result;
     }

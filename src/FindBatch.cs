@@ -345,7 +345,7 @@ internal static class FindBatch
         Block("Not found:", r.NotFound.Select(x => $"{Name(x.Entry)}: {x.Why}"));
         Block("Not searched in full:", r.Unread);
         var problems = r.Settings.Lo.Problems;
-        Block("Records that can't be read (they aren't searched):", r.Settings.Lo.NotRead);
+        Block("Records that can't be read in full (what isn't read isn't searched):", r.Settings.Lo.NotRead);
         Block("Load-order problems (a plugin that didn't load isn't searched):", problems.Take(MaxProblemLines).Select(p => SafeText.OneLine(p)));
         if (problems.Count > MaxProblemLines) lines.Add($"  ... and {problems.Count - MaxProblemLines} more (--verbose lists them all)");
         return lines;

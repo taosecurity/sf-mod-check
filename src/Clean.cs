@@ -1496,7 +1496,8 @@ public static class Clean
             {
                 var name = m.ModKey.FileName.String;
                 if (masters.Locate(name) is not { } path) continue;
-                plugins.Add(new PluginInfo(plugins.Count, name, Checker.IsOfficial(name), m.ModHeader.MasterReferences.Select(x => x.Master.FileName.String).ToList(), DataFolder.Open(path, masters.ReadParams())));
+                plugins.Add(new PluginInfo(plugins.Count, name, Checker.IsOfficial(name), m.ModHeader.MasterReferences.Select(x => x.Master.FileName.String).ToList(),
+                    Checker.IsOfficial(name) ? DataFolder.Open(path, masters.ReadParams()) : ReadRepair.OpenPastUnknown(path, masters.ReadParams())));
             }
             var self = StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(masked is { Count: > 0 } ? MutagenView(cleaned, masked) : cleaned, writable: false), StarfieldRelease.Starfield, ModKey.FromFileName(selfName), masters.ReadParams());
             plugins.Add(new PluginInfo(plugins.Count, selfName, false, self.ModHeader.MasterReferences.Select(x => x.Master.FileName.String).ToList(), self));

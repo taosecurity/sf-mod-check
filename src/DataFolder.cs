@@ -249,8 +249,12 @@ public sealed class MasterSet : IDisposable
     /// <summary>Opens another plugin against the open masters (not added to the load order; the caller disposes it).</summary>
     public IStarfieldModDisposableGetter OpenPlugin(string path) => DataFolder.Open(path, ReadParams());
 
-    public IStarfieldModGetter Open(string fileName) =>
-        TryOpen(fileName) ?? throw new FileNotFoundException($"{GameData.Printable(fileName)} is not in {string.Join(", ", ExtraDirs.Append(DataDir))} (or one of its masters isn't)");
+    public IStarfieldModGetter Open(string fileName)
+    {
+        if (TryOpen(fileName) is { } m) return m;
+        if (!mine && pool == null) game.Open(fileName);   // throws, and names the master that is missing
+        throw new FileNotFoundException($"{GameData.Printable(fileName)} is not in {string.Join(", ", ExtraDirs.Append(DataDir))} (or one of its masters isn't)");
+    }
 
     /// <summary>As GameData.TryOpen: null when the plugin or one of its masters isn't there; InvalidDataException when
     /// one can't be read.</summary>
