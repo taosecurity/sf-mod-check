@@ -2,7 +2,7 @@
 
 ## 0.37.1 (2026-12-24)
 
-Ways to compare lists, builds and patches, a plugin's text in every language, a `--max 0` that cuts nothing, and fixes.
+Ways to compare lists and builds, a plugin's text in every language, a `--max 0` that cuts nothing, and fixes.
 
 **Check the plugins you cleaned with 0.37.0.** It could remove an override that changed something (the first item under Fixes). Compare each cleaned plugin with its original.
 
@@ -18,11 +18,6 @@ Each block is part of the real output of a run on made-up plugins (the options t
 `diff OldMod.esm MyMod.esm --renamed --map Old_=My_`:
 
     RESULT: DIFFERENCES (2 records compared: 0 the same, 1 with only expected renames, 1 changed; 1 only in the old build; 1 only in the new build)
-
-`patch proof MyPatch.esm --expect MyPatch-expect.json`:
-
-    UNEXPECTED   MISC 000802:BaseMod.esm Widget: Weight: changed: 2 -> 1
-    RESULT: NOT AS EXPECTED (2 overrides, 0 new records; 1 unexpected change)
 
 `find MB_Rescue --compare My_Rescue --field Keywords`:
 
@@ -58,7 +53,6 @@ Each block is part of the real output of a run on made-up plugins (the options t
 
 - **Compare two plugins byte by byte.** `diff` with `--raw` names each subrecord that changed, moved, was added or was removed, and each link that names another record. Links are compared by the record they name, so a link that only follows a new master order or a new FormID isn't a difference. The new order or FormID itself is one. A FormID in data that Mutagen keeps as plain bytes is compared as a number. `--type` compares only one record type and not the plugin header, and `--max` sets the rows of each list. With `--copies` it compares records copied into your plugin with their originals: `--prefix` is what the copies' names have in front, `--pair` gives one original and its copy, and `--only-pairs` compares nothing else. Compression, group and record order, form versions and version control bytes are listed apart from content.
 - **Compare two builds after a rename.** `diff` with `--renamed` matches the records by FormID, whatever the plugin is called now, and lists every changed EditorID. Tell it the names you changed with `--map` (a plugin, an EditorID prefix, a script namespace or any text), and those renames are no longer differences, also inside script properties and conditions. What is left is the real change, plus any old name you missed. Records with the same content under another FormID and name are suggested as pairs, as guesses to check.
-- **Check that a patch changes only what it is meant to change.** The new command `patch proof` compares each override in a patch with the newest copy among its masters, field by field and byte by byte, and holds the changes against an expectation file (`--expect`). It lists every change the file doesn't have and every expectation the patch doesn't meet. Run it again after a master updates, and it names what the patch now undoes. `--write-expect` writes a first file from the patch as it is now, for you to read and correct, and `--against` picks the master to compare with.
 - **Compare two item lists entry by entry.** When both records are form lists, containers, leveled lists or outfits, `find <record> --compare <record>` lists the entries only one of them has, the entries both have with another count, level, chance or condition, and the entries that moved, all by name. Only the lists are compared, not the records' other fields. Give a plugin's file name instead of the second record to compare that plugin's copy of the list with the winning one. `--field Keywords` compares another list field, of records of any type.
 - **A plugin's text in every language.** `text` with `--languages` reads a localized plugin's string files in every language, loose or in its archives, and lists the strings that one language has and another lacks. `--lang fr` shows each record's text in French, or says that it is missing. `--string-id 0xDF62` finds one string ID: which file holds it, what it says in each language and, with `--used-by`, which records use it.
 - **See all of a long record.** `find` with `--max 0` cuts nothing: every list entry, line and value, also with `--full`, `--versions`, `--raw-diff`, `--navmesh`, `--compare` and `--where`, in the text and in `--json`. `--layout` then lists every subrecord, and its values stay short previews. Before, `--max` was refused for one record. Wherever `find` still stops, it now says how much is left out and how to see it, and in `--json` such a record has `cutShort`.

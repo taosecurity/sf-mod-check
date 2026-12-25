@@ -498,16 +498,6 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     it are `LEVEL [rule] text`: PROBLEM `[removed]`, REVIEW `[moved]`, `[updated]`, `[new-editor]`, `[duplicate]`,
     `[old-version]` and `[patch-changed]`, NOTE `[updated]` and `[patch-off]` (section 6 says what each means).
 
-    `patch proof` (0.37.1) checks that a patch, made by hand or by a tool, changes only what it is meant to. It compares each
-    override with the newest copy among the patch's masters, by field and by byte, and holds the changes against an expectation
-    file. `--write-expect` writes that file from the patch as it is now, mistakes included, so read it before you rely on it:
-
-        sf-mod-check patch proof MyPatch.esm --write-expect MyPatch-expect.json
-        sf-mod-check patch proof MyPatch.esm --expect MyPatch-expect.json
-
-    Exit 0 and `RESULT: AS EXPECTED (...)`, exit 1 and `RESULT: NOT AS EXPECTED (...)`, or exit 2 and `RESULT: NOT PROVEN (...)`
-    (something wasn't checked) or `RESULT: CANNOT CHECK (...)`. Run it again after a master updates.
-
 18. Look up one record (0.16.0): its FormKey, type, the plugin that defines it, the plugin that wins it in the load
     order, and its main fields. Use it instead of writing a program to read a plugin. Read only:
 
@@ -1351,20 +1341,6 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   `rebuild`, `not active`, `cannot check`), `result`, `findings` [{`level`, `rule`, `plugin`, `text`, `records`
   (all FormKeys)}], and `why` for `cannot check`}. Exit codes: 0 = up to date; 1 = rebuild or review;
   2 = nothing checked (the patch isn't active; `state` `not active`) or can't check (no or unknown manifest, an unreadable patch or load order, a bad argument). `--help` exits 0.
-- **patch proof** (0.37.1): `sf-mod-check patch proof <patch.esm>` with `--expect <file>` or `--write-expect <file>` (one is
-  needed; an existing file is never replaced), `--against <master>` (with `--write-expect`: compare with this master's copy when it
-  has the record), `--masters-dir`, `--data`, or a load order that holds the patch (`--plugins`, `--mo2` with `--profile`,
-  `--extra-data`), `--max <n>` (default 20, 0 = all), `--json`, `--quiet`, `--verbose`, `--log <file>`. Never changes a plugin.
-  Expectation file: `format` 1, `patch`, `against`, `records` [{`record` (EditorID or `000801:BaseMod.esm`; use the
-  FormID when the record has its own `against`), `against`, `changes` [{`field`, `change`, `value`, `adds`, `removes`}],
-  `subrecords`}], `newRecords` [{`record`}]; a misspelled name or a `null` is refused. Without `subrecords` a changed record is NOT CHECKED. Lines: UNEXPECTED, NOT MET, NO MASTER, NOT CHECKED, `note:`
-  and `compared with <master>: <n> overrides`. RESULT: `AS EXPECTED`, `NOT AS EXPECTED`, `NOT PROVEN`, `WRITTEN`,
-  `WRITTEN, NOT COMPLETE` or `CANNOT CHECK`. `--json` prints one object: `tool`, `version`, `result`, `exitCode`, `written`, `patch`,
-  `complete`, `asExpected` (null with `--write-expect`), `unexpected`, `notMet`, `noMaster`, `notChecked` (counts), `rows` [{`kind`,
-  `record`, `where`, `text`}], `notes`, `overrides` [{`record`, `type`, `editorId`, `against`, `bytesAgainst`, `partial`, `changes`
-  [{`path`, `change`, `before`, `after`}], `subrecords`}] and `newRecords`; when it could not run, `result` is `cannot run` and
-  `error` says why. Exit codes: 0 = as expected, or written; 1 = not as expected, or written without an override that no
-  master has; 2 = something wasn't checked, or it could not run.
 - **Caches:** `%LOCALAPPDATA%\sfmodcheck\` on Windows, `~/.local/share/sfmodcheck/` on Linux (the folder kept its old
   name; the masters' EditorIDs, the learned list of official scenes and triage's index of the game's archive file
   names; rebuilt by themselves after a game update). The environment variable

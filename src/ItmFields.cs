@@ -134,27 +134,6 @@ static class ItmFields
         return changed;
     }
 
-    /// <summary>The fields in which a link that Mutagen keeps as bytes has one number for two records, because the two plugins number
-    /// their masters differently.</summary>
-    internal static List<(string Sig, string From, string To)> OtherRecords(IMajorRecordGetter old, LinkPlaces.Source oldFile, IMajorRecordGetter now, LinkPlaces.Source newFile)
-    {
-        var (was, has) = (oldFile.Records[old.FormKey], newFile.Records[now.FormKey]);
-        var unknown = Unknown(old, oldFile).Union(Unknown(now, newFile)).ToList();
-        var changed = new List<(string Sig, string From, string To)>();
-        var (listed, others) = (new Lazy<HashSet<(string, uint)>>(() => Listed(old)), new Lazy<HashSet<(string, uint)>>(() => Listed(now)));
-        foreach (var sig in was.Fields.Select(f => f.Sig).Distinct().Except(unknown).Except(NoBytesLink))
-        {
-            var (a, b) = (Of(was, sig), Of(has, sig));
-            if (a.Count == b.Count && a.Zip(b).Select(p => OtherRecord(p.First, oldFile, p.Second, newFile, listed, Known)).FirstOrDefault(o => o != null) is { } other)
-                changed.Add((sig, other.From, other.To));
-        }
-        return changed;
-
-        // two links that Mutagen reads, which its own compare shows
-        bool Known((string File, uint Local) p, (string File, uint Local) q) =>
-            listed.Value.Contains((p.File.ToUpperInvariant(), p.Local)) && others.Value.Contains((q.File.ToUpperInvariant(), q.Local));
-    }
-
     /// <summary>The fields of which Mutagen knows less than the file has: of a traversal (XTV2) one flag, and of a light layer
     /// (XLLD) whether it is 0.</summary>
     internal static readonly string[] ReadInPart = ["XTV2", "XLLD"];
@@ -242,9 +221,7 @@ static class ItmFields
     /// <summary>The records that the first link stored as the same number in two plugins means in each, when they aren't the same one.
     /// The number has to be an existing record's in the master version, or a value that is no link would count.</summary>
     /// <param name="listed">the links Mutagen reads in the master version. A number that overlaps one is made of its bytes and the next value's</param>
-    /// <param name="known">two records that are no finding here</param>
-    static (string From, string To)? OtherRecord(byte[] a, LinkPlaces.Source from, byte[] b, LinkPlaces.Source other, Lazy<HashSet<(string, uint)>> listed,
-        Func<(string File, uint Local), (string File, uint Local), bool>? known = null)
+    static (string From, string To)? OtherRecord(byte[] a, LinkPlaces.Source from, byte[] b, LinkPlaces.Source other, Lazy<HashSet<(string, uint)>> listed)
     {
         if (a.Length != b.Length) return null;
         for (int i = 0; i + 4 <= a.Length; i++)
@@ -252,7 +229,7 @@ static class ItmFields
             var number = LinkPlaces.U32(a, i);
             if (number != LinkPlaces.U32(b, i)) continue;
             var (p, q) = (from.Decode(number), other.Decode(number));
-            if (!p.File.Equals(q.File, StringComparison.OrdinalIgnoreCase) && from.MayBeLink(number) && !InListed(i) && known?.Invoke(p, q) != true) return (Shown(p), Shown(q));
+            if (!p.File.Equals(q.File, StringComparison.OrdinalIgnoreCase) && from.MayBeLink(number) && !InListed(i)) return (Shown(p), Shown(q));
         }
         return null;
 

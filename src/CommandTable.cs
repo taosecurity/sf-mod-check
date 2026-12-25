@@ -80,7 +80,7 @@ public static class CommandTable
     /// <summary>Every command on the table, in the order a menu shows them.</summary>
     public static readonly CommandSpec[] All = [CheckCli.Spec, FindCommand.Spec, CellCommand.Spec, LinesCommand.Spec, ScenesCommand.Spec,
         SummaryCommand.Spec, FlagsCommand.Spec, TextCommand.Spec, OverridesCommand.Spec, VoiceLinesCommand.Spec, VoiceFormatCommand.Spec,
-        ConflictCommand.Spec, PatchCommand.Spec, PatchCheck.Spec, PatchProofCommand.Spec, GapCheck.Spec,
+        ConflictCommand.Spec, PatchCommand.Spec, PatchCheck.Spec, GapCheck.Spec,
         ReleaseCommand.Spec, ForbiddenTextCommand.Spec, TriageCommand.Spec, DiffCommand.Spec, CleanCommand.Spec, EditCommand.Spec, CopyCommand.Spec,
         Ba2Command.ListSpec, Ba2Command.ExtractSpec, Ba2Find.Spec, CommandsCommand.Spec];
 }

@@ -285,7 +285,6 @@ public class CommandTableTests
         Assert.Contains($"the limit is {FindCommand.DefaultMax}", FindCommand.Spec.Option("--max")!.Help);
         Assert.Contains($"that limit is {ListOdds.DefaultMax}", FindCommand.Spec.Option("--max")!.Help);
         Assert.Contains($"their limit is {DiffCommand.DefaultMax}", DiffCommand.Spec.Option("--max")!.Help);
-        Assert.Equal($"{PatchProofCommand.DefaultMax}", PatchProofCommand.Spec.Option("--max")!.Default);
         Assert.Equal(PatchCommand.DefaultName, PatchCommand.Spec.Option("--name")!.Default);
         Assert.Equal(new ReleaseOptions().Profile, ReleaseCommand.Spec.Option("--profile")!.Default);
         Assert.Equal($"{Ba2Find.DefaultMax}", Ba2Find.Spec.Option("--max")!.Default);
@@ -303,7 +302,6 @@ public class CommandTableTests
     [Theory]   // 0.36.0: gap and patch check left this out while they read their own options
     [InlineData("gap")]
     [InlineData("patch", "check")]
-    [InlineData("patch", "proof")]
     public void An_empty_value_is_named_as_empty(params string[] command)
     {
         var (code, _, stderr) = ExeTests.RunSplit([.. command, "My.esm", "--log", ""]);

@@ -17,8 +17,6 @@ commands:
 - [`patch`](#build-a-conflict-patch-sf-mod-check-patch) builds a local patch that brings back the changes `conflict`
   found lost, without xEdit or an AI assistant. [`patch check`](#is-the-patch-still-up-to-date-sf-mod-check-patch-check)
   then tells you when that patch is out of date because a mod was added, removed, moved or updated.
-  [`patch proof`](#does-a-patch-change-only-what-it-should-sf-mod-check-patch-proof-0371) checks that any patch changes
-  only what you meant it to.
 - [`release`](#check-a-release-zip-sf-mod-check-release) checks the zip (or the stage folder) you are about to
   upload: plugin names the game drops, archives it never loads, missing scripts, models, `.mesh` geometry, materials,
   textures and sounds, sounds packed so they play silent, file names archive tools can't handle, scripts or plugins
@@ -839,76 +837,6 @@ written); 3 = stopped at `--max-memory` (`RESULT: STOPPED`). In a script, tell t
 of the RESULT line. It is always the last line on stdout, for example:
 
     RESULT: OK, patch C:\Mods\sf-mod-check-patch\ConflictPatch.esm: 3 records, 5 fields forwarded, 0 picks used, 1 shared lists merged, 1 choice kept the winner's value, 2 records not built, 6 masters (report: ...\patch-report.md; 9 s)
-
-### Does a patch change only what it should? `sf-mod-check patch proof` (0.37.1)
-
-`patch proof` holds a patch against an expectation file: a JSON file that lists what the patch is meant to change. Each
-override is compared with the newest copy of the record among the patch's masters, field by field and byte by byte. Every
-change the file doesn't have is listed, and so is every expectation the patch doesn't meet. Run it again after a master
-updates: the report names what the patch now undoes, and overrides of records that no master has any more. It works on any
-patch, made by hand or by a tool, and it never changes a plugin.
-
-    sf-mod-check patch proof MyPatch.esm --write-expect MyPatch-expect.json
-    sf-mod-check patch proof MyPatch.esm --expect MyPatch-expect.json
-
-    sf-mod-check patch proof <patch.esm> --expect <file> | --write-expect <file> [--against <master>]
-                             [--masters-dir <folder>]... [--data <Data folder>] [--max <n>] [--json] [--quiet] [--verbose] [--log <file>]
-    sf-mod-check patch proof <patch.esm> --expect <file> | --write-expect <file> [--against <master>]
-                             [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]] [--data <Data folder>] [--extra-data <folder>] [...]
-
-- `--expect <file>`: the expectation file to hold the patch against.
-- `--write-expect <file>`: write an expectation file from the patch as it is now. It describes the patch with its mistakes,
-  so read it and correct it before you rely on it. A file that exists is never replaced.
-- `--against <master>`: with `--write-expect`, compare with this master's copy when it has the record, not the newest one.
-  The file keeps the choice.
-- `--max <n>`: rows and notes listed (default 20, 0 = all). `--json` always lists them all.
-- `--json`: print one JSON object: `result`, `exitCode`, `complete`, `asExpected`, `rows` (each finding), `overrides` (each
-  with its `changes` and `subrecords`) and `newRecords`.
-- With only the patch given, its masters are looked up in its own folder, then each `--masters-dir`, then the game's Data
-  folder. With `--plugins`, `--mo2` or `--extra-data`, they come from that load order, which must hold the patch.
-
-An expectation file (made-up names):
-
-    {"format": 1, "patch": "MyPatch.esm", "records": [
-      {"record": "Widget", "changes": [{"field": "Value", "value": 9}], "subrecords": ["DATA"]},
-      {"record": "WidgetList", "changes": [{"field": "Items", "adds": ["000801:BaseMod.esm"]}], "subrecords": ["LNAM"]}]}
-
-- `record` is an EditorID or a FormID with its plugin (`000801:BaseMod.esm`).
-- `changes` lists fields. A field alone accepts any new value, `value` asks for one value, and `adds` and `removes` name a
-  list's entries, in full or by the FormID of the record they name. `change` asks for one kind of change, such as `reordered`.
-- `subrecords` lists every subrecord type whose bytes may differ. Without it the bytes can't be judged, and the result is
-  `NOT PROVEN`.
-- `newRecords` lists the records the patch adds, each as `{"record": "<name>"}`.
-- `against`, for the whole file or for one record, names the master to compare with. `null` is refused. Give a record that has
-  its own `against` by its FormID, because a partial form in the patch may store no EditorID. By name, its
-  `against` isn't used then, and the "compared with" line shows which master was.
-
-From made-up plugins, after `BaseMod.esm` got a new weight for `Widget` (`patch proof MyPatch.esm --expect
-MyPatch-expect.json`, with the file above):
-
-    UNEXPECTED   MISC 000802:BaseMod.esm Widget: Weight: changed: 2 -> 1
-    compared with BaseMod.esm: 2 overrides
-    RESULT: NOT AS EXPECTED (2 overrides, 0 new records; 1 unexpected change)
-
-Each line starts with `UNEXPECTED` (a change the file doesn't have), `NOT MET` (an expectation the patch doesn't meet),
-`NO MASTER` (an override of a record that no master has) or `NOT CHECKED`. The last line is `RESULT: AS EXPECTED (...)`,
-`RESULT: NOT AS EXPECTED (...)`, `RESULT: NOT PROVEN (...)` (something wasn't checked), `RESULT: WRITTEN (...)`,
-`RESULT: WRITTEN, NOT COMPLETE (...)` or `RESULT: CANNOT CHECK (...)`. Exit codes: 0 = as expected, or the file was
-written; 1 = not as expected, or written without an override that no master has; 2 = something wasn't checked, or it
-couldn't run.
-
-What it can't do:
-
-- It doesn't check what a new record holds, only that the file lists it. It doesn't compare the plugin header.
-- Bytes are held by subrecord type. A hidden byte change inside a subrecord that an expected field also changes isn't told
-  apart.
-- An entry given only by its FormID isn't held to its level, count or conditions.
-- A path with a position (`Conditions[3].ComparisonValue`) can shift when a master adds entries. The proof then fails
-  instead of passing.
-- A field or a master's copy that Mutagen can't read is "not checked".
-- When the two plugins number their masters differently, a subrecord whose links can't be placed is "not checked".
-- A master the patch doesn't list isn't compared. A patch rebuilt without one is compared with an older copy, and the
-  "compared with" line says which.
 
 ## Check a release zip: `sf-mod-check release`
 
