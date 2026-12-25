@@ -827,6 +827,27 @@ public class ScenesTests
         Assert.DoesNotContain("--plugin", full);
     }
 
+    /// <summary>The master's own copy of the quest doesn't know the NPC, so --plugin with the master and the NPC finds nothing.</summary>
+    [Fact]
+    public void An_npc_that_only_the_add_on_puts_in_a_masters_quest_gets_the_quest_to_look_up()
+    {
+        using var g = new Game();
+        var m = Plugin.New("AddNpc.esm", PluginStyle.Full, "test", "made-up add-on");
+        using (var data = new GameData(g.Data))
+        {
+            var q = data.Open("ScBase.esm").Quests.Single(x => x.EditorID == "ScQuest").DeepCopy();
+            q.Scenes.Clear(); q.DialogTopics.Clear();
+            ((QuestReferenceAlias)q.Aliases![0]).UniqueActor.SetTo(m.Npcs.AddNew("MyNpc"));
+            m.Quests.Add(q);
+            PluginWriter.Write(m, g.Data, data, NoGap);
+        }
+        var (text, _, j) = ScenesOf(g, "MyNpc", "AddNpc.esm");
+        var remark = Assert.Single(Remarks(j));
+        Assert.Equal("4 of the 4 scenes of MyNpc are left out: --plugin shows only scenes added or changed by AddNpc.esm. AddNpc.esm changes their quest, so the file that adds them may not have MyNpc in them. To see them, look up the quest in that file: scenes ScQuest --plugin ScBase.esm.", remark);
+        Assert.Contains("- " + remark, text);
+        Assert.Equal(5, ScenesOf(g, "ScQuest", "ScBase.esm").Json.GetProperty("scenes").GetArrayLength());   // what the remark says to run
+    }
+
     [Fact]
     public void An_npc_of_a_master_gets_the_same_remark_and_out_repeats_it_on_stderr()
     {

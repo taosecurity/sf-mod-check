@@ -1669,7 +1669,8 @@ scene windows (0.24.0). It reads your load order and changes nothing.
   Since 0.37.1 a remark says so when such a quest has stages and its scenes are shown, and how to see them.
 - `--plugin <file>`: read only that plugin and its masters, and show only the scenes it adds or overrides. For a quest
   or NPC of a master, that can be no scene at all. Since 0.37.1 a remark says how many scenes are left out and names the
-  file to give to `--plugin` instead (with `--out`, stderr has these remarks too):
+  file to give to `--plugin` instead; for an NPC in scenes whose quest the plugin changes, it names the quest to look up
+  in that file (with `--out`, stderr has these remarks too):
 
       > sf-mod-check scenes ScQuest --plugin AddScene.esm
       ...
