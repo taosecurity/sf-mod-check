@@ -362,7 +362,7 @@ public static class ScenesCommand
     static string LeftOutRemark(List<SceneNode> others, int all, string name, HashSet<string> targetFile, SceneTree? byQuest)
     {
         var from = others.GroupBy(s => (File: s.Key.ModKey.FileName.String, Quest: byQuest?.Name(s.Quest, typeof(IQuestGetter))))
-            .Select(g => g.Key.Quest is { } q ? $"scenes {q} --plugin {SafeText.OneLine(g.Key.File)}" : $"{SafeText.OneLine(g.Key.File)} ({g.Count()})");
+            .Select(g => g.Key.Quest is { } q ? $"scenes {q} --plugin {LinesCommand.Quoted(g.Key.File)}" : $"{SafeText.OneLine(g.Key.File)} ({g.Count()})");
         var (are, them, their) = others.Count == 1 ? ("is", "it", "its") : ("are", "them", "their");
         return $"{others.Count} of the {all} scene{(all == 1 ? "" : "s")} of {name} {are} left out: --plugin shows only scenes added or changed by {Files(targetFile)}. " +
                (byQuest == null ? $"To see {them}, give --plugin the file that adds {them}: "

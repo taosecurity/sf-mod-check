@@ -535,6 +535,40 @@ public class RenameDiffTests
     }
 
     [Fact]
+    public void An_entry_added_before_equal_ones_is_no_other_order()
+    {
+        using var f = new Files();
+        string Build(string folder, params uint[] ids) => f.Write("Mod.esm", m =>
+        {
+            for (uint i = 1; i <= 3; i++) Misc(m, 0x800 + i, "M" + i);
+            List(m, 0x810, "L", ids.Select(i => Own(m, 0x800 + i)).ToArray());
+        }, folder: folder);
+        List<string> Kinds(string a, string b) => Assert.Single(f.Run(a, b).Records).Changes.Select(c => c.Kind).ToList();
+        Assert.Equal(["added"], Kinds(Build("a", 2, 1), Build("b", 1, 2, 1)));
+        Assert.Equal(["added"], Kinds(Build("c", 1, 1, 2), Build("d", 3, 1, 1, 2)));
+        Assert.Equal(["removed"], Kinds(Build("e", 3, 1, 1, 2), Build("f", 1, 1, 2)));
+        // entries told apart by a key that changed and also changed places
+        string Leveled(string folder, params (uint Id, short Count)[] entries) => f.Write("Mod.esm", m =>
+        {
+            for (uint i = 1; i <= 3; i++) Misc(m, 0x800 + i, "M" + i);
+            var l = m.LeveledItems.AddNew(Own(m, 0x810));
+            l.EditorID = "Lvl";
+            l.Entries = [.. entries.Select(e => new LeveledItemEntry { Level = 1, Count = e.Count, Reference = Own(m, 0x800 + e.Id).ToLink<IItemGetter>() })];
+        }, folder: folder);
+        Assert.Contains("same entries, other order", Kinds(Leveled("g", (1, 1), (2, 1)), Leveled("h", (2, 5), (1, 5))));
+    }
+
+    [Fact]
+    public void Records_only_in_one_build_of_the_same_name_say_which()
+    {
+        using var f = new Files();
+        var shown = Show(f.Run(f.Write("Mod.esm", m => { Misc(m, 0x801, "Same"); Misc(m, 0x802, "Gone", 60); }, folder: "a"),
+            f.Write("Mod.esm", m => { Misc(m, 0x801, "Same"); List(m, 0x803, "Came", f.Two); }, folder: "b")));
+        Assert.Contains("only in the old file (1):\n  MISC 000802:Mod.esm Gone", shown);
+        Assert.Contains("only in the new file (1):\n  FLST 000803:Mod.esm Came", shown);
+    }
+
+    [Fact]
     public void A_cut_list_says_so_and_control_characters_are_escaped()
     {
         using var f = new Files();

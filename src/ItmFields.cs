@@ -103,6 +103,7 @@ static class ItmFields
         var listed = new Lazy<HashSet<(string, uint)>>(() => Listed(c.Master));
         foreach (var sig in mine.Fields.Select(f => f.Sig).Distinct().Except(unknown).Except(NoBytesLink))
         {
+            if (sig == "MNAM" && mine.Sig == "NAVM") continue;   // triangle numbers, as in NVNM; other records keep something else in an MNAM
             var from = Holder(sig);
             var (a, b) = (Of(from.Records[fk], sig), Of(mine, sig));
             if (a.Count == b.Count && a.Zip(b).Select(p => OtherRecord(p.First, from, p.Second, self, listed)).FirstOrDefault(o => o != null) is { } other)
@@ -239,8 +240,9 @@ static class ItmFields
         static string Shown((string File, uint Local) record) => $"{record.Local:X6}:{SafeText.OneLine(record.File)}";
     }
 
-    /// <summary>Fields whose links Mutagen reads (VMAD) or that have none (ACBS). Text, levels and flags in them can look like a FormID.</summary>
-    static readonly string[] NoBytesLink = ["VMAD", "ACBS"];
+    /// <summary>Fields whose links Mutagen reads (VMAD, a navmesh's NVNM) or that have none (ACBS). Text, levels, flags, corners and triangles
+    /// in them can look like a FormID.</summary>
+    static readonly string[] NoBytesLink = ["VMAD", "ACBS", "NVNM"];
 
     /// <summary>The links Mutagen reads in a record; none when it can't list them, and then every number counts.</summary>
     static HashSet<(string, uint)> Listed(IMajorRecordGetter r)

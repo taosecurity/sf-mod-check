@@ -215,6 +215,28 @@ public class ItmFieldsTests
     }
 
     /// <summary>0.5001 is 3F000800 as bytes, which reads as the first record of whichever plugin holds it. It is no link.</summary>
+    /// <summary>0.37.1: a navmesh's corners 8, 1 (NVNM) and its triangle numbers 0800, 0100 (MNAM) read as 01000800, Early.esm's first keyword
+    /// in Early.esm and Extra.esm's in Late.esm.</summary>
+    [Theory]
+    [InlineData("NVNM")]
+    [InlineData("MNAM")]
+    public void Corners_of_a_navmesh_are_no_other_record(string sig)
+    {
+        using var game = new Game();
+        void Records(PatchLinksTests.Builder b)
+        {
+            b.Fill(4);
+            var n = b.Navm();
+            if (sig == "MNAM") n.PreCutMapEntries = [new PreCutMapEntry { Reference = new FormLink<IStarfieldMajorRecordGetter>(b.Ref().FormKey), Triangles = [0x800, 0x100] }];
+            else n.NavmeshGeometry = PatchLinksTests.Mesh(((ICellNavmeshParentGetter)n.NavmeshGeometry!.Parent).Parent.FormKey, 3);
+        }
+        game.Mod("Extra.esm", PluginStyle.Full, b => b.Fill(4));
+        game.Mod("Early.esm", PluginStyle.Full, Records);
+        game.Mod("Late.esm", PluginStyle.Full, b => { Records(b); b.Ref().Scale = 5; }, ["Extra.esm", "Early.esm"]);   // the ref keeps the cell
+        foreach (var plugin in new[] { "Early.esm", "Late.esm" }) Assert.Contains("00080001", Hex(Path.Combine(game.Data, plugin), "B_Navm", sig));
+        Assert.Equal(["B_Navm"], Itms(game, "Late.esm", "Base.esm", "Extra.esm", "Early.esm", "Late.esm"));
+    }
+
     [Fact]
     public void A_float_in_such_a_field_isnt_taken_for_a_link()
     {

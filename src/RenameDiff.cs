@@ -497,6 +497,7 @@ public static class RenameDiff
         if (r.Error != null) return [SafeText.OneLine(r.Error)];
         var l = new List<string> { $"{r.Old} -> {r.New}, records matched by FormID" };
         var by = new CutShort(max == 0);
+        bool one = r.Old.Equals(r.New, StringComparison.OrdinalIgnoreCase);   // both files have the same name
         void Rows<T>(string head, IReadOnlyCollection<T> rows, Func<T, IEnumerable<string>> show)
         {
             if (rows.Count == 0) return;
@@ -512,8 +513,8 @@ public static class RenameDiff
         Rows($"records that differ ({r.Records.Count:N0}):", r.Records, rec => Record(rec, by));
         Rows($"new FormID, same type and name ({r.Renumbered.Count:N0}):", r.Renumbered, x => [$"  {x.Sig} {x.OldKey} -> {x.NewKey}{Edid(x.EditorId)}"]);
         Rows($"FormIDs used for another record type now ({r.Reused.Count:N0}):", r.Reused, x => [$"  {x.Key} {x.OldSig}{Edid(x.OldEditorId)} -> {x.NewSig}{Edid(x.NewEditorId)}"]);
-        Rows($"only in {r.Old} ({r.OnlyOld.Count:N0}):", r.OnlyOld, x => ["  " + Show(x)]);
-        Rows($"only in {r.New} ({r.OnlyNew.Count:N0}):", r.OnlyNew, x => ["  " + Show(x)]);
+        Rows($"only in {(one ? "the old file" : r.Old)} ({r.OnlyOld.Count:N0}):", r.OnlyOld, x => ["  " + Show(x)]);
+        Rows($"only in {(one ? "the new file" : r.New)} ({r.OnlyNew.Count:N0}):", r.OnlyNew, x => ["  " + Show(x)]);
         Rows($"GUESSES: the same content under another FormID and name ({r.Guesses.Count:N0}). Check each one:", r.Guesses, g =>
             g.Old.Count == 1 && g.New.Count == 1 ? [$"  {Show(g.Old[0])} -> {Show(g.New[0])}  ({Count(g.Values, "set value agrees", "set values agree")})"]
             : [$"  {g.Sig}: {Count(g.Old.Count, "old record")} and {Count(g.New.Count, "new record")} are all alike, so none is paired: {string.Join(", ", g.Old.Take(alike).Concat(g.New.Take(alike)).Select(x => x.Key))}{(Math.Max(0, g.Old.Count - alike) + Math.Max(0, g.New.Count - alike) is > 0 and var more ? $", and {more:N0} more; --max 0 shows all" : "")}"]);

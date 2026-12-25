@@ -3051,7 +3051,7 @@ order or FormID itself is a difference and gives exit code 1. Compression, group
 control bytes are listed apart, and they alone give exit code 0. It takes two plugins, not two mods.
 
 - `--type <SIG>`: compare only this record type, and not the plugin header. Nothing then says that the masters changed. The
-  lines about group and record order are still about the whole files.
+  line about group order is still about the whole files, and the one about record order only about this type.
 - `--max <n>`: rows of each list (default 20). 0 lists them all and cuts nothing. `--json` always lists them all.
 - `--copies`: the new plugin holds records copied from the old one under new FormIDs. Each copy is compared with its
   original, the record of the same type and EditorID.

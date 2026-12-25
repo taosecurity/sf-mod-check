@@ -173,7 +173,7 @@ public class PatchLinksTests
 
     /// <summary>A navmesh in an interior cell with two triangles. As bytes, their corners 8, 9 and 8, 1 hold 09000800 and
     /// 01000800, which read as FormIDs of a mod's own first record; x tells two meshes apart.</summary>
-    static NavmeshGeometry Mesh(FormKey cell, float x)
+    internal static NavmeshGeometry Mesh(FormKey cell, float x)
     {
         var g = new NavmeshGeometry { Parent = new CellNavmeshParent { Parent = new FormLink<ICellGetter>(cell) } };
         for (var i = 0; i < 10; i++) g.Vertices.Add(new NavmeshVertex { Point = new P3Float(x + i, i % 3, 0) });

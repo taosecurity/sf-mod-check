@@ -551,7 +551,7 @@ public static class Clean
             foreach (var (m, why) in Undone(input, selfName, masters, names, unused, Required, stringsFrom))
             {
                 used.Add(m);
-                unused.Remove(m);
+                unused.RemoveAll(u => u.Equals(m, StringComparison.OrdinalIgnoreCase));   // m can come as another plugin's header spells it
                 result.Kept.Add((m, why));
                 result.Undone.Add((m, why));
                 Log.Write($"clean: masters: {m} is kept: {why}");

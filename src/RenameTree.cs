@@ -285,8 +285,21 @@ sealed class RenameTreeDiff(RenameDiffRecord rec, Func<RecKey, RecKey, bool> gue
         foreach (var (i, j) in differ.Order()) Walk($"{path}[{Label(lb[j], j)}]", la[i], lb[j]);
         for (int i = 0; i < la.Count; i++) if (to[i] < 0) Add($"{path}[{Label(la[i], i)}]", "removed", la[i], null);
         foreach (var j in free.Order()) Add($"{path}[{Label(lb[j], j)}]", "added", null, lb[j]);
+        if (!named && OtherOrder(la, lb, to, key != null)) rec.Changes.Add(new(path, to.Contains(-1) || free.Count > 0 ? TriageDetail.Moved : TriageDetail.Reordered, null, null));
+    }
+
+    /// <summary>Whether the paired entries stand in another order in lb. Without a key two can be equal, and one can stand for another, so B, A to A, B, A is an entry added in front
+    /// and no move: the longest run both lists hold in one order is then as long as the number of equal pairs (as TriageDetail.OtherOrder).</summary>
+    static bool OtherOrder(List<RenameNode> la, List<RenameNode> lb, int[] to, bool keyed)
+    {
         var order = to.Where(j => j >= 0).ToList();
-        if (!named && order.Zip(order.Skip(1)).Any(x => x.First > x.Second)) rec.Changes.Add(new(path, to.Contains(-1) || free.Count > 0 ? TriageDetail.Moved : TriageDetail.Reordered, null, null));
+        if (order.Zip(order.Skip(1)).All(x => x.First < x.Second)) return false;
+        if (keyed) return true;
+        var run = new int[lb.Count + 1];   // run[j]: the longest one of la's entries so far and lb's first j
+        foreach (var x in la)
+            for (int j = 1, corner = 0; j <= lb.Count; j++)
+                (corner, run[j]) = (run[j], x.Hash == lb[j - 1].Hash && RenameNode.Same(x, lb[j - 1]) ? corner + 1 : Math.Max(run[j], run[j - 1]));
+        return run[^1] < la.Where((x, i) => to[i] >= 0 && RenameNode.Same(x, lb[to[i]])).Count();
     }
 
     static bool NotRead(RenameNode n) => n is { Shape: NodeShape.Leaf, Unread: true };

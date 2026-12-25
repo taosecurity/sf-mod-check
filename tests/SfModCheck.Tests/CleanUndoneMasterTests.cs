@@ -96,4 +96,24 @@ public class CleanUndoneMasterTests
         Assert.Contains("master kept: Mid.esm", stdout);
         Assert.Equal(["Base.esm", "Mid.esm"], RawHeader.Read(Path.Combine(folder, "Late.esm"))!.Masters);
     }
+
+    /// <summary>First.esm's header spells the master in other letter case, and in such a run that name is the one it was opened by.</summary>
+    [Fact]
+    public void A_master_spelled_in_other_letter_case_stays_too()
+    {
+        using var game = new Game();
+        game.Mod("Mid.esm", PluginStyle.Full, b => Value(b, 9));
+        game.Mod("First.esm", PluginStyle.Full, b => { b.Fill(1); b.Top<Spell>("B_Spell").Name = "First"; }, ["Mid.esm"]);
+        var first = Path.Combine(game.Data, "First.esm");
+        var bytes = File.ReadAllBytes(first);
+        "mid.esm"u8.CopyTo(bytes.AsSpan(bytes.AsSpan().IndexOf("Mid.esm"u8)));
+        File.WriteAllBytes(first, bytes);
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(1); b.Top<MiscItem>("B_Misc"); b.Top<ObjectEffect>("B_Ench"); }, ["Mid.esm"]);
+        var txt = Path.Combine(game.Dir, "Plugins.txt");
+        File.WriteAllLines(txt, ["*Base.esm", "*Mid.esm", "*First.esm", "*Late.esm"]);
+        var folder = Path.Combine(game.Dir, "all");
+        var (code, stdout, stderr) = ExeTests.RunSplit(["clean", "--all", "--plugins", txt, "--data", game.Data, "--out", folder]);
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Equal(["Base.esm", "Mid.esm"], RawHeader.Read(Path.Combine(folder, "Late.esm"))!.Masters);
+    }
 }

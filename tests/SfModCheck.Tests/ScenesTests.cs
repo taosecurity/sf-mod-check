@@ -848,6 +848,43 @@ public class ScenesTests
         Assert.Equal(5, ScenesOf(g, "ScQuest", "ScBase.esm").Json.GetProperty("scenes").GetArrayLength());   // what the remark says to run
     }
 
+    /// <summary>A file name with a space stands in quotes in the command that the remark gives.</summary>
+    [Fact]
+    public void The_command_to_look_up_the_quest_quotes_a_file_name_with_a_space()
+    {
+        using var g = new Game();
+        AddOns(g);
+        var add = Plugin.New("Add Talk.esm", PluginStyle.Full, "test", "made-up add-on");
+        var npc = Plugin.New("AddNpc.esm", PluginStyle.Full, "test", "made-up add-on");
+        Quest Copy(GameData data) { var q = data.Open("ScBase.esm").Quests.Single(x => x.EditorID == "ScQuest").DeepCopy(); q.Scenes.Clear(); q.DialogTopics.Clear(); return q; }
+        using (var data = new GameData(g.Data))
+        {
+            var q = Copy(data);
+            var t = new DialogTopic(add) { EditorID = "AddedTopic", Quest = q.ToLink<IQuestGetter>(), Category = DialogTopic.CategoryEnum.Scene, Subtype = DialogTopic.SubtypeEnum.Custom };
+            var line = new DialogResponses(add) { EditorID = "AddedLine" };
+            line.Responses.Add(new DialogResponse { ResponseText = "Made-up line." });
+            t.Responses.Add(line);
+            q.DialogTopics.Add(t);
+            var s = new Scene(add) { EditorID = "AddedTalk", Quest = q.ToNullableLink<IQuestGetter>(), Actions = new() };
+            s.Phases.Add(new ScenePhase { Name = "TALK" });
+            s.Actions.Add(new DialogueSceneAction { AliasID = (int)q.Aliases!.OfType<QuestReferenceAlias>().First().ID, StartPhase = 0, EndPhase = 0, Index = 1, Topic = t.ToNullableLink<IDialogTopicGetter>() });
+            q.Scenes.Add(s);
+            add.Quests.Add(q);
+            PluginWriter.Write(add, g.Data, data, NoGap);
+        }
+        using (var data = new GameData(g.Data))
+        {
+            var q = Copy(data);
+            data.Open("Add Talk.esm");
+            q.Aliases!.OfType<QuestReferenceAlias>().First().UniqueActor.SetTo(npc.Npcs.AddNew("MyNpc"));
+            npc.Quests.Add(q);
+            PluginWriter.Write(npc, g.Data, data, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName("ScBase.esm"), ModKey.FromFileName("Add Talk.esm")] });
+        }
+        var remark = Assert.Single(Remarks(ScenesOf(g, "MyNpc", "AddNpc.esm").Json));
+        Assert.Contains("scenes ScQuest --plugin \"Add Talk.esm\"", remark);
+        Assert.Contains(ScenesOf(g, "ScQuest", "Add Talk.esm").Json.GetProperty("scenes").EnumerateArray(), s => s.ToString().Contains("AddedTalk"));   // what the remark says to run
+    }
+
     [Fact]
     public void An_npc_of_a_master_gets_the_same_remark_and_out_repeats_it_on_stderr()
     {
