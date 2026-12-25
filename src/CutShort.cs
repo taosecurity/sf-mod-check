@@ -1,6 +1,7 @@
-// What find and diff leave out of a long list or value, and how to see it (0.37.1). Nothing is cut without saying so, and
-// --max 0 cuts nothing but the previews of --layout, the nested calls of --stage-effects and the lines quoted by --stage-checks, which are short by design. The limits themselves stay where the text is made (FindTree, FindCommand, FindWhere, FindVersions,
-// TriageDetail for diff).
+// What find and diff leave out of a long list or value, and how to see it (0.37.1). --max 0 lifts the limits. They stay where the
+// text is made (FindTree, FindCommand, FindWhere, FindVersions, TriageDetail for diff). Short by design, also with --max 0: the previews
+// of --layout, the nested calls of --stage-effects, the lines quoted by --stage-checks, bytes and lists inside a value in find's fields
+// (FindCommand.Value), and what is deep in a value in diff and --versions (FieldCompare.Dump). The help says so.
 namespace SfModCheck;
 
 /// <summary>The cutting of one record's output. all: --max 0, nothing is cut.</summary>

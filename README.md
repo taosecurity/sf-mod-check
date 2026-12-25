@@ -1070,12 +1070,17 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
   `--type` narrows the list. With a record given, it is looked up in that small load order. `--plugin` doesn't go
   with `--plugins`, `--mo2` or `--extra-data` (exit 2: use `--masters-dir`), and `--masters-dir` needs
   `--plugin`.
-- `--max 0` (0.37.1): cut nothing. `find` shows at most 50 entries of a list, 40 fields, 300 characters of an entry, 2,000 lines of
-  `--full`, 200 changes of each copy with `--versions`, and so on, and it says so wherever it stops. `--max 0` prints all of it,
+- `--max 0` (0.37.1): lift the limits. `find` shows at most 50 entries of a list, 40 fields, 300 characters of an entry, 2,000 lines of
+  `--full`, 200 changes of each copy with `--versions`, and so on, and it says so wherever such a limit stops it. `--max 0` lifts these,
   for one record, for a plugin's listing and for `--where`, `--fields` and `--editorid-match`. In a listing it also lists every
-  record. `--layout` then lists every subrecord, but its values stay short previews: use `--full` to see values whole.
-  Two more texts are always cut short and end in `...`, without a note: a call inside another call in `--stage-effects` (after 300 characters),
-  and the text of a dialogue line or message in `--stage-checks` (after 90).
+  record. To see every value whole, use `--full --max 0`. Some things are short in every run, without a note:
+  - without `--full`, bytes and a list inside another value show only their number, such as `Conditions=(3 entries)`;
+  - in `--versions`, a value with parts of its own that is more than three levels deep in another value (a condition of an added
+    quest stage) shows only as its type's name;
+  - in `--layout`, values are short previews;
+  - in `--stage-effects`, a call inside another call ends in `...` after 300 characters;
+  - in `--stage-checks`, the text of a dialogue line or message ends in `...` after 90.
+
   A number above 0 limits only what the option it goes with lists. `--from` doesn't take `--max`: look the record up alone.
   From a made-up message with a long text, `find CUT_Message --versions` ends a long value like this, and the same run
   with `--max 0` prints it whole:
@@ -1085,7 +1090,7 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
   Zeros, `False` and an enum's first value print (they are real values); empty text, empty lists, null links and
   padding the game doesn't read are left out. A list entry that is empty prints `(empty)` so the numbers stay true.
   The tree stops at 12 levels, 20,000 values and 2,000 lines, a text at 2,000 characters and a byte field at 64 bytes; a
-  last line counts the lines that were cut, and a note says when a value was. Since 0.37.1 `--max 0` shows the whole record.
+  last line counts the lines that were cut, and a note says when a value was. Since 0.37.1 `--max 0` shows the whole tree.
   In `--full` and `--where`, a location's `Radius` (a whole number in some records and a fraction in most) is shown as it
   is stored, and a worldspace's object bounds are in the file's own units. For a
   quest the last line also names `--stages`. It works in a load order and with `--plugin`, also in the
@@ -1217,9 +1222,12 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
   topic with `--full`: `total`, `records`, `notShown`, `unreadable`) and `layout` (with `--layout`; since 0.24.0 it can
   also have `otherCopies`, the file offsets of the other copies of a record that one plugin holds twice). Since
   0.30.0, `stages` (with `--stages`; see below). Since 0.31.0, `rawDiff` (with `--raw-diff`) and, on a listing,
-  `rawDiffSummary`, and `navmesh` (with `--navmesh`) and, on a listing, `navmeshSummary`. Since 0.37.1, a match that isn't shown
-  whole has `cutShort`: `values` (how many values were cut short), `entriesNotShown` (for each list field in `entries`, how
-  many entries are left out) and `seeAll` (how to see everything). With `--where`, `cutShort` is beside `matches`.
+  `rawDiffSummary`, and `navmesh` (with `--navmesh`) and, on a listing, `navmeshSummary`. Since 0.37.1, a match has `cutShort`
+  when a limit that `--max 0` lifts cut its `fields`, `entries`, `tree`, `infos`, `layout`, `rawDiff`, `navmesh` or `versions`:
+  `values` (how many values were cut short), `entriesNotShown` (for each list field in `entries`, how
+  many entries are left out) and `seeAll` (how to lift the limits). With `--where`, `cutShort` is beside `matches`. The lists of records
+  that `--refs`, `--stage-checks`, `--template-chain` and `--npc-names` make have counts of their own instead, such as `total` and
+  `listed` in `refs`: they stop at 100 without `--max`.
 - `--quiet`: no byline or progress on stderr. `--verbose`, `--log <file>`: as for `check`.
 
 For each record it prints the heading `EditorID [FormKey] TYPE "Name"`, then `defined in:` (the plugin the record
@@ -1238,7 +1246,8 @@ value: an alias function's alias number (`GetIsAliasRef(0)`) and GetStageDone's 
 `GetIsSex(Male)` or `GetPos(X)` always prints.
 A link to a record type that isn't fixed (a condition's "run on" reference, for example) shows its FormKey only.
 Fields nested deeper than a list's entries show one level down, cut at 200 characters, with how many more
-there are (`--max 0` shows them in full). A cell's references and a
+there are (`--max 0` shows all of them). Bytes, and a list inside such a value, show only their number (`--full` shows
+what is in them). A cell's references and a
 quest's dialogue are records of their own and aren't listed under their parent (a whole-plugin listing lists them as
 records). The last line is `RESULT: FOUND n record(s)` or, after a `HINT:` line that says what was searched,
 `RESULT: NOT FOUND (...)`. Two records can share an EditorID; then both are printed.
@@ -2960,11 +2969,13 @@ Run it when a mod you use or build on has a new version, to see what changed bet
 - `--all`: list everything in the text report. Without it, long lists stop after a set number of lines (40 cells,
   25 leveled lists, 20 entries per list, 50 base-object swaps, 100 changed records) and say how many were left out.
   With it, each cell's records are listed too.
-- `--max 0` (0.37.1): cut nothing. It lists everything, as `--all` does, and also lifts the limits that `--all` and `--json`
+- `--max 0` (0.37.1): lift every limit. It lists everything, as `--all` does, and also lifts the limits that `--all` and `--json`
   keep: 200 detail lines of a changed record, and 300 characters of a value (2,000 in the JSON). A big plugin can give a very
-  long report, so use `--out`. Any other number goes only with `--raw`.
+  long report, so use `--out`. Any other number goes only with `--raw`. A value with parts of its own that is more than three
+  levels deep in another value, such as a condition of an added quest stage, shows only as its type's name in every run:
+  `find --full` shows it.
   From two made-up versions of a plugin, `diff old\CutMod.esm new\CutMod.esm` leaves lines out and says so; with
-  `--max 0` every line and value is there:
+  `--max 0` they are all there:
 
           ... and 250 more detail lines (--max 0 lists them all; --all or --json lists 190 of them)
         note: long values are cut short ("..."); --max 0 shows them in full
@@ -3052,7 +3063,7 @@ control bytes are listed apart, and they alone give exit code 0. It takes two pl
 
 - `--type <SIG>`: compare only this record type, and not the plugin header. Nothing then says that the masters changed. The
   line about group order is still about the whole files, and the one about record order only about this type.
-- `--max <n>`: rows of each list (default 20). 0 lists them all and cuts nothing. `--json` always lists them all.
+- `--max <n>`: rows of each list (default 20). 0 lists them all. `--json` always lists them all.
 - `--copies`: the new plugin holds records copied from the old one under new FormIDs. Each copy is compared with its
   original, the record of the same type and EditorID.
 - `--prefix <text>`: with `--copies`, what the copies' EditorIDs have before the original's name.

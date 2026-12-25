@@ -451,7 +451,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     kept their FormID but moved are listed under "persistent references moved" (a save that has seen one keeps its old
     place). Long text lists are cut short; `--all` lists every row (the JSON always does). Two limits stay with both: 200 detail
     lines of a changed record, and 300 characters of a value (2,000 in the JSON). `--max 0` (0.37.1) lifts these too, in the text and in
-    `--json`. Without it the text says `... and <n> more detail lines (--max 0 lists them all)` and `... (<n> more characters)`, and
+    `--json`. A value with parts of its own that is more than three levels deep in another value (a condition of an added quest stage)
+    shows only as its type's name in every run; `find --full` shows it. Without `--max 0` the text says `... and <n> more detail lines (--max 0 lists them all)` and `... (<n> more characters)`, and
     a changed record in the JSON has `cut_short`. Another number needs `--raw` (exit 2):
 
         sf-mod-check diff OldCopy\SomeMod.esm SomeMod.esm --all --out diff.txt
@@ -579,12 +580,18 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     lookup, a partial winning copy with no NVNM (or no NVMI entries) is read from the newest earlier copy that holds them,
     with a `note: the winning copy in <plugin> is a partial form with no NVNM, so the game keeps this earlier copy's` line
     (`--json`: `partialWinner`). Refused with `--where`, `--editorid-match` and `--fields` (exit 2).
-    `find` limits lists, lines and values, and since 0.37.1 it always says so and `--max 0` lifts every limit (a listing then also
-    lists every record). Text: `... and <n> more ... (--max 0 shows them all)` where a list stops, `... (<n> more characters)`
-    where a value stops, and one line `note: long values are cut short ("..."); --max 0 shows them in full`. `--json`: a match
-    that isn't whole has `cutShort` (`values`, `entriesNotShown` by field, `seeAll`), and with `--where` it is beside `matches`.
-    No `cutShort` means nothing was cut, except for three things that are always short, also with `--max 0`: a `--layout` preview
-    (its `size` is the whole value's), a call inside another call in `--stage-effects` (300 characters, then `...`), and the text
+    `find` limits lists, lines and values, and since 0.37.1 `--max 0` lifts these limits (a listing then also
+    lists every record). To get every value whole, run `--full --max 0`. Text: `... and <n> more ... (--max 0 shows them all)` where a
+    list stops, `... (<n> more characters)` where a value stops, and one line
+    `note: long values are cut short ("..."); --max 0 shows them in full`. `--json`: a match has `cutShort` (`values`,
+    `entriesNotShown` by field, `seeAll`) when a limit cut its `fields`, `entries`, `tree`, `infos`, `layout`, `rawDiff`, `navmesh`
+    or `versions`, and with `--where` it is beside `matches`. **The record lists of `--refs`, `--stage-checks`, `--template-chain` and
+    `--npc-names` get no `cutShort`, although they stop at 100 without `--max`: compare their counts.** These are `total` with
+    `listed` (`refs`, `stageChecks`), `levelCount` with `levels` and `sourceCount` with `sources` (`templateChain`), and `npcCount`
+    with `npcs` and `notNpcCount` with `notNpcs` (`npcNames`).
+    Short in every run, with no `cutShort`: bytes and a list inside another value without `--full` (`Conditions=(3 entries)`); in
+    `--versions`, a value with parts of its own more than three levels deep in another value (only its type's name); a `--layout` preview
+    (its `size` is the whole value's); a call inside another call in `--stage-effects` (300 characters, then `...`); the text
     of a dialogue line or message in `--stage-checks` (90, then `...`). `--from` doesn't take `--max`: look that record up alone with `--max 0`.
     In `--full` and `--where`, a location's `Radius` (a whole number in some records and a fraction in most) is shown as it is
     stored, and a worldspace's object bounds are in the file's own units.
@@ -1165,8 +1172,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
       `Keywords` or `Aliases[ID 3].Factions`), `kind` (`changed`, `added`, `removed`, `same entries, other order`,
       `kept entries, other order` (0.37.1: the kept entries moved and the list also changed),
       `same English text, translations dropped` or `... added`), `before`, `after` (each at most 2,000 characters);
-      `detail_not_shown` counts the lines past the limit of 200 per record. `cut_short` (0.37.1) is null when the record's detail is
-      whole, or else has `values` (how many values were cut), `detail_lines` (how many lines are left out) and `see_all`; run again
+      `detail_not_shown` counts the lines past the limit of 200 per record. `cut_short` (0.37.1) is null when no limit cut the
+      record's detail, or else has `values` (how many values were cut), `detail_lines` (how many lines are left out) and `see_all`; run again
       with `--max 0`, which lifts both limits. The text report shows up to 10 of
       these lines under each changed record (`--all` shows up to 200, `--max 0` all).
     - `renumbered`: each own record that kept its type and EditorID under a new FormID: `type`, `editor_id`,

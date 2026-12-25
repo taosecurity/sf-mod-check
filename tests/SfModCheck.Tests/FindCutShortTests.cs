@@ -247,12 +247,36 @@ public class FindCutShortTests(CutShortGame g) : IClassFixture<CutShortGame>
         Assert.Contains("lists every subrecord, but its values stay short previews", ExeTests.RunSplit(["find", "--help"]).Item2);
     }
 
+    /// <summary>Code review round 10: help and docs said that --max 0 cuts nothing.</summary>
+    [Fact]
+    public void What_stays_short_with_max_0_is_in_the_help()
+    {
+        Assert.Contains("Conditions=(25 entries)", g.Find("CUT_Buttons", "--max", "0"));
+        Assert.Contains("== 7024", g.Find("CUT_Buttons", "--full", "--max", "0"));
+        var find = ExeTests.RunSplit(["find", "--help"]).Item2;
+        Assert.Contains("without --full, bytes and a list inside another value show only their number", find);
+        var stage = new QuestStage { LogEntries = { new QuestLogEntry { Conditions = { new ConditionFloat { Data = new GetIsIDConditionData() } } } } };
+        Assert.Contains("Conditions=[Mutagen.Bethesda.Starfield.ConditionFloat", Conflict.TriageDetail.Show(stage));
+        Assert.Contains("name when it is more than three levels deep in another value", find);
+        Assert.Contains("as a condition, shows only as its type's name when it is more than three levels deep", ExeTests.RunSplit(["diff", "--help"]).Item2);
+    }
+
+    /// <summary>The lists of records have counts of their own and no cutShort, as AGENTS.md says (code review round 10).</summary>
+    [Fact]
+    public void A_list_of_records_says_how_many_it_leaves_out()
+    {
+        var m = CutShortGame.Only(g.Find("CUT_Red", "--refs", "--max", "1", "--json"));
+        Assert.Equal(2, (int)m["refs"]!["total"]!);
+        Assert.Equal(1, (int)m["refs"]!["listed"]!);
+        Assert.Null(m["cutShort"]);
+    }
+
     [Fact]
     public void A_number_above_0_still_needs_a_list()
     {
         var (code, _, stderr) = ExeTests.RunSplit(["find", "CUT_List", "--max", "5", "--plugin", g.Mod]);
         Assert.Equal(2, code);
-        Assert.Contains("For one record, --max 0 shows every list and value in full.", stderr);
+        Assert.Contains("For one record, --max 0 lifts the limits on its lists and values.", stderr);
     }
 
     /// <summary>A text cut in the middle of a letter that takes two characters keeps neither half.</summary>

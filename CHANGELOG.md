@@ -2,7 +2,7 @@
 
 ## 0.37.1 (2026-12-24)
 
-A way to compare two plugins byte by byte, a `--max 0` that cuts nothing, and fixes.
+A way to compare two plugins byte by byte, a `--max 0` that lifts the limits on long output, and fixes.
 
 **Check the plugins you cleaned with 0.37.0.** It could remove an override that changed something (the first item under Fixes). Compare each cleaned plugin with its original.
 
@@ -26,8 +26,8 @@ Each block is part of the real output of a run on made-up plugins (the options t
 ### Added
 
 - **Compare two plugins byte by byte.** `diff` with `--raw` names each subrecord that changed, moved, was added or was removed, and each link that names another record. Links are compared by the record they name, so a link that only follows a new master order or a new FormID isn't a difference. The new order or FormID itself is one. A FormID in data that Mutagen keeps as plain bytes is compared as a number. `--type` compares only one record type and not the plugin header, and `--max` sets the rows of each list. With `--copies` it compares records copied into your plugin with their originals: `--prefix` is what the copies' names have in front, `--pair` gives one original and its copy, and `--only-pairs` compares nothing else. Compression, group and record order, form versions and version control bytes are listed apart from content.
-- **See all of a long record.** `find` with `--max 0` cuts nothing: every list entry, line and value, also with `--full`, `--versions`, `--raw-diff`, `--navmesh` and `--where`, in the text and in `--json`. `--layout` then lists every subrecord, and its values stay short previews. `--stage-effects` still cuts a call inside another call at 300 characters, and `--stage-checks` the text of a dialogue line or message at 90. Before, `--max` was refused for one record. Wherever `find` still stops, it now says how much is left out and how to see it, and in `--json` such a record has `cutShort`.
-- **See all of a long difference.** `diff` with `--max 0` cuts nothing: every row, detail line and value, in the text and in `--json`. `--all` and `--json` list every row, but still stopped at 200 detail lines of a record and cut long values. Wherever `diff` still stops, it now says how much is left out and how to see it, and in `--json` such a record has `cut_short`.
+- **See all of a long record.** `find` with `--max 0` lifts the limits on list entries, lines and the length of values, also with `--full`, `--versions`, `--raw-diff`, `--navmesh` and `--where`, in the text and in `--json`. `--full --max 0` shows every value whole. The README lists what stays short in the other views, such as a list inside another value (`Conditions=(3 entries)`) and the previews of `--layout`. Before, `--max` was refused for one record. Without `--max 0`, `find` now says how much a limit left out and how to see it, and in `--json` such a record has `cutShort`. The lists of `--refs`, `--stage-checks`, `--template-chain` and `--npc-names` have their own counts instead, as before.
+- **See all of a long difference.** `diff` with `--max 0` lists every row and detail line, and long values whole, in the text and in `--json`. A value with parts of its own that is more than three levels deep in another value, such as a condition of an added quest stage, still shows only as its type's name. `--all` and `--json` list every row, but still stopped at 200 detail lines of a record and cut long values. Where a limit still stops it, `diff` now says how much is left out and how to see it, and in `--json` such a record has `cut_short`.
 
 ### Docs
 

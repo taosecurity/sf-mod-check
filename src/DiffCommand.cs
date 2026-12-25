@@ -30,7 +30,7 @@ public sealed class DiffOptions
     public bool Quiet { get; set; }
     /// <summary>--all: the text report lists everything (no caps), and each cell's records.</summary>
     public bool All { get; set; }
-    /// <summary>--max: rows of each list of --raw (0 = all). Without it only 0, which cuts nothing.</summary>
+    /// <summary>--max: rows of each list of --raw (0 = all). Without it only 0, which lifts every limit.</summary>
     public int? Max { get; set; }
     /// <summary>--raw and what goes with it (0.37.1, ByteDiff.cs).</summary>
     public bool Raw { get; set; }
@@ -108,8 +108,10 @@ public static class DiffCommand
         "                     and record order, form versions and version control bytes are listed apart and don't count.\n" +
         "                     exit 2 = also when something couldn't be compared\n" +
         "         --type      with --raw: compare only this record type, such as WEAP, and not the plugin header\n" +
-        "         --max       0 cuts nothing: it lists everything, as --all does, with every detail line of a changed\n" +
-        "                     record and every value in full, also in --json (0.37.1). Another number goes only with\n" +
+        "         --max       0 lifts every limit: it lists everything, as --all does, with every detail line of a changed\n" +
+        "                     record and long values whole, also in --json (0.37.1). A value with parts of its own, such\n" +
+        "                     as a condition, shows only as its type's name when it is more than three levels deep in\n" +
+        "                     another value. Another number goes only with\n" +
         $"                     --raw: rows of each list (default {DefaultMax}; its --json always lists them all)\n" +
         "         --copies    with --raw: <new> holds records copied from <old> under new FormIDs. Each copy is compared\n" +
         "                     with its original, the record of the same type and EditorID\n" +
@@ -150,7 +152,7 @@ public static class DiffCommand
             new("--pair", "With --copies: one original and its copy, each by EditorID or FormID (000801:MyMod.esm).", Accepts.Text)
                 { What = PairWhat, Example = PairExample, ValueName = "old=new", Repeatable = true, Needs = ["--copies"] },
             new("--only-pairs", "With --copies: compare only the --pair records.", Accepts.Switch) { Needs = ["--pair"] },
-            new("--max", $"0 cuts nothing: every row, line and value, also in --json. Any other number goes only with --raw: rows of each list. Without it the limit there is {DefaultMax}, and its --json always lists every row.", Accepts.Integer)
+            new("--max", $"0 lifts every limit on rows, lines and the length of values, also in --json. Any other number goes only with --raw: rows of each list. Without it the limit there is {DefaultMax}, and its --json always lists every row.", Accepts.Integer)
                 { What = "a number of rows (0 = all)", Example = "0", Minimum = 0 },
             CommonOptions.Quiet,
             CommonOptions.Verbose,
