@@ -42,8 +42,8 @@ public class LanguagesTests
             Info = Assert.Single(load.Plugins);
         }
 
-        public Languages.Result Read(string? language = null, uint? id = null, bool records = true) =>
-            Languages.Read(new(Plugin, Folder, records ? Info : null, language, id));
+        public Languages.Result Read(string? language = null, uint? id = null, bool records = true, params string[] types) =>
+            Languages.Read(new(Plugin, Folder, records ? Info : null, language, id, types.Length > 0 ? types.ToHashSet() : null));
 
         /// <summary>A table's path as it is spelled on disk (Mutagen writes "Mod_fr.STRINGS"): on Linux "Mod_fr.strings"
         /// is another file.</summary>
@@ -137,6 +137,22 @@ public class LanguagesTests
         Assert.Contains("RESULT: MISSING: Mod.esm: 9 languages, ", all);
         // a cut list says how to see the rest
         Assert.Contains("  ... 1 more missing strings not shown (--max 0 shows all)", Languages.Lines(r, 1));
+    }
+
+    [Fact]
+    public void With_types_only_the_strings_of_those_records_can_be_missing()
+    {
+        using var f = new Fixture();
+        var book = IdOf(f.Read(), "L_Book", "Name");
+        File.WriteAllBytes(f.Table("fr", "strings"), TableBytes(false, (book, "Guide")));   // the rock's name is missing
+        var r = f.Read("fr", types: "BOOK");
+        Assert.Empty(r.MissingStrings);
+        Assert.Equal(0, r.ExitCode);
+        Assert.Contains("; every language has the strings of the chosen record types", Languages.Summary(r));
+        r = f.Read("fr", types: "MISC");
+        Assert.Contains("L_Rock", Assert.Single(r.MissingStrings).UsedBy);
+        Assert.Equal(1, r.ExitCode);
+        Assert.Equal(1, f.Read("fr").ExitCode);   // every type
     }
 
     [Fact]

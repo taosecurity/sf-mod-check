@@ -1091,7 +1091,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
         sf-mod-check text MyMod.esm --string-id 0xDF62 --used-by --json
 
     Reads the `.strings`, `.dlstrings` and `.ilstrings` files, loose or in the plugin's archives. `--lang` (a file code or a
-    name, default `en`) is the language of the records' text and turns `--languages` on. `--string-id` takes hex with `0x`
+    name, default `en`) is the language of the records' text and turns `--languages` on. With `--type`, only strings that records of
+    those types use count as missing (`countsDiffer` is still for the whole plugin). `--string-id` takes hex with `0x`
     or decimal, shows every language, and doesn't go with `--type` or `--lang`; `--used-by` also reads the records. None goes
     with `--lint` or `--export`. Exit 0 = nothing missing, or found, 1 = a language lacks a string, or no file holds the ID,
     2 = something wasn't read or couldn't run. JSON: `result` (`missing`, `nothing missing`, `found`, `not found`, `not

@@ -156,7 +156,7 @@ public static class RenameDiff
     public static RenameDiffResult Run(RenameDiffSettings s)
     {
         var r = new RenameDiffResult { Old = Path.GetFileName(s.Old), New = Path.GetFileName(s.New) };
-        if (s.Map.GroupBy(p => p.Old, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } twice)
+        if (s.Map.GroupBy(p => p.Kind == RenameKind.Plugin ? p.Old.ToLowerInvariant() : p.Old, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } twice)
         { r.Error = $"the name {twice.Key} is renamed twice ({string.Join(", ", twice)}); give each old name once"; return r; }
         var a = RecordIndex.Build(s.Old, s.OldMasterHeader ?? s.MasterHeader, out var error);
         if (a == null) { r.Error = error; return r; }

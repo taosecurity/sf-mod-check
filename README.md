@@ -2057,7 +2057,8 @@ A localized plugin keeps its text in string files, three for each language: `.st
 `text <plugin> --languages` reads them in every language, from the Strings folder or the plugin's own archives. It
 reports the strings that one language has and another lacks, files whose counts differ, and each record's text in one
 language. `--lang <language>` picks that language, by file code (`en`, `de`, `es`, `fr`, `it`, `ja`, `pl`, `ptbr`,
-`zhhans`) or name (`French`); without it the text is English. `--lang` alone is enough.
+`zhhans`) or name (`French`); without it the text is English. `--lang` alone is enough. With `--type`, only the strings
+that records of those types use are reported as missing; the counts of the files are still those of the whole plugin.
 
     sf-mod-check text MyMod.esm --languages
     sf-mod-check text MyMod.esm --lang fr --type MISC,BOOK

@@ -17,7 +17,8 @@ public static class Languages
 {
     /// <summary>What to read. AssetDir holds the plugin's "Strings" folder and its archives. Records is the opened
     /// plugin whose records say which strings are used (null: tables only). Language is a file code (en, fr, ptbr,
-    /// zhhans) or a name (French); null is English. Id looks up one string ID. Types limits the records.</summary>
+    /// zhhans) or a name (French); null is English. Id looks up one string ID. Types limits the records, and
+    /// the missing strings to those that these records use.</summary>
     public sealed record Settings(string PluginPath, string AssetDir, PluginInfo? Records = null, string? Language = null,
         uint? Id = null, IReadOnlySet<string>? Types = null)
     {
@@ -58,6 +59,8 @@ public static class Languages
         public bool Localized;
         /// <summary>The chosen language's file code; "" in a plugin that isn't localized.</summary>
         public string Language = "en";
+        /// <summary>Only the records of some types were read (--type), and so only their strings can be missing.</summary>
+        public bool SomeTypes;
         public List<Table> Tables = new();
         /// <summary>The languages with at least one table file, read or not.</summary>
         public List<string> Shipped = new();
@@ -129,7 +132,7 @@ public static class Languages
     public static Result Read(Settings s)
     {
         var file = Path.GetFileName(s.PluginPath);
-        var r = new Result { Plugin = file, Id = s.Id };
+        var r = new Result { Plugin = file, Id = s.Id, SomeTypes = s.Types != null };
         RawHeader? head = null;
         try { head = RawHeader.Read(s.PluginPath); }
         catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"languages: {file}: {e}"); }
@@ -276,7 +279,7 @@ public static class Languages
             foreach (var id in tables.Values.SelectMany(t => t.Keys).Distinct().Order())
             {
                 var lacking = languages.Where(l => !tables.TryGetValue(l, out var t) || !t.ContainsKey(id)).ToList();
-                if (lacking.Count == 0) continue;
+                if (lacking.Count == 0 || (r.SomeTypes && !usedBy.ContainsKey((kind, id)))) continue;
                 var shown = new[] { r.Language, "en" }.Concat(languages).First(l => tables.TryGetValue(l, out var t) && t.ContainsKey(id));
                 r.MissingStrings.Add(new(kind, id, lacking, shown, tables[shown][id], usedBy.GetValueOrDefault((kind, id))));
             }
@@ -371,7 +374,7 @@ public static class Languages
         if (r.Unresolved > 0) parts.Add($"{Plural(r.Unresolved, "record string", "record strings")} missing in \"{r.Language}\"");
         var bad = undecoded > 0 ? $"; {Plural(undecoded, "string has", "strings have")} bytes that don't decode" : "";
         if (parts.Count > 0) return $"MISSING: {head}; {string.Join(", ", parts)}{bad}";
-        return $"{head}; " + (r.Shipped.Count < 2 ? "one language, so there is nothing to compare it with" : "every language has the same string IDs") + bad;
+        return $"{head}; " + (r.Shipped.Count < 2 ? "one language, so there is nothing to compare it with" : r.SomeTypes ? "every language has the strings of the chosen record types" : "every language has the same string IDs") + bad;
     }
 
     /// <summary>The report. max cuts each list (0 = all).</summary>

@@ -55,7 +55,8 @@ public static class TextCommand
         "  --lint-fail  a finding fails the check (exit 1), for a release script; exit 2 when there is none but\n" +
         "               something couldn't be checked\n" +
         "  --languages  read a localized plugin's string files in every language, loose or in its archives, and report the\n" +
-        "               strings that one language has and another lacks, and each record's text in one language\n" +
+        "               strings that one language has and another lacks, and each record's text in one language. With\n" +
+        "               --type, only the strings that records of those types use\n" +
         "  --lang       the language for the records' text with --languages: a file code (en, de, es, fr, it, ja, pl, ptbr,\n" +
         "               zhhans) or a name (French). The default is en. It turns --languages on\n" +
         "  --string-id  find one string ID (0xDF62, or 57186) in those files instead: which file holds it, and its text in\n" +

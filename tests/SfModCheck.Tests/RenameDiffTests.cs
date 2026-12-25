@@ -250,6 +250,7 @@ public class RenameDiffTests
         var a = f.Write("OldMod.esm", m => List(m, 0x801, "L", f.One, f.Two));
         var b = f.Write("NewMod.esm", m => List(m, 0x801, "L", f.One, f.Two));
         Assert.Contains("Om_ is renamed twice", f.Run(a, b, "Om_=Nm_", "Om_=Xm_").Error);
+        Assert.Contains("is renamed twice", f.Run(a, b, $"{OneEsm}=A.esm", $"{OneEsm.ToLowerInvariant()}=B.esm").Error);   // plugin names have no letter case
         Assert.Contains("two masters of OldMod.esm the name RdTwo.esm", f.Run(a, b, $"{OneEsm}={TwoEsm}").Error);
         var r = f.Run(a, b, $"{OneEsm}=NewMod.esm");
         Assert.Contains("a master of OldMod.esm into NewMod.esm itself", r.Error);
