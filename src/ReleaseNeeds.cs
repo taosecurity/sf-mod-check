@@ -99,8 +99,8 @@ public static class ReleaseNeeds
                 // With a master missing Mutagen can't place the plugin's FormIDs, but script names don't need them: the
                 // plugin is read on its own then (the plugin check reports the missing master).
                 using var mod = mastersMissing
-                    ? DataFolder.Open(path, new BinaryReadParameters { MasterFlagsLookup = StandIns(game, path) })
-                    : game.OpenPlugin(path);
+                    ? ReadRepair.OpenPastUnknown(path, new BinaryReadParameters { MasterFlagsLookup = StandIns(game, path) })
+                    : ReadRepair.OpenPastUnknown(path, game.ReadParams());
                 if (mastersMissing) Log.Write($"needs: {name}: a master is missing, so the plugin is read without its masters (script names only matter here)");
                 foreach (var rec in mod.EnumerateMajorRecords())
                 {

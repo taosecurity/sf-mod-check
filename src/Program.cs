@@ -342,7 +342,9 @@ int CheckLogged(string[] a, out bool resultPrinted, out string cantWhy)
         foreach (var f in g.Take(o.MaxPerCheck)) Console.WriteLine($"{f.Severity} [{f.Check}] {SafeText.OneLine(f.Text)}");
         if (g.Count() > o.MaxPerCheck) Console.WriteLine($"{g.Key.Severity} [{g.Key.Check}] ... and {g.Count() - o.MaxPerCheck} more");
         // The hint comes once, after the check's last group (a check can have an ERROR group and a WARNING group).
-        if (given.Hints && !groups.Skip(gi + 1).Any(x => x.Key.Check == g.Key.Check) && Hints.For(g.Key.Check) is { } hint)
+        // A [read] NOTE names what was read past, not a fault (0.38.0), so it has nothing to fix.
+        if (given.Hints && !groups.Skip(gi + 1).Any(x => x.Key.Check == g.Key.Check) && Hints.For(g.Key.Check) is { } hint
+            && !(g.Key.Check == "read" && groups.All(x => x.Key.Check != "read" || x.Key.Severity == "NOTE")))
             Console.WriteLine($"HINT [{g.Key.Check}] {hint}");
     }
     if (Ships.Summary(r.ShipListings) is { } shipLine) Console.WriteLine(shipLine);

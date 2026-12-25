@@ -59,6 +59,8 @@ public sealed class Result
     /// <summary>C1 (code review round 3): the ITM step stopped on a record Mutagen can't read, so Itms counts nothing
     /// (an ERROR says so); the summary and clean's check proof say the ITMs weren't counted.</summary>
     public bool ItmsNotChecked;
+    /// <summary>0.38.0: the records Itms counts, for clean's check proof.</summary>
+    public readonly List<FormKey> ItmRecords = new();
     /// <summary>0.36.0: the links in fields that may hold any record, so their target's type isn't tested.</summary>
     public int LinksOfAnyType;
     /// <summary>"12 links, 3 with no type to test": the count is printed, so a pass doesn't hide it.</summary>
@@ -350,6 +352,7 @@ public static class Checker
         {
             mod = ReadRepair.Open(o.Plugin, game.ReadParams(), out var readWarnings);
             foreach (var w in readWarnings) add("WARNING", "read", w);
+            foreach (var m in ReadRepair.UnknownIn(mod)?.Marks() ?? []) add("NOTE", "read", m);
         }
         catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"Mutagen can't open the plugin: {e}"); add("ERROR", "read", $"Mutagen can't open the plugin: {e.GetType().Name}: {e.Message}"); r.CannotCheckLinks = true; return; }
         void Stage(string what) => Log.Write($"stage {what} ({sw.Elapsed.TotalSeconds:F1} s so far)");
@@ -690,6 +693,7 @@ public static class Checker
         }
         if (itmTiming) { var pr = Process.GetCurrentProcess(); Console.Error.WriteLine($"itm: after, working set {pr.WorkingSet64 / 1e9:F2} GB, peak {pr.PeakWorkingSet64 / 1e9:F2} GB, managed {GC.GetTotalMemory(false) / 1e9:F2} GB"); }
         r.Itms = itms.Count;
+        r.ItmRecords.AddRange(itms.Select(i => i.FormKey));
         // Official plugins: the count only (user, 2026-11-09). Bethesda's DLC and Creations masters carry hundreds of
         // real ITMs (1,961 over 18 masters) that nobody can act on.
         if (!IsOfficial(self))

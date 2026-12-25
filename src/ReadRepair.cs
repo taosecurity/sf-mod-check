@@ -9,6 +9,9 @@
 // 8-byte STRD and (2) is wrapped in one block and sub-block group, and the command prints one WARNING per kind naming
 // the records. Every other plugin is opened from its path exactly as before. The game's handling of either layout is
 // not proven.
+// 0.38.0: a component (BFCB ... BFCE) whose name Mutagen has no class for stops it the same way ("Requested value ... was
+// not found"), and the whole record was left out. The in-memory copy leaves out only that component, and the command
+// names it. What compares or writes records still sees it, because that reads the plugin file too (PatchFields.NotWritten).
 using System.Text;
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
@@ -34,12 +37,16 @@ public static class ReadRepair
         public readonly List<(string Sig, uint FormId, string? EditorId)> LooseCells = new();
         public readonly List<(long Start, long End)> LooseRanges = new();
         public long CellGroup = -1;
-        public bool Any => NoStrd.Count > 0 || LooseRanges.Count > 0;
+        /// <summary>(0.38.0) The components Mutagen doesn't know, one entry per component.</summary>
+        public readonly List<UnknownComponent> Unknown = new();
+        public readonly HashSet<long> UnknownOffsets = new();
+        public bool Any => NoStrd.Count > 0 || LooseRanges.Count > 0 || Unknown.Count > 0;
 
-        /// <summary>One WARNING text per kind, each naming up to five records.</summary>
+        /// <summary>One WARNING text per kind, each naming up to five records. A component that is only a known mark
+        /// has no content to miss, so it gets none (Marks).</summary>
         public List<string> Warnings()
         {
-            var w = new List<string>();
+            var w = UnknownTexts(marks: false);
             if (NoStrd.Count > 0)
                 w.Add($"{Count(NoStrd.Count, "record")} ({Names(NoStrd)}) {(NoStrd.Count == 1 ? "has" : "have")} a BGSStoredTraversals_Component with no STRD field, " +
                       "which the Creation Kit always writes (an empty list is an 8-byte STRD); Mutagen can't read that, so sf-mod-check read it as an empty list. " +
@@ -50,6 +57,18 @@ public static class ReadRepair
             return w;
         }
 
+        /// <summary>The known marks among the unknown components, one text per name, for a NOTE.</summary>
+        public List<string> Marks() => UnknownTexts(marks: true);
+
+        List<string> UnknownTexts(bool marks) => Unknown.Where(u => u.IsMark == marks).GroupBy(u => u.Name, StringComparer.Ordinal).Select(g =>
+        {
+            var records = g.Select(u => (u.Sig, u.FormId, u.EditorId)).Distinct().ToList();
+            var fields = g.SelectMany(u => u.Fields).Distinct().ToList();
+            return $"{Count(records.Count, "record")} ({Names(records)}) {(records.Count == 1 ? "has" : "have")} the component {SafeText.OneLine(g.Key)}, which Mutagen doesn't know. " +
+                   (marks ? "It is an empty mark, and the rest of the record was read"
+                    : $"The rest of the record was read, but the component {(fields.Count == 0 ? "has no fields" : $"itself wasn't checked (fields {SafeText.OneLine(string.Join(", ", fields))})")}. The game's handling is not proven");
+        }).ToList();
+
         static string Count(int n, string what) => n == 1 ? $"1 {what}" : $"{n} {what}s";
 
         static string Names(List<(string Sig, uint FormId, string? EditorId)> list) =>
@@ -57,7 +76,48 @@ public static class ReadRepair
             + (list.Count > 5 ? $" and {list.Count - 5} more" : "");
     }
 
-    /// <summary>Opens a plugin as Mutagen reads it. When the scan finds one of the two layouts above, Mutagen reads a
+    /// <summary>A component Mutagen has no class for: its record, its name and the types of the fields in it.</summary>
+    public sealed record UnknownComponent(string Sig, uint FormId, string? EditorId, string Name, IReadOnlyList<string> Fields)
+    {
+        /// <summary>A component of the game that is only a mark: known by name, and with no fields.</summary>
+        public bool IsMark => Fields.Count == 0 && KnownMarks.Contains(Name);
+    }
+
+    // Components of the game that hold no fields, so nothing of the record is missed without them. BGSCustomShipForm marks a
+    // ship made in the ship builder.
+    static readonly HashSet<string> KnownMarks = new(StringComparer.Ordinal) { "BGSCustomShipForm" };
+
+    // Per plugin read: the components left out of it.
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, Plan> plans = new();
+
+    /// <summary>The unknown components of mod's read (a read Open returned), by record type and stored FormID.</summary>
+    internal static Plan? UnknownIn(object? mod) => mod is not null && plans.TryGetValue(mod, out var p) ? p : null;
+
+    /// <summary>A plugin that is only read, as DataFolder.Open opens it, except that a component Mutagen doesn't know is
+    /// left out of the read (as Open does). Any other record Mutagen can't read still stops the read.</summary>
+    public static IStarfieldModDisposableGetter OpenPastUnknown(string path, BinaryReadParameters param) =>
+        PastUnknown(path, ModKey.FromFileName(Path.GetFileName(path)), param) ?? DataFolder.Open(path, param);
+
+    /// <summary>The read of OpenPastUnknown for a plugin with a component Mutagen doesn't know; null for any other plugin.</summary>
+    internal static IStarfieldModDisposableGetter? PastUnknown(string path, ModKey key, BinaryReadParameters param) =>
+        ScanOrNull(path) is { Unknown.Count: > 0 } plan ? Repaired(path, key, DataFolder.ReadParams(path, param), plan, out _) : null;
+
+    static Plan? ScanOrNull(string path)
+    {
+        try { return Scan(path); }
+        catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"read repair: {path}: scan stopped ({e.GetType().Name}: {e.Message}); opened as it is"); return null; }
+    }
+
+    static IStarfieldModDisposableGetter Repaired(string path, ModKey key, BinaryReadParameters param, Plan plan, out byte[] bytes)
+    {
+        bytes = Apply(path, plan);
+        foreach (var w in plan.Warnings().Concat(plan.Marks())) Log.Write($"read repair: {key.FileName}: {w}");
+        var mod = FromBytes(bytes, path, key, param);
+        if (plan.Unknown.Count > 0) plans.AddOrUpdate(mod, plan);
+        return mod;
+    }
+
+    /// <summary>Opens a plugin as Mutagen reads it. When the scan finds one of the layouts above, Mutagen reads a
     /// repaired copy in memory and warnings lists what was read differently; otherwise it is opened from its path as
     /// before and warnings is empty.</summary>
     public static IStarfieldModDisposableGetter Open(string path, BinaryReadParameters param, out List<string> warnings) =>
@@ -71,19 +131,15 @@ public static class ReadRepair
         warnings = new();
         skipped = null;
         param = DataFolder.ReadParams(path, param);   // 0.33.0: a mirror copy's text comes from its Data folder
-        Plan? plan = null;
-        try { plan = Scan(path); }
-        catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"read repair: {path}: scan stopped ({e.GetType().Name}: {e.Message}); opened as it is"); }
+        var plan = ScanOrNull(path);
         byte[]? bytes = null;
         IStarfieldModDisposableGetter mod;
         if (plan is not { Any: true })
             mod = StarfieldMod.CreateFromBinaryOverlay(new ModPath(key, path), StarfieldRelease.Starfield, param);
         else
         {
-            bytes = Apply(path, plan);
+            mod = Repaired(path, key, param, plan, out bytes);
             warnings = plan.Warnings();
-            foreach (var w in warnings) Log.Write($"read repair: {key.FileName}: {w}");
-            mod = FromBytes(bytes, path, key, param);
         }
         // Fix 21 (0.35.0): a record Mutagen can't read (an FLLD out of place, an empty BFCB name, a PAQO in a scene)
         // stopped every read command on the plugin, or on its whole record group. As clean does since 0.34.0, those
@@ -112,6 +168,7 @@ public static class ReadRepair
             return mod;
         }
         mod.Dispose();
+        if (plan is { Unknown.Count: > 0 }) plans.AddOrUpdate(next, plan);
         Remember(next, parents, found.Unreadable.Select(u => FormKey.TryFactory(u.FormKey, out var k) ? k : (FormKey?)null).OfType<FormKey>());
         skipped = SkippedText(found.Unreadable);
         warnings.Add(skipped);
@@ -288,7 +345,7 @@ public static class ReadRepair
                $"xEdit and the Creation Kit may read {(list.Count == 1 ? "it" : "them")}; the game's handling is not proven";
     }
 
-    /// <summary>Finds the two layouts. Null when the file isn't laid out as groups the scan can follow (the normal read
+    /// <summary>Finds the layouts. Null when the file isn't laid out as groups the scan can follow (the normal read
     /// then reports what is wrong) or is too big to copy into memory.</summary>
     public static Plan? Scan(string path)
     {
@@ -341,7 +398,7 @@ public static class ReadRepair
         return true;
     }
 
-    // Every record in [pos, end): marks a stored-traversals component with no STRD.
+    // Every record in [pos, end): marks a stored-traversals component with no STRD and a component Mutagen doesn't know.
     static bool Records(RawFile f, long pos, long end, Plan plan)
     {
         while (pos < end)
@@ -360,11 +417,18 @@ public static class ReadRepair
             if (pos + Hdr + size > end) return false;
             // an uncompressed body is searched in place; only a hit (or a compressed body) is copied
             var compressed = (f.U32(pos + 8) & Flags.Compressed) != 0;
-            if (!NoComponents.Contains(sig) && (compressed || f.Span(pos + Hdr, (int)size).IndexOf(StoredTraversals) >= 0)
-                && Body(f, pos) is { } body && body.AsSpan().IndexOf(StoredTraversals) >= 0 && InsertAt(body).Count > 0)
+            if (!NoComponents.Contains(sig) && (compressed || f.Span(pos + Hdr, (int)size).IndexOf("BFCB"u8) >= 0) && Body(f, pos) is { } body)
             {
-                plan.NoStrd.Add((sig, f.U32(pos + 12), EditorIdOf(body)));
-                plan.NoStrdOffsets.Add(pos);
+                if (body.AsSpan().IndexOf(StoredTraversals) >= 0 && InsertAt(body).Count > 0)
+                {
+                    plan.NoStrd.Add((sig, f.U32(pos + 12), EditorIdOf(body)));
+                    plan.NoStrdOffsets.Add(pos);
+                }
+                foreach (var u in UnknownAt(body))
+                {
+                    plan.Unknown.Add(new(sig, f.U32(pos + 12), EditorIdOf(body), u.Name, u.Fields));
+                    plan.UnknownOffsets.Add(pos);
+                }
             }
             pos += Hdr + size;
         }
@@ -409,6 +473,65 @@ public static class ReadRepair
         return at;
     }
 
+    /// <summary>The name in a BFCB field.</summary>
+    internal static string ComponentName(ReadOnlySpan<byte> bfcb) => Encoding.Latin1.GetString(bfcb).TrimEnd('\0');
+
+    /// <summary>Whether Mutagen has a class for a component of this name (it looks the name up this way).</summary>
+    internal static bool Knows(string component) => Enum.TryParse<AComponent.ComponentType>(component, out _);
+
+    // The components in body that Mutagen has no class for, from the start of the BFCB to the end of its BFCE. One with no
+    // name or no BFCE isn't listed: the record is left out whole then, as any other that Mutagen can't read.
+    static List<(int Start, int End, string Name, List<string> Fields)> UnknownAt(byte[] body)
+    {
+        var found = new List<(int, int, string, List<string>)>();
+        int i = 0, start = -1;
+        uint? big = null;
+        string name = "";
+        List<string> fields = [];
+        while (i + 6 <= body.Length)
+        {
+            var type = Encoding.Latin1.GetString(body, i, 4);
+            long size = BitConverter.ToUInt16(body, i + 4);
+            if (type == "XXXX")
+            {
+                if (size != 4 || i + 10 > body.Length) break;
+                big = BitConverter.ToUInt32(body, i + 6);
+                i += 10;
+                continue;
+            }
+            if (big != null) { size = big.Value; big = null; }
+            if (i + 6 + size > body.Length) break;
+            int next = i + 6 + (int)size;
+            if (type == "BFCB")
+            {
+                name = ComponentName(body.AsSpan(i + 6, (int)size));
+                start = name.Length > 0 && !Knows(name) ? i : -1;
+                fields = [];
+            }
+            else if (start >= 0 && type == "BFCE")
+            {
+                found.Add((start, next, name, fields));
+                start = -1;
+            }
+            else if (start >= 0) fields.Add(type);
+            i = next;
+        }
+        return found;
+    }
+
+    static byte[] WithoutUnknown(byte[] body)
+    {
+        var ms = new MemoryStream(body.Length);
+        int last = 0;
+        foreach (var (start, end, _, _) in UnknownAt(body))
+        {
+            ms.Write(body, last, start - last);
+            last = end;
+        }
+        ms.Write(body, last, body.Length - last);
+        return ms.ToArray();
+    }
+
     static string? EditorIdOf(byte[] body)
     {
         if (body.Length < 6 || Encoding.Latin1.GetString(body, 0, 4) != "EDID") return null;
@@ -423,9 +546,9 @@ public static class ReadRepair
         catch (Exception e) when (Fatal.Recoverable(e)) { return null; }
     }
 
-    /// <summary>The repaired copy: the same bytes, with an empty STRD after each marked BFCB (the record stored
-    /// uncompressed) and the loose cells moved into one block and sub-block group at the end of the CELL group. Every
-    /// group size on the way is written again.</summary>
+    /// <summary>The repaired copy: the same bytes, with an empty STRD after each marked BFCB and without the components
+    /// Mutagen doesn't know (the record stored uncompressed), and the loose cells moved into one block and sub-block
+    /// group at the end of the CELL group. Every group size on the way is written again.</summary>
     public static byte[] Apply(string path, Plan plan)
     {
         using var f = new RawFile(path);
@@ -480,8 +603,9 @@ public static class ReadRepair
                 continue;
             }
             long size = f.U32(pos + 4);
-            if (plan.NoStrdOffsets.Contains(pos) && Body(f, pos) is { } body)
+            if ((plan.NoStrdOffsets.Contains(pos) || plan.UnknownOffsets.Contains(pos)) && Body(f, pos) is { } body)
             {
+                if (plan.UnknownOffsets.Contains(pos)) body = WithoutUnknown(body);
                 var ms = new MemoryStream(body.Length + 64);
                 int last = 0;
                 foreach (var at in InsertAt(body))

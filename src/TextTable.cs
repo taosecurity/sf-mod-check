@@ -90,7 +90,7 @@ static class TextPlaces
     {
         var (style, masters, _, _) = PluginEdit.Layout(file);
         foreach (var m in masters) game.Open(m);   // Mutagen reads a plugin only with all of its masters open
-        using var mod = game.OpenPlugin(path);
+        using var mod = ReadRepair.OpenPastUnknown(path, game.ReadParams());   // 0.38.0: the export reads past the same components
         var name = Path.GetFileName(path);
         return Find(file, new IdMap(name, style, masters.Select(m => (m, masterStyle(m) ?? Style.Full))), new PluginInfo(0, name, false, masters, mod) { Path = path }, wanted);
     }

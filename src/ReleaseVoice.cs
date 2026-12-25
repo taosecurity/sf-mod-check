@@ -222,7 +222,7 @@ public static class ReleaseVoice
         var name = Path.GetFileName(path);
         foreach (var m in GameData.HeaderMasters(path))
             if (game.TryOpen(m) == null) { Log.Write($"voice: {name}: master {m} isn't installed, so the voice check is skipped"); return null; }
-        using var mod = game.OpenPlugin(path);
+        using var mod = ReadRepair.OpenPastUnknown(path, game.ReadParams());
         var own = new Dictionary<FormKey, IStarfieldMajorRecordGetter>();
         foreach (var r in mod.EnumerateMajorRecords<IVoiceTypeGetter>()) own[r.FormKey] = r;
         foreach (var r in mod.EnumerateMajorRecords<INpcGetter>()) own[r.FormKey] = r;

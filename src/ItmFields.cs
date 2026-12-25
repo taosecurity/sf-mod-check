@@ -110,7 +110,7 @@ static class ItmFields
             if (a.Count == b.Count && a.Zip(b).Select(p => OtherRecord(p.First, from, p.Second, self, listed, listedHere)).FirstOrDefault(o => o != null) is { } other)
                 changed.Add((sig, other.From, other.To));
         }
-        return changed;
+        return WithoutEnds(changed);
 
         LinkPlaces.Source Holder(string sig) => versions.FirstOrDefault(v => Of(v.Records[fk], sig).Count > 0) ?? versions[^1];
     }
@@ -133,7 +133,26 @@ static class ItmFields
         }
         foreach (var sig in ReadInPart.Except(unknown))
             if (InPart(sig, Of(was, sig), Of(has, sig)) is { } part) changed.Add(part);
+        return WithoutEnds(changed);
+    }
+
+    /// <summary>A component more or less has one end mark (BFCE, always empty) more or less too: that isn't a change of its own.</summary>
+    static List<(string Sig, string From, string To)> WithoutEnds(List<(string Sig, string From, string To)> changed)
+    {
+        changed.RemoveAll(c => c.Sig == "BFCE");
         return changed;
+    }
+
+    /// <summary>0.38.0: the names of the components (of those Mutagen doesn't know, Of) that only one version has; all of them
+    /// when just their order differs.</summary>
+    static (string Sig, string From, string To) Components(List<byte[]> from, List<byte[]> to)
+    {
+        static List<string> Names(List<byte[]> fields) => fields.Select(f => SafeText.OneLine(ReadRepair.ComponentName(f))).ToList();
+        static string Text(List<string> names) => names.Count == 0 ? None : string.Join(", ", names);
+        var (a, b) = (Names(from), Names(to));
+        var (gone, added) = (a.ToList(), b.ToList());
+        gone.RemoveAll(n => added.Remove(n));
+        return gone.Count + added.Count == 0 ? ("BFCB", Text(a), Text(b)) : ("BFCB", Text(gone), Text(added));
     }
 
     /// <summary>The fields of which Mutagen knows less than the file has: of a traversal (XTV2) one flag, and of a light layer
@@ -161,6 +180,7 @@ static class ItmFields
     /// first that differs.</summary>
     static (string Sig, string From, string To) Values(string sig, List<byte[]> from, List<byte[]> to, bool whole = false)
     {
+        if (sig == "BFCB") return Components(from, to);
         const int Short = 64;
         int shown = whole ? int.MaxValue : 16;
         if (from.Sum(f => f.Length) <= Short && to.Sum(f => f.Length) <= Short) return (sig, Hex(from), Hex(to));
@@ -184,7 +204,10 @@ static class ItmFields
 
     static string Hex(List<byte[]> fields) => fields.Count == 0 ? None : string.Join(" ", fields.Select(Convert.ToHexString));
 
-    internal static List<byte[]> Of(LinkPlaces.Stored r, string sig) => r.Fields.Where(f => f.Sig == sig).Select(f => f.Data).ToList();
+    /// <summary>A field's values in the plugin file. Of the component names (BFCB) only those Mutagen doesn't know: the others are in
+    /// its view of the record.</summary>
+    internal static List<byte[]> Of(LinkPlaces.Stored r, string sig) =>
+        r.Fields.Where(f => f.Sig == sig && (sig != "BFCB" || !ReadRepair.Knows(ReadRepair.ComponentName(f.Data)))).Select(f => f.Data).ToList();
 
     /// <summary>The fields Mutagen doesn't know; every field when it can't write the record.</summary>
     static List<string> Unknown(IMajorRecordGetter copy, LinkPlaces.Source source)

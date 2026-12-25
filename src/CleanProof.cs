@@ -26,6 +26,9 @@ public sealed class CleanClaims
     public Func<uint, uint>? Remap { get; init; }
     /// <summary>The ITM passes reached their cap, or an ITM couldn't be placed in the raw file: check may still find ITMs.</summary>
     public bool ItmsMayRemain { get; init; }
+    /// <summary>0.38.0: the FormKeys (as text) of the records the ITM passes couldn't read (ItmPasses.Unreadable). check
+    /// reads past a component Mutagen doesn't know, so it may find that one of them is an ITM; clean leaves it and says so.</summary>
+    public HashSet<string> LeftUnread { get; init; } = [];
     /// <summary>By record type, how many deleted records the fixes took away (undeleted by fix 2, or removed as an ITM):
     /// check's deleted count of each type must drop by exactly this.</summary>
     public Dictionary<string, int> DeletedDrop { get; init; } = new(StringComparer.Ordinal);
@@ -93,6 +96,7 @@ public static class CleanProof
         return new CleanClaims
         {
             Diff = allow, Remap = mast.Remap, ItmsMayRemain = itm.MoreRemain || itm.Unplaced.Count > 0, DeletedDrop = drop,
+            LeftUnread = itm.Unreadable.Select(u => u.FormKey).ToHashSet(StringComparer.Ordinal),
             UndeletedStored = (udr?.Undeleted ?? []).Select(u => mast.Remap?.Invoke(u.StoredId) ?? u.StoredId).ToHashSet(),
         };
     }
@@ -551,14 +555,15 @@ public static class CleanProof
             if (a != b - fixedN)
                 return new("check", false, $"check counts {a} deleted {sig} record(s) in the new file, but {b - fixedN} were to be left ({b} in the input, {fixedN} fixed)");
         }
-        if (after.Itms > 0 && !claims.ItmsMayRemain)
-            return new("check", false, $"check still finds {after.Itms} ITM{(after.Itms == 1 ? "" : "s")} in the new file");
+        var unread = after.ItmRecords.Count(k => claims.LeftUnread.Contains(k.ToString()));
+        if (after.Itms > unread && !claims.ItmsMayRemain)
+            return new("check", false, $"check still finds {after.Itms - unread} ITM{(after.Itms - unread == 1 ? "" : "s")} in the new file");
         // C1 (code review round 3): when check's ITM step stopped on a record Mutagen can't read (its ERROR is in the
         // input too, or the proof failed above), it counted nothing: say so, never "0 ITM(s) left". The ITM passes'
         // own count stands (they read with those records hidden).
         var left = after.ItmsNotChecked
             ? "check couldn't count the ITMs in the new file (Mutagen stopped reading a record it can't read; the ITM passes read around it)"
-            : $"{after.Itms} ITM(s) left, {(before.ItmsNotChecked ? "not counted" : before.Itms.ToString(System.Globalization.CultureInfo.InvariantCulture))} in the input";
+            : $"{after.Itms} ITM(s) left{(unread > 0 ? $" ({unread} among the records clean can't read)" : "")}, {(before.ItmsNotChecked ? "not counted" : before.Itms.ToString(System.Globalization.CultureInfo.InvariantCulture))} in the input";
         return new("check", true, $"no new ERROR or ids/header WARNING ({after.Errors} error(s) in all, each in the input too); {left}");
     }
 }

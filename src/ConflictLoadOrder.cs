@@ -357,6 +357,9 @@ public class LoadOrderSetup
             // Fix 21 (0.35.0): records Mutagen can't read were left out of the read (ReadRepair); every load-order
             // command lists them (0.36.0: apart from the load-order problems)
             if (skippedRecords != null) setup.AddNotRead($"{name}: {skippedRecords}", SfModCheck.ReadRepair.LeftOutOf(mod).Count);
+            // 0.38.0: a component Mutagen doesn't know was left out of the read, so its values aren't compared or listed
+            if (SfModCheck.ReadRepair.UnknownIn(mod) is { } unknown)
+                setup.AddNotRead($"{name}: {string.Join("; ", unknown.Warnings().Concat(unknown.Marks()))}", unknown.UnknownOffsets.Count);
             return true;
         }
         foreach (var n in wanted) Open(n, new Stack<string>());

@@ -362,7 +362,7 @@ public static class Clean
     /// memory left its text empty, so the proofs compared an empty name with the master's and failed.</summary>
     public static BytesView OpenView(string path, IReadOnlySet<(string Sig, uint FormId)>? masked, BinaryReadParameters param)
     {
-        if (masked is not { Count: > 0 }) return new BytesView(StarfieldMod.CreateFromBinaryOverlay(path, StarfieldRelease.Starfield, DataFolder.ReadParams(path, param)));
+        if (masked is not { Count: > 0 }) return new BytesView(ReadRepair.OpenPastUnknown(path, param));
         return new BytesView(MutagenView(File.ReadAllBytes(path), masked), Path.GetFileName(path), StreamParams(path, param), stringsFrom: path);
     }
 

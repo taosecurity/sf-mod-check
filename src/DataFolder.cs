@@ -206,7 +206,8 @@ public static class DataFolder
 }
 
 /// <summary>BuildKit's GameData with the masters' text read from the Data folder when they come from the mirror's
-/// copy (DataFolder.MastersFor). Without the mirror every member is GameData's own. A set made over a pool
+/// copy (DataFolder.MastersFor), and with a component Mutagen doesn't know left out of the read (0.38.0). Without the
+/// mirror GameData opens every master, and only one with such a component is opened again here. A set made over a pool
 /// (DataFolder.MastersFrom; clean's batch run) has its own load order and link cache, exactly its masters, but takes
 /// each master's open copy from the pool, so a master is read once for every set (B5 follow-up part 4).</summary>
 public sealed class MasterSet : IDisposable
@@ -217,8 +218,8 @@ public sealed class MasterSet : IDisposable
     readonly List<IStarfieldModGetter> order = new();
     readonly Dictionary<string, IStarfieldModGetter> opened = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> opening = new(StringComparer.OrdinalIgnoreCase);
+    readonly List<IDisposable> toClose = new();   // what this set opened itself; GameData closes its own
     ILinkCache? linkCache;
-    bool Own => mine || pool != null;   // this set's own order and link cache, not GameData's
 
     public MasterSet(string dataDir, IEnumerable<string>? extraDirs = null)
     {
@@ -241,23 +242,22 @@ public sealed class MasterSet : IDisposable
     public string DataDir => game.DataDir;
     public IReadOnlyList<string> ExtraDirs => game.ExtraDirs;
     public string? Locate(string fileName) => game.Locate(fileName);
-    public IReadOnlyList<IStarfieldModGetter> LoadOrder => Own ? order : game.LoadOrder;
-    public ILinkCache LinkCache => Own ? linkCache ??= order.ToImmutableLinkCache() : game.LinkCache;
-    public BinaryReadParameters ReadParams() => Own ? new() { MasterFlagsLookup = new LoadOrder<IModMasterStyledGetter>(order) } : game.ReadParams();
+    public IReadOnlyList<IStarfieldModGetter> LoadOrder => order;
+    public ILinkCache LinkCache => linkCache ??= order.ToImmutableLinkCache();
+    public BinaryReadParameters ReadParams() => new() { MasterFlagsLookup = new LoadOrder<IModMasterStyledGetter>(order) };
 
     /// <summary>Opens another plugin against the open masters (not added to the load order; the caller disposes it).</summary>
     public IStarfieldModDisposableGetter OpenPlugin(string path) => DataFolder.Open(path, ReadParams());
 
     public IStarfieldModGetter Open(string fileName) =>
-        Own ? TryOpen(fileName) ?? throw new FileNotFoundException($"{GameData.Printable(fileName)} is not in {string.Join(", ", ExtraDirs.Append(DataDir))} (or one of its masters isn't)")
-            : game.Open(fileName);
+        TryOpen(fileName) ?? throw new FileNotFoundException($"{GameData.Printable(fileName)} is not in {string.Join(", ", ExtraDirs.Append(DataDir))} (or one of its masters isn't)");
 
     /// <summary>As GameData.TryOpen: null when the plugin or one of its masters isn't there; InvalidDataException when
     /// one can't be read.</summary>
     public IStarfieldModGetter? TryOpen(string fileName)
     {
-        if (!Own) return game.TryOpen(fileName);
         if (opened.TryGetValue(fileName, out var m)) return m;
+        if (!mine && pool == null) return FromGame(fileName);
         var path = game.Locate(fileName);
         if (path == null) return null;
         if (!opening.Add(fileName)) throw new InvalidOperationException($"{GameData.Printable(fileName)} is its own master");
@@ -274,7 +274,8 @@ public sealed class MasterSet : IDisposable
             }
             else
             {
-                try { mod = DataFolder.Open(new ModPath(ModKey.FromFileName(fileName), path), ReadParams()); }
+                var key = ModKey.FromFileName(fileName);
+                try { mod = PastUnknown(path, key) ?? Closing(DataFolder.Open(new ModPath(key, path), ReadParams())); }
                 catch (Exception e) when (e is not (IOException or OutOfMemoryException or OperationCanceledException))
                 {
                     throw new InvalidDataException($"{GameData.Printable(path)} can't be read: {GameData.Printable(e.Message)}", e);
@@ -282,17 +283,45 @@ public sealed class MasterSet : IDisposable
             }
         }
         finally { opening.Remove(fileName); }
+        Add(fileName, mod);
+        return mod;
+    }
+
+    /// <summary>GameData opens the master and its masters, with its own rules on spelling, string tables and errors; the
+    /// set takes over each one it opened.</summary>
+    IStarfieldModGetter? FromGame(string fileName)
+    {
+        try { if (game.TryOpen(fileName) == null) return null; }
+        finally
+        {
+            foreach (var m in game.LoadOrder.Skip(order.Count).ToList())
+            {
+                var name = m.ModKey.FileName.String;
+                Add(name, game.Locate(name) is { } path ? PastUnknown(path, m.ModKey) ?? m : m);
+            }
+        }
+        return opened[fileName];
+    }
+
+    /// <summary>A master with a component Mutagen doesn't know, read without it (0.38.0); null for any other. Bethesda's own
+    /// files don't have one, and are too big to scan.</summary>
+    IStarfieldModGetter? PastUnknown(string path, ModKey key) =>
+        !Checker.IsOfficial(key.FileName.String) && ReadRepair.PastUnknown(path, key, ReadParams()) is { } mod ? Closing(mod) : null;
+
+    IStarfieldModGetter Closing(IStarfieldModDisposableGetter mod) { toClose.Add(mod); return mod; }
+
+    void Add(string fileName, IStarfieldModGetter mod)
+    {
         order.Add(mod);
         opened[fileName] = mod;
         linkCache = null;
-        return mod;
     }
 
     /// <summary>Closes the masters this set opened; a set over a pool leaves them, and the folders, to the pool.</summary>
     public void Dispose()
     {
-        if (pool == null)
-            foreach (var m in order) (m as IDisposable)?.Dispose();
+        foreach (var m in toClose) m.Dispose();
+        toClose.Clear();
         order.Clear();
         opened.Clear();
         linkCache = null;
