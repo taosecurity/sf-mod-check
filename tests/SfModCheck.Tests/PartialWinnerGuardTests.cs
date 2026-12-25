@@ -176,7 +176,6 @@ public class PartialWinnerGuardTests(PartialGame game) : IClassFixture<PartialGa
         ["--editorid-match"] = "editorid-match", ["--fields"] = "fields", ["--tsv"] = "tsv", ["--json"] = "json",
         ["--plugin"] = "plugin", ["--from"] = "from", ["--stage-effects"] = "stage-effects", ["--stage-checks"] = "stage-checks",
         ["--odds"] = "odds", ["--template-chain"] = "template-chain", ["--npc-names"] = "npc-names",
-        ["--compare"] = "compare", ["--field"] = "field",
         // options that read no record fields (they pick the load order, the records or the output's form)
         ["--type"] = "-", ["--plugins"] = "-", ["--mo2"] = "-", ["--profile"] = "-", ["--data"] = "-", ["--extra-data"] = "-",
         ["--masters-dir"] = "-", ["--max"] = "-", ["--quiet"] = "-", ["--verbose"] = "-", ["--log"] = "-",
@@ -252,7 +251,7 @@ public class PartialWinnerGuardTests(PartialGame game) : IClassFixture<PartialGa
 
     public static IEnumerable<object[]> Cases() =>
         new[] { "fields-block", "full", "versions", "refs", "layout", "raw-diff", "navmesh", "stages", "where", "editorid-match", "fields", "tsv", "json", "plugin",
-                "from", "stage-effects", "stage-checks", "odds", "template-chain", "npc-names", "compare", "field" }
+                "from", "stage-effects", "stage-checks", "odds", "template-chain", "npc-names" }
             .Select(c => new object[] { c });
 
     [Theory]
@@ -366,26 +365,6 @@ public class PartialWinnerGuardTests(PartialGame game) : IClassFixture<PartialGa
                 Assert.True(code == 0, o + e);
                 Assert.Contains("PG_Guard", o);
                 Assert.Contains("Made-up base boss", o);
-                break;
-            }
-            case "compare":
-            {
-                // the entries are named as the base copies name them
-                var (code, o, e) = game.Find("PG_List", "--compare", "PG_Drops");
-                Assert.True(code == 0, o + e);
-                var t = Norm(o);
-                Assert.Contains($"      entry 1: MISC PG_Misc [{game.Misc}] \"Made-up base misc\"\n", t);
-                Assert.Contains($"      entry 1: MISC PG_Gem [{game.Gem}] \"Made-up base gem\", Level ", t);
-                break;
-            }
-            case "field":
-            {
-                // lists of partial winners that leave them out: the base copies' entries, and a note says where they come from
-                var (code, o, e) = game.Find("PG_Misc", "--compare", game.Gem.ToString(), "--field", "Keywords");
-                Assert.True(code == 0, o + e);
-                var t = Norm(o);
-                Assert.Contains($"      entry 1: KYWD PG_Keyword [{game.Keyword}]\n", t);
-                Assert.Contains("the first list: the copy in PgPartial.esm is a partial form without Keywords, so the list comes from PgBase.esm", t);
                 break;
             }
             case "full":

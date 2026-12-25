@@ -38,8 +38,6 @@ commands:
   Since 0.36.1 it also shows what a quest's skipped stages do (`--stage-effects`), which records check a stage
   (`--stage-checks`), what a leveled list can give (`--odds`), where an NPC's or a ship's name comes from
   (`--template-chain`, `--npc-names`), and many records in one run (`--from`).
-  Since 0.37.1 it also [compares two item lists](#compare-two-item-lists-find---compare-since-0371) entry by entry
-  (`--compare`).
 - [`lines`](#dialogue-lines-of-one-npc-sf-mod-check-lines) lists every dialogue line an NPC can speak, by type, and
   [`voice-lines`](#a-plugins-voiced-lines-as-a-list-sf-mod-check-voice-lines) writes a plugin's voiced lines as a list
   for voice tools.
@@ -1043,13 +1041,10 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
 
     sf-mod-check find <EditorID | FormKey | FormID> [--type <SIG>] [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]]
                       [--data <Data folder>] [--extra-data <folder or archive>] [--full] [--versions] [--refs [--max <n>]]
-                      [--layout] [--raw-diff] [--navmesh] [--stages]
-                      [--compare <record | plugin> [--field <list field>] [--max <n>]]
-                      [--json] [--quiet] [--verbose] [--log <file>]
+                      [--layout] [--raw-diff] [--navmesh] [--stages] [--json] [--quiet] [--verbose] [--log <file>]
     sf-mod-check find [<record>] --plugin <plugin file or archive> [--masters-dir <folder>]... [--max <n>] [--type <SIG>]
                       [--data <Data folder>] [--full] [--versions] [--refs] [--layout] [--raw-diff] [--navmesh]
-                      [--stages] [--compare <record | plugin> [--field <list field>]]
-                      [--json] [--quiet] [--verbose] [--log <file>]
+                      [--stages] [--json] [--quiet] [--verbose] [--log <file>]
 
 - The record: an exact **EditorID** (letter case doesn't matter; there is no partial or fuzzy search), a **FormKey**
   (`01295A:Starfield.esm`, the form `conflict` and `patch` print), or a **FormID** of 8 hex digits as the console
@@ -1523,56 +1518,6 @@ What it can't do:
 - A biome marker template ends the chain: the planet's biome picks the creature.
 - A partial copy of a ship isn't counted, and is named.
 - List entries' levels, chances and conditions aren't weighed (that is `--odds`).
-
-### Compare two item lists: `find --compare` (since 0.37.1)
-
-`find <record> --compare <record>` compares two item lists entry by entry. Both records must be form lists, containers,
-leveled lists or outfits, in any mix. It lists the entries only one of them has, and the entries both have with another
-count, level, chance or condition, all by name. It says which entries moved, or that only the order differs. Give each
-record as an EditorID, FormKey or console FormID. Only the lists are compared, not the records' other fields.
-
-    sf-mod-check find MyLootSmall --compare MyLootLarge
-
-From a made-up plugin:
-
-    MyLootSmall [000804:MyBase.esm] LVLI
-      defined in: MyBase.esm
-      winner: MyBase.esm
-      compare lists (first -> second):
-        first:  LVLI MyLootSmall [000804:MyBase.esm], Entries in MyBase.esm: 3 entries
-        second: LVLI MyLootLarge [000805:MyBase.esm], Entries in MyBase.esm: 3 entries
-        only in the first list (1):
-          entry 3: MISC MyMug [000802:MyBase.esm] "Mug", Level 1, Count 1
-        only in the second list (1):
-          entry 3: MISC MyKey [000803:MyBase.esm] "Old Key", Level 20, Count 1
-        in both with other values, first -> second (1):
-          entry 1: MISC MyCoin [000800:MyBase.esm] "Coin": Count 5 -> 50
-        the same in both: 1 entry (--json lists them)
-        notes (1):
-          only the lists are compared, not the records' other fields
-    RESULT: FOUND 1 record; LISTS DIFFERENT: 1 only in the first list, 1 only in the second, 1 in both with other values, 1 the same (1 s)
-
-- `--compare <plugin>`: give a plugin's file name, such as `MyPatch.esm`, to compare the list in that plugin's copy of the
-  record with the winning one.
-- `--field <list field>`: compare another list field, such as `Keywords`, entry by entry. The two records can then be of any
-  type, and it goes with a plugin's name too.
-- Every entry is printed. With `--max` each part stops after that many and says how many more there are.
-- `--json`: the lists are under `lists` in `compare`, the entries that are the same included.
-
-The RESULT line says `LISTS DIFFERENT`, `LISTS IN ANOTHER ORDER`, `LISTS THE SAME`, `LISTS NOT COMPARED` (a record is no such
-list and `--field` names none, the plugin has no copy, or the record has no such list field; the line says which) or `LISTS
-NOT COMPARED IN FULL`. The exit code is 0 when the two were compared, the same or not; 1 when one of them isn't found; and 2
-when something couldn't be compared, or an EditorID names several records. `--compare` doesn't go with the other views of a
-record.
-
-What it can't do:
-
-- A list inside a list isn't opened: the entry is compared as that one record. Another form list can add its entries to a
-  form list in the game (Add To List), and a script can add entries too. The report names such form lists, but doesn't count
-  their entries. Scripts aren't read for this.
-- A form list's conditional entries are a field of their own: `--field ConditionalEntries` compares them.
-- List entries that name no record (conditions, texts) are matched by their whole value, so a changed one shows once on each
-  side. Two lists that repeat the same records too often (more than a million pairs to look at) are refused.
 
 ### Look up many records in one run: `find --from` (since 0.36.1)
 

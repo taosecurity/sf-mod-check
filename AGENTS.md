@@ -1069,22 +1069,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     to take the columns as text in a spreadsheet and save CSV UTF-8 or Unicode Text. A row whose original no longer
     matches refuses the whole table. Texts are stored as Windows-1252, or all as UTF-8 with a WARNING. A localized plugin
     is refused both ways. `--export --json` has `export`, `texts`, `records` and `notExported`.
-45. Compare two item lists entry by entry (0.37.1):
-
-        sf-mod-check find MyLootSmall --compare MyLootLarge --json
-        sf-mod-check find MyLootSmall --compare MyPatch.esm --json
-        sf-mod-check find MyNpc --compare MyOtherNpc --field Keywords --json
-
-    Both records must be form lists, containers, leveled lists or outfits, in any mix. `--compare <plugin file name>` compares
-    the list in that plugin's copy with the winning one, and `--field` compares any list field, of records of any type. Only
-    the lists are compared, not the records' other fields. It doesn't go with the other views. Exit 0 = compared (read
-    `equal`, or RESULT), 1 = one of the two isn't found, 2 = something couldn't be compared (`complete` is false) or an
-    EditorID names several records. JSON: `compare` in the entry of `matches`: `compared`, `complete`, `equal` (another
-    order isn't equal) and `lists`: `problem`, `first` and `second` (`name`, `type`, `plugin`, `listFrom`, `source`, `field`,
-    `entries`, `repeats`), `orderOnly`, `onlyFirst`, `onlySecond`, `changed`, `moved`, `same`, `unsure`, `skipped`, `gone`,
-    `notes`, `notChecked`. RESULT: `LISTS DIFFERENT`, `LISTS IN ANOTHER ORDER`, `LISTS THE SAME`, `LISTS NOT COMPARED` or
-    `LISTS NOT COMPARED IN FULL` (the last two exit 2). Every entry is printed unless `--max` is given; `--json` lists them all.
-46. Check a localized plugin's text in every language, or find a string ID (0.37.1):
+45. Check a localized plugin's text in every language, or find a string ID (0.37.1):
 
         sf-mod-check text MyMod.esm --languages --json
         sf-mod-check text MyMod.esm --lang fr --type MISC --json
