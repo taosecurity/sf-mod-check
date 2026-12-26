@@ -354,7 +354,7 @@ What such a quest's copies change is told apart: a script property value is lost
 the script data to the last copy that holds any, so one mod can lose a part to each of two plugins. The report gives no
 advice on moving one plugin after another when both hold a copy that counts for the script data of such a quest, and says so: which values the
 quest's scripts would have after the move isn't certain.
-For such a quest its advice names `patch` only, not xEdit or the prompt for an AI coding assistant: a plugin's whole
+For such a quest its advice is to use `patch`, not xEdit or the prompt for an AI coding assistant: a plugin's whole
 script data can undo another plugin's change.
 
 **The load order it uses** is the game's: `Starfield.esm` and Bethesda's other files first, then your Plugins.txt

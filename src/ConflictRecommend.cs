@@ -103,8 +103,9 @@ public static class Recommend
         }
         if (choice.Count > 0)
             Add(3, $"For the {choice.Count} field{S(choice.Count)} both plugins changed ({Fields(choice)}), decide which version you want{Example(choice)}. " +
-                   $"Keeping {winner}'s version needs no action; keeping {loser}'s or a mix needs a patch. Once you have decided, build a patch that keeps your choice " +
-                   (choice.Where(x => x.l.OnlyPatch).ToList() is { Count: > 0 } quests ? $"(with sf-mod-check patch and its --pick). {NotByHand(quests)}" : "(in xEdit, or with an AI coding assistant)."));
+                   $"Keeping {winner}'s version needs no action; keeping {loser}'s or a mix needs a patch. Once you have decided, build a patch that keeps your choice (in xEdit, or with an AI coding assistant)." +
+                   (choice.Where(x => x.l.OnlyPatch).ToList() is { Count: > 0 } quests   // 0.38.0
+                       ? $" Don't copy the script property values of {Quests(quests)} by hand in xEdit or with an AI coding assistant: those in a partial copy count as not used by the game, and sf-mod-check patch builds such a quest correctly." : ""));
         return recs;
     }
 

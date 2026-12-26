@@ -679,9 +679,11 @@ public class PartialQuestTests
         var not = $"Don't copy quest B_Quest [{game.Quest}] by hand in xEdit or with an AI coding assistant";
         report = report.Replace("\\", "");
         Assert.Contains("Build it with sf-mod-check patch. " + not, report);
-        Assert.Contains("build a patch that keeps your choice (with sf-mod-check patch and its --pick). " + not, report);
+        // the advice on a choice is for every record of the pair, so it stays, and one sentence more names the quest
+        Assert.Contains("build a patch that keeps your choice (in xEdit, or with an AI coding assistant). " +
+            $"Don't copy the script property values of quest B_Quest [{game.Quest}] by hand", report);
+        Assert.DoesNotContain("--pick)", report);
         Assert.DoesNotContain("in xEdit by copying those values forward", report);
-        Assert.DoesNotContain("(in xEdit, or with an AI coding assistant)", report);
         Assert.DoesNotContain("Build a local Starfield conflict patch", report);
         game.Patch(out _);
         Assert.Equal(6, game.PatchedCount());
