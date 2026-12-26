@@ -16,13 +16,7 @@ namespace SfModCheck.Conflict;
 
 // Original: the base game value, described. LoserChanges/WinnerChanges: what each plugin did to it. Differences: lost vs in game.
 public record LostField(string Field, bool WinnerChangedToo, string LoserValue, string WinnerValue, List<Difference> Differences,
-    string Original, List<Difference> LoserChanges, List<Difference> WinnerChanges)
-{
-    /// <summary>0.38.0: a part of a quest's script data (PartialQuest). The loser's whole field holds more than that part, such as
-    /// values the game doesn't use, so only patch can bring it back.</summary>
-    [System.Text.Json.Serialization.JsonIgnore]
-    public bool OnlyPatch { get; init; }
-}
+    string Original, List<Difference> LoserChanges, List<Difference> WinnerChanges);
 
 // Origin: the plugin that defines the record (usually Starfield.esm). RecordName: its in-game name, if any.
 public record LostChange(
@@ -34,6 +28,10 @@ public record LostChange(
     /// no version of it, or isn't loaded at all; false when it holds one. Null when it was read only partly (and in
     /// tests and older callers): judged from Origin, so a possible injection counts as one.</summary>
     public bool? Injected { get; init; }
+
+    /// <summary>0.38.0: a quest with a partial copy that sets script property values (PartialQuest). No copy's script data can be
+    /// taken whole for it, so patch builds the record, and the advice names neither xEdit nor the AI prompt.</summary>
+    public bool OnlyPatch { get; init; }
 }
 
 public record ItmRecord(string Plugin, FormKey FormKey, string RecordType, string? EditorID);
@@ -862,7 +860,7 @@ public static class Analyzer
                         Safe(() => Impact.Differences(field, mine, its, Name, Mark)),
                         original,
                         Safe(() => Impact.Changes(field, first, mine, Name, Mark)),
-                        Safe(() => Impact.Changes(field, first, its, Name, Mark))) { OnlyPatch = part is not null });
+                        Safe(() => Impact.Changes(field, first, its, Name, Mark))));
                 }
                 finally { Overrides.OnUnreadable = outerMark; }
                 if (partUnreadable) Unreadable(versions[i].Rec, field);
@@ -886,7 +884,7 @@ public static class Analyzer
                 try { recName = versions.Select(v => (v.Rec as ITranslatedNamedGetter)?.Name?.String).LastOrDefault(s => !string.IsNullOrEmpty(s)); recName = recName is null ? null : SafeText.OneLine(recName); } catch (Exception err) when (Fatal.Recoverable(err)) { }
                 recLost.Add(new(formKey, loseRec.Registration.ClassType.Name, SafeText.OneLine(winRec.EditorID ?? loseRec.EditorID), recName,
                     versions[origin].Plugin.FileName, versions[i].Plugin.FileName, versions[i].Plugin.Official,
-                    versions[k].Plugin.FileName, versions[k].Plugin.Official, lost) { Injected = injected });
+                    versions[k].Plugin.FileName, versions[k].Plugin.Official, lost) { Injected = injected, OnlyPatch = quest is not null });
             }
 
             // Cost of reordering: for every pair of mods on this record (earlier e, later l, neither a master of the other),

@@ -667,7 +667,8 @@ public class PartialQuestTests
     [Fact]
     public void Conflict_sends_such_a_quest_to_patch_and_not_to_xEdit_or_a_prompt()
     {
-        // ModB's added script is lost to ModD. ModB's whole script data would make its Count = 2 live and undo ModC's 6.
+        // ModB's added script is lost to ModD, and ModA's Count to ModC (both changed it). ModB's whole script data would make
+        // its Count = 2 live and undo ModC's 6.
         using var game = new PartialQuestGame();
         game.Mod("ModA.esm", false, q => Count(q, 5));
         game.Mod("ModB.esm", true, q => { Count(q, 2); Add(q); });
@@ -675,22 +676,38 @@ public class PartialQuestTests
         game.Mod("ModD.esm", true, q => Count(q, 3));
         game.Conflict(out var report, out var json);
         Assert.Contains("ModB.esm > ModD.esm: adds entry \"SFM:Added\" to scripts", Lost(json));
-        Assert.Contains("Build it with sf-mod-check patch. Don't copy the script data of quest B_Quest", report.Replace("\\", ""));
+        var not = $"Don't copy quest B_Quest [{game.Quest}] by hand in xEdit or with an AI coding assistant";
+        report = report.Replace("\\", "");
+        Assert.Contains("Build it with sf-mod-check patch. " + not, report);
+        Assert.Contains("build a patch that keeps your choice (with sf-mod-check patch and its --pick). " + not, report);
         Assert.DoesNotContain("in xEdit by copying those values forward", report);
+        Assert.DoesNotContain("(in xEdit, or with an AI coding assistant)", report);
         Assert.DoesNotContain("Build a local Starfield conflict patch", report);
         game.Patch(out _);
         Assert.Equal(6, game.PatchedCount());
 
-        // another field lost by the same pair still gets the prompt, which leaves the script data alone
+        // other records still get the prompt, one for each pair and one for all pairs, and each leaves the quest out with all its
+        // fields. ModB loses only the quest to ModD, so its pair has no prompt, and the prompt for all pairs still names the quest.
         using var two = new PartialQuestGame();
         two.Mod("ModB.esm", true, q => { Count(q, 2); Add(q); q.Name = "B"; });
         two.Mod("ModC.esm", false, q => Count(q, 6));
         two.Mod("ModD.esm", true, q => { Count(q, 3); q.Name = "Base quest"; });
+        Item(two, "ModE.esm", 1); Item(two, "ModF.esm", 2); Item(two, "ModG.esm", 3);
         two.Conflict(out report, out json);
         report = report.Replace("\\", "");
-        Assert.Contains("field Name from ModB.esm (winner: ModD.esm)", report);
-        Assert.DoesNotContain("field VirtualMachineAdapter from ModB.esm", report);
-        Assert.Contains($"Leave the script data (VirtualMachineAdapter) of quest B_Quest [{two.Quest}] as it is", report);
+        Assert.Contains($"from the 2 conflicts below, instead of a patch per conflict. Not counted: quest B_Quest [{two.Quest}], for sf-mod-check patch only.", report);
+        Assert.Contains("field Value from ModE.esm (winner: ModG.esm)", report);
+        Assert.Contains($"Leave quest B_Quest [{two.Quest}] out of the patch", report);
+        Assert.DoesNotContain("- Quest B_Quest", report);
+
+        // a copy of the misc item: each mod changes one field, so no move is advised
+        static void Item(PartialQuestGame g, string name, int what) => g.Write(name, PluginStyle.Light, "Base.esm", (m, from) =>
+        {
+            var i = m.MiscItems.GetOrAddAsOverride(from.MiscItems.First());
+            if (what == 1) i.Value = 77;
+            if (what == 2) i.Weight = 5;
+            if (what == 3) i.Name = "G";
+        });
     }
 
     [Fact]

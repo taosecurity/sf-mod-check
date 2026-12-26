@@ -94,33 +94,37 @@ public static class Recommend
         var moved = recs.Any(r => r.Text.StartsWith("Move "));
         if (fwd.Count > 0 && !moved)
         {
-            // 0.38.0: a part of a quest's script data is for patch only (LostField.OnlyPatch)
-            var (part, whole) = (fwd.Where(x => x.f.OnlyPatch).ToList(), fwd.Where(x => !x.f.OnlyPatch).ToList());
-            var can = $"A small local patch can restore the {fwd.Count} forwardable field{S(fwd.Count)} ({Fields(fwd)}) without changing anything else in {winner}. Build it with sf-mod-check patch";
+            var (only, others) = (fwd.Where(x => x.l.OnlyPatch).ToList(), fwd.Where(x => !x.l.OnlyPatch).ToList());   // 0.38.0
+            var can = $"{PatchCan} the {fwd.Count} forwardable field{S(fwd.Count)} ({Fields(fwd)}) without changing anything else in {winner}. Build it with sf-mod-check patch";
             Add(g.First().LoserOfficial ? 1 : 2,
-                part.Count == 0 ? $"{can} (no AI or xEdit needed), in xEdit by copying those values forward, or give the prompt below to an AI coding assistant."
-                    : $"{can}. Don't copy the script data of {Quests(part)} from {loser} in xEdit or with an AI coding assistant: only a part of it was lost, and the whole can undo another plugin's change or bring in script property values that count as not used by the game."
-                      + (whole.Count > 0 ? " The prompt below is for the other fields only." : ""),
-                whole.Count > 0 ? PatchPrompt(whole, PatchName(winner, loser), part) : null);
+                only.Count == 0 ? $"{can} (no AI or xEdit needed), in xEdit by copying those values forward, or give the prompt below to an AI coding assistant."
+                    : $"{can}. {NotByHand(only)}" + (others.Count > 0 ? " The prompt below, for an AI coding assistant, is for the other records only." : ""),
+                others.Count > 0 ? PatchPrompt(others, PatchName(winner, loser), only) : null);
         }
         if (choice.Count > 0)
             Add(3, $"For the {choice.Count} field{S(choice.Count)} both plugins changed ({Fields(choice)}), decide which version you want{Example(choice)}. " +
-                   $"Keeping {winner}'s version needs no action; keeping {loser}'s or a mix needs a patch. Once you have decided, build a patch that keeps your choice (in xEdit, or with an AI coding assistant).");
+                   $"Keeping {winner}'s version needs no action; keeping {loser}'s or a mix needs a patch. Once you have decided, build a patch that keeps your choice " +
+                   (choice.Where(x => x.l.OnlyPatch).ToList() is { Count: > 0 } quests ? $"(with sf-mod-check patch and its --pick). {NotByHand(quests)}" : "(in xEdit, or with an AI coding assistant)."));
         return recs;
     }
+
+    const string PatchCan = "A small local patch can restore";
+
+    static string NotByHand(List<(LostChange l, LostField f)> only) =>
+        $"Don't copy {Quests(only)} by hand in xEdit or with an AI coding assistant: a partial copy of it sets script property values that count as not used by the game, and a plugin's whole script data can undo another plugin's change.";
 
     // One patch for every pair that got a patch recommendation, when there is more than one.
     public static Recommendation? Combined(IEnumerable<IGrouping<(string Winner, string Loser), LostChange>> groups, LoadOrderSetup lo, Analysis a)
     {
-        var all = groups.Where(g => ForGroup(g, lo, a).Any(r => r.Prompt is not null))
+        var all = groups.Where(g => ForGroup(g, lo, a).Any(r => r.Text.StartsWith(PatchCan, StringComparison.Ordinal)))
             .SelectMany(g => g.SelectMany(l => l.Fields.Where(f => !f.WinnerChangedToo && !Impact.IsMinor(f)).Select(f => (l, f))))
             .ToList();
-        var (part, items) = (all.Where(x => x.f.OnlyPatch).ToList(), all.Where(x => !x.f.OnlyPatch).ToList());
+        var (only, items) = (all.Where(x => x.l.OnlyPatch).ToList(), all.Where(x => !x.l.OnlyPatch).ToList());
         var pairs = items.Select(x => (x.l.Winner, x.l.Loser)).Distinct().Count();
         if (pairs < 2) return null;
         return new(1, "", "", $"Build one local patch that restores all {items.Count} forwardable fields from the {pairs} conflicts below, instead of a patch per conflict."
-            + (part.Count > 0 ? $" Not counted: the script data of {Quests(part)}, which only sf-mod-check patch can restore." : ""),
-            PatchPrompt(items, "ConflictPatch.esm", part));
+            + (only.Count > 0 ? $" Not counted: {Quests(only)}, for sf-mod-check patch only." : ""),
+            PatchPrompt(items, "ConflictPatch.esm", only));
     }
 
     // Text from plugins goes into a prompt that a user pastes into an AI assistant, which may be able to run commands.
@@ -141,15 +145,15 @@ public static class Recommend
         return s.Length > max ? s[..max] + "…" : s;
     }
 
-    static string Quests(List<(LostChange l, LostField f)> part)
+    static string Quests(List<(LostChange l, LostField f)> only)
     {
-        var names = part.Select(x => $"{PromptSafeId(x.l.EditorID)} [{PromptSafeText(x.l.FormKey.ToString(), 200)}]").Distinct().ToList();
-        return $"quest{S(names.Count)} {string.Join(", ", names.Take(10))}{(names.Count > 10 ? $" and {names.Count - 10} more" : "")}";
+        var names = only.Select(x => $"{PromptSafeId(x.l.EditorID)} [{PromptSafeText(x.l.FormKey.ToString(), 200)}]").Distinct().ToList();
+        return $"quest{S(names.Count)} {string.Join(", ", names)}";
     }
 
     // A self-contained request for an AI coding assistant: what to build, from which values, and how to check it.
-    // part: the lost script data that is not for it.
-    static string PatchPrompt(List<(LostChange l, LostField f)> items, string patchName, List<(LostChange l, LostField f)> part)
+    // only: what the assistant must leave out (LostChange.OnlyPatch).
+    static string PatchPrompt(List<(LostChange l, LostField f)> items, string patchName, List<(LostChange l, LostField f)> only)
     {
         var sb = new System.Text.StringBuilder();
         var json = Path.Combine(ReportDir, "conflicts.json");
@@ -166,7 +170,7 @@ public static class Recommend
             sb.AppendLine($"- {x.l.RecordType} {PromptSafeId(x.l.EditorID)} [{P(x.l.FormKey.ToString())}]: field {x.f.Field} from {P(x.l.Loser)} (winner: {P(x.l.Winner)}){(change.Length > 0 ? $"; {P(x.l.Loser)}: \"{change}\"" : "")}");
         }
         if (items.Count > 40) sb.AppendLine($"- … and {items.Count - 40} more: every lost entry in conflicts.json with these winner/loser pairs and WinnerChangedToo = false.");
-        if (part.Count > 0) sb.AppendLine($"- Leave the script data (VirtualMachineAdapter) of {Quests(part)} as it is, although conflicts.json lists it as lost: only sf-mod-check patch can restore it.");
+        if (only.Count > 0) sb.AppendLine($"- Leave {Quests(only)} out of the patch, although conflicts.json lists it: only sf-mod-check patch can build it.");
         sb.AppendLine();
         sb.AppendLine("Requirements:");
         if (Mo2 is var (inst, _))
