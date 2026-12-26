@@ -93,6 +93,8 @@ public static class SummaryCommand
         /// <summary>(type, field) to the overrides that change it.</summary>
         public Dictionary<(string Type, string Field), List<FieldExample>> Fields = new();
         public List<string> Unread = new();
+        /// <summary>(0.38.0) The script property values that its partial quests set and the game doesn't use.</summary>
+        public List<(string FormKey, string? EditorId, UnusedValue Value)> Unused = new();
         /// <summary>(0.29.0) Records whose FormID names a master index past the end of the master list (counted as new).</summary>
         public List<(string Type, uint FormId, string? EditorId)> PastEnd = new();
         /// <summary>(0.29.0) What Mutagen read from a repaired copy because the file has a layout it can't read (ReadRepair).</summary>
@@ -321,13 +323,19 @@ public static class SummaryCommand
     /// <summary>The top-level fields an override changes against its master version: DiffFields' field list (bookkeeping
     /// and child records left out, padding ignored), the record flags without the compressed and partial-form bits, and
     /// for a partial form only the fields it provides (an empty field there keeps the earlier value).</summary>
-    internal static List<string> ChangedFields(IMajorRecordGetter ov, IMajorRecordGetter master)
+    /// <param name="script">0.38.0: what ov, a partial quest, changes in its script data (PartialQuest); null for every other record</param>
+    internal static List<string> ChangedFields(IMajorRecordGetter ov, IMajorRecordGetter master, QuestChange? script = null)
     {
         var l = new List<string>();
         foreach (var p in DiffFields.Compared(ov.GetType()))
         {
             try
             {
+                if (script != null && p.Name == PartialQuest.Field)
+                {
+                    if (!DeepCompare.DiffIgnoringPadding.Eq(script.After, script.Before, 0)) l.Add(p.Name);
+                    continue;
+                }
                 if (!FieldCompare.ProvidesOptional(ov, p, out var vo)) continue;
                 var vm = FieldCompare.Get(p, master);
                 if (!DeepCompare.DiffIgnoringPadding.Eq(vo, vm, 0)) l.Add(p.Name);
@@ -404,12 +412,23 @@ public static class SummaryCommand
 
         var closure = MasterClosure(t, lo);
         var cache = lo.Plugins.Where(p => closure.Contains(p.FileName)).Select(p => (IStarfieldModGetter)p.Mod).ToImmutableLinkCache();
+        // 0.38.0: a partial quest's script property values, which count as not used by the game, are listed apart. Worked out before
+        // the compare, which gives up on a quest with a copy that can't be read before it gets here.
+        var scripts = new Dictionary<Mutagen.Bethesda.Plugins.FormKey, QuestChange>();
+        foreach (var ov in overrides.OfType<IQuestGetter>().Where(q => FieldCompare.IsPartial(q) && !IsDeleted(q)))
+        {
+            var theirs = cache.ResolveAllSimpleContexts<IQuestGetter>(ov.FormKey).Reverse().ToList();
+            if (PartialQuest.Of([.. theirs.Select(c => (c.ModKey.FileName.String, (IMajorRecordGetter)c.Record)), (t.FileName, ov)], s.Unread.Add) is not { } quest) continue;
+            scripts[ov.FormKey] = quest.Meant(theirs.Count, gives => Enumerable.Range(0, theirs.Count).LastOrDefault(gives, -1));
+            s.Unused.AddRange(quest.Unused(theirs.Count).Select(u => (ov.FormKey.ToString(), EditorIdOf(ov) ?? EditorIdOf(theirs[^1].Record), u)));
+        }
         int pairs = 0;
         void Compared(IMajorRecordGetter ov, IMajorRecordGetter master)
         {
             pairs++;
             if (IsDeleted(ov)) return;   // counted as deleted; its empty fields are not changes
-            var changed = ChangedFields(ov, master);
+            var script = scripts.GetValueOrDefault(ov.FormKey);
+            var changed = ChangedFields(ov, master, script);
             if (changed.Count == 0) return;
             summary.ChangedOverrides++;
             var sig = SigOf(ov);
@@ -419,7 +438,9 @@ public static class SummaryCommand
             {
                 if (!summary.Fields.TryGetValue((sig, f), out var list)) summary.Fields[(sig, f)] = list = new();
                 var name = f.EndsWith(" (unreadable)", StringComparison.Ordinal) ? f[..^" (unreadable)".Length] : f;
-                list.Add(new(fk, eid, Value(master, name), Value(ov, name)));
+                list.Add(script != null && name == PartialQuest.Field
+                    ? new(fk, eid, Cut(SafeText.OneLine(FieldCompare.Show(script.Before, ValueWidth * 2))), Cut(SafeText.OneLine(FieldCompare.Show(script.After, ValueWidth * 2))))
+                    : new(fk, eid, Value(master, name), Value(ov, name)));
             }
         }
         // the value cut here, after OneLine (which would turn Show's own ellipsis into a dot)
@@ -651,6 +672,13 @@ public static class SummaryCommand
                 Console.WriteLine($"      {x.FormKey}{(x.EditorId is { Length: > 0 } e ? " " + SafeText.OneLine(e) : "")}: {x.From} -> {x.To}");
             if (max > 0 && list.Count > max) Console.WriteLine($"      ... and {list.Count - max} more (raise --max to see them; --max 0 lists them all)");
         }
+        if (s.Unused.Count > 0)
+        {
+            Console.WriteLine($"  Not used by the game: {Plural(s.Unused.Count, "script property value", "script property values")} of partial quests; {PartialQuest.Fact}");
+            foreach (var (key, eid, u) in Cap(s.Unused, max))
+                Console.WriteLine($"      {key}{(eid is { Length: > 0 } ? " " + SafeText.OneLine(eid) : "")}: {u.Holds}; {u.Instead}");
+            if (max > 0 && s.Unused.Count > max) Console.WriteLine($"      ... and {s.Unused.Count - max} more (raise --max to see them; --max 0 lists them all)");
+        }
         var interior = s.Interiors.Cells.Count > 0 || s.Interiors.Placed.New + s.Interiors.Placed.Override > 0;
         Console.WriteLine(s.CellCount == 0 && !interior && s.Worlds.Count == 0 ? "  Cells touched: none"
             : $"  Cells touched: {Plural(s.CellCount, "cell", "cells")} ({Plural(s.Worlds.Count, "worldspace", "worldspaces")}, {s.Interiors.Cells.Count} interior)");
@@ -661,7 +689,23 @@ public static class SummaryCommand
 
     static string Json(string version, List<PluginSummary> summaries, int max, LoadOrderSetup lo, List<LoadOrderInput.LeftOutInput> leftOut)
     {
-        JsonNode Plugin(PluginSummary s) => new JsonObject
+        JsonNode Plugin(PluginSummary s)
+        {
+            var o = Whole(s);
+            if (s.Unused.Count > 0)   // 0.38.0: only when there is one
+                o["unusedScriptProperties"] = new JsonObject
+                {
+                    ["count"] = s.Unused.Count,
+                    ["examples"] = new JsonArray(Cap(s.Unused, max).Select(x =>
+                    {
+                        var u = FindCommand.UnusedJson(x.Value, s.Name);
+                        (u["formKey"], u["editorId"]) = (x.FormKey, x.EditorId);
+                        return (JsonNode)u;
+                    }).ToArray()),
+                };
+            return o;
+        }
+        JsonObject Whole(PluginSummary s) => new()
         {
             ["name"] = s.Name,
             ["style"] = StyleName(s.Style),

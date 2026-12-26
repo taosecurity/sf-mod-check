@@ -201,6 +201,13 @@ public static class StageUsers
                     {
                         if (before == null && !MayTest(rec, s.Quest, forms)) continue;
                         found = Read(rec, s, forms);
+                        // 0.38.0: a partial quest's script data as the game has it, with the values of the copy they come from (PartialQuest)
+                        if (PartialQuest.UpTo(s.Plugins, p, rec, result.NotChecked.Add) is { } quest)
+                        {
+                            var data = Read(new Quest(fk, StarfieldRelease.Starfield) { EditorID = rec.EditorID, VirtualMachineAdapter = quest.Quest.Used(quest.At) }, s, forms);
+                            found.Uses.Remove(PartialQuest.Field);
+                            if (data.Uses.TryGetValue(PartialQuest.Field, out var its)) found.Uses[PartialQuest.Field] = its;
+                        }
                     }
                     catch (Exception e) when (Fatal.Recoverable(e))
                     {

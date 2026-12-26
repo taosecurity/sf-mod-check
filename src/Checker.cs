@@ -11,6 +11,7 @@
 using System.Diagnostics;
 using System.Reflection;
 using BuildKit;
+using SfModCheck.Conflict;
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Records;
@@ -702,6 +703,23 @@ public static class Checker
         Stage($"itm: {itms.Count} of {overrides.Count} overrides identical to master{(IsOfficial(self) ? " (official plugin: count only)" : "")}");
         if (Environment.GetEnvironmentVariable("SFMODCHECK_TIMING") == "1") Console.Error.WriteLine($"itm: {overrides.Count} overrides, {itms.Count} ITM, {itmSw.Elapsed.TotalSeconds:F2} s");
 
+        // 7b2. (0.38.0) script property values the game doesn't use, because the quest is a partial copy (PartialQuest.cs).
+        // For an official plugin they go to the log only, as the script properties' findings do.
+        var notApplied = new HashSet<string>(StringComparer.Ordinal);   // the stage rules below meet the same failure
+        void NotApplied(string text) { if (notApplied.Add(text)) add("WARNING", "partial-quest-property", text); }
+        List<(string Plugin, IQuestGetter Quest)> Earlier(IQuestGetter q) => game.LinkCache.ResolveAllSimpleContexts<IQuestGetter>(q.FormKey)
+            .Where(c => c.ModKey != selfKey).Reverse().Select(c => (c.ModKey.FileName.String, c.Record)).ToList();
+        foreach (var q in records.OfType<IQuestGetter>().Where(q => Rules.IsPartial(q) && !q.IsDeleted && q.FormKey.ModKey != selfKey))
+        {
+            var theirs = Earlier(q);
+            if (PartialQuest.Of([.. theirs.Select(c => (c.Plugin, (IMajorRecordGetter)c.Quest)), (self, q)], NotApplied)?.Unused(theirs.Count) is not { Count: > 0 } unused) continue;
+            var text = $"{Name(q)} is a partial quest and sets {(unused.Count == 1 ? "a script property value that counts" : $"{unused.Count} script property values that count")} as not used by the game: " +
+                string.Join("; ", unused.Take(10).Select(u => $"{u.Holds} ({u.Instead})")) + (unused.Count > 10 ? $"; and {unused.Count - 10} more" : "") +
+                $". README (Traps, \"Partial forms\") says what was tested in the game. Set {(unused.Count == 1 ? "it" : "them")} from a script, or ship a full copy of the quest";
+            if (IsOfficial(self)) Log.Write($"partial quests: {text}"); else add("WARNING", "partial-quest-property", text);
+        }
+        Stage("partial quests");
+
         // 7c. (0.37.0) the values the records give their scripts' properties (ScriptProperties.cs)
         void CheckScriptProperties(Func<string, (PexFile? Pex, string? Problem)> read)
         {
@@ -777,7 +795,7 @@ public static class Checker
         try
         {
             var source = new QuestStages.ScriptSource(index, QuestStages.ArchivesFor(index, self, game.LoadOrder.Select(m => m.ModKey.FileName.String), o.DataDir));
-            QuestStages.Check(questMod, QuestOf, source.Get, Name, add);
+            QuestStages.Check(questMod, QuestOf, Earlier, source.Get, Name, add, NotApplied);
             Stage("quest stages");
             // 7b. (0.36.0) stage fragments that cast the quest to a script it doesn't carry (QuestFragmentCasts.cs)
             QuestFragmentCasts.Check(questMod, fk => game.LinkCache.ResolveAll<IQuestGetter>(fk), source.Get, Name, add);

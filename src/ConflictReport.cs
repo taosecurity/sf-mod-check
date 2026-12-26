@@ -31,6 +31,7 @@ public static class Report
         md.AppendLine($"| Records where one mod's change is lost to another mod | {modVsMod.Select(l => l.FormKey).Distinct().Count()} |");
         if (a.PrioritiesOn) md.AppendLine($"| Benign differences shown apart (xEdit field priorities) | {BenignCount(a)} |");
         md.AppendLine($"| Overrides that change nothing (ITM) | {a.Itms.Count} |");
+        if (a.Unused.Count > 0) md.AppendLine($"| {UnusedHeading} | {a.Unused.Count} |");
         md.AppendLine($"| Load-order problems | {lo.Problems.Count} |");
         if (lo.RecordsNotRead > 0) md.AppendLine($"| Records not read in full | {lo.RecordsNotRead} |");
         md.AppendLine($"| Overrides that change a record's type | {a.TypeChanges.Count} |");
@@ -169,6 +170,19 @@ public static class Report
             md.AppendLine($"| {Md(g.Key)} | {g.Count()} | {string.Join(", ", g.Take(5).Select(i => $"{Md(i.RecordType)} {Md(SafeText.OneLine(i.EditorID ?? i.FormKey.ToString()))}"))} |");
         md.AppendLine();
 
+        if (a.Unused.Count > 0)
+        {
+            md.AppendLine($"## {UnusedHeading}");
+            md.AppendLine();
+            md.AppendLine(UnusedText);
+            md.AppendLine();
+            md.AppendLine("| Plugin | Quest | Script property | Value it sets | Value that counts instead |");
+            md.AppendLine("|---|---|---|---|---|");
+            foreach (var u in a.Unused)
+                md.AppendLine($"| {Md(u.Plugin)} | {Md(u.EditorID)} {Code(u.FormKey.ToString())} | {Md($"{u.Value.Script}.{u.Value.Property}")} | {Cut(u.Value.Held)} | {(u.Value.Used is { } used ? $"{Cut(used)} (from {Md(u.Value.From)})" : Md(u.Value.Without))} |");
+            md.AppendLine();
+        }
+
         md.AppendLine("## Load order used");
         md.AppendLine();
         md.AppendLine("| # | Plugin | Official | Masters |");
@@ -230,9 +244,21 @@ public static class Report
         var options = new JsonSerializerOptions { WriteIndented = true };
         // --no-priorities writes exactly 0.9.1's file; with priorities on, each lost entry and field gets its priority
         // and a "benign" array (the same shape as "lost") holds the differences shown apart.
+        var root = a.PrioritiesOn || a.Unused.Count > 0 ? JsonSerializer.SerializeToNode(json, options)! : null;
+        if (a.Unused.Count > 0)   // 0.38.0: only when there is one
+            root!["unusedScriptProperties"] = JsonSerializer.SerializeToNode(a.Unused.Select(u => new
+            {
+                u.Plugin, formKey = u.FormKey.ToString(), u.EditorID, script = u.Value.Script, property = u.Value.Property,
+                value = u.Value.Held, gameUses = u.Value.Used, gameUsesFrom = u.Value.Used is null ? null : u.Value.From,
+            }), options);
         File.WriteAllText(Path.Combine(outDir, "conflicts.json"),
-            a.PrioritiesOn ? WithPriorities(JsonSerializer.SerializeToNode(json, options)!, a, options) : JsonSerializer.Serialize(json, options));
+            a.PrioritiesOn ? WithPriorities(root!, a, options) : root?.ToJsonString(options) ?? JsonSerializer.Serialize(json, options));
     }
+
+    internal const string UnusedHeading = "Script property values that count as not used by the game";
+    /// <summary>0.38.0: what report.md and report.html say over the list.</summary>
+    internal const string UnusedText = "These plugins set a script property in a partial copy of a quest, and " + PartialQuest.Fact + ". " +
+        "So the values are no change that wins, and none that is lost. Set them from a script, or ship a full copy of the quest.";
 
     static string WithPriorities(System.Text.Json.Nodes.JsonNode root, Analysis a, JsonSerializerOptions options)
     {

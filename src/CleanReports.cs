@@ -226,6 +226,7 @@ public static class CleanReports
                     report.Items.Add(new(r.Sig, r.FormKey, r.EditorId ?? lost.EditorID, r.Kind, lost.Loser, lost.Fields.Select(x => x.Field).ToList(), null));
                 }
                 foreach (var e in a.Errors) Log.Write($"clean: gives back: {e}");
+                a.RuleNotApplied.ForEach(PartialQuest.Say);
             }
             catch (Exception e) when (Fatal.Recoverable(e))
             {

@@ -4,6 +4,8 @@
 
 sf-mod-check reads a record that has a component Mutagen, the library it reads plugins with, doesn't know. Some ship records (GBFM) have such a component, the mark `BGSCustomShipForm`.
 
+It also no longer takes a script property value in a partial quest as the value the game uses. **Build a patch again when it holds a quest that a partial form sets a script property in** (the third item under Fixes).
+
 ### Example
 
 Part of the real output of `check` on a made-up plugin, `Ships.esm`, with one ship record that has the mark (the `--data` option is left out):
@@ -18,6 +20,11 @@ Part of the real output of `check` on a made-up plugin, `Ships.esm`, with one sh
 
 - **A record with a component Mutagen doesn't know was left out whole.** `check` and `find` left it out, so an error inside a ship was missed, `release` could fail the zip with `script-missing`, and a plugin with such a plugin as its master couldn't be checked. Now only the component is left out of the read, the rest of the record is read, and the plugin file isn't changed. The mark `BGSCustomShipForm` is a NOTE. Any other such component is a WARNING that names it and says that the component itself wasn't checked. `find` names it on the record it shows (`not read:`; `--json`: `componentsNotRead`). `conflict` says when a later mod doesn't have such a component as an earlier mod does. `text --export` names the text fields in one as not exported, and `find --stage-checks` lists one as not checked. 0.36.1, 0.37.0 and 0.37.1 were run.
 - **`edit` writes such a plugin in more cases.** `--rename-editorids`, `--set-text`, `--import-text`, `--fix-lists`, `--persistent` and `--redirect` now write the file, with every component byte for byte. `--redirect` leaves a link in such a record at the old record, with a WARNING that names it, and stops when no other link would change. `copy`, `edit --restore-names` and `--drop-master` still stop with nothing written, as do `edit --renumber`, `--compact`, `--add-master` and `--sort-masters` when they would change a link in such a record, and `patch` doesn't build such a record (README, "Components Mutagen doesn't know").
+- **A partial quest's script property values were shown and merged as if the game used them.** A partial copy of a quest (record flag 0x4000) can set a script property. In a game test on 2026-12-25 such a value was not used: the script's own default stayed. That was one whole-number property that no earlier copy of the quest sets. sf-mod-check now counts all script property values of a partial quest as not used, and takes the earlier full copy's value or the script's default; the README ("Partial forms" under Traps) says what was tested and what is reasoning.
+  - `check` gives a WARNING `partial-quest-property` for each such quest, with the value that counts instead (it names at most ten). Set the value from a script, or ship a full copy of the quest. `release` and `triage` run the rule too.
+  - `find` and `summary` show the value that counts and list the other one as `not used by the game`. `conflict` lists it in a section of its own and no longer counts it as a change that wins or is lost. It gives no advice on moving a plugin when both sides of the move hold a copy that counts for the script data of such a quest. In `--json` and conflicts.json they are in `unusedScriptProperties`.
+  - `patch` leaves the value out of the full record it writes and says so in the report's Notes (up to five values for each copy). `find --refs` and `--stage-checks` go by the value that counts too. **Build a patch again when it holds a quest that a partial form sets a script property in:** up to 0.37.1 the patch could make that value live in the game.
+  - What the game does with the other fields of a partial quest, and with partial cells and topics, is not proven. The tool goes on taking those from the partial copy. 0.37.1 was run.
 
 ### Known limit
 

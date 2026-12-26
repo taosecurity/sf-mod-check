@@ -137,14 +137,14 @@ public static class QuestStages
     }
 
     /// <summary>Runs the check on one plugin. questOf: a quest by FormKey as the game builds it (the plugin's own
-    /// version, else the masters'), or null. scripts: finds a script by name.</summary>
-    public static void Check(IStarfieldModGetter mod, Func<FormKey, IQuestGetter?> questOf, Func<string, (PexFile? Pex, string? Problem)> scripts,
-        Func<IMajorRecordGetter, string> name, Action<string, string, string> add)
+    /// version, else the masters'), or null. scripts: finds a script by name. earlier, notApplied: as for Setters.</summary>
+    public static void Check(IStarfieldModGetter mod, Func<FormKey, IQuestGetter?> questOf, Func<IQuestGetter, IEnumerable<(string Plugin, IQuestGetter Quest)>> earlier, Func<string, (PexFile? Pex, string? Problem)> scripts,
+        Func<IMajorRecordGetter, string> name, Action<string, string, string> add, Action<string> notApplied)
     {
         var self = mod.ModKey;
         if (Checker.IsOfficial(self.FileName.String)) { Log.Write("quest stages: skipped (an official plugin)"); return; }
         var newQuests = mod.Quests.Where(q => q.FormKey.ModKey == self && q.Stages.Count > 0).ToList();
-        var st = Setters(mod, scripts, name);
+        var st = Setters(mod, scripts, name, earlier, notApplied);
         Log.Write($"quest stages: {newQuests.Count} new quest(s) with stages, {st.AttachedCount} attached script(s), {st.CallCount} stage-setting call(s), " +
                   $"{st.Unreadable.Count} script(s) not found or unreadable");
         Report(st, newQuests, questOf, name, add);
@@ -152,8 +152,10 @@ public static class QuestStages
 
     /// <summary>What sets each stage in one plugin (0.24.0: shared by `check` and `scenes`): the start stage flag,
     /// dialogue responses', scenes' and scene phases' "set parent quest stage" values, and SetStage or SetStageNoWait
-    /// calls in the scripts the plugin attaches. scripts: finds a script by name.</summary>
-    internal static State Setters(IStarfieldModGetter mod, Func<string, (PexFile? Pex, string? Problem)> scripts, Func<IMajorRecordGetter, string> name)
+    /// calls in the scripts the plugin attaches. scripts: finds a script by name. earlier: the copies of a quest in the
+    /// plugins before this one, in load order (a partial quest's own script property values don't count: PartialQuest.cs). notApplied: gets a line when that can't be worked out.</summary>
+    internal static State Setters(IStarfieldModGetter mod, Func<string, (PexFile? Pex, string? Problem)> scripts, Func<IMajorRecordGetter, string> name,
+        Func<IQuestGetter, IEnumerable<(string Plugin, IQuestGetter Quest)>> earlier, Action<string> notApplied)
     {
         var st = new State();
         var attached = new List<Attached>();
@@ -170,7 +172,7 @@ public static class QuestStages
                 case IQuestGetter q:
                     foreach (var s in q.Stages)
                         if (s.Flags.HasFlag(QuestStage.Flag.RunOnStart)) st.Mark(q.FormKey, s.Index, State.StartFlag);
-                    if (q.VirtualMachineAdapter is { } qa)
+                    if (Conflict.PartialQuest.InUse(mod.ModKey.FileName.String, q, earlier(q), notApplied) is { } qa)
                     {
                         foreach (var e in qa.Scripts) Attach(e, q.FormKey, true, name(q));
                         if (qa.Script is { } frag && !string.IsNullOrWhiteSpace(frag.Name))

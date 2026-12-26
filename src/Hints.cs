@@ -94,6 +94,11 @@ public static class Hints
             "a value for a property the script no longer has can be removed from the script's entry in the record's VMAD. " +
             "An ERROR means the script uses a property that stays empty. A Mandatory property with no value is empty (None, 0 or False) in the game. A NOTE " +
             "names records that weren't fully checked because a script couldn't be found or read.",
+        ["partial-quest-property"] =
+            "A partial copy of a quest (record flag 0x4000) sets a script property, and sf-mod-check counts that value as not used by " +
+            "the game: the script gets the value of the earlier full copy, or its own default. README (Traps, \"Partial forms\") says " +
+            "what of this was tested in the game. Set the value from a script, or ship a full copy of the quest (every field, without " +
+            "the partial form flag). A full copy also replaces what plugins loaded before it change in the quest.",
         ["topic-info-list"] =
             "A topic's list of lines names lines that sit under another topic. This happens when a tool or script copies a " +
             "topic and keeps the original's list. Every topic in Starfield.esm lists only its own lines. If a tool wrote the " +

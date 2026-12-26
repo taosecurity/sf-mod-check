@@ -70,7 +70,9 @@ public static class FindCommand
         "            text of a dialogue line or message at 90 (each ends in \"...\")\n" +
         "  --full    print every nested value of the winning copy as an indented tree (zeros included) instead of the\n" +
         "            main fields; a field that a partial form leaves out comes from the newest earlier copy that holds\n" +
-        "            it. --json adds it as \"tree\". On a dialogue topic (DIAL) it also lists the topic's lines\n" +
+        "            it, and a partial quest's script property values, which count as not used by the game (README,\n" +
+        "            Traps, \"Partial forms\"), are named above it.\n" +
+        "            --json adds it as \"tree\". On a dialogue topic (DIAL) it also lists the topic's lines\n" +
         "            (INFOs): each one's winner and each response's number, text, emotion and face fields (\"infos\").\n" +
         "            A sound GUID (SoundReference, WWED) also prints in the form a Wwise bank manifest uses\n" +
         "            ({XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}), so you can look it up in a sound bank's .json file\n" +
@@ -921,6 +923,7 @@ public static class FindCommand
             }
             // 0.36.0: a field that the copy it comes from, a partial one, holds only part of
             var recs = m.Copies.Select(c => c.Rec).ToList();
+            m.Unused = PartialQuest.Of(m.Copies, PartialQuest.Say)?.InTheWinner().ToList() ?? [];   // 0.38.0
             var lastFull = recs.FindLastIndex(r => !FieldCompare.IsPartial(r));
             foreach (var p in FieldCompare.Fields(m.Winner.Rec.GetType()))
                 try { if (FieldCompare.HeldInPart(recs, p, lastFull) is { } h) m.InPart.Add(h); }
@@ -1356,6 +1359,8 @@ public static class FindCommand
         public List<string> FieldsFrom = new();
         /// <summary>0.36.0: the fields a partial form holds only part of.</summary>
         public List<FieldCompare.PartOnly> InPart = new();
+        /// <summary>0.38.0: the script property values that partial copies hold and the game doesn't use (Copy: an index into Copies).</summary>
+        public List<(int Copy, UnusedValue Value)> Unused = new();
         /// <summary>0.38.0: each component Mutagen doesn't know, with the plugins whose copy has it.</summary>
         public List<(string Component, List<string> Plugins)> NotRead = new();
     }
@@ -1462,10 +1467,18 @@ public static class FindCommand
     internal static object? GameValue(List<(PluginInfo Plugin, IMajorRecordGetter Rec)> copies, System.Reflection.PropertyInfo p, HashSet<int>? from)
     {
         var winner = copies[^1].Rec;
+        var quest = p.Name == PartialQuest.Field ? PartialQuest.Of(copies, PartialQuest.Say) : null;
         for (int i = copies.Count - 1; i >= 0; i--)
         {
             var r = copies[i].Rec;
             if (r.GetType() != winner.GetType()) break;
+            if (quest != null && FieldCompare.IsPartial(r))   // 0.38.0: without the values of a partial quest that the game doesn't use
+            {
+                if (!quest.Provides(i)) continue;
+                from?.Add(i);
+                if (quest.Used(i)?.Scripts.Any(s => s.Properties.Count > 0) == true) from?.Add(quest.ValuesFrom(i));
+                return quest.Used(i);
+            }
             // the record header (its flags) is the winning copy's own; a partial form's header isn't a field it leaves
             // out (0.32.0 code review)
             if (p.Name == "MajorRecordFlagsRaw") break;
@@ -1720,6 +1733,9 @@ public static class FindCommand
         foreach (var h in m.InPart)
             Console.WriteLine($"  held in part: {h.Field}: the partial form in {SafeText.OneLine(m.Copies[h.At].Plugin.FileName)} leaves out {h.Text}, which " +
                               $"{SafeText.OneLine(m.Copies[h.From].Plugin.FileName)}'s copy has; find shows the partial form's part");
+        foreach (var (at, u) in m.Unused)
+            Console.WriteLine($"  not used by the game: {u.Holds}, a script property value of the partial form in {SafeText.OneLine(m.Copies[at].Plugin.FileName)}; " +
+                              $"{u.Instead}{(u.Used == null ? "" : ", and find shows that")}");
         foreach (var (component, plugins) in m.NotRead)
             Console.WriteLine($"  not read: the component {SafeText.OneLine(component)} in {string.Join(", ", plugins.Select(p => SafeText.OneLine(p)))}, which Mutagen doesn't know");
         if (m.Tree != null)
@@ -1764,6 +1780,13 @@ public static class FindCommand
         return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
+    /// <summary>0.38.0: a script property value of a partial quest that the game doesn't use, as find and summary give it.</summary>
+    internal static JsonObject UnusedJson(UnusedValue u, string plugin) => new()
+    {
+        ["plugin"] = plugin, ["script"] = u.Script, ["property"] = u.Property, ["value"] = u.Held, ["gameUses"] = u.Used,
+        ["gameUsesFrom"] = u.Used == null ? null : u.From,
+    };
+
     /// <summary>One record as an entry of "matches": a single find's, and a list's (0.36.1).</summary>
     static JsonObject MatchJson(Match m, View? view)
     {
@@ -1794,6 +1817,8 @@ public static class FindCommand
                     ["field"] = h.Field, ["plugin"] = m.Copies[h.At].Plugin.FileName, ["leavesOut"] = h.Text, ["heldBy"] = m.Copies[h.From].Plugin.FileName,
                 }).ToArray());
         }
+        if (m.Unused.Count > 0)   // 0.38.0: only when there is one
+            o["unusedScriptProperties"] = new JsonArray(m.Unused.Select(x => (JsonNode)UnusedJson(x.Value, m.Copies[x.Copy].Plugin.FileName)).ToArray());
         if (m.NotRead.Count > 0)   // 0.38.0: only when there is one
             o["componentsNotRead"] = new JsonArray(m.NotRead.Select(n => (JsonNode)new JsonObject
             {

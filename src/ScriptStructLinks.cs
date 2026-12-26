@@ -14,6 +14,10 @@ static class ScriptStructLinks
     /// terminal menus each have their own adapter type, all of them an IAVirtualMachineAdapterGetter.</summary>
     public static IEnumerable<IFormLinkGetter> Of(IMajorRecordGetter rec) => Entries(rec).SelectMany(e => InScript(e.Entry));
 
+    /// <summary>(0.38.0) Every link the property values of a quest's attached scripts hold, as Mutagen's enumerator gives them and Of adds them.</summary>
+    public static IEnumerable<IFormLinkGetter> OfAttached(IQuestAdapterGetter vm) =>
+        vm.Scripts.SelectMany(s => s.EnumerateFormLinks().Where(l => !l.IsNull).Concat(InScript(s)));
+
     /// <summary>Every script of a record with where it is: "" for an attached one, "fragments", or "alias 5".</summary>
     public static IEnumerable<(IScriptEntryGetter Entry, string Place)> Entries(IMajorRecordGetter rec)
     {

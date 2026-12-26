@@ -469,6 +469,7 @@ public static class PatchCommand
                 Console.Error.WriteLine("Try a smaller load order, use --only, or raise --max-memory if this computer has the memory.");
                 return 3;
             }
+            analysis.RuleNotApplied.ForEach(PartialQuest.Say);   // such a quest may have no lost change, and then nothing below names it
             Analyzer.Where = "working out the patch";
             Plan plan;
             try { plan = Build(lo, analysis, onlySet, picks, FragmentFunctionsFor(lo, dataDir, overDirs)); }
@@ -1247,11 +1248,12 @@ public static class PatchCommand
             }
             IMajorRecord? rec = null;
             Dictionary<string, int>? source = null;
+            Copies? copies = null;
             if (whyNot is null)
                 try
                 {
                     if (ComposeFailsForTest.Value?.Invoke(k) == true) throw new InvalidOperationException("test: compose fails");
-                    (rec, source, _) = Compose(vs!, new Copies(vs!));
+                    (rec, source, _) = Compose(vs!, copies = new Copies(vs!));
                     ClearChildRecords(rec);
                 }
                 catch (Exception e) when (Fatal.Recoverable(e))
@@ -1263,8 +1265,10 @@ public static class PatchCommand
             var pvs = vs!;
             var edid = pvs[^1].Rec.EditorID;
             var type = Analyzer.TypeShort(parentType);
+            var built = copies!.BuiltFrom(source!, new Dictionary<string, object>());
             plan.Records.Add(new(k, type, edid, rec!, new(), pvs.Select(v => v.Plugin.FileName).ToList(),
-                source!.ToDictionary(s => s.Key, s => pvs[s.Value].Rec), new()) { Parent = true, MadeFrom = MadeFromOf(pvs, []) });
+                source!.Where(s => !built.ContainsKey(s.Key)).ToDictionary(s => s.Key, s => pvs[s.Value].Rec), new()) { Parent = true, Built = built, MadeFrom = MadeFromOf(pvs, []) });
+            plan.Notes.AddRange(copies.LeftOut(edid, rec!));
             plan.Notes.RemoveAll(n => n.Contains($"[{k}]") && n.EndsWith("so it is left out"));
             NoteNotBuiltParent(plan, k, kidsText);
             plan.Notes.Add($"{type} {edid} [{k}] is in the patch as the parent of {kidsText}: the record as the game uses it today, with no field changed");
@@ -1359,10 +1363,37 @@ public static class PatchCommand
     }
 
     // A deep copy per version, made only when one of its fields is needed.
+    // 0.38.0: a partial quest's copy has the script property values the game uses, not its own (PartialQuest).
     sealed class Copies(List<(PluginInfo Plugin, IMajorRecordGetter Rec)> versions)
     {
         readonly Dictionary<int, IMajorRecord> made = new();
-        public IMajorRecord Of(int i) => made.TryGetValue(i, out var c) ? c : made[i] = CopyOf(versions[i].Rec);
+        /// <summary>Null for every record that isn't a quest with such a copy.</summary>
+        public PartialQuest? Quest { get; } = PartialQuest.Of(versions, why => throw new InvalidOperationException(why));   // the record isn't built, and its row says why
+        public IMajorRecord Of(int i)
+        {
+            if (made.TryGetValue(i, out var c)) return c;
+            c = CopyOf(versions[i].Rec);
+            if (Quest is not null && FieldCompare.IsPartial(versions[i].Rec) && c is Quest q) q.VirtualMachineAdapter = Quest.Used(i)?.DeepCopy();
+            return made[i] = c;
+        }
+        /// <summary>What the read-back compares: a value that is in no plugin as it stands, so it can't be compared with one.</summary>
+        public Dictionary<string, object> BuiltFrom(Dictionary<string, int> source, IReadOnlyDictionary<string, object> built)
+        {
+            var all = new Dictionary<string, object>(built);
+            if (Quest is not null && !all.ContainsKey(PartialQuest.Field) && source.TryGetValue(PartialQuest.Field, out var at) && FieldCompare.IsPartial(versions[at].Rec)
+                && Quest.Used(at) is { } used) all[PartialQuest.Field] = used;
+            return all;
+        }
+        /// <summary>The report's lines on the values that are left out: one for each partial copy, with what the game has
+        /// today and, when the patch's record rec has something else there, that too.</summary>
+        public IEnumerable<string> LeftOut(string? editorId, IMajorRecordGetter rec)
+        {
+            string Then(UnusedValue u) => PartialQuest.ValueIn((rec as IQuestGetter)?.VirtualMachineAdapter, u) is { } v && v != u.Used ? $"; the patch has {v}" : "";
+            for (int i = 0; Quest is not null && i < versions.Count; i++)
+                if (Quest.Unused(i) is { Count: > 0 } l)
+                    yield return $"Quest {editorId} [{versions[i].Rec.FormKey}]: {versions[i].Plugin.FileName}'s script property value{(l.Count == 1 ? " is" : "s are")} left out, because {PartialQuest.Fact}; in parentheses: what the game has without the patch: " +
+                                 string.Join("; ", l.Take(5).Select(u => $"{u.Holds} ({u.Instead}{Then(u)})")) + (l.Count > 5 ? $"; and {l.Count - 5} more" : "");
+        }
     }
 
     /// <summary>Tests only: makes Compose fail for the records it returns true for, in the calling test's own flow
@@ -1429,7 +1460,7 @@ public static class PatchCommand
         var source = getterFields.ToDictionary(p => p.Name, _ => baseIdx);
         for (int j = baseIdx + 1; j < vs.Count; j++)
             foreach (var p in getterFields)
-                if (FieldCompare.Provides(vs[j].Rec, p, out _))
+                if (FieldCompare.Provides(copies.Quest, j, vs[j].Rec, p, out _))
                 {
                     if (!SetField(rec, p.Name, copies.Of(j))) throw new InvalidOperationException($"field {p.Name} can't be set");
                     source[p.Name] = j;
@@ -1448,7 +1479,8 @@ public static class PatchCommand
         RefuseUnread(vs, 0);   // --pick may name an older copy
         var byName = getterFields.ToDictionary(p => p.Name);
         var today = new Dictionary<string, int>(source);
-        object? Held(string field, int i) => FieldCompare.Get(byName[field], vs[i].Rec);
+        object? Held(string field, int i) => FieldCompare.Get(copies.Quest, i, byName[field], vs[i].Rec);
+        bool Gives(int i, PropertyInfo p) => FieldCompare.Provides(copies.Quest, i, vs[i].Rec, p, out _);
 
         int IndexOf(string plugin) => vs.FindIndex(v => v.Plugin.FileName.Equals(plugin, StringComparison.OrdinalIgnoreCase));
         var forwarded = new List<ForwardedField>();
@@ -1517,7 +1549,7 @@ public static class PatchCommand
         PropertyInfo? MasterTwin(string field) => isLocation && field.StartsWith("Added") && byName.TryGetValue("Master" + field[5..], out var t) ? t : null;
         // The versions plugin li was built on that hold field (its own masters, transitively), latest last.
         List<int> MasterVersions(int li, PropertyInfo p) => Enumerable.Range(0, li)
-            .Where(j => mastersOf(vs[li].Plugin).Contains(vs[j].Plugin.FileName) && FieldCompare.Provides(vs[j].Rec, p, out _)).ToList();
+            .Where(j => mastersOf(vs[li].Plugin).Contains(vs[j].Plugin.FileName) && Gives(j, p)).ToList();
         // What one plugin's merge really did to the list the patch held before it: report lines are written from this,
         // not from the plugin's change against its master (an entry the winner or the Master list already has adds nothing).
         (int Added, int Changed, int Removed, object? FirstAdded) did = default;
@@ -1852,34 +1884,75 @@ public static class PatchCommand
         // merged value is built in memory (built), and the read-back compares the written field with it.
         var built = new Dictionary<string, object>(StringComparer.Ordinal);
         var builtOrigin = new Dictionary<string, int>(StringComparer.Ordinal);
+        var mergedOver = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // 0.38.0: winner -> the last loser merged against it
+        string? valuesBy = null;   // 0.38.0: the last loser whose script property values were merged
+        string? putBack = null;    // 0.38.0: what the last merge took from the loser's change again (Settle)
         const string Vmad = "VirtualMachineAdapter";
         bool IsVmad(string field) => isQuest && field == Vmad && byName.ContainsKey(Vmad);
         // Handled false: the whole-value rule applies. Whole: one side's whole script data was used (its row is added).
+        // 0.38.0: for a quest that PartialQuest answers for, every merge that changes the record's script data ends in Settle.
         (bool Handled, bool Whole) VmadMerge(int li, LostChange l, bool forward)
         {
-            if (Held(Vmad, li) is not IQuestAdapterGetter lv) return (false, false);
+            var lv = Held(Vmad, li) as IQuestAdapterGetter;
             int origin = builtOrigin.TryGetValue(Vmad, out var o) ? o : source[Vmad];
             var sCopy = built.TryGetValue(Vmad, out var bo) ? ((QuestAdapter)bo).DeepCopy() : (Held(Vmad, origin) as IQuestAdapterGetter)?.DeepCopy();
-            if (sCopy is null) return (false, false);
+            // no script data on one side: nothing to merge by entry, except for such a quest, where only a part of it may be gone
+            if ((copies.Quest is null || !forward) && (lv is null || sCopy is null)) return (false, false);
+            sCopy ??= new QuestAdapter();
+            putBack = null;
             var mv = MasterVersions(li, byName[Vmad]);
             var bCopy = mv.Count > 0 ? (Held(Vmad, mv[^1]) as IQuestAdapterGetter)?.DeepCopy() : null;
+            // 0.38.0: of such a quest, the part of the loser's change that this winner undoes, as conflict has it (PartialQuest)
+            // A part can be lost to each of two winners, so a clash is with that winner, or with the loser merged against it before.
+            var (own, winner, setsValues) = (lv ?? new QuestAdapter(), vs[origin].Plugin.FileName, false);
+            if (copies.Quest is { } quest)
+            {
+                var meant = quest.Meant(li, gives => Enumerable.Range(0, li).LastOrDefault(j => gives(j) && mastersOf(vs[li].Plugin).Contains(vs[j].Plugin.FileName), -1));
+                (own, bCopy) = (quest.Lost(meant).FirstOrDefault(p => vs[p.Winner].Plugin.FileName == l.Winner)?.Mine ?? meant.After ?? new(), meant.Before?.DeepCopy());
+                winner = forward && mergedOver.TryGetValue(l.Winner, out var earlier) ? earlier : l.Winner;
+                if (forward) mergedOver[l.Winner] = l.Loser;
+                setsValues = meant.ChangesValues;
+            }
             // the forward path takes losers in load order, so this one is later than any merged before it (the winner
             // didn't change the field there)
-            bool keepS = !forward && origin > li;
+            bool keepS = !forward && (copies.Quest is not null || origin > li);
             var loser = l.Loser;
-            var (kept, dropped) = keepS ? (vs[origin].Plugin.FileName, loser) : (loser, vs[origin].Plugin.FileName);
+            var (kept, dropped) = keepS ? (winner, loser) : (loser, winner);
             var questName = string.IsNullOrEmpty(l.EditorID) ? fk.ToString() : SafeText.OneLine(l.EditorID);
-            var res = QuestMerge.MergeVmad(sCopy, bCopy, lv.DeepCopy(), keepS, kept, dropped, questName, fk.ToString(), plan.FragmentFunctions);
+            var res = QuestMerge.MergeVmad(sCopy, bCopy, own.DeepCopy(), keepS, kept, dropped, questName, fk.ToString(), plan.FragmentFunctions);
             if (res is null)
             {
-                Log.Write($"patch: {LogName(l.RecordType, l.EditorID, fk)} {Vmad}: a script, property, fragment or alias is held twice in {loser} or its master; the script data is replaced whole");
-                return (false, false);
+                Log.Write($"patch: {LogName(l.RecordType, l.EditorID, fk)} {Vmad}: a script, property, fragment or alias is held twice in {loser} or its master; the script data is {(copies.Quest is null ? "replaced" : "kept")} whole");
+                if (copies.Quest is null) return (false, false);
+                res = new(keepS ? sCopy : own.DeepCopy(), [], $"a copy of quest {questName} holds one script, property, fragment or alias twice, so {dropped}'s and {kept}'s script data can't be merged: {kept}'s whole script data is kept");
+            }
+            if (copies.Quest is { } settled)
+            {
+                var stays = new List<string>();
+                res = res with { Value = PartialQuest.Settle(res.Value, sCopy, bCopy, own.DeepCopy(), stays, res.Clashes) };
+                // the loser takes all the script data off, and nothing in it has changed since: the field goes, as for any record
+                if (lv is null && FieldCompare.DeepEq(res.Value, new QuestAdapter { Version = res.Value.Version, ObjectFormat = res.Value.ObjectFormat, ExtraBindDataVersion = res.Value.ExtraBindDataVersion }, 0)) return (false, false);
+                if (stays.Count > 0)
+                {
+                    var what = $"{string.Join(", ", stays.Take(4))}{(stays.Count > 4 ? $" and {stays.Count - 4} more" : "")}";
+                    if (res.Whole is { } whole) res = res with { Whole = $"{whole}. The script property values that {kept} doesn't change stay: {what}" };
+                    else
+                    {
+                        // the values are another mod's: the row names it, not the plugin whose copy the change was lost to
+                        var ofGame = FieldCompare.DeepEq(sCopy.Scripts, settled.InGame?.Scripts, 0);
+                        var of = !ofGame && valuesBy is not null ? valuesBy : settled.PluginOf(settled.ValuesFrom(vs.Count - 1));
+                        putBack = $"{what} stays, see Choices";
+                        plan.Choices.Add(new(fk, l.RecordType, l.EditorID, Vmad, of, loser, false, $"{loser} removes what {of} changes: {what} (from {of}) stays", Forward: forward));
+                        Log.Write($"patch: {LogName(l.RecordType, l.EditorID, fk)} {Vmad}: {loser} removes what {of} changes: {what} stays");
+                    }
+                }
             }
             void Row(string text)
             {
                 plan.Choices.Add(new(fk, l.RecordType, l.EditorID, Vmad, kept, dropped, false, text, Forward: forward));
                 Log.Write($"patch: {LogName(l.RecordType, l.EditorID, fk)} {Vmad}: {text}");
             }
+            if (setsValues) valuesBy = l.Loser;
             built[Vmad] = res.Value;
             builtOrigin[Vmad] = keepS ? origin : li;
             if (res.Whole is { } why) { Row(why); return (true, true); }
@@ -1921,7 +1994,7 @@ public static class PatchCommand
                         forwarded.RemoveAll(x => x.Field == f.Field);
                         if (builtOrigin[Vmad] == li) forwarded.Add(new(f.Field, l.Loser, vchange));
                     }
-                    else forwarded.Add(new(f.Field, l.Loser, SafeText.OneLine($"merged by script, property, stage fragment and alias{(vchange.Length > 0 ? $" ({vchange})" : "")}")));
+                    else forwarded.Add(new(f.Field, l.Loser, SafeText.OneLine($"merged by script, property, stage fragment and alias{(putBack is not null ? $" ({putBack})" : vchange.Length > 0 ? $" ({vchange})" : "")}")));
                     continue;
                 }
                 if (Mergeable(f.Field) && MergeAny(f.Field, li, l, true))
@@ -1948,20 +2021,27 @@ public static class PatchCommand
         // A navmesh's mesh fields take no pick here or in the loops below: the navmesh step at the end applies the one
         // mesh pick rule (code review 0.13.0, round 7).
         bool MeshField(string field) => isNavmesh && NavmeshUnit.Contains(field);
+        // A --pick takes plugin i's whole value of a field. 0.38.0: of a partial quest, its script data with the script property
+        // values the game has, as Settle keeps them.
+        void Take(string field, int i)
+        {
+            merged.Remove(field); built.Remove(field); builtOrigin.Remove(field);
+            if (!SetField(rec, field, copies.Of(i))) throw new InvalidOperationException($"field {field} can't be set");
+            source[field] = i;
+            if (IsVmad(field) && FieldCompare.IsPartial(vs[i].Rec) && copies.Quest?.Taken(i) is { } taken) (built[field], builtOrigin[field]) = (taken, i);
+        }
         // A --pick on a field two losers both changed: the named plugin's whole value is used instead of the later one's.
         foreach (var field in plan.Choices.Where(c => c.FormKey == fk && c.Forward && !c.Picked).Select(c => c.Field).Distinct().ToList())
         {
             if (MeshField(field)) continue;
             var fp = byName[field];
             var pick = picks.Where(pk => pk.FormKey == fk && (pk.Field is null || pk.Field == field))
-                .Where(pk => IndexOf(pk.Plugin) is var pi && pi >= 0 && FieldCompare.Provides(vs[pi].Rec, fp, out _))
+                .Where(pk => IndexOf(pk.Plugin) is var pi && pi >= 0 && Gives(pi, fp))
                 .OrderBy(pk => pk.Field is null ? 0 : 1).LastOrDefault();
             if (pick is null) continue;
             pick.Used = true;
             var pIdx = IndexOf(pick.Plugin);
-            merged.Remove(field); built.Remove(field); builtOrigin.Remove(field);
-            if (!SetField(rec, field, copies.Of(pIdx))) throw new InvalidOperationException($"field {field} can't be set");
-            source[field] = pIdx;
+            Take(field, pIdx);
             setBy[field] = pick.Plugin;
             forwarded.RemoveAll(x => x.Field == field);
             forwarded.Add(new(field, pick.Plugin, "picked with --pick", Picked: true));
@@ -1976,20 +2056,19 @@ public static class PatchCommand
             foreach (var f in l.Fields.Where(f => f.WinnerChangedToo && !Impact.IsMinor(f)))
             {
                 if (plan.Choices.Any(c => c.FormKey == fk && c.Field == f.Field && !c.Forward
-                    && ((c.Picked && !c.Merged) || c.Other.Equals(l.Loser, StringComparison.OrdinalIgnoreCase)))) continue;
+                    && ((c.Picked && !c.Merged) || c.Other.Equals(l.Loser, StringComparison.OrdinalIgnoreCase)
+                        // 0.38.0: such a quest's script data can be lost to two plugins, a part to each
+                        && (copies.Quest is null || !IsVmad(f.Field) || c.Winner.Equals(l.Winner, StringComparison.OrdinalIgnoreCase))))) continue;
                 // a field pick wins over a whole-record pick; the last one given wins among equals
                 if (!byName.TryGetValue(f.Field, out var field)) { Log.Write($"patch: {fk} field {f.Field} is not stored in the record; not copied"); continue; }
                 var pick = MeshField(f.Field) ? null : picks.Where(pk => pk.FormKey == fk && (pk.Field is null || pk.Field == f.Field))
-                    .Where(pk => IndexOf(pk.Plugin) is var pi && pi >= 0 && FieldCompare.Provides(vs[pi].Rec, field, out _))
+                    .Where(pk => IndexOf(pk.Plugin) is var pi && pi >= 0 && Gives(pi, field))
                     .OrderBy(pk => pk.Field is null ? 0 : 1).LastOrDefault();
                 var change = SafeText.OneLine(f.LoserChanges.Where(d => !d.Minor).Select(d => d.Text).FirstOrDefault() ?? "");
                 if (pick is not null)
                 {
                     pick.Used = true;
-                    merged.Remove(f.Field);   // a pick takes that plugin's whole value
-                    built.Remove(f.Field); builtOrigin.Remove(f.Field);
-                    if (!SetField(rec, f.Field, copies.Of(IndexOf(pick.Plugin)))) throw new InvalidOperationException($"field {f.Field} can't be set");
-                    source[f.Field] = IndexOf(pick.Plugin);
+                    Take(f.Field, IndexOf(pick.Plugin));
                     setBy[f.Field] = pick.Plugin;
                     forwarded.RemoveAll(x => x.Field == f.Field);
                     var pickedWinner = pick.Plugin.Equals(l.Winner, StringComparison.OrdinalIgnoreCase);
@@ -2038,7 +2117,9 @@ public static class PatchCommand
             }
             foreach (var pk in byField)
                 pk.Why = IndexOf(pk.Plugin) is var pi && pi < 0 ? $"{pk.Plugin} doesn't hold that record"
-                    : !FieldCompare.Provides(vs[pi].Rec, fp, out _) ? $"{pk.Plugin}'s copy of that record is partial and doesn't set {field}" : null;
+                    : !Gives(pi, fp) && copies.Quest is { } partly && field == PartialQuest.Field && partly.Unused(pi).Count > 0
+                        ? $"{pk.Plugin}'s copy of that record is partial and changes only script property values there, and {PartialQuest.Fact}"
+                    : !Gives(pi, fp) ? $"{pk.Plugin}'s copy of that record is partial and doesn't set {field}" : null;
             var usable = byField.Where(pk => pk.Why is null).ToList();
             if (usable.Count == 0) continue;
             var pick = usable[^1];
@@ -2050,12 +2131,10 @@ public static class PatchCommand
             var dropped = forwarded.Where(x => x.Field == field && !x.Picked).Select(x => x.From).Concat(rowsGone.Select(c => c.Other))
                 .Where(x => !x.Equals(pick.Plugin, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             plan.Choices.RemoveAll(rowsGone.Contains);
-            merged.Remove(field); built.Remove(field); builtOrigin.Remove(field);
-            if (!SetField(rec, field, copies.Of(pIdx))) throw new InvalidOperationException($"field {field} can't be set");
-            source[field] = pIdx;
+            Take(field, pIdx);
             setBy[field] = pick.Plugin;
             forwarded.RemoveAll(x => x.Field == field);
-            var asToday = FieldCompare.DeepEq(Held(field, pIdx), Held(field, today[field]), 0);
+            var asToday = FieldCompare.DeepEq(built.TryGetValue(field, out var took) ? took : VmadCopy(Held(field, pIdx)), VmadCopy(Held(field, today[field])), 0);
             // the pick replaces today's value: the plugin that brought that value in is named too (none when it is the
             // first version's value)
             if (!asToday && IntroducedAt(i => Held(field, i), today[field]) is var by && by > 0
@@ -2230,6 +2309,8 @@ public static class PatchCommand
         // A quest's topics and scenes and a topic's lines are records of their own: only the record itself goes in here,
         // and WritePatch puts the patch's own topics and lines inside it (0.19.0).
         ClearChildRecords(rec);
+        plan.Notes.AddRange(copies.LeftOut(first.EditorID, rec));
+        var asBuilt = copies.BuiltFrom(source, built);
         var plugins = vs.Select(v => v.Plugin.FileName).ToList();
         Log.Write($"patch: {LogName(first.RecordType, first.EditorID, fk)} built: {forwarded.Count} field(s) forwarded" +
                   (forwarded.Count > 0 ? $" ({string.Join(", ", forwarded.Select(f => $"{f.Field} from {f.From}").Distinct())})" : "") +
@@ -2252,8 +2333,8 @@ public static class PatchCommand
                 Log.Write($"patch: {LogName(first.RecordType, first.EditorID, fk)}: the alias reference check failed, so it is skipped: {e}");
             }
         plan.Records.Add(new(fk, first.RecordType, first.EditorID, rec, forwarded, plugins,
-            source.Where(s => !merged.ContainsKey(s.Key) && !built.ContainsKey(s.Key)).ToDictionary(s => s.Key, s => vs[s.Value].Rec),
-            merged.ToDictionary(m => m.Key, m => m.Value.Select(x => x.Held).ToList())) { Built = new(built), MadeFrom = MadeFromOf(vs, forwarded) });
+            source.Where(s => !merged.ContainsKey(s.Key) && !asBuilt.ContainsKey(s.Key)).ToDictionary(s => s.Key, s => vs[s.Value].Rec),
+            merged.ToDictionary(m => m.Key, m => m.Value.Select(x => x.Held).ToList())) { Built = asBuilt, MadeFrom = MadeFromOf(vs, forwarded) });
     }
 
     /// <summary>List entries in hash buckets: Contains is a bucket lookup plus a deep compare (FieldCompare.DeepEq) on

@@ -32,6 +32,9 @@ public record LostChange(
 
 public record ItmRecord(string Plugin, FormKey FormKey, string RecordType, string? EditorID);
 
+/// <summary>A script property value that a mod's partial quest sets and the game doesn't use (0.38.0, PartialQuest).</summary>
+public record UnusedScriptValue(string Plugin, FormKey FormKey, string? EditorID, UnusedValue Value);
+
 // triage (0.8.0): a field one of the `only` plugins changed on purpose, against the version it was built on (Base: the
 // latest earlier version from one of its own masters, "" when none supplies the field). Values are short texts.
 public record FieldChange(string Plugin, FormKey FormKey, string RecordType, string? EditorID, string Origin, string Base,
@@ -57,10 +60,18 @@ public class Analysis
     // patch (0.13.0): the record type (getter) of each record Run's wantTypes named that a mod overrides.
     public Dictionary<FormKey, Type> WantedTypes { get; } = new();
     public List<ItmRecord> Itms { get; } = new();
+    // 0.38.0: what mods set in a partial quest and the game doesn't use: no change that wins and none that is lost
+    public List<UnusedScriptValue> Unused { get; } = new();
     // (earlier, later) -> "Type EditorID: Field" entries the later mod changed on purpose that the earlier one would undo if moved after it.
     public Dictionary<(string Earlier, string Later), List<string>> ReorderCost { get; } = new();
+    // 0.38.0: (earlier, later) -> a quest both hold script data of, where a partial copy sets values the game doesn't use: what
+    // moving one after the other does to its scripts isn't worked out, so there is no advice to move them.
+    public Dictionary<(string Earlier, string Later), string> NoMoveAdvice { get; } = new();
     public Dictionary<string, int> UnreadableFields { get; } = new();
     public List<string> Errors { get; } = new();
+    // 0.38.0: the lines of Errors that say the rule for partial quests could not be applied: patch and clean, which don't show
+    // Errors, say these (PartialQuest.Say)
+    public List<string> RuleNotApplied { get; } = new();
     // patch (0.36.1): what could hide a lost change in this run, by plugin. Errors says most of it too, but it also lists
     // problems that hide nothing here, and it doesn't name the plugin of a field that can't be read.
     public List<NotCompared> NotCompared { get; } = new();
@@ -570,7 +581,9 @@ public static class Analyzer
             // leave some entries behind, and a reorder-cost key without its position, which stopped the final sort.
             var recLost = new List<LostChange>();
             var recItms = new List<(ItmRecord Itm, ItmFields.Candidate? Stored)>();
+            var recUnused = new List<UnusedScriptValue>();
             var recCost = new List<((string Earlier, string Later) Pair, string Text)>();
+            var recNoMove = new List<((string Earlier, string Later) Pair, string Text)>();
             var recUnreadable = new List<string>();
             var recChanges = new List<FieldChange>();   // only with `only` (triage)
             // 0.36.1: the whole record was skipped, so each mod that changes it is named (official plugins only when
@@ -596,6 +609,8 @@ public static class Analyzer
             }
             var fields = FieldCompare.Fields(recType);
             int n = versions.Count, nf = fields.Length;
+            // 0.38.0: a partial quest's script property values, which the game doesn't use, are no version's value (null: there are none)
+            var quest = PartialQuest.Of(versions, why => { result.Errors.Add(why); result.RuleNotApplied.Add(why); });
 
             // Each version's value per field, and whether it supplies one (partial forms skip fields they leave alone).
             var vals = new object?[n, nf];
@@ -616,7 +631,7 @@ public static class Analyzer
             for (int i = 0; i < n; i++)
                 for (int f = 0; f < nf; f++)
                 {
-                    try { prov[i, f] = FieldCompare.Provides(versions[i].Rec, fields[f], out vals[i, f]); }
+                    try { prov[i, f] = FieldCompare.Provides(quest, i, versions[i].Rec, fields[f], out vals[i, f]); }
                     catch (Exception err) when (Fatal.Recoverable(err))
                     {
                         unsure[i] = true;
@@ -649,6 +664,23 @@ public static class Analyzer
             for (int j = 1; j < n && origin == 0; j++)
                 if (versions[j].Plugin.Mod.ModKey == formKey.ModKey && versions[0].Plugin.Mod.ModKey != formKey.ModKey
                     && LoadOrderSetup.IsBlueprint(versions[j].Plugin.FileName)) origin = j;
+            // the version that field f of version i is judged against (-1: none), as told below
+            int BaseAt(int i, int f, HashSet<ModKey> masters) => BaseIn(i, j => prov[j, f], masters);
+            int BaseIn(int i, Func<int, bool> gives, HashSet<ModKey> masters)
+            {
+                // A version whose master is a BlueprintShips file that loads after it (it overrides a record that file
+                // also overrides, or one that file adds): its author saw that file's value, so it is the base (0.12.0
+                // code review). Of several such masters, the one that loads last.
+                for (int j = n - 1; j > i; j--)
+                    if (gives(j) && LoadOrderSetup.IsBlueprint(versions[j].Plugin.FileName) && masters.Contains(versions[j].Plugin.Mod.ModKey)) return j;
+                if (i < origin) return gives(origin) ? origin : -1;
+                for (int j = i - 1; j >= 0; j--)
+                    if (gives(j) && masters.Contains(versions[j].Plugin.Mod.ModKey)) return j;
+                return -1;
+            }
+            // 0.38.0: what each copy of such a quest changes in its script data, and against which copy, is PartialQuest's answer
+            bool Scripts(int f) => quest is not null && fields[f].Name == PartialQuest.Field;
+            var meant = quest is null ? null : Enumerable.Range(0, n).Select(i => i == origin ? null : quest.Meant(i, gives => BaseIn(i, gives, MastersOf(versions[i].Plugin)))).ToArray();
             // What each version meant to change: fields that differ from the latest earlier value among its own masters
             // (for a version before `origin`, the origin's value; for a version with a BlueprintShips master that loads
             // after it, that master's value).
@@ -663,20 +695,12 @@ public static class Analyzer
                 TriageDetail? detail = null;
                 for (int f = 0; f < nf; f++)
                 {
-                    if (!prov[i, f]) continue;
-                    int b = -1;
-                    // A version whose master is a BlueprintShips file that loads after it (it overrides a record that file
-                    // also overrides, or one that file adds): its author saw that file's value, so it is the base (0.12.0
-                    // code review). Of several such masters, the one that loads last.
-                    for (int j = n - 1; j > i && b < 0; j--)
-                        if (prov[j, f] && LoadOrderSetup.IsBlueprint(versions[j].Plugin.FileName) && masters.Contains(versions[j].Plugin.Mod.ModKey)) b = j;
-                    if (b < 0 && i < origin) { if (prov[origin, f]) b = origin; }
-                    else
-                        for (int j = i - 1; j >= 0 && b < 0; j--)
-                            if (prov[j, f] && masters.Contains(versions[j].Plugin.Mod.ModKey)) b = j;
-                    var baseVal = b >= 0 ? vals[b, f] : null;
+                    if (Scripts(f) ? !quest!.GivesRest(i) : !prov[i, f]) continue;   // a script that an earlier mod adds too is still this copy's change
+                    int b = Scripts(f) ? meant![i]!.Base : BaseAt(i, f, masters);
+                    var baseVal = Scripts(f) ? meant![i]!.Before : b >= 0 ? vals[b, f] : null;
+                    var value = Scripts(f) ? meant![i]!.After : vals[i, f];
                     bool same, failed = false;
-                    try { same = FieldCompare.DeepEq(vals[i, f], baseVal, 0); }
+                    try { same = FieldCompare.DeepEq(value, baseVal, 0); }
                     catch (Exception err) when (Fatal.Recoverable(err)) { same = true; failed = true; unsure[i] = true; Unreadable(versions[i].Rec, fields[f].Name); NotComparedField(f, i, b); }
                     if (!same) intended[i].Add(f);
                     // a field the comparison couldn't read is counted once above and gets no detail (code review 0.17.0)
@@ -690,22 +714,32 @@ public static class Analyzer
                             var r = versions[i].Rec;
                             var d = detail ??= new();
                             List<DetailLine> lines; int hidden;
-                            try { (lines, hidden) = d.Field(fields[f].Name, baseVal, vals[i, f], translations, knownEqual: same); }
+                            try { (lines, hidden) = d.Field(fields[f].Name, baseVal, value, translations, knownEqual: same); }
                             // a failed walk of an equal field (looking for translations only) is not an unreadable field:
                             // the comparison above read it (code review 0.17.0)
                             catch (Exception err) when (Fatal.Recoverable(err)) { (lines, hidden) = (new(), 0); if (!same) Unreadable(r, fields[f].Name); }
                             if (!same || lines.Count + hidden > 0)
                                 recChanges.Add(new(versions[i].Plugin.FileName, formKey, r.Registration.ClassType.Name, SafeText.OneLine(r.EditorID),
                                     versions[origin].Plugin.FileName, b >= 0 ? versions[b].Plugin.FileName : "", fields[f].Name,
-                                    b >= 0 ? FieldCompare.Show(versions[b].Rec, fields[f].Name, 160) : "(not set)", FieldCompare.Show(r, fields[f].Name, 160))
+                                    Scripts(f) && baseVal is not null ? FieldCompare.Show(baseVal, 160) : b >= 0 ? FieldCompare.Show(versions[b].Rec, fields[f].Name, 160) : "(not set)",
+                                    Scripts(f) ? FieldCompare.Show(value, 160) : FieldCompare.Show(r, fields[f].Name, 160))
                                     { Detail = lines, DetailNotShown = hidden, TranslationsOnly = same });
                         }
                     }
                 }
+                // 0.38.0: what a partial quest sets for its scripts' properties changes nothing in the game, but the copy isn't identical
+                bool altered = false;
+                if (quest is not null)
+                {
+                    altered = quest.Altered(meant![i]!);
+                    if (!versions[i].Plugin.Official)
+                        recUnused.AddRange(quest.ChangedUnused(meant[i]!).Select(u => new UnusedScriptValue(versions[i].Plugin.FileName, formKey,
+                            SafeText.OneLine(versions.Select(v => v.Rec.EditorID).LastOrDefault(e => !string.IsNullOrEmpty(e))), u)));
+                }
                 // Parents (cells, worldspaces, topics) must be copied unchanged to hold child records, so they are not ITMs.
                 // A quest is such a parent only when this plugin's copy holds child records (its topics and dialogue lines);
                 // a quest copied with nothing under it is still an ITM (2026-11-16; matches sfmodcheck check's itm rule).
-                if (intended[i].Count == 0 && !unsure[i] && !versions[i].Plugin.Official && versions[i].Rec is not (ICellGetter or IWorldspaceGetter or IDialogTopicGetter)
+                if (intended[i].Count == 0 && !altered && !unsure[i] && !versions[i].Plugin.Official && versions[i].Rec is not (ICellGetter or IWorldspaceGetter or IDialogTopicGetter)
                     && !(versions[i].Rec is IQuestGetter && versions[i].Rec is IMajorRecordGetterEnumerable kids && kids.EnumerateMajorRecords().Any())
                     && !ReadRepair.LostChildren(versions[i].Plugin.Mod, formKey))   // fix 21: its child was left out of the read
                 {
@@ -722,7 +756,7 @@ public static class Analyzer
             if (DebugRecord is not null && DebugRecord.Equals(formKey.ToString(), StringComparison.OrdinalIgnoreCase))
                 for (int i = 0; i < n; i++)
                     Console.Error.WriteLine($"DEBUG {versions[i].Plugin.FileName}: intended=[{string.Join(",", intended[i].Select(f => fields[f].Name))}] " +
-                        string.Join(" ", Enumerable.Range(0, nf).Select(f => $"{fields[f].Name}{(prov[i, f] ? "" : "(none)")}={FieldCompare.Show(versions[i].Rec, fields[f].Name, 40)}")));
+                        string.Join(" ", Enumerable.Range(0, nf).Select(f => $"{fields[f].Name}{(prov[i, f] ? "" : "(none)")}={(Scripts(f) ? FieldCompare.Show(vals[i, f], 40) : FieldCompare.Show(versions[i].Rec, fields[f].Name, 40))}")));
 
             // 0.38.0: a component Mutagen doesn't know is in no field. One that a mod added, changed or dropped (against the version
             // its author saw, as for a field above) is said when the last version has it otherwise. A partial form without one says nothing of it.
@@ -763,6 +797,7 @@ public static class Analyzer
             var lostByPair = new Dictionary<(int Loser, int Winner), List<LostField>>();
             for (int f = 0; f < nf; f++)
             {
+                if (Scripts(f)) continue;   // below
                 int k = -1;
                 for (int j = n - 1; j >= 0 && k < 0; j--) if (prov[j, f]) k = j;
                 if (k < 0) continue;
@@ -778,34 +813,53 @@ public static class Analyzer
                     try { same = FieldCompare.DeepEq(vals[i, f], vals[k, f], 0); }
                     catch (Exception err) when (Fatal.Recoverable(err)) { same = true; Unreadable(versions[i].Rec, fields[f].Name); NotComparedField(f, i, k); }   // counted in Tool limits (0.5.0)
                     if (same) continue;
-                    lostByPair.TryAdd((i, k), new());
-                    // The base game value: the first version that supplies this field (normally the defining plugin).
-                    // A record a BlueprintShips file adds: that file's own value (0.12.0).
-                    int o = 0;
-                    if (origin > 0 && prov[origin, f]) o = origin;
-                    else while (o < n - 1 && !prov[o, f]) o++;
-                    var field = fields[f].Name;
-                    // A part of the value that can't be read while it is described is counted once in Tool limits
-                    // (0.5.1), not dropped silently.
-                    bool partUnreadable = false;
-                    void Mark() => partUnreadable = true;
-                    List<Difference> Safe(Func<List<Difference>> make) { try { return make(); } catch (Exception err) when (Fatal.Recoverable(err)) { Mark(); return new(); } }
-                    var outerMark = Overrides.OnUnreadable;
-                    Overrides.OnUnreadable = Mark;   // also land flags shown as "unreadable" in the values (code review)
-                    try
-                    {
-                        string original;
-                        try { original = Impact.Describe(Misread.Value(null, field, vals[o, f]), Name); } catch (Exception err) when (Fatal.Recoverable(err)) { Mark(); original = "(could not describe)"; }
-                        lostByPair[(i, k)].Add(new(field, intended[k].Contains(f),
-                            FieldCompare.Show(versions[i].Rec, field), FieldCompare.Show(versions[k].Rec, field),
-                            Safe(() => Impact.Differences(field, vals[i, f], vals[k, f], Name, Mark)),
-                            original,
-                            Safe(() => Impact.Changes(field, vals[o, f], vals[i, f], Name, Mark)),
-                            Safe(() => Impact.Changes(field, vals[o, f], vals[k, f], Name, Mark))));
-                    }
-                    finally { Overrides.OnUnreadable = outerMark; }
-                    if (partUnreadable) Unreadable(versions[i].Rec, field);
+                    Lose(f, i, k, intended[k].Contains(f), null);
                 }
+            }
+            // 0.38.0: a quest whose partial copies set script property values: its values and the rest of its script data can each
+            // be lost, and to two different copies
+            for (int i = 0; quest is not null && i < n; i++)
+            {
+                if (meant![i] is not { Any: true } change) continue;
+                foreach (var part in quest.Lost(change))
+                {
+                    var (loser, winner, its) = (versions[i].Plugin, versions[part.Winner].Plugin, meant[part.Winner]);
+                    if (loser.Official && winner.Official && !withOfficial || MastersOf(winner).Contains(loser.Mod.ModKey)) continue;
+                    Lose(Array.FindIndex(fields, x => x.Name == PartialQuest.Field), i, part.Winner, its is not null && (quest.OneSource ? its.Any : part.Values ? its.ChangesValues : its.ChangesRest), part);
+                }
+            }
+            void Lose(int f, int i, int k, bool winnerChanged, LostPart? part)
+            {
+                lostByPair.TryAdd((i, k), new());
+                // The base game value: the first version that supplies this field (normally the defining plugin).
+                // A record a BlueprintShips file adds: that file's own value (0.12.0).
+                int o = 0;
+                if (origin > 0 && prov[origin, f]) o = origin;
+                else while (o < n - 1 && !prov[o, f]) o++;
+                var field = fields[f].Name;
+                var (first, mine, its) = (vals[o, f], vals[i, f], vals[k, f]);
+                if (part is not null)
+                    (first, mine, its) = (quest!.Shown(part, quest.Used(o), quest.Used(o)), quest.Shown(part, meant![i]!.After, quest.Used(o)), quest.Shown(part, quest.InGame, quest.Used(o)));
+                // A part of the value that can't be read while it is described is counted once in Tool limits
+                // (0.5.1), not dropped silently.
+                bool partUnreadable = false;
+                void Mark() => partUnreadable = true;
+                List<Difference> Safe(Func<List<Difference>> make) { try { return make(); } catch (Exception err) when (Fatal.Recoverable(err)) { Mark(); return new(); } }
+                var outerMark = Overrides.OnUnreadable;
+                Overrides.OnUnreadable = Mark;   // also land flags shown as "unreadable" in the values (code review)
+                try
+                {
+                    string original;
+                    try { original = Impact.Describe(Misread.Value(null, field, first), Name); } catch (Exception err) when (Fatal.Recoverable(err)) { Mark(); original = "(could not describe)"; }
+                    lostByPair[(i, k)].Add(new(field, winnerChanged,
+                        part is null ? FieldCompare.Show(versions[i].Rec, field) : FieldCompare.Show(mine, 600), part is null ? FieldCompare.Show(versions[k].Rec, field) : FieldCompare.Show(its, 600),
+                        Safe(() => Impact.Differences(field, mine, its, Name, Mark)),
+                        original,
+                        Safe(() => Impact.Changes(field, first, mine, Name, Mark)),
+                        Safe(() => Impact.Changes(field, first, its, Name, Mark))));
+                }
+                finally { Overrides.OnUnreadable = outerMark; }
+                if (partUnreadable) Unreadable(versions[i].Rec, field);
             }
             // Injected (field priorities make every field critical): the owning plugin holds no version. False when the
             // owner holds a version (of this type or, as the first holder, another one; 0.10.0 code review round 1).
@@ -836,11 +890,18 @@ public static class Analyzer
                 {
                     var (pe, pl) = (versions[e].Plugin, versions[lt].Plugin);
                     if (pe.Official || pl.Official || MastersOf(pl).Contains(pe.Mod.ModKey)) continue;
+                    // 0.38.0: whose script property values such a quest has after a move depends on every copy of it, so there is no advice
+                    if (quest is not null && quest.GivesRest(e) && quest.GivesRest(lt))
+                        recNoMove.Add(((pe.FileName, pl.FileName), $"{SafeText.OneLine(versions[lt].Rec.EditorID ?? versions[e].Rec.EditorID)} [{formKey}]"));
                     for (int f = 0; f < nf; f++)
                     {
-                        if (!intended[lt].Contains(f) || !prov[e, f]) continue;
+                        if (!intended[lt].Contains(f) || !prov[e, f] || Scripts(f)) continue;
                         List<Difference> d;
-                        try { d = Impact.Differences(fields[f].Name, vals[lt, f], vals[e, f], Name); } catch (Exception err) when (Fatal.Recoverable(err)) { d = new() { new("?", false) }; }
+                        try
+                        {
+                            if (fields[f].Name == PartialQuest.Field && PartialQuest.UndoesNothing(versions[e].Rec, versions[lt].Rec)) continue;   // 0.38.0
+                            d = Impact.Differences(fields[f].Name, vals[lt, f], vals[e, f], Name);
+                        } catch (Exception err) when (Fatal.Recoverable(err)) { d = new() { new("?", false) }; }
                         if (d.Count == 0 || d.All(x => x.Minor)) continue;
                         recCost.Add(((pe.FileName, pl.FileName), $"{versions[lt].Rec.Registration.ClassType.Name} {SafeText.OneLine(versions[lt].Rec.EditorID ?? formKey.ToString())}: {fields[f].Name}"));
                     }
@@ -848,6 +909,8 @@ public static class Analyzer
 
             result.Lost.AddRange(recLost);
             allItms.AddRange(recItms);
+            result.Unused.AddRange(recUnused);
+            foreach (var (pair, text) in recNoMove) result.NoMoveAdvice.TryAdd(pair, text);
             // translation-only fields have their own MaxChanges, so they never push a real change out (code review 0.17.0)
             foreach (var ch in recChanges)
                 if ((ch.TranslationsOnly ? result.TranslationChanges : result.Changes.Count - result.TranslationChanges) < Analysis.MaxChanges)
@@ -925,6 +988,8 @@ public static class Analyzer
         result.Lost.Clear(); result.Lost.AddRange(lostInOrder);
         var itms = result.Itms.OrderBy(t => order[t.FormKey]).ToList();
         result.Itms.Clear(); result.Itms.AddRange(itms);
+        var unused = result.Unused.OrderBy(t => order[t.FormKey]).ToList();
+        result.Unused.Clear(); result.Unused.AddRange(unused);
         if (result.Changes.Count > 0)
         {
             var changes = result.Changes.OrderBy(t => order[t.FormKey]).ToList();   // stable: a record's fields keep their order

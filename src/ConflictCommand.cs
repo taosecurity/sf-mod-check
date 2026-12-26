@@ -347,6 +347,7 @@ public static class ConflictCommand
                               BenignPart(analysis) +
                               $"{analysis.Itms.Count} ITMs, {lo.ProblemCounts}" +
                               $"{(analysis.TypeChanges.Count is var tcn and > 0 ? $", {tcn} override{(tcn == 1 ? "" : "s")} that change{(tcn == 1 ? "s" : "")} a record's type" : "")}" +
+                              (analysis.Unused.Count is var un and > 0 ? $", {un} script property value{(un == 1 ? "" : "s")} of partial quests that count{(un == 1 ? "s" : "")} as not used by the game" : "") +
                               MissingAssetsPart(analysis) + ArchiveLimitPart(analysis) +
                               ErrorsPart(analysis) + " " +
                               $"(report: {Path.Combine(outDir, "report.html")}; {sw.Elapsed.TotalSeconds:F0} s)");

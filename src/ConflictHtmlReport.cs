@@ -247,6 +247,16 @@ public static class HtmlReport
             h.Append("</table></div>");
         }
 
+        if (a.Unused.Count > 0)
+        {
+            h.Append($"<h2 id=\"unused\">{HtmlEncode(Report.UnusedHeading)}</h2><p class=\"muted\">{HtmlEncode(Report.UnusedText)}</p>");
+            h.Append("<div class=\"scroll\"><table><tr><th>Plugin</th><th>Quest</th><th>Script property</th><th>Value it sets</th><th>Value that counts instead</th></tr>");
+            foreach (var u in a.Unused)
+                h.Append($"<tr class=\"f\"><td>{HtmlEncode(u.Plugin)}</td><td>{HtmlEncode(u.EditorID ?? "")} <code>{HtmlEncode(u.FormKey.ToString())}</code></td><td>{HtmlEncode($"{u.Value.Script}.{u.Value.Property}")}</td>" +
+                         $"<td class=\"val\">{HtmlEncode(u.Value.Held)}</td><td class=\"val\">{HtmlEncode(u.Value.Used is { } used ? $"{used} (from {u.Value.From})" : u.Value.Without)}</td></tr>");
+            h.Append("</table></div>");
+        }
+
         h.Append("<h2 id=\"load-order\">Load order used</h2><details class=\"pair\"><summary>Show all ").Append(lo.Plugins.Count).Append(" plugins</summary><div><table><tr><th>#</th><th>Plugin</th><th></th><th>Masters</th></tr>");
         foreach (var p in lo.Plugins)
             h.Append($"<tr><td class=\"num\">{p.Index}</td><td>{HtmlEncode(p.FileName)}</td><td>{(p.Official ? $"<span class=\"badge off\">official</span> <span class=\"muted\">{HtmlEncode(LoadOrderSetup.OfficialName(p.FileName) ?? "")}</span>" : "")}</td><td class=\"muted\">{HtmlEncode(string.Join(", ", p.Masters))}</td></tr>");
@@ -343,6 +353,7 @@ public static class HtmlReport
         Item("mod-vs-mod", "Mod changes lost", modVsMod.Select(l => l.FormKey).Distinct().Count()); Pairs(modVsMod); n.Append("</li>");
         if (a.PrioritiesOn) { Item("benign", "Benign differences", a.Benign.Sum(l => l.Fields.Count)); n.Append("</li>"); }
         Item("itm", "ITM records", a.Itms.Count); n.Append("</li>");
+        if (a.Unused.Count > 0) { Item("unused", "Values not used", a.Unused.Count); n.Append("</li>"); }
         Item("load-order", "Load order used", lo.Plugins.Count); n.Append("</li>");
         Item("not-checked", "Not checked"); n.Append("</li>");
         if (a.UnreadableFields.Count > 0 || a.Errors.Count > 0) { Item("tool-limits", "Tool limits hit"); n.Append("</li>"); }

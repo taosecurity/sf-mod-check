@@ -85,6 +85,8 @@ public static class Recommend
             else if (LooksLikePatchFor(winner, loser) && choice.Count > 0)
                 Add(2, $"{winner} looks like a compatibility patch for {loser}, but it is not built on the {loser} you have: they set the same fields to different values" +
                        $"{Example(choice)}. Look for a {winner} version that matches your {loser} (or the other way round). Until then, the game uses {winner}'s values.");
+            else if (move.Unsure && choice.Count + fwd.Count > 0)
+                Add(3, move.Reason);
             else if (move.Reason.Length > 0 && choice.Count + fwd.Count > 0)
                 Add(3, $"Moving {loser} after {winner} would not help: {move.Reason}");
         }
@@ -170,18 +172,22 @@ public static class Recommend
 
     // Can the loser simply load right after the winner? Not if a plugin in between needs it as a master,
     // or if it would undo something the winner (or a plugin it jumps over) changed on purpose.
-    static (bool Ok, string Reason, string Checked) MoveCheck(string loser, string winner, LoadOrderSetup lo, Analysis a)
+    // Unsure (0.38.0): it can't be said for a quest they share, and Reason is the whole sentence.
+    static (bool Ok, string Reason, string Checked, bool Unsure) MoveCheck(string loser, string winner, LoadOrderSetup lo, Analysis a)
     {
         var li = lo.Plugins.FindIndex(p => p.FileName == loser);
         var wi = lo.Plugins.FindIndex(p => p.FileName == winner);
-        if (li < 0 || wi < 0 || li > wi) return (false, "", "");
+        if (li < 0 || wi < 0 || li > wi) return (false, "", "", false);
         var jumped = lo.Plugins.Skip(li + 1).Take(wi - li).ToList();
         var dependent = jumped.FirstOrDefault(p => p.Masters.Contains(loser, StringComparer.OrdinalIgnoreCase));
-        if (dependent is not null) return (false, $"{dependent.FileName} needs {loser} as a master, so it would have to move too.", "");
+        if (dependent is not null) return (false, $"{dependent.FileName} needs {loser} as a master, so it would have to move too.", "", false);
         var cost = jumped.SelectMany(p => a.ReorderCost.GetValueOrDefault((loser, p.FileName)) ?? new()).ToList();
         if (cost.Count > 0)
-            return (false, $"{loser} would then undo {cost.Count} change{S(cost.Count)} that {winner}{(jumped.Count > 1 ? " or the plugins it would jump over" : "")} made on purpose (for example, {cost[0]}).", "");
-        return (true, "", jumped.Count > 1 ? $"{winner} or the {jumped.Count - 1} plugin{S(jumped.Count - 1)} in between" : winner);
+            return (false, $"{loser} would then undo {cost.Count} change{S(cost.Count)} that {winner}{(jumped.Count > 1 ? " or the plugins it would jump over" : "")} made on purpose (for example, {cost[0]}).", "", false);
+        if (jumped.FirstOrDefault(p => a.NoMoveAdvice.ContainsKey((loser, p.FileName))) is { } other)
+            return (false, $"There is no advice on moving {loser} after {winner}: {loser} and {other.FileName} both hold a copy that counts for the script data of quest {a.NoMoveAdvice[(loser, other.FileName)]}, and a partial copy of that quest " +
+                           "sets script property values. Which values the quest's scripts would have after the move isn't certain.", "", true);
+        return (true, "", jumped.Count > 1 ? $"{winner} or the {jumped.Count - 1} plugin{S(jumped.Count - 1)} in between" : winner, false);
     }
 
     // "CooldownUniquePatch.esm" vs "uniquePOInames.esm": a patch whose name shares a word with the mod it lost to.

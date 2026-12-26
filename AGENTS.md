@@ -27,7 +27,10 @@ that leaves exit code 0, `topic-group-shared` (a group header with lines of its 
 line). Since 0.37.0 `script-property` compares the values a record gives its scripts' properties with the compiled
 scripts: a value of the wrong type is an ERROR (a WARNING when the script doesn't use the property), so a plugin that
 was OK in 0.36.1 can FAIL; a value for a property the script doesn't have and an unfilled Mandatory property are
-WARNINGs, and a script that couldn't be read is a NOTE. It is a command-line cousin of part of
+WARNINGs, and a script that couldn't be read is a NOTE. Since 0.38.0 `partial-quest-property` (a WARNING, exit code 0)
+names the script property values (at most ten, then "and <n> more") that a partial copy of a quest sets and that count as
+not used by the game (README, "Traps", "Partial forms": what was tested in the game and what is reasoning). It reads only the
+plugin's masters, so `find` with a whole load order can name another value for the same property. It is a command-line cousin of part of
 xEdit's "Check for Errors".
 
 Use it when someone has made or changed a mod and wants to know whether the plugin is sound before they play it or
@@ -803,7 +806,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     The input is one plugin or one archive (an archive with several plugins gets one summary per plugin, in load
     order); masters are found as for `find --plugin` (`--masters-dir`, then `--data`). It prints the masters, the
     records per type (new, overrides, deleted overrides), the ITMs (overrides identical to the master's version), the
-    top-level fields its overrides change with the master's value and the plugin's (`<FormKey> <EditorID>: 5 -> 50`),
+    top-level fields its overrides change with the master's value and the plugin's (`<FormKey> <EditorID>: 5 -> 50`), the
+    script property values of its partial quests that count as not used by the game (0.38.0; `unusedScriptProperties`: `count`, `examples`),
     the cells it touches per worldspace and in the interiors, and its placed references by the record type of their
     base. `--max <n>` caps the examples per type and per field (default 5) and the cells per worldspace (default 20 in
     the text; 0 = all; `--json` lists every cell). It refuses `--plugin`, `--plugins`, `--mo2`, `--profile` and
@@ -1148,7 +1152,13 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   `fieldsFrom` (the plugins). Since 0.36.0 `heldInPart` [{`field`, `plugin`, `leavesOut`, `heldBy`}] (text: `held in part:`)
   names a field a partial form holds only part of (a model's light layer without its mesh; since 0.36.1 also
   a weather's cloud layers that are all disabled, or a package's idle timer of 0, in the earlier copy); it is there only when needed,
-  and `--full` says `(left out by the partial form in <plugin>; <plugin>'s copy has it)` in place of each missing part. With `--plugin` and no record (0.16.1), the text lists every record (at most `--max`), then
+  and `--full` says `(left out by the partial form in <plugin>; <plugin>'s copy has it)` in place of each missing part.
+  Since 0.38.0 `unusedScriptProperties` [{`plugin`, `script`, `property`, `value`, `gameUses`, `gameUsesFrom`}] (text:
+  `not used by the game:`) lists the script property values of a partial quest that count as not used by the game (README, "Traps");
+  every other key has the value it does use. `gameUses` and `gameUsesFrom` are null when the last
+  full copy doesn't set the property (the script's own default stays) or a later copy leaves the script out. With `--versions` each version has its own list, and `noChanges` is `unused` when the
+  copy changes nothing else. `refs` has `onlyInUnusedScriptProperties`, the number of quests left out because only such a
+  value points at the record. All three are there only when there are any. With `--plugin` and no record (0.16.1), the text lists every record (at most `--max`), then
   `... and n more records (...)` when some were left out, then `<plugin> holds n records: n new, n overrides; by
   type: ...`, then `RESULT: FOUND n record(s) in <plugin>[, n listed] (n s)`; the JSON adds `plugin`, `total`,
   `listed` and `byType`, and `query` is null. Exit codes: 0 = found, 1 = not found (or a plugin with no records of
@@ -1242,7 +1252,9 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   keeps its own note and its own "Not built" reason, because each plugin's copy lists only its own navmeshes.
   A mod with a BlueprintShips master gets a `loadOrderProblems` line but is still loaded and compared, judged
   against that master's version; `triage` reports that line as a load-order note, not as "left out". A patch whose
-  copied values point into a BlueprintShips file gets it as a master and says so in the report's Notes.
+  copied values point into a BlueprintShips file gets it as a master and says so in the report's Notes. Since 0.38.0
+  `patch` leaves the script property values of a partial quest out, because they count as not used by the game; for each
+  partial copy the Notes name up to five, then "and <n> more".
 - **conflict output:** a report folder (`--out`, default `sf-mod-check-conflict`) with `report.html` (to read),
   `report.md` and `conflicts.json` (for scripts: `lost`, `itms`, `loadOrderProblems`, `recordsNotRead`, `typeChanges`, `Errors`, and
   since 0.6.0 `assetsChecked` (false with `--no-assets`), `archivesRead`, `inheritedAssetUses` (missing-path uses
@@ -1253,7 +1265,11 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   `unreadableArchives` (`archive`, `why`), `archiveCounts` (`gnrl`, `dx10`, `slots`; null if not counted) and
   `archiveLimitWarnings`, and since 0.10.0, unless `--no-priorities` is given, a `priority` on each `lost` entry and
   field (`normal` or `critical`), `benign` (entries shaped like `lost`, each field's `priority` `benign` or `ignore`)
-  and `fieldPriorities` (`source`, `criticalEntries`, `benignEntries`)). On
+  and `fieldPriorities` (`source`, `criticalEntries`, `benignEntries`), and since 0.38.0, only when there are any,
+  `unusedScriptProperties` (each with `Plugin`, `formKey`, `EditorID`, `script`, `property`, `value`, `gameUses`,
+  `gameUsesFrom`: a value in a partial quest that counts as not used by the game, so neither lost nor winning; such a quest's script data can
+  be in two `lost` entries of one loser, its property values lost to one plugin and the rest to another; the RESULT line adds
+  ", <n> script property value(s) of partial quests that count(s) as not used by the game")). On
   stdout a summary line and always one last line `RESULT: OK, <n> lost-change entries (...), <n> ITMs, <n> load-order
   problems (report: <path>; <seconds> s)` (with field priorities on, ", <n> benign entries shown apart" and, when
   there are any, " (<c> critical lost-change entries)" come right after the lost-change part; with ", <n> overrides that change a record's type", ", <n> missing assets

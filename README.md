@@ -202,7 +202,7 @@ Coming from sfmodcheck 0.7.0 or older: the package has a new name, so remove the
 - **ITM ("identical to master"):** a record a plugin copies without changing anything. It can undo other mods'
   changes, so it is best removed.
 - **Partial form:** a Starfield override that carries only the fields it changes. The game takes the other fields
-  from earlier plugins.
+  from earlier plugins. It doesn't use everything a partial form carries: see "Partial forms" under [Traps](#traps-wrong-answers-with-no-error).
 - **Navmesh:** the invisible map of a cell's floor that tells characters where they can walk.
 - **Papyrus:** Starfield's scripting language. Scripts are written as `.psc` source files and compiled into `.pex`
   files that the game runs.
@@ -344,6 +344,16 @@ can bring the change back, so there is nothing to choose). Each conflict gets a 
 look for, or a small local patch. [`sf-mod-check patch`](#build-a-conflict-patch-sf-mod-check-patch) builds that
 patch for you (0.9.0); the report also gives the steps for xEdit and a prompt you can give to an AI coding assistant.
 `conflict` only reads plugins: it never changes one, and it never changes your load order.
+
+**Values that count as not used by the game** (0.38.0): a script property value in a partial copy of a quest (Traps,
+["Partial forms"](#traps-wrong-answers-with-no-error), says what was tested) counts neither as a change that wins nor as a lost change. When a mod sets one, the report
+lists it under "Script property values that count as not used by the game" with the value that counts instead, the RESULT
+line adds `, 1 script property value of partial quests that counts as not used by the game`, and conflicts.json has it in
+`unusedScriptProperties`.
+What such a quest's copies change is told apart: a script property value is lost to the last full copy, anything else in
+the script data to the last copy that holds any, so one mod can lose a part to each of two plugins. The report gives no
+advice on moving one plugin after another when both hold a copy that counts for the script data of such a quest, and says so: which values the
+quest's scripts would have after the move isn't certain.
 
 **The load order it uses** is the game's: `Starfield.esm` and Bethesda's other files first, then your Plugins.txt
 order (each plugin after its masters), then the official `BlueprintShips-*.esm` files (Bethesda's ship blueprints)
@@ -562,7 +572,10 @@ The report lists each patched record and what came from where, for example:
 How it builds each record:
 
 1. It starts from the record as the game uses it today: each field from the last plugin that has it (a Starfield
-   partial form only carries the fields it changes, so the others come from the plugins before it).
+   partial form only carries the fields it changes, so the others come from the plugins before it). Since 0.38.0 a
+   script property value in a partial quest is left out, because it counts as not used by the game
+   ([Traps](#traps-wrong-answers-with-no-error)). For each partial copy of a quest in the patch, the report's Notes name up to five
+   such values with what the game has without the patch, then the number of the others.
 2. It copies each **Forwardable** field forward from the plugin that lost it. The winner didn't change that field, so
    nothing the winner meant is undone.
    - **Lists** (keywords, a location's references, a companion's reactions) are merged entry by entry instead. Each
@@ -1260,6 +1273,11 @@ the heading names the plugins those values came from (`--json`: `winnerPartial` 
 Since 0.36.0 a `held in part:` line names a field that a partial form holds only part of, such as a model's light layer
 without its mesh, and `--full` marks the missing parts: `File: (left out by the partial form in MyPatch.esm; MyMod.esm's
 copy has it)` (`--json`: `heldInPart`, only when there is one).
+Since 0.38.0 a `not used by the game:` line names each script property value in a partial quest that sf-mod-check counts
+as not used, when it differs from the one that counts instead (Traps, ["Partial forms"](#traps-wrong-answers-with-no-error)), and the fields and `--full` have the one that counts. `--versions` puts the
+line under the copy that holds the value (`no changes the game uses` when the copy changes nothing else). `--refs` leaves
+out a quest that points at the record only in such a value, and says how many it left out. In `--json` they are
+`unusedScriptProperties` and, in `refs`, `onlyInUnusedScriptProperties`, only when there are any.
 
 Exit codes: 0 found, 1 not found (with `--plugin` and no record: the plugin holds no records, or none of that
 `--type`), 2 couldn't run (a bad option, no load order, a missing folder or master). An EditorID search reads every
@@ -1877,7 +1895,9 @@ archive) and its masters and changes nothing.
     has no record of the same type, or can't be compared, are counted separately;
   - the **changed fields**: for the overrides that differ from the master's version, each top-level field and how many
     overrides change it, with examples written as `<FormKey> <EditorID>: <master value> -> <plugin value>` (a value is cut
-    to 120 characters). A partial form's empty fields aren't counted. A field Mutagen doesn't know, such as a spell's
+    to 120 characters). A partial form's empty fields aren't counted. Since 0.38.0 the script property values of partial
+    quests aren't either, because sf-mod-check counts them as not used by the game (Traps, ["Partial forms"](#traps-wrong-answers-with-no-error)): they are listed under
+    `Not used by the game` (`--json`: `unusedScriptProperties`, only when there are any). A field Mutagen doesn't know, such as a spell's
     MDOB, is listed by its four letters with its bytes as hex (since 0.37.0 the size and the first bytes that differ when it is longer than 64 bytes), and only when nothing else in the record changed (0.36.1);
   - the **cells touched**: each worldspace, and the interiors, with the cells the plugin has a record in or a record
     under, and how many records are in each; and the **placed references** there (new, overrides, deleted overrides), counted
@@ -3439,6 +3459,12 @@ Each finding names its check in brackets.
   never calls through it (it may still pass the cast to a function), and a NOTE naming the quests whose scripts
   couldn't be found or read. It reads the compiled scripts from the same places as the assets check, so `--no-assets`
   skips it. `release` and `triage` run it too.
+- **partial quests** (0.38.0, rule `partial-quest-property`): a WARNING for each partial copy of a quest that sets a
+  script property to another value than the one that counts. It names the script, the property, the value and what the
+  game has instead, for at most ten values, then the number of the others. `check` reads only the plugin and its masters,
+  so with a whole load order `find` can name another value: that of a full copy in a plugin that isn't a master. What was tested in the game, and what wasn't, is under [Traps](#traps-wrong-answers-with-no-error). A partial quest that
+  changes no script property gets none. For Bethesda's own plugins they go to the log only. `release` and `triage` run
+  it too.
 - **script properties** (0.37.0, rule `script-property`): the values a record gives its scripts' properties, compared
   with the compiled scripts and their parents. It covers attached scripts, fragment scripts and a quest's alias scripts.
   - ERROR: a value that doesn't fit the property's type, such as a global in a Keyword property, a quest alias the quest
@@ -3561,6 +3587,7 @@ What each check's findings mean and how to fix them. These are the same lines sf
 - **quest-stage-missing**: A script sets a quest stage the quest doesn't have, so the call does nothing. CK: add the stage on the quest's Quest Stages tab, or fix the number in the script (or in the script property the record sets) and compile it again.
 - **quest-fragment-cast**: A quest's stage fragment casts the quest to a script the quest doesn't have, so the cast gives None and the calls through it fail. This happens when a fragment script made for one quest is used on another. CK: open the quest's Scripts tab and add the script the fragment expects, or give the quest its own fragments that use the script it has, and compile them. A WARNING means the fragment tests the cast first or never calls through it. A NOTE names quests that weren't checked because a script couldn't be found or read.
 - **script-property**: A record gives its script a value the script can't use, or leaves out one it needs. The compiled script (.pex) decides, so first make sure it is the current one. CK: open the record, select the script and click Properties, then fill the property again with the right kind of form (an alias must exist in the quest). xEdit: a value for a property the script no longer has can be removed from the script's entry in the record's VMAD. An ERROR means the script uses a property that stays empty. A Mandatory property with no value is empty (None, 0 or False) in the game. A NOTE names records that weren't fully checked because a script couldn't be found or read.
+- **partial-quest-property**: A partial copy of a quest (record flag 0x4000) sets a script property, and sf-mod-check counts that value as not used by the game: the script gets the value of the earlier full copy, or its own default. README (Traps, "Partial forms") says what of this was tested in the game. Set the value from a script, or ship a full copy of the quest (every field, without the partial form flag). A full copy also replaces what plugins loaded before it change in the quest.
 - **topic-info-list**: A topic's list of lines names lines that sit under another topic. This happens when a tool or script copies a topic and keeps the original's list. Every topic in Starfield.esm lists only its own lines. If a tool wrote the plugin, make it write each topic's own list. xEdit: make the DIAL's TIFL entries the INFOs under it, in their order.
 - **topic-group-shared**: The header of a dialogue group has lines of its own but still links a master's shared line, usually because it was copied from a header that plays another character's lines. The game may play those lines instead (not proven). xEdit: remove the INFO's DNAM. Ignore this if you meant the group to use the shared line.
 - **scene-phase-missing**: A dialogue line starts a scene at a part (phase) name the scene doesn't have (letter case aside), so the jump goes to the wrong place. CK: open the topic info and pick the scene's real phase in its Start Scene phase field, or rename the scene's phase to match. xEdit: set the INFO's TPLS (phase name) to the name of one of the scene's phases, spaces included.
@@ -3627,6 +3654,23 @@ What the run prints on stderr (unless `--quiet`), and writes to the log:
   records. sf-mod-check sees this only when an ID lands past a master list or past the plugin's own range.
 - **Partial forms** (record flag 0x4000) hold only some fields on purpose; the scenes check uses the last full version
   of a quest for that reason.
+  - **A partial quest's script property values count as not used by the game** (0.38.0). sf-mod-check takes the properties
+    of a script attached to the quest itself from the newest earlier copy that isn't partial. When that copy doesn't set
+    a property, the script's own default stays. Everything else in the quest's script data, such as a script it adds,
+    comes from the partial copy, as before. Up to 0.37.1 the partial copy's values counted too. Only what compares or
+    shows one copy as it is stored still reads them: `diff`, `find --layout` and `--raw-diff`, and `check`'s
+    `script-property` rule.
+  - **What was tested in the game**, on 2026-12-25, with two builds of one mod that differed in one quest record only: both
+    set one whole-number property of the quest's script to 2. No earlier copy of the quest sets that property, and the
+    script's own default is 10. With a partial copy of the quest the script read 10, and with a full copy it read 2. So
+    the partial copy's value was not used, and the script's default stayed. That is one quest, one property and one
+    version of the game, at the start of a new game.
+  - **What is reasoning from that test, not tested:** that the same goes for properties of other types, and that a
+    property which an earlier full copy sets has that copy's value.
+  - **Not tested:** a property that a partial copy leaves out (it counts as keeping the earlier value); the rest of a
+    partial quest (stages, objectives, aliases, name, flags, which scripts it adds, and the properties of its fragment
+    script and its aliases' scripts); partial cells and topics, and every other partial form. There the partial copy's
+    value counts, as before.
 - **Mutagen's link-type lists are incomplete** for Starfield (0.54.4 and 0.55.0), so "wrong
   type" also accepts any type the official masters themselves use in the same field (`data\link-types-seen.txt`), their
   own odd values included: two official recipes make a placed reference, so a mod's recipe may too. A part that several
@@ -3728,6 +3772,7 @@ Things found and left alone, because they need an unusual file or setup and no w
 - The output guard of `--out`, `--json` and `--log` compares paths without letter case on every system, so on Linux it can refuse an output named like an input in other case. It is too careful, never unsafe. Two folders whose names differ only in letter case exist only on a case-sensitive file system, where the game doesn't run; the guard doesn't look for them.
 - A FormID past the master list is read as the plugin's own record, as xEdit and Mutagen read it. How the game handles it is not proven, so `check` gives a WARNING. `diff`'s record comparison, `edit`'s proof, NAVI traversals, `conflict`, `find` and `cell` don't treat such a record specially. Since 0.36.0 `diff`'s list of moved persistent references and `release --moved-since` do read it as the plugin's own.
 - How the game merges the repeated fields of a partial form (flag 0x4000) is not proven. `triage` lays the n-th field of a type in the partial copy over the n-th of that type in the mod's base copy.
+- Which fields of a partial form the game uses is hardly tested: Traps, ["Partial forms"](#traps-wrong-answers-with-no-error), says which one case was, and what sf-mod-check takes from it. For every other field it takes the partial copy's value, and that is not proven.
 - The `.rar` test uses a zip with a `.rar` name; no real `.rar` file is tested.
 - `release --profile creations` reads the format of `.wem` files in a console archive only. `.bnk` sound banks there are logged, not checked, because which bank formats a console can't play isn't proven.
 - `edit --drop-master` tests a field's unread values together. When one of them sits in bytes Mutagen reads as a number, a second one in the same field that sits in bytes Mutagen skips isn't counted. No real plugin with such a field is known.

@@ -164,6 +164,7 @@ public static class StageEffects
         readonly Func<IFormLinkGetter, string> link;
         readonly Func<string, (PexFile? Pex, string? Problem)> scripts;
         readonly IQuestGetter? quest;
+        readonly IQuestAdapterGetter? data;   // the quest's script data, without the values of a partial copy that the game doesn't use (0.38.0)
         readonly IReadOnlyList<IQuestGetter> copies;
         readonly Dictionary<PexObject, HashSet<string>> written = new();
 
@@ -173,6 +174,8 @@ public static class StageEffects
             scripts = s.Scripts ?? (_ => (null, "scripts weren't looked up"));
             copies = s.Copies.Select(c => c.Rec).OfType<IQuestGetter>().ToList();
             quest = s.Copies.Where(c => c.Plugin.FileName == info.ScriptsFrom).Select(c => c.Rec).OfType<IQuestGetter>().LastOrDefault();
+            var all = s.Copies.Select(c => c.Rec).ToList();
+            data = quest != null && Conflict.PartialQuest.Of(s.Copies, Conflict.PartialQuest.Say) is { } used ? used.Used(all.FindLastIndex(c => ReferenceEquals(c, quest))) : quest?.VirtualMachineAdapter;
         }
 
         public void Read(FragmentInfo f, StageEffectsStage stage, EffectWhen when)
@@ -392,7 +395,7 @@ public static class StageEffects
         /// <summary>The record's entry for a script of the type: the entry itself, or one whose script extends it.</summary>
         IScriptEntryGetter? Entry(string type)
         {
-            if (quest?.VirtualMachineAdapter is not { } vm) return null;
+            if (data is not { } vm) return null;
             var all = vm.Scripts.ToList();
             if (vm.Script is { } main) all.Insert(0, main);
             bool Is(string? n) => n != null && n.Trim().Equals(type, NoCase);

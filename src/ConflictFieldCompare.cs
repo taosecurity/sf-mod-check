@@ -75,6 +75,19 @@ public static class FieldCompare
         return !(IsPartial(r) && (IsEmpty(value) || !IsHeld(r, p)));
     }
 
+    /// <summary>The same for copy i of a record whose copies are known (0.38.0). A partial quest's script property values are
+    /// not among them, because the game doesn't use them (PartialQuest). quest: PartialQuest.Of, null for every record without such values.</summary>
+    public static bool Provides(PartialQuest? quest, int i, IMajorRecordGetter r, PropertyInfo p, out object? value)
+    {
+        if (quest is null || p.Name != PartialQuest.Field) return Provides(r, p, out value);
+        value = quest.Used(i);
+        return quest.Provides(i);
+    }
+
+    /// <summary>Get, for copy i of a record whose copies are known (0.38.0, as Provides above).</summary>
+    public static object? Get(PartialQuest? quest, int i, PropertyInfo p, IMajorRecordGetter rec) =>
+        quest is null || p.Name != PartialQuest.Field ? Get(p, rec) : quest.Used(i);
+
     /// <summary>Whether the plugin's own copy of the record holds the subrecord a field is read from (0.36.0). Mutagen gives
     /// some fields a value even when the file doesn't hold them (a size of zeros, a light's field of view of 90, an empty
     /// description, a topic's priority of 50), so the value can't tell. Its reader keeps what it found of
@@ -210,13 +223,18 @@ public static class FieldCompare
         p.Name is "StaticRegistration" or "Registration"
         || (p.Name == "Flags" && t.Name.Contains("CellGrid"));
 
+    internal static string Show(object? value, int max)
+    {
+        var s = Dump(value).Replace("\n", " ").Replace("|", "/");
+        return s.Length > max ? s[..max] + "…" : s;
+    }
+
     public static string Show(IMajorRecordGetter rec, string field, int max = 600)
     {
         try
         {
             var p = rec.GetType().GetProperty(field);
-            var s = p is null ? "?" : Dump(Misread.Value(null, field, Get(p, rec))).Replace("\n", " ").Replace("|", "/");
-            return s.Length > max ? s[..max] + "…" : s;
+            return Show(p is null ? "?" : Misread.Value(null, field, Get(p, rec)), max);
         }
         catch (Exception e) when (Fatal.Recoverable(e)) { SfModCheck.Overrides.OnUnreadable?.Invoke(); return $"(unreadable: {e.GetType().Name})"; }
     }

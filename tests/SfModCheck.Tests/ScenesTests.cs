@@ -265,7 +265,7 @@ public class ScenesTests
         /// <summary>ScBase.esm's setter table (no scripts, so none to read), changed by change if given.</summary>
         public Func<ModKey, StagePlugin?> Plugins(Action<QuestStages.State>? change = null)
         {
-            var st = QuestStages.Setters(BaseMod!, _ => (null, "not found"), r => r.EditorID ?? r.FormKey.ToString());
+            var st = QuestStages.Setters(BaseMod!, _ => (null, "not found"), r => r.EditorID ?? r.FormKey.ToString(), _ => [], Assert.Fail);
             change?.Invoke(st);
             var pl = new StagePlugin(BaseMod!, st);
             return m => m == BaseMod!.ModKey ? pl : null;

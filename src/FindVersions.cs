@@ -28,11 +28,14 @@ public sealed class VersionInfo
     public string? Role;
     /// <summary>The latest earlier copy among this copy's masters (record level), or null.</summary>
     public string? BuiltOn;
-    /// <summary>"official", "parent" or "identical" when the copy changes nothing; null otherwise.</summary>
+    /// <summary>"official", "parent" or "identical" when the copy changes nothing; "unused" when it changes only what the
+    /// game doesn't use (0.38.0, PartialQuest); null otherwise.</summary>
     public string? NoChanges;
     public List<VersionChange> Changes = new();
     public int NotShown;
     public List<string> Unreadable = new();
+    /// <summary>(0.38.0) The script property values this copy, a partial quest, sets and the game doesn't use.</summary>
+    public List<UnusedValue> Unused = new();
     /// <summary>Earlier mod copies that changed something and whose plugin isn't among this copy's masters.</summary>
     public List<string> MissingMasters = new();
 }
@@ -107,6 +110,7 @@ public static class RecordVersions
 
         var fields = FieldCompare.Fields(recType);
         int nf = fields.Length;
+        var quest = PartialQuest.Of(versions, PartialQuest.Say);   // 0.38.0, as conflict has it
         var vals = new object?[n, nf];
         var prov = new bool[n, nf];
         var unreadable = new HashSet<int>[n];
@@ -115,11 +119,21 @@ public static class RecordVersions
             unreadable[i] = new();
             for (int f = 0; f < nf; f++)
             {
-                try { prov[i, f] = FieldCompare.Provides(versions[i].Rec, fields[f], out vals[i, f]); }
+                try { prov[i, f] = FieldCompare.Provides(quest, i, versions[i].Rec, fields[f], out vals[i, f]); }
                 catch (Exception e) when (Fatal.Recoverable(e)) { unreadable[i].Add(f); infos[i].Unreadable.Add($"{fields[f].Name} (couldn't be compared: {e.GetType().Name})"); }
             }
         }
 
+        int BaseAt(int i, int f, HashSet<ModKey> masters) => BaseIn(i, j => prov[j, f], masters);
+        int BaseIn(int i, Func<int, bool> gives, HashSet<ModKey> masters)   // the base loop as conflict has it
+        {
+            for (int j = n - 1; j > i; j--)
+                if (gives(j) && LoadOrderSetup.IsBlueprint(versions[j].Plugin.FileName) && masters.Contains(versions[j].Plugin.Mod.ModKey)) return j;
+            if (i < origin) return gives(origin) ? origin : -1;
+            for (int j = i - 1; j >= 0; j--)
+                if (gives(j) && masters.Contains(versions[j].Plugin.Mod.ModKey)) return j;
+            return -1;
+        }
         var changed = new bool[n];   // the copy changed some field on purpose (not only translations)
         for (int i = 0; i < n; i++)
         {
@@ -136,33 +150,31 @@ public static class RecordVersions
             infos[i].BuiltOn = rb >= 0 ? versions[rb].Plugin.FileName : null;
 
             var detail = new TriageDetail { WholeValues = true, Limit = all ? int.MaxValue : TriageDetail.MaxPerRecord };   // Lines and Json cut the values
+            var meant = quest?.Meant(i, gives => BaseIn(i, gives, masters));   // 0.38.0: what the copy changes in such a quest's script data
             for (int f = 0; f < nf; f++)
             {
-                if (!prov[i, f] || unreadable[i].Contains(f)) continue;
-                // the base loop as conflict has it
-                int b = -1;
-                for (int j = n - 1; j > i && b < 0; j--)
-                    if (prov[j, f] && LoadOrderSetup.IsBlueprint(versions[j].Plugin.FileName) && masters.Contains(versions[j].Plugin.Mod.ModKey)) b = j;
-                if (b < 0 && i < origin) { if (prov[origin, f]) b = origin; }
-                else
-                    for (int j = i - 1; j >= 0 && b < 0; j--)
-                        if (prov[j, f] && masters.Contains(versions[j].Plugin.Mod.ModKey)) b = j;
-                var baseVal = b >= 0 ? vals[b, f] : null;
+                var script = fields[f].Name == PartialQuest.Field ? meant : null;
+                if (!(script != null ? quest!.GivesRest(i) : prov[i, f]) || unreadable[i].Contains(f)) continue;
+                int b = script?.Base ?? BaseAt(i, f, masters);
+                var baseVal = script != null ? script.Before : b >= 0 ? vals[b, f] : null;
+                var value = script != null ? script.After : vals[i, f];
                 bool same;
-                try { same = FieldCompare.DeepEq(vals[i, f], baseVal, 0); }
+                try { same = FieldCompare.DeepEq(value, baseVal, 0); }
                 catch (Exception e) when (Fatal.Recoverable(e)) { infos[i].Unreadable.Add($"{fields[f].Name} (couldn't be compared: {e.GetType().Name})"); continue; }
                 if (!same) changed[i] = true;
                 var translations = b >= 0 ? TriageDetail.TranslationKind(Localized(versions[b].Plugin), Localized(versions[i].Plugin)) : null;
                 if (same && translations is null) continue;
                 List<DetailLine> lines;
-                try { (lines, _) = detail.Field(fields[f].Name, baseVal, vals[i, f], translations, knownEqual: same); }
+                try { (lines, _) = detail.Field(fields[f].Name, baseVal, value, translations, knownEqual: same); }
                 catch (Exception e) when (Fatal.Recoverable(e))
                 {
                     if (!same) infos[i].Unreadable.Add($"{fields[f].Name} (couldn't be compared: {e.GetType().Name})");
                     continue;
                 }
                 var basePlugin = b >= 0 ? versions[b].Plugin.FileName : "";
-                foreach (var l in lines) infos[i].Changes.Add(new(fields[f].Name, l.Path, l.Kind, l.Before, l.After, basePlugin) { Note = l.Note });
+                var valuesPlugin = script is { ValuesBase: >= 0 and var vb } ? versions[vb].Plugin.FileName : basePlugin;   // the copy the script property values came from
+                foreach (var l in lines)
+                    infos[i].Changes.Add(new(fields[f].Name, l.Path, l.Kind, l.Before, l.After, PartialQuest.IsValuePath(l.Path) ? valuesPlugin : basePlugin) { Note = l.Note });
             }
             infos[i].NotShown = detail.NotShown;
             if (stored?.GetValueOrDefault(versions[i].Rec) is { } st)
@@ -173,12 +185,14 @@ public static class RecordVersions
                 infos[i].Changes.AddRange(st.Fields.Select(f => (f.Sig, Line: ItmFields.Line(f)))
                     .Select(f => new VersionChange(f.Sig, f.Line.Path, f.Line.Kind, f.Line.Before, f.Line.After, infos[i].BuiltOn ?? "")));
             }
+            if (meant != null) infos[i].Unused.AddRange(quest!.ChangedUnused(meant));
             if (infos[i].Changes.Count + infos[i].NotShown == 0 && infos[i].Unreadable.Count == 0)
             {
                 var r = versions[i].Rec;
                 // conflict's ITM rule: official copies, and parents that hold child records, aren't called identical copies
                 // (0.35.0 code review round 3: a quest whose child record was left out of the read too, fix 21)
                 infos[i].NoChanges = versions[i].Plugin.Official ? "official"
+                    : meant != null && quest!.Altered(meant) ? "unused"   // 0.38.0; a parent of child records too, because its own fields do hold a change
                     : r is ICellGetter or IWorldspaceGetter or IDialogTopicGetter
                       || (r is IQuestGetter && r is IMajorRecordGetterEnumerable kids && kids.EnumerateMajorRecords().Any())
                       || ReadRepair.LostChildren(versions[i].Plugin.Mod, r.FormKey) ? "parent"
@@ -244,12 +258,14 @@ public static class RecordVersions
                     "official" => "no changes",
                     "parent" => "no changes to its own fields (it holds child records)",
                     "identical" => "no changes (an identical copy)",
+                    "unused" => "no changes the game uses",
                     _ => count == 0 ? "no changes it could compare" : $"{count} change{(count == 1 ? "" : "s")}",
                 };
             }
             o.Add(head + what);
             foreach (var c in v.Changes) o.Add("         " + ChangeText(c, v.BuiltOn, cut));
             if (v.NotShown > 0) o.Add($"         ... and {v.NotShown} more change{(v.NotShown == 1 ? "" : "s")} not shown ({cut.Shows} them all)");
+            foreach (var u in v.Unused) o.Add($"         not used by the game: {u.Holds} (a script property value of a partial quest; {u.Instead})");
             foreach (var u in v.Unreadable) o.Add($"         {SafeText.OneLine(u)}");
             foreach (var m in v.MissingMasters)
                 o.Add($"         note: {v.Plugin} doesn't have {m} as a master, so it may undo {m}'s changes (sf-mod-check conflict says which)");
@@ -280,6 +296,8 @@ public static class RecordVersions
             ["missingMasters"] = new JsonArray(v.MissingMasters.Select(m => (JsonNode)m).ToArray()),
         };
         if (typesDiffer) o["typesDiffer"] = true;
+        if (v.Unused.Count > 0)   // 0.38.0: only when there is one
+            o["unusedScriptProperties"] = new JsonArray(v.Unused.Select(u => (JsonNode)FindCommand.UnusedJson(u, v.Plugin)).ToArray());
         return (JsonNode)o;
     }).ToArray());
 }

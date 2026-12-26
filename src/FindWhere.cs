@@ -612,11 +612,18 @@ internal static class FindWhere
         // round 4), so the record lacks it and matches no operator, != included
         if (copies.Count == 0 || Prop(copies[^1].Rec.GetType(), f.Path[0], true) == null) return null;
         object? top = null;
+        var quest = f.Path[0] == PartialQuest.Field ? PartialQuest.Of(copies, PartialQuest.Say) : null;   // 0.38.0
         for (int i = copies.Count - 1; i >= 0; i--)
         {
             var r = copies[i].Rec;
             var p = Prop(r.GetType(), f.Path[0], true);
             if (p == null) break;
+            if (quest != null && FieldCompare.IsPartial(r))
+            {
+                top = quest.Used(i);
+                if (quest.Provides(i)) break;
+                continue;
+            }
             try { if (FieldCompare.ProvidesOptional(r, p, out top)) break; }
             catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"where: {r.FormKey}'s {p.Name} in {copies[i].Plugin.FileName} can't be read ({e.GetType().Name})"); top = null; break; }
             top = null;

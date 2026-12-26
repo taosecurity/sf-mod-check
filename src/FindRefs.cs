@@ -4,7 +4,8 @@
 // overrides it and drops the link. A container (cell, worldspace, quest, topic) lists its child records' links too, so
 // each link is counted on the innermost record: a container's own count is its count minus its direct children's
 // (the container rule of Checker.LinkPass, 0.4.1). A partial-form copy (flag 0x4000) adds to the earlier copy's links
-// instead of replacing them, since the game merges it with the copy below. Text and JSON both print from RefsInfo.
+// instead of replacing them, since the game merges it with the copy below; the links in a partial quest's script property
+// values are left out and counted apart, since the game doesn't use those (0.38.0, PartialQuest). Text and JSON both print from RefsInfo.
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Mutagen.Bethesda.Plugins;
@@ -23,6 +24,8 @@ public sealed class RefsInfo
     public List<RefEntry> Records = new();
     /// <summary>Records that point at it only in a copy a later plugin overrides (the later copy drops the link).</summary>
     public int OnlyInOverridden;
+    /// <summary>(0.38.0) Quests that point at it only in a script property value of a partial copy, which the game doesn't use.</summary>
+    public int OnlyInUnused;
     /// <summary>Plugins that couldn't be read in full (the same for every target of one scan).</summary>
     public int NotReadInFull;
     /// <summary>Records whose links couldn't be read (the same for every target of one scan).</summary>
@@ -46,6 +49,9 @@ public static class RecordRefs
         public FormKey? In;
         public string? InText;
         public HashSet<FormKey> Targets = new();
+        /// <summary>(0.38.0) For a quest: the targets that something else than its attached scripts' property values points at.
+        /// Null for every other record.</summary>
+        public HashSet<FormKey>? Others;
         public Dictionary<FormKey, string> HeldIn = new();
     }
 
@@ -74,6 +80,8 @@ public static class RecordRefs
         foreach (var x in plugins) styles.TryAdd(x.FileName, PerkActivityLinks.StyleOf(x.Mod));
         var referrers = new Dictionary<FormKey, Referrer>();
         var referrerPlugins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // 0.38.0: by quest, the targets that only partial copies' unused script property values point at, with the plugin
+        var unused = new Dictionary<FormKey, Dictionary<FormKey, string>>();
         int notReadInFull = 0, unreadable = 0;
         long linksFound = 0;
         var oldLimit = Analyzer.MaxManagedBytes;
@@ -102,6 +110,10 @@ public static class RecordRefs
                 // with the copy below) and copies whose links couldn't all be read
                 var adds = new HashSet<FormKey>();
                 var partial = new HashSet<FormKey>();
+                // 0.38.0: how many of a quest's links are its attached scripts' property values, and for a partial copy whose
+                // values the game doesn't use, the quest as it is after it (PartialQuest says which values count)
+                var values = new Dictionary<FormKey, Dictionary<(FormKey, Type), int>>();
+                var quests = new Dictionary<FormKey, (PartialQuest Quest, int At)>();
                 // 0.22.0 (D): a partial form that carries an EditorID renames the record in game, so the winner shows it
                 var partialIds = new Dictionary<FormKey, string>();
                 int records = 0;
@@ -114,6 +126,7 @@ public static class RecordRefs
                         if (records % LogEvery == 0) Log.Write($"refs: {p.FileName}: {records} records read, {sw.Elapsed.TotalSeconds:F0} s");
                         var fk = rec.FormKey;
                         if (referrers.ContainsKey(fk)) present.Add(fk);
+                        if (unused.Count > 0 && !FieldCompare.IsPartial(rec)) unused.Remove(fk);
                         if (FieldCompare.IsPartial(rec))
                         {
                             adds.Add(fk); partial.Add(fk);
@@ -145,6 +158,10 @@ public static class RecordRefs
                                 counts ??= new();
                                 counts[(l.FormKey, l.Type)] = counts.GetValueOrDefault((l.FormKey, l.Type)) + 1;
                             }
+                            if (counts != null && rec is IQuestGetter { VirtualMachineAdapter: { } vm })
+                                values[fk] = ScriptStructLinks.OfAttached(vm).Where(l => l.FormKey != fk && wanted.Contains(l.FormKey))
+                                    .GroupBy(l => (l.FormKey, l.Type)).ToDictionary(g => g.Key, g => g.Count());
+                            if ((counts != null || referrers.ContainsKey(fk)) && PartialQuest.UpTo(plugins, p, rec, PartialQuest.Say) is { } quest) quests[fk] = quest;
                         }
                         catch (Exception e) when (Fatal.Recoverable(e))
                         {
@@ -201,7 +218,7 @@ public static class RecordRefs
                 foreach (var (fk, counts) in own)
                 {
                     var points = counts.Where(c => c.Value > 0).Select(c => c.Key.Item1).ToHashSet();
-                    if (points.Count == 0) continue;
+                    if (points.Count == 0 || quests.ContainsKey(fk)) continue;
                     holding.Add(fk);
                     var rec = hits[fk].Rec;
                     var r = referrers.TryGetValue(fk, out var known) ? known : referrers[fk] = new Referrer { Plugin = p.FileName, Type = Sig(rec) };
@@ -210,6 +227,7 @@ public static class RecordRefs
                         // a partial form keeps the earlier copy's links (the game merges it); an unreadable copy keeps the earlier answer
                         holding.Add(fk);
                         points.UnionWith(r.Targets);
+                        r.Others?.UnionWith(Others(fk, counts));
                         if (partial.Contains(fk)) r.Plugin = p.FileName;
                         if (partialIds.TryGetValue(fk, out var renamed)) r.EditorId = renamed;
                         r.Targets = points;
@@ -222,9 +240,39 @@ public static class RecordRefs
                     r.EditorId = string.IsNullOrEmpty(rec.EditorID) ? null : SafeText.OneLine(rec.EditorID);
                     (r.In, r.InText) = parent.TryGetValue(fk, out var pc) ? (pc.Key, Name(hits[pc.Key].Rec)) : ((FormKey?)null, (string?)null);
                     r.Targets = points;
+                    r.Others = hits[fk].Rec is IQuestGetter ? Others(fk, counts) : null;
                     foreach (var t in points) r.HeldIn[t] = p.FileName;
                     referrerPlugins.Add(fk.ModKey.FileName.String);
                     linksFound += counts.Values.Sum();
+                }
+                HashSet<FormKey> Others(FormKey fk, Dictionary<(FormKey, Type), int> counts) =>
+                    counts.Where(c => c.Value > (values.GetValueOrDefault(fk)?.GetValueOrDefault(c.Key) ?? 0)).Select(c => c.Key.Item1).ToHashSet();
+                // 0.38.0: a partial quest: its script property values come from the copy PartialQuest names, the rest adds to the earlier copy's
+                foreach (var (fk, (quest, at)) in quests)
+                {
+                    holding.Add(fk);
+                    var counts = own.GetValueOrDefault(fk) ?? new();
+                    var from = quest.ValuesFrom(at) < at ? quest.PluginOf(quest.ValuesFrom(at)) : p.FileName;
+                    var live = quest.Used(at) is { } data ? ScriptStructLinks.OfAttached(data).Select(l => l.FormKey).Where(t => t != fk && wanted.Contains(t)).ToHashSet() : [];
+                    var others = Others(fk, counts);
+                    if (!referrers.TryGetValue(fk, out var r) && live.Count + others.Count > 0)
+                        r = referrers[fk] = new Referrer { Plugin = p.FileName, Type = "QUST", Others = new(), EditorId = partialIds.GetValueOrDefault(fk) };
+                    if (r != null)
+                    {
+                        (r.Others ??= [.. r.Targets]).UnionWith(others);
+                        r.Targets = [.. r.Others, .. live];
+                        r.Plugin = p.FileName;   // the merged copy wins in game
+                        if (partialIds.TryGetValue(fk, out var renamed)) r.EditorId = renamed;
+                        foreach (var t in live) r.HeldIn[t] = from;
+                        foreach (var t in others) r.HeldIn[t] = p.FileName;
+                        linksFound += others.Count;
+                    }
+                    foreach (var t in values.GetValueOrDefault(fk)?.Keys.Select(k => k.Item1).Where(t => r?.Targets.Contains(t) != true) ?? [])
+                    {
+                        if (!unused.TryGetValue(fk, out var its)) unused[fk] = its = new();
+                        its[t] = p.FileName;
+                    }
+                    referrerPlugins.Add(fk.ModKey.FileName.String);   // a later full copy replaces this one
                 }
                 foreach (var fk in present)
                 {
@@ -241,6 +289,7 @@ public static class RecordRefs
                     if (r.Targets.Count > 0) Log.Write($"refs: {fk} pointed at it in {r.Plugin}; {p.FileName}'s copy overrides it without the link");
                     r.Plugin = p.FileName;
                     r.Targets = new();
+                    r.Others = null;
                 }
                 Log.Write($"refs: {p.FileName} ({i}/{plugins.Count}): {records} records{(walk ? "" : " (FormKeys only)")}, {linksFound} links to it so far, " +
                           $"managed memory {Analyzer.ManagedBytes() / 1e9:F1} GB");
@@ -255,12 +304,19 @@ public static class RecordRefs
             foreach (var (fk, r) in referrers)
             {
                 if (r.Targets.Contains(t)) info.Records.Add(new RefEntry(fk, r.Type, r.EditorId, r.Plugin, r.In, r.InText));
+                else if (unused.GetValueOrDefault(fk)?.ContainsKey(t) == true) continue;   // counted below
                 else if (r.HeldIn.TryGetValue(t, out var held))
                 {
                     info.OnlyInOverridden++;
                     Log.Write($"refs: {fk} points at {t} only in {held}'s copy; {r.Plugin}'s copy wins without the link");
                 }
             }
+            foreach (var (fk, its) in unused)
+                if (its.TryGetValue(t, out var file) && !(referrers.TryGetValue(fk, out var r) && r.Targets.Contains(t)))
+                {
+                    info.OnlyInUnused++;
+                    Log.Write($"refs: {fk} points at {t} only in a script property value of {file}'s partial copy; {PartialQuest.Fact}");
+                }
             info.Records = info.Records.OrderBy(e => e.Type, StringComparer.Ordinal).ThenBy(e => e.FormKey.ToString(), StringComparer.Ordinal).ToList();
             result[t] = info;
             Log.Write($"refs: {t}: {info.Records.Count} records point at it, {info.OnlyInOverridden} more only in an overridden copy");
@@ -289,6 +345,8 @@ public static class RecordRefs
         if (shown.Count < n) lines.Add($"    ... and {n - shown.Count} more (--max 0 lists them all)");
         if (info.OnlyInOverridden > 0)
             lines.Add($"    note: {info.OnlyInOverridden} more record{(info.OnlyInOverridden == 1 ? "" : "s")} point{(info.OnlyInOverridden == 1 ? "s" : "")} at it only in a copy a later plugin overrides (--verbose names them)");
+        if (info.OnlyInUnused > 0)
+            lines.Add($"    note: {info.OnlyInUnused} more quest{(info.OnlyInUnused == 1 ? "" : "s")} point{(info.OnlyInUnused == 1 ? "s" : "")} at it only in a script property value of a partial copy, which counts as not used by the game (--verbose names {(info.OnlyInUnused == 1 ? "it" : "them")})");
         if (info.Unreadable > 0)
             lines.Add($"    note: the links of {info.Unreadable} record{(info.Unreadable == 1 ? "" : "s")} couldn't be read (--verbose names them)");
         return lines;
@@ -309,6 +367,7 @@ public static class RecordRefs
                 ["in"] = e.In?.ToString(),
             }).ToArray()),
         };
+        if (info.OnlyInUnused > 0) o["onlyInUnusedScriptProperties"] = info.OnlyInUnused;   // 0.38.0
         if (info.NotReadInFull > 0) o["notReadInFull"] = info.NotReadInFull;
         if (info.Unreadable > 0) o["unreadable"] = info.Unreadable;
         return o;

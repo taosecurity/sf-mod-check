@@ -435,7 +435,8 @@ public static class ScenesCommand
                     ? new QuestStages.ScriptSource(assets, QuestStages.ArchivesFor(assets, p.FileName, p.Masters, input.DataDir)).Get
                     : _ => (null, assetsFailed);
                 var mod = (IStarfieldModGetter)p.Mod;
-                var st = QuestStages.Setters(mod, scripts, rec => string.IsNullOrEmpty(rec.EditorID) ? rec.FormKey.ToString() : rec.EditorID);
+                var st = QuestStages.Setters(mod, scripts, rec => string.IsNullOrEmpty(rec.EditorID) ? rec.FormKey.ToString() : rec.EditorID,
+                    q => PartialQuest.Earlier(lo.Plugins, p, q.FormKey).Select(c => (c.Plugin.FileName, c.Quest)), PartialQuest.Say);
                 Log.Write($"scenes: {p.FileName}: setter table for {st.Set.Count} quest(s), {st.Unreadable.Count} script(s) unreadable");
                 r = new StagePlugin(mod, st);
             }
