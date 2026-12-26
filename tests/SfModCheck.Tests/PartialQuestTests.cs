@@ -665,6 +665,59 @@ public class PartialQuestTests
     }
 
     [Fact]
+    public void Conflict_sends_such_a_quest_to_patch_and_not_to_xEdit_or_a_prompt()
+    {
+        // ModB's added script is lost to ModD. ModB's whole script data would make its Count = 2 live and undo ModC's 6.
+        using var game = new PartialQuestGame();
+        game.Mod("ModA.esm", false, q => Count(q, 5));
+        game.Mod("ModB.esm", true, q => { Count(q, 2); Add(q); });
+        game.Mod("ModC.esm", false, q => Count(q, 6));
+        game.Mod("ModD.esm", true, q => Count(q, 3));
+        game.Conflict(out var report, out var json);
+        Assert.Contains("ModB.esm > ModD.esm: adds entry \"SFM:Added\" to scripts", Lost(json));
+        Assert.Contains("Build it with sf-mod-check patch. Don't copy the script data of quest B_Quest", report.Replace("\\", ""));
+        Assert.DoesNotContain("in xEdit by copying those values forward", report);
+        Assert.DoesNotContain("Build a local Starfield conflict patch", report);
+        game.Patch(out _);
+        Assert.Equal(6, game.PatchedCount());
+
+        // another field lost by the same pair still gets the prompt, which leaves the script data alone
+        using var two = new PartialQuestGame();
+        two.Mod("ModB.esm", true, q => { Count(q, 2); Add(q); q.Name = "B"; });
+        two.Mod("ModC.esm", false, q => Count(q, 6));
+        two.Mod("ModD.esm", true, q => { Count(q, 3); q.Name = "Base quest"; });
+        two.Conflict(out report, out json);
+        report = report.Replace("\\", "");
+        Assert.Contains("field Name from ModB.esm (winner: ModD.esm)", report);
+        Assert.DoesNotContain("field VirtualMachineAdapter from ModB.esm", report);
+        Assert.Contains($"Leave the script data (VirtualMachineAdapter) of quest B_Quest [{two.Quest}] as it is", report);
+    }
+
+    [Fact]
+    public void A_quest_of_a_master_that_cannot_be_unpacked_does_not_stop_check_or_summary()
+    {
+        using var game = new PartialQuestGame();
+        game.Mod("Mod.esm", true, q => Count(q, 2));
+        game.Mod("Full.esm", false, _ => { });
+        // Base.esm's quest says that it is compressed, and isn't
+        var path = Path.Combine(game.Data, "Base.esm");
+        var b = File.ReadAllBytes(path);
+        var at = b.AsSpan().LastIndexOf("QUST"u8);
+        b[at + 10] |= 4;
+        File.WriteAllBytes(path, b);
+        var line = $"the rule for partial quests (README, Traps, \"Partial forms\") could not be applied to quest B_Quest [{game.Quest}] (Mod.esm): ";
+        var (_, o, e) = ExeTests.RunSplit("check", Path.Combine(game.Data, "Mod.esm"), "--data", game.Data);
+        Assert.True(o.Contains("RESULT: ") && !o.Contains("CANNOT CHECK"), o + e);
+        Assert.Single(o.Split('\n'), l => l.Contains(line));
+        Assert.DoesNotContain("check stopped", o);
+        Assert.Contains("  not read: " + line, game.Summary("Mod.esm"));
+
+        // a full copy needs no earlier one, so the rule has nothing to say about it
+        (_, o, e) = ExeTests.RunSplit("check", Path.Combine(game.Data, "Full.esm"), "--data", game.Data);
+        Assert.True(o.Contains("RESULT: ") && !o.Contains("CANNOT CHECK") && !o.Contains("check stopped") && !o.Contains("partial-quest-property"), o + e);
+    }
+
+    [Fact]
     public void Conflict_gives_no_move_advice_for_such_a_quest()
     {
         using var game = new PartialQuestGame();

@@ -16,7 +16,13 @@ namespace SfModCheck.Conflict;
 
 // Original: the base game value, described. LoserChanges/WinnerChanges: what each plugin did to it. Differences: lost vs in game.
 public record LostField(string Field, bool WinnerChangedToo, string LoserValue, string WinnerValue, List<Difference> Differences,
-    string Original, List<Difference> LoserChanges, List<Difference> WinnerChanges);
+    string Original, List<Difference> LoserChanges, List<Difference> WinnerChanges)
+{
+    /// <summary>0.38.0: a part of a quest's script data (PartialQuest). The loser's whole field holds more than that part, such as
+    /// values the game doesn't use, so only patch can bring it back.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool OnlyPatch { get; init; }
+}
 
 // Origin: the plugin that defines the record (usually Starfield.esm). RecordName: its in-game name, if any.
 public record LostChange(
@@ -856,7 +862,7 @@ public static class Analyzer
                         Safe(() => Impact.Differences(field, mine, its, Name, Mark)),
                         original,
                         Safe(() => Impact.Changes(field, first, mine, Name, Mark)),
-                        Safe(() => Impact.Changes(field, first, its, Name, Mark))));
+                        Safe(() => Impact.Changes(field, first, its, Name, Mark))) { OnlyPatch = part is not null });
                 }
                 finally { Overrides.OnUnreadable = outerMark; }
                 if (partUnreadable) Unreadable(versions[i].Rec, field);

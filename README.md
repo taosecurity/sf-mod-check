@@ -354,6 +354,8 @@ What such a quest's copies change is told apart: a script property value is lost
 the script data to the last copy that holds any, so one mod can lose a part to each of two plugins. The report gives no
 advice on moving one plugin after another when both hold a copy that counts for the script data of such a quest, and says so: which values the
 quest's scripts would have after the move isn't certain.
+For lost script data of such a quest it names `patch` only, not xEdit or the prompt for an AI coding assistant: a plugin's whole
+script data can undo another plugin's change.
 
 **The load order it uses** is the game's: `Starfield.esm` and Bethesda's other files first, then your Plugins.txt
 order (each plugin after its masters), then the official `BlueprintShips-*.esm` files (Bethesda's ship blueprints)
@@ -3772,6 +3774,7 @@ Things found and left alone, because they need an unusual file or setup and no w
 - The output guard of `--out`, `--json` and `--log` compares paths without letter case on every system, so on Linux it can refuse an output named like an input in other case. It is too careful, never unsafe. Two folders whose names differ only in letter case exist only on a case-sensitive file system, where the game doesn't run; the guard doesn't look for them.
 - A FormID past the master list is read as the plugin's own record, as xEdit and Mutagen read it. How the game handles it is not proven, so `check` gives a WARNING. `diff`'s record comparison, `edit`'s proof, NAVI traversals, `conflict`, `find` and `cell` don't treat such a record specially. Since 0.36.0 `diff`'s list of moved persistent references and `release --moved-since` do read it as the plugin's own.
 - How the game merges the repeated fields of a partial form (flag 0x4000) is not proven. `triage` lays the n-th field of a type in the partial copy over the n-th of that type in the mod's base copy.
+- `patch --pick` on a quest's script data (`VirtualMachineAdapter`) takes the picked plugin's whole script data, as it does for any field. When a partial copy that loads after the picked plugin attaches a script to the quest, the patched quest doesn't have that script, and the report doesn't say so (0.37.1 and 0.38.0 write the same patch). To keep that script, leave the pick out. Seen with made-up plugins only.
 - Which fields of a partial form the game uses is hardly tested: Traps, ["Partial forms"](#traps-wrong-answers-with-no-error), says which one case was, and what sf-mod-check takes from it. For every other field it takes the partial copy's value, and that is not proven.
 - The `.rar` test uses a zip with a `.rar` name; no real `.rar` file is tested.
 - `release --profile creations` reads the format of `.wem` files in a console archive only. `.bnk` sound banks there are logged, not checked, because which bank formats a console can't play isn't proven.

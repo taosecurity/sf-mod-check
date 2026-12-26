@@ -707,8 +707,17 @@ public static class Checker
         // For an official plugin they go to the log only, as the script properties' findings do.
         var notApplied = new HashSet<string>(StringComparer.Ordinal);   // the stage rules below meet the same failure
         void NotApplied(string text) { if (notApplied.Add(text)) add("WARNING", "partial-quest-property", text); }
-        List<(string Plugin, IQuestGetter Quest)> Earlier(IQuestGetter q) => game.LinkCache.ResolveAllSimpleContexts<IQuestGetter>(q.FormKey)
-            .Where(c => c.ModKey != selfKey).Reverse().Select(c => (c.ModKey.FileName.String, c.Record)).ToList();
+        // the masters' copies of a partial quest; none, and a WARNING, when a master's quests can't be listed
+        List<(string Plugin, IQuestGetter Quest)> Earlier(IQuestGetter q)
+        {
+            if (!Rules.IsPartial(q)) return [];
+            try
+            {
+                return game.LinkCache.ResolveAllSimpleContexts<IQuestGetter>(q.FormKey)
+                    .Where(c => c.ModKey != selfKey).Reverse().Select(c => (c.ModKey.FileName.String, c.Record)).ToList();
+            }
+            catch (Exception e) when (Fatal.Recoverable(e)) { NotApplied(PartialQuest.NotApplied(q, [self], e)); return []; }
+        }
         foreach (var q in records.OfType<IQuestGetter>().Where(q => Rules.IsPartial(q) && !q.IsDeleted && q.FormKey.ModKey != selfKey))
         {
             var theirs = Earlier(q);

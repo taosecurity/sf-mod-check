@@ -417,7 +417,9 @@ public static class SummaryCommand
         var scripts = new Dictionary<Mutagen.Bethesda.Plugins.FormKey, QuestChange>();
         foreach (var ov in overrides.OfType<IQuestGetter>().Where(q => FieldCompare.IsPartial(q) && !IsDeleted(q)))
         {
-            var theirs = cache.ResolveAllSimpleContexts<IQuestGetter>(ov.FormKey).Reverse().ToList();
+            List<Mutagen.Bethesda.Plugins.Cache.IModContext<IQuestGetter>> theirs;
+            try { theirs = cache.ResolveAllSimpleContexts<IQuestGetter>(ov.FormKey).Reverse().ToList(); }
+            catch (Exception e) when (Fatal.Recoverable(e)) { s.Unread.Add(PartialQuest.NotApplied(ov, [t.FileName], e)); continue; }
             if (PartialQuest.Of([.. theirs.Select(c => (c.ModKey.FileName.String, (IMajorRecordGetter)c.Record)), (t.FileName, ov)], s.Unread.Add) is not { } quest) continue;
             scripts[ov.FormKey] = quest.Meant(theirs.Count, gives => Enumerable.Range(0, theirs.Count).LastOrDefault(gives, -1));
             s.Unused.AddRange(quest.Unused(theirs.Count).Select(u => (ov.FormKey.ToString(), EditorIdOf(ov) ?? EditorIdOf(theirs[^1].Record), u)));

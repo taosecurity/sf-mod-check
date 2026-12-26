@@ -116,14 +116,20 @@ public sealed class PartialQuest
         }
         catch (Exception e) when (Fatal.Recoverable(e))
         {
-            var last = copies[^1].Rec;
-            var text = $"the rule for partial quests (README, Traps, \"Partial forms\") could not be applied to quest {(string.IsNullOrEmpty(last.EditorID) ? "" : SafeText.OneLine(last.EditorID) + " ")}[{last.FormKey}] " +
-                       $"({string.Join(", ", copies.Select(c => SafeText.OneLine(c.Plugin)))}): {e.GetType().Name}: {SafeText.OneLine(e.Message.Split('\n')[0]).TrimEnd('.', ' ')}. " +
-                       "A script property value that a partial copy of it sets may be taken as used by the game";
-            Log.Write(text);
-            failed(text);
+            failed(NotApplied(copies[^1].Rec, copies.Select(c => c.Plugin), e));
             return null;
         }
+    }
+
+    /// <summary>The line for the user when the rule can't be applied to a quest (Of's failed). For a caller whose own lookup of
+    /// the earlier copies fails too: Mutagen lists all quests of a plugin for it, and stops at one it can't unpack.</summary>
+    public static string NotApplied(IMajorRecordGetter last, IEnumerable<string> plugins, Exception e)
+    {
+        var text = $"the rule for partial quests (README, Traps, \"Partial forms\") could not be applied to quest {(string.IsNullOrEmpty(last.EditorID) ? "" : SafeText.OneLine(last.EditorID) + " ")}[{last.FormKey}] " +
+                   $"({string.Join(", ", plugins.Select(p => SafeText.OneLine(p)))}): {e.GetType().Name}: {SafeText.OneLine(e.Message.Split('\n')[0]).TrimEnd('.', ' ')}. " +
+                   "A script property value that a partial copy of it sets may be taken as used by the game";
+        Log.Write(text);
+        return text;
     }
 
     public static PartialQuest? Of(IReadOnlyList<(PluginInfo Plugin, IMajorRecordGetter Rec)> copies, Action<string> failed) =>
