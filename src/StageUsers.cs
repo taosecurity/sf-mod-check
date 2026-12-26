@@ -413,8 +413,8 @@ public static class StageUsers
 
         foreach (var p in FieldCompare.Fields(rec.GetType()))
         {
-            var field = p.Name;
-            void Fail(string where, Exception e) => o.Failed.TryAdd(field, where == field ? Why(e) : $"{where}: {Why(e)}");
+            var (field, shown) = (p.Name, Misread.NameOf(p));
+            void Fail(string where, Exception e) => o.Failed.TryAdd(field, where == shown ? Why(e) : $"{where}: {Why(e)}");
             void Add(StageUse u) => (o.Uses.TryGetValue(field, out var l) ? l : o.Uses[field] = []).Add(u);
 
             void Conditions(IReadOnlyList<IConditionGetter> list, string where)
@@ -474,14 +474,14 @@ public static class StageUsers
                 if (t.IsPrimitive || t.IsEnum || t.Namespace?.StartsWith("Mutagen.Bethesda.Starfield", StringComparison.Ordinal) != true) return;
                 foreach (var np in Nested(t))
                 {
-                    var at = $"{where}{(where.EndsWith(')') ? " " : ".")}{np.Name}";
+                    var at = $"{where}{(where.EndsWith(')') ? " " : ".")}{Misread.NameOf(np)}";
                     try { Walk(np.GetValue(v), at, depth + 1); }
                     catch (Exception err) when (Fatal.Recoverable(err)) { Fail(at, err); }
                 }
             }
 
-            try { Walk(FieldCompare.Get(p, rec), field, 0); }
-            catch (Exception e) when (Fatal.Recoverable(e)) { Fail(field, e); }
+            try { Walk(FieldCompare.Get(p, rec), shown, 0); }
+            catch (Exception e) when (Fatal.Recoverable(e)) { Fail(shown, e); }
         }
         return o;
     }

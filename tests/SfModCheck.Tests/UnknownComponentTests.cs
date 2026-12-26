@@ -82,7 +82,7 @@ public class UnknownComponentTests
     }
 
     /// <summary>Puts a component after the last one of every ship record of a plugin file.</summary>
-    static void Put(string path, string name, bool end = true, bool compress = false, params (string Type, byte[] Data)[] fields)
+    internal static void Put(string path, string name, bool end = true, bool compress = false, params (string Type, byte[] Data)[] fields)
     {
         var bytes = File.ReadAllBytes(path);
         var head = 24 + (int)Bytes.U32(bytes, 4);
@@ -286,6 +286,38 @@ public class UnknownComponentTests
         Assert.Contains("      BTST: added: 01020304", lines);
     }
 
+    // --renamed is from another branch than the components: a link in one names the plugin's record under its new name
+    [Fact]
+    public void Diff_renamed_compares_an_unknown_component_too()
+    {
+        using var g = new Game();
+        var now = Path.Combine(g.Data, "NewShips.esm");
+        void Renamed(params string[] components)
+        {
+            var bytes = File.ReadAllBytes(g.Plain);
+            var at = bytes.AsSpan().IndexOf("Made-up ship"u8);
+            "Renamed ship"u8.CopyTo(bytes.AsSpan(at));
+            File.WriteAllBytes(now, bytes);
+            foreach (var c in components) Put(now, c, fields: c == Mark ? [] : [("BTST", Number(0x01000800))]);
+        }
+        (int Code, string Text) Diff()
+        {
+            var (code, stdout, stderr) = ExeTests.RunSplit("diff", g.Ships, now, "--data", g.Data, "--renamed", "--map", "Made-up ship=Renamed ship");
+            return (code, stdout.Replace("\r", "") + stderr);
+        }
+        Put(g.Ships, Other, fields: ("BTST", Number(0x01000800)));   // M_Kw
+        Renamed(Other);
+        var (code, text) = Diff();
+        Assert.True(code == 0, text);
+        Assert.Contains("3 records compared: 2 the same, 1 with only expected renames, 0 changed", text);
+        Renamed(Other, Mark);
+        (code, text) = Diff();
+        Assert.True(code == 1, text);
+        Assert.Contains("\n    BFCB: added BGSCustomShipForm\n", text);
+        Assert.DoesNotContain("BTST", text);
+        Assert.DoesNotContain("BFCE", text);
+    }
+
     [Fact]
     public void Find_and_text_read_a_marked_ship()
     {
@@ -318,6 +350,31 @@ public class UnknownComponentTests
         Assert.Equal(Other, part.GetProperty("component").GetString());
         Assert.Equal(["Ships.esm", "Named.esm"], part.GetProperty("plugins").EnumerateArray().Select(p => p.GetString()));
         Assert.DoesNotContain("not read:", ExeTests.RunSplit("find", "M_Kw", "--data", g.Data, "--plugins", txt).Stdout);
+    }
+
+    // find --compare --field Components can't compare such a component, so it doesn't call the lists the same; a mark both copies have is the same
+    [Theory]
+    [InlineData(Other, false, 2)]
+    [InlineData(Other, true, 2)]
+    [InlineData(Mark, false, 2)]
+    [InlineData(Mark, true, 0)]
+    public void Find_compare_names_a_component_it_cant_compare(string component, bool both, int exit)
+    {
+        using var g = new Game();
+        var named = g.Override("Named.esm");
+        var txt = g.PluginsTxt("Ships.esm", "Named.esm");
+        (int Code, string Out) Compare()
+        {
+            var (code, stdout, _) = ExeTests.RunSplit("find", "M_Ship", "--compare", "Ships.esm", "--field", "Components", "--data", g.Data, "--plugins", txt);
+            return (code, stdout);
+        }
+        Assert.Equal(0, Compare().Code);
+        Put(named, component, fields: component == Mark ? [] : OneField);
+        if (both) Put(g.Ships, component, fields: component == Mark ? [] : OneField);
+        var (code, text) = Compare();
+        Assert.True(code == exit, text);
+        Assert.Equal(exit == 2, text.Contains($"the second list: the component {component} in Named.esm isn't compared, because Mutagen doesn't know it"));
+        Assert.Equal(exit == 2 && both, text.Contains($"the first list: the component {component} in Ships.esm isn't compared, because Mutagen doesn't know it"));
     }
 
     // conflict compares the ship as one without the mark; patch can't write the component, so it doesn't build

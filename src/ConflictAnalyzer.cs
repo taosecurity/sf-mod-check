@@ -4,6 +4,7 @@
 // A plugin's intended changes = fields that differ from the version it was built on, which is the latest earlier
 // version from one of its own (transitive) masters. A change is lost when the winning version has a different value
 // for that field and the winner does not have the loser as a master (if it does, the winner chose its value knowingly).
+using System.Text.Json.Serialization;
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Aspects;
@@ -15,8 +16,12 @@ namespace SfModCheck.Conflict;
 
 
 // Original: the base game value, described. LoserChanges/WinnerChanges: what each plugin did to it. Differences: lost vs in game.
-public record LostField(string Field, bool WinnerChangedToo, string LoserValue, string WinnerValue, List<Difference> Differences,
-    string Original, List<Difference> LoserChanges, List<Difference> WinnerChanges);
+// Field is Mutagen's name, which patch and the priority table read by; Name is the one that is shown (0.38.1, Misread.NameOf).
+public record LostField([property: JsonIgnore] string Field, bool WinnerChangedToo, string LoserValue, string WinnerValue, List<Difference> Differences,
+    string Original, List<Difference> LoserChanges, List<Difference> WinnerChanges)
+{
+    [JsonPropertyName("Field"), JsonPropertyOrder(-1)] public string Name { get; init; } = Field;
+}
 
 // Origin: the plugin that defines the record (usually Starfield.esm). RecordName: its in-game name, if any.
 public record LostChange(
@@ -622,7 +627,7 @@ public static class Analyzer
             var unsure = new bool[n];   // a field couldn't be read or compared: never call this version an ITM (0.5.0)
             void Unreadable(IMajorRecordGetter r, string field)
             {
-                recUnreadable.Add($"{r.Registration.ClassType.Name}.{field}");
+                recUnreadable.Add($"{r.Registration.ClassType.Name}.{Misread.NameOf(r.GetType(), field)}");
             }
             // 0.36.1: names the plugin whose value of field f can't be read, of the versions just compared (the first of
             // them when neither fails on its own)
@@ -630,17 +635,17 @@ public static class Analyzer
             {
                 if (versions.Count < 3) return;   // one changed copy and the original: nothing to lose
                 var bad = new[] { i, other }.Where(v => v >= 0 && FullRead.CannotRead(vals[v, f])).DefaultIfEmpty(i);
-                foreach (var v in bad) FieldNotCompared(versions[v].Plugin.FileName, $"{TypeShort(type)}.{fields[f].Name}", formKey);
+                foreach (var v in bad) FieldNotCompared(versions[v].Plugin.FileName, $"{TypeShort(type)}.{Misread.NameOf(fields[f])}", formKey);
             }
             for (int i = 0; i < n; i++)
                 for (int f = 0; f < nf; f++)
                 {
-                    try { prov[i, f] = FieldCompare.Provides(quest, i, versions[i].Rec, fields[f], out vals[i, f]); }
+                    try { prov[i, f] = FieldCompare.Compared(quest, i, versions[i].Rec, fields[f], out vals[i, f]); }
                     catch (Exception err) when (Fatal.Recoverable(err))
                     {
                         unsure[i] = true;
                         Unreadable(versions[i].Rec, fields[f].Name);
-                        if (n > 2) FieldNotCompared(versions[i].Plugin.FileName, $"{TypeShort(type)}.{fields[f].Name}", formKey);
+                        if (n > 2) FieldNotCompared(versions[i].Plugin.FileName, $"{TypeShort(type)}.{Misread.NameOf(fields[f])}", formKey);
                     }
                 }
             // A middle plugin is safe to leave out only if a later full version beats it on every field; one whose field
@@ -718,13 +723,13 @@ public static class Analyzer
                             var r = versions[i].Rec;
                             var d = detail ??= new();
                             List<DetailLine> lines; int hidden;
-                            try { (lines, hidden) = d.Field(fields[f].Name, baseVal, value, translations, knownEqual: same); }
+                            try { (lines, hidden) = d.Field(fields[f], baseVal, value, translations, knownEqual: same); }
                             // a failed walk of an equal field (looking for translations only) is not an unreadable field:
                             // the comparison above read it (code review 0.17.0)
                             catch (Exception err) when (Fatal.Recoverable(err)) { (lines, hidden) = (new(), 0); if (!same) Unreadable(r, fields[f].Name); }
                             if (!same || lines.Count + hidden > 0)
                                 recChanges.Add(new(versions[i].Plugin.FileName, formKey, r.Registration.ClassType.Name, SafeText.OneLine(r.EditorID),
-                                    versions[origin].Plugin.FileName, b >= 0 ? versions[b].Plugin.FileName : "", fields[f].Name,
+                                    versions[origin].Plugin.FileName, b >= 0 ? versions[b].Plugin.FileName : "", Misread.NameOf(fields[f]),
                                     Scripts(f) && baseVal is not null ? FieldCompare.Show(baseVal, 160) : b >= 0 ? FieldCompare.Show(versions[b].Rec, fields[f].Name, 160) : "(not set)",
                                     Scripts(f) ? FieldCompare.Show(value, 160) : FieldCompare.Show(r, fields[f].Name, 160))
                                     { Detail = lines, DetailNotShown = hidden, TranslationsOnly = same });
@@ -759,8 +764,8 @@ public static class Analyzer
 
             if (DebugRecord is not null && DebugRecord.Equals(formKey.ToString(), StringComparison.OrdinalIgnoreCase))
                 for (int i = 0; i < n; i++)
-                    Console.Error.WriteLine($"DEBUG {versions[i].Plugin.FileName}: intended=[{string.Join(",", intended[i].Select(f => fields[f].Name))}] " +
-                        string.Join(" ", Enumerable.Range(0, nf).Select(f => $"{fields[f].Name}{(prov[i, f] ? "" : "(none)")}={(Scripts(f) ? FieldCompare.Show(vals[i, f], 40) : FieldCompare.Show(versions[i].Rec, fields[f].Name, 40))}")));
+                    Console.Error.WriteLine($"DEBUG {versions[i].Plugin.FileName}: intended=[{string.Join(",", intended[i].Select(f => Misread.NameOf(fields[f])))}] " +
+                        string.Join(" ", Enumerable.Range(0, nf).Select(f => $"{Misread.NameOf(fields[f])}{(prov[i, f] ? "" : "(none)")}={(Scripts(f) ? FieldCompare.Show(vals[i, f], 40) : FieldCompare.Show(versions[i].Rec, fields[f].Name, 40))}")));
 
             // 0.38.0: a component Mutagen doesn't know is in no field. One that a mod added, changed or dropped (against the version
             // its author saw, as for a field above) is said when the last version has it otherwise. A partial form without one says nothing of it.
@@ -840,7 +845,7 @@ public static class Analyzer
                 int o = 0;
                 if (origin > 0 && prov[origin, f]) o = origin;
                 else while (o < n - 1 && !prov[o, f]) o++;
-                var field = fields[f].Name;
+                var (field, shown) = (fields[f].Name, Misread.NameOf(fields[f]));
                 var (first, mine, its) = (vals[o, f], vals[i, f], vals[k, f]);
                 if (part is not null)
                     (first, mine, its) = (quest!.Shown(part, quest.Used(o), quest.Used(o)), quest.Shown(part, meant![i]!.After, quest.Used(o)), quest.Shown(part, quest.InGame, quest.Used(o)));
@@ -857,10 +862,10 @@ public static class Analyzer
                     try { original = Impact.Describe(Misread.Value(null, field, first), Name); } catch (Exception err) when (Fatal.Recoverable(err)) { Mark(); original = "(could not describe)"; }
                     lostByPair[(i, k)].Add(new(field, winnerChanged,
                         part is null ? FieldCompare.Show(versions[i].Rec, field) : FieldCompare.Show(mine, 600), part is null ? FieldCompare.Show(versions[k].Rec, field) : FieldCompare.Show(its, 600),
-                        Safe(() => Impact.Differences(field, mine, its, Name, Mark)),
+                        Safe(() => Impact.Differences(field, mine, its, Name, Mark, shown)),
                         original,
-                        Safe(() => Impact.Changes(field, first, mine, Name, Mark)),
-                        Safe(() => Impact.Changes(field, first, its, Name, Mark))));
+                        Safe(() => Impact.Changes(field, first, mine, Name, Mark, shown)),
+                        Safe(() => Impact.Changes(field, first, its, Name, Mark, shown))) { Name = shown });
                 }
                 finally { Overrides.OnUnreadable = outerMark; }
                 if (partUnreadable) Unreadable(versions[i].Rec, field);
@@ -907,7 +912,7 @@ public static class Analyzer
                             d = Impact.Differences(fields[f].Name, vals[lt, f], vals[e, f], Name);
                         } catch (Exception err) when (Fatal.Recoverable(err)) { d = new() { new("?", false) }; }
                         if (d.Count == 0 || d.All(x => x.Minor)) continue;
-                        recCost.Add(((pe.FileName, pl.FileName), $"{versions[lt].Rec.Registration.ClassType.Name} {SafeText.OneLine(versions[lt].Rec.EditorID ?? formKey.ToString())}: {fields[f].Name}"));
+                        recCost.Add(((pe.FileName, pl.FileName), $"{versions[lt].Rec.Registration.ClassType.Name} {SafeText.OneLine(versions[lt].Rec.EditorID ?? formKey.ToString())}: {Misread.NameOf(fields[f])}"));
                     }
                 }
 

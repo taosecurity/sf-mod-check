@@ -1,5 +1,5 @@
 // What find and diff leave out of a long list or value, and how to see it (0.37.1). --max 0 lifts the limits. They stay where the
-// text is made (FindTree, FindCommand, FindWhere, FindVersions, TriageDetail for diff). Short by design, also with --max 0: the previews
+// text is made (FindTree, FindCommand, FindWhere, FindVersions, TriageDetail for diff, RenameDiff). Short by design, also with --max 0: the previews
 // of --layout, the nested calls of --stage-effects, the lines quoted by --stage-checks, bytes and lists inside a value in find's fields
 // (FindCommand.Value), and what is deep in a value in diff and --versions (FieldCompare.Dump). The help says so.
 namespace SfModCheck;

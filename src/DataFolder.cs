@@ -27,7 +27,8 @@ public static class DataFolder
     /// <summary>The mirror folder (SFMODCHECK_MIRROR, full path), or null when the mirror is off. Program.cs sets it.</summary>
     public static string? MirrorRoot { get; internal set; }
 
-    /// <summary>--quiet was given: the sync prints no progress and no summary (warnings still show). Program.cs sets it.</summary>
+    /// <summary>--quiet was given: the sync prints no progress and no summary (warnings still show), and a Vortex export's
+    /// findings aren't printed. Program.cs sets it.</summary>
     public static bool Quiet { get; internal set; }
 
     static readonly object gate = new();

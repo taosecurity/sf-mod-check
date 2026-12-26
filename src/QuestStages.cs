@@ -26,7 +26,9 @@ public static class QuestStages
 
     /// <summary>Finds and reads compiled scripts: loose files (the asset index's folders), then the archives given, in
     /// order. Each script is read once.</summary>
-    public sealed class ScriptSource(AssetIndex index, IReadOnlyList<string> archives)
+    /// <param name="doubt">why a copy may not be the one the game uses (its Data-relative name, its path), or null: such a
+    /// copy isn't read (LoadOrderInput.CopyDoubt)</param>
+    public sealed class ScriptSource(AssetIndex index, IReadOnlyList<string> archives, Func<string, string, string?>? doubt = null)
     {
         readonly Dictionary<string, (PexFile? Pex, string? Problem)> cache = new(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, Dictionary<string, IArchiveFile>?> opened = new(StringComparer.OrdinalIgnoreCase);
@@ -39,9 +41,9 @@ public static class QuestStages
             (PexFile?, string?) r;
             try
             {
-                if (index.LoosePath(rel) is { } loose) r = (Pex.ReadFile(loose), null);
+                if (index.LoosePath(rel) is { } loose) r = doubt?.Invoke(rel, loose) is { } d ? (null, d) : (Pex.ReadFile(loose), null);
                 else if (!index.Has(rel)) r = (null, "not found");
-                else if (FromArchives(rel) is { } got) r = (Pex.Read(got.Bytes, rel), null);
+                else if (FromArchives(rel) is { } got) r = doubt?.Invoke(Path.GetFileName(got.Archive), got.Archive) is { } d ? (null, d) : (Pex.Read(got.Bytes, rel), null);
                 else r = (null, "not found in the archives read");
             }
             catch (Exception e) when (Fatal.Recoverable(e))

@@ -49,13 +49,15 @@ public sealed class BytesView : IDisposable
     /// <summary>A read already open (a plugin file), disposed with the view.</summary>
     internal BytesView(IStarfieldModDisposableGetter mod) => Mod = mod;
 
-    public BytesView(byte[] bytes, string selfName, BinaryReadParameters param, string? stringsFrom)
+    /// <param name="owners">reads the owners of containers' entries too; diff --raw doesn't, and lists such a record as not mapped</param>
+    public BytesView(byte[] bytes, string selfName, BinaryReadParameters param, string? stringsFrom, bool owners = true)
     {
         var key = ModKey.FromFileName(selfName);
         bool localized = bytes.Length >= 12 && (System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(8)) & Flags.Localized) != 0;
         if (stringsFrom == null || !localized)
         {
             Mod = StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(bytes, writable: false), StarfieldRelease.Starfield, key, param);
+            if (owners) WithOwners(Mod, bytes, key);
             return;
         }
         tempDir = Path.Combine(Path.GetTempPath(), "sf-mod-check-view-" + Guid.NewGuid().ToString("N"));
@@ -68,6 +70,15 @@ public sealed class BytesView : IDisposable
             Mod = StarfieldMod.CreateFromBinaryOverlay(new ModPath(key, file), StarfieldRelease.Starfield, Clean.StreamParams(stringsFrom, param));
         }
         catch { Delete(); throw; }
+    }
+
+    /// <summary>Mutagen makes its index of the plugin's records only for a file, and can't read the owner of a container's entry without it (0.38.1).</summary>
+    /// <param name="mod">a read of these bytes from memory</param>
+    internal static IStarfieldModDisposableGetter WithOwners(IStarfieldModDisposableGetter mod, byte[] bytes, ModKey key)
+    {
+        if (HiddenCompare.MetaOf(mod.ModHeader) is { RecordInfoCache: null } meta)
+            meta.RecordInfoCache = new(() => new Mutagen.Bethesda.Plugins.Binary.Streams.MutagenBinaryReadStream(new MemoryStream(bytes, writable: false), meta), key);
+        return mod;
     }
 
     public void Dispose()

@@ -119,8 +119,8 @@ public static class RecordVersions
             unreadable[i] = new();
             for (int f = 0; f < nf; f++)
             {
-                try { prov[i, f] = FieldCompare.Provides(quest, i, versions[i].Rec, fields[f], out vals[i, f]); }
-                catch (Exception e) when (Fatal.Recoverable(e)) { unreadable[i].Add(f); infos[i].Unreadable.Add($"{fields[f].Name} (couldn't be compared: {e.GetType().Name})"); }
+                try { prov[i, f] = FieldCompare.Compared(quest, i, versions[i].Rec, fields[f], out vals[i, f]); }
+                catch (Exception e) when (Fatal.Recoverable(e)) { unreadable[i].Add(f); infos[i].Unreadable.Add($"{Misread.NameOf(fields[f])} (couldn't be compared: {e.GetType().Name})"); }
             }
         }
 
@@ -160,21 +160,21 @@ public static class RecordVersions
                 var value = script != null ? script.After : vals[i, f];
                 bool same;
                 try { same = FieldCompare.DeepEq(value, baseVal, 0); }
-                catch (Exception e) when (Fatal.Recoverable(e)) { infos[i].Unreadable.Add($"{fields[f].Name} (couldn't be compared: {e.GetType().Name})"); continue; }
+                catch (Exception e) when (Fatal.Recoverable(e)) { infos[i].Unreadable.Add($"{Misread.NameOf(fields[f])} (couldn't be compared: {e.GetType().Name})"); continue; }
                 if (!same) changed[i] = true;
                 var translations = b >= 0 ? TriageDetail.TranslationKind(Localized(versions[b].Plugin), Localized(versions[i].Plugin)) : null;
                 if (same && translations is null) continue;
                 List<DetailLine> lines;
-                try { (lines, _) = detail.Field(fields[f].Name, baseVal, value, translations, knownEqual: same); }
+                try { (lines, _) = detail.Field(fields[f], baseVal, value, translations, knownEqual: same); }
                 catch (Exception e) when (Fatal.Recoverable(e))
                 {
-                    if (!same) infos[i].Unreadable.Add($"{fields[f].Name} (couldn't be compared: {e.GetType().Name})");
+                    if (!same) infos[i].Unreadable.Add($"{Misread.NameOf(fields[f])} (couldn't be compared: {e.GetType().Name})");
                     continue;
                 }
                 var basePlugin = b >= 0 ? versions[b].Plugin.FileName : "";
                 var valuesPlugin = script is { ValuesBase: >= 0 and var vb } ? versions[vb].Plugin.FileName : basePlugin;   // the copy the script property values came from
                 foreach (var l in lines)
-                    infos[i].Changes.Add(new(fields[f].Name, l.Path, l.Kind, l.Before, l.After, PartialQuest.IsValuePath(l.Path) ? valuesPlugin : basePlugin) { Note = l.Note });
+                    infos[i].Changes.Add(new(Misread.NameOf(fields[f]), l.Path, l.Kind, l.Before, l.After, PartialQuest.IsValuePath(l.Path) ? valuesPlugin : basePlugin) { Note = l.Note });
             }
             infos[i].NotShown = detail.NotShown;
             if (stored?.GetValueOrDefault(versions[i].Rec) is { } st)

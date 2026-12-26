@@ -20,6 +20,8 @@ public static class Recommend
     public static string PluginsTxt { get; set; } = "";
     // With --mo2 (0.16.0): the MO2 instance folder and profile name, so the prompts name MO2's folders and rerun; else null.
     public static (string Instance, string Profile)? Mo2 { get; set; }
+    /// <summary>With --vortex-loadorder, the export: the prompts name Vortex's staging folder and a new export; else null.</summary>
+    public static VortexOrder? Vortex { get; set; }
     /// <summary>0.18.0: the --data and --extra-data the user gave, repeated in the rerun command (empty when neither was given).</summary>
     public static string Mo2Options { get; set; } = "";
 
@@ -28,9 +30,9 @@ public static class Recommend
     // not depends on the loser alone), so the key names the group exactly.
     // The cache also remembers the load order and the paths the prompts name, and starts again when either changes
     // (code review: a second report from the same analysis must not reuse the first one's text).
-    sealed class Cached((LoadOrderSetup Lo, string ReportDir, string DataDir, string PluginsTxt, (string, string)? Mo2) settings)
+    sealed class Cached((LoadOrderSetup Lo, string ReportDir, string DataDir, string PluginsTxt, (string, string)? Mo2, VortexOrder? Vortex) settings)
     {
-        public readonly (LoadOrderSetup Lo, string ReportDir, string DataDir, string PluginsTxt, (string, string)? Mo2) Settings = settings;
+        public readonly (LoadOrderSetup Lo, string ReportDir, string DataDir, string PluginsTxt, (string, string)? Mo2, VortexOrder? Vortex) Settings = settings;
         public Dictionary<(string, string), IReadOnlyList<Recommendation>> ByPair { get; } = new();
     }
     static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Analysis, Cached> Cache = new();
@@ -38,7 +40,7 @@ public static class Recommend
     // Recommendations for one winner/loser pair; empty when nothing needs doing (only "No effect" fields).
     public static IReadOnlyList<Recommendation> ForGroup(IGrouping<(string Winner, string Loser), LostChange> g, LoadOrderSetup lo, Analysis a)
     {
-        var settings = (lo, ReportDir, DataDir, PluginsTxt, Mo2);   // LoadOrderSetup has no Equals of its own: compared by reference
+        var settings = (lo, ReportDir, DataDir, PluginsTxt, Mo2, Vortex);   // LoadOrderSetup has no Equals of its own: compared by reference
         if (!Cache.TryGetValue(a, out var cached) || cached.Settings != settings)
         {
             cached = new Cached(settings);
@@ -168,7 +170,7 @@ public static class Recommend
         foreach (var x in items.Take(40))
         {
             var change = PromptSafeText(x.f.LoserChanges.Where(d => !d.Minor).Select(d => d.Text).FirstOrDefault() ?? "", 160);
-            sb.AppendLine($"- {x.l.RecordType} {PromptSafeId(x.l.EditorID)} [{P(x.l.FormKey.ToString())}]: field {x.f.Field} from {P(x.l.Loser)} (winner: {P(x.l.Winner)}){(change.Length > 0 ? $"; {P(x.l.Loser)}: \"{change}\"" : "")}");
+            sb.AppendLine($"- {x.l.RecordType} {PromptSafeId(x.l.EditorID)} [{P(x.l.FormKey.ToString())}]: field {x.f.Name} from {P(x.l.Loser)} (winner: {P(x.l.Winner)}){(change.Length > 0 ? $"; {P(x.l.Loser)}: \"{change}\"" : "")}");
         }
         if (items.Count > 40) sb.AppendLine($"- … and {items.Count - 40} more: every lost entry in conflicts.json with these winner/loser pairs and WinnerChangedToo = false.");
         if (only.Count > 0) sb.AppendLine($"- Leave {Quests(only)} out of the patch, although conflicts.json lists it: only sf-mod-check patch can build it.");
@@ -176,6 +178,8 @@ public static class Recommend
         sb.AppendLine("Requirements:");
         if (Mo2 is var (inst, _))
             sb.AppendLine($"- Read the plugins where my MO2 instance ({inst}) keeps them: each mod in its own folder under its mods folder, then Overwrite, then the game's Data folder ({DataDir}). If you write code, Mutagen.Bethesda.Starfield {ProgramVersion.Mutagen} reads and writes these plugins.");
+        else if (Vortex is { StagingDir: { } staging })
+            sb.AppendLine($"- Read the plugins where Vortex keeps them: each mod in its own folder under {staging}, then the game's Data folder ({DataDir}). Don't change anything in those folders. If you write code, Mutagen.Bethesda.Starfield {ProgramVersion.Mutagen} reads and writes these plugins.");
         else
             sb.AppendLine($"- Read the plugins from my game's Data folder ({DataDir}). If you write code, Mutagen.Bethesda.Starfield {ProgramVersion.Mutagen} reads and writes these plugins.");
         sb.AppendLine("- Make the patch a light (ESL-flagged) plugin that only overrides these records; no new records, and no other fields changed.");
@@ -185,6 +189,8 @@ public static class Recommend
         sb.AppendLine("Verify:");
         if (Mo2 is var (inst2, prof))
             sb.AppendLine($"- Put the patch in a new empty MO2 mod, enable it, put it last in the load order, and run sf-mod-check conflict --mo2 {LoadOrderInput.QuotedPath(inst2)} --profile \"{SafeText.OneLine(prof)}\"{Mo2Options} again. These entries should be gone and no new ones should appear.");
+        else if (Vortex != null)
+            sb.AppendLine($"- Install the patch in Vortex, enable it, put it last in the load order, {(Vortex.ModlistFile == null ? "deploy, " : "")}export the load order again, and run {Vortex.RerunCommand(Mo2Options)}. These entries should be gone and no new ones should appear.");
         else
             sb.AppendLine($"- Add the patch to the end of a copy of my load order ({PluginsTxt}) and run sf-mod-check conflict again with that copy. These entries should be gone and no new ones should appear.");
         sb.AppendLine("- Run sf-mod-check check on the patch, and open it in xEdit, to look for errors.");
@@ -234,7 +240,7 @@ public static class Recommend
     }
 
     static string Fields(List<(LostChange l, LostField f)> items) =>
-        string.Join(", ", items.GroupBy(x => (x.l.RecordType, x.f.Field)).Take(4)
+        string.Join(", ", items.GroupBy(x => (x.l.RecordType, Field: x.f.Name)).Take(4)
             .Select(g => $"{Impact.Noun(g.Key.Field)} on {g.Count()} {Impact.TypeName(g.Key.RecordType, g.Count())}"));
 
     static string Base(string file) => Path.GetFileNameWithoutExtension(file);

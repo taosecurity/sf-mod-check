@@ -358,7 +358,7 @@ public static class EditProof
             {
                 if (c.NotCompared != null) return new("diff", false, $"{Shown(c.Key, c.New, self)}: {c.NotCompared}");
                 if (c.Fields.FirstOrDefault(f => !ReadRaw.Contains(f) && targets.GetValueOrDefault(c.Key)?.Any(t => MutagenName(t) == f) != true) is { } wrong)
-                    return new("diff", false, $"{Shown(c.Key, c.New, self)} changed in {wrong}, and no {word} touches it");
+                    return new("diff", false, $"{Shown(c.Key, c.New, self)} changed in {Misread.NameOf(c.Old.Sig, wrong)}, and no {word} touches it");
                 continue;
             }
             if (targets.TryGetValue(c.Key, out var t))
@@ -367,16 +367,17 @@ public static class EditProof
                 if (c.NotCompared != null) return new("diff", false, $"{Shown(c.Key, c.New, self)}: {c.NotCompared}");
                 var allowed = t.SelectMany(MutagenNames).ToList();
                 if (c.Fields.FirstOrDefault(f => !allowed.Contains(f)) is { } other)
-                    return new("diff", false, $"{Shown(c.Key, c.New, self)} changed in {other}, not only its {(allowed is ["EditorID"] ? "EditorID" : allowed.Contains("TIFC") ? "list of lines" : "text")}");
+                    return new("diff", false, $"{Shown(c.Key, c.New, self)} changed in {Misread.NameOf(c.Old.Sig, other)}, not only its {(allowed is ["EditorID"] ? "EditorID" : allowed.Contains("TIFC") ? "list of lines" : "text")}");
                 if (RawTextProblem(oldBytes, c.Old, newBytes, c.New, t, allow.Renumbering) is { } why)
                     return new("diff", false, $"{Shown(c.Key, c.New, self)}: {why}");
                 continue;
             }
-            if (isNoise && allow.Renumbering) continue;   // the renumbering: bytes differ, every field equal
+            // the renumbering: bytes differ, every field equal. Mutagen takes the rank -1 of an item's owner for a record of the plugin, so a changed one reads the same
+            if (isNoise && allow.Renumbering && !NoRankChanged(Fields(oldBytes, c.Old.Offset), Fields(newBytes, c.New.Offset))) continue;
             if (c.NotCompared != null) return new("diff", false, $"{Shown(c.Key, c.New, self)} changed and {c.NotCompared}");
             return new("diff", false, isNoise
                 ? $"{Shown(c.Key, c.New, self)} changed by bytes (its fields read the same), and no {word} touches it"
-                : $"{Shown(c.Key, c.New, self)} changed in {string.Join(", ", c.Fields)}, and no {word} touches it");
+                : $"{Shown(c.Key, c.New, self)} changed in {string.Join(", ", c.FieldNames)}, and no {word} touches it");
         }
         // code review round 3: a --set-text target the diff saw no change in must already hold the new text (a new EditorID the same)
         foreach (var (key, t) in targets)
@@ -404,6 +405,10 @@ public static class EditProof
                                  $"{d.Changed.Count} changed record{(d.Changed.Count == 1 ? "" : "s")}, {d.Noise.Count} renumbered without a change in meaning, " +
                                  $"{counts.Same + ovr.Same} the same");
     }
+
+    /// <summary>Whether an item owner's -1 has become another number: it is never a link.</summary>
+    internal static bool NoRankChanged(List<(string Type, byte[] Data)>? a, List<(string Type, byte[] Data)>? b) => a != null && b != null && a.Count == b.Count
+        && a.Zip(b).Any(f => f.First.Type == "COED" && f.First.Data.Length >= 8 && f.Second.Data.Length >= 8 && LinkPlaces.U32(f.First.Data, 4) == uint.MaxValue && LinkPlaces.U32(f.Second.Data, 4) != uint.MaxValue);
 
     static List<(string Type, byte[] Data)>? Fields(byte[] file, long off)
     {
@@ -435,7 +440,9 @@ public static class EditProof
         bool Moves(string sig, string field, byte[] data) => HiddenNumbers.HasVoice(sig, field, data) ? LinkPlaces.U32(data, HiddenNumbers.VoiceAt) is var number && Voice(number) != number
             : HiddenNumbers.Links(sig, field, data)?.Any(at => recode.Moves(LinkPlaces.U32(data, at))) == true;
         string Line(RecKey key, RecInfo n) => $"{Shown(key, n, Path.GetFileName(oldIx.Path))}'s fields don't line up with the input's";
-        var named = allow.HiddenLinks.Where(k => !allow.Changed.ContainsKey(k) && oldIx.Records.ContainsKey(k)).ToDictionary(k => oldIx.Records[k].Offset);
+        // the lists of these two are links Mutagen gives as numbers or bytes (HiddenNumbers), so its own view of them rightly changes
+        var lists = oldIx.Records.Where(r => r.Value.Sig is "LGDI" or "SFBK" && Fields(oldFile, r.Value.Offset)?.Any(f => Moves(r.Value.Sig, f.Type, f.Data)) == true).Select(r => r.Key);
+        var named = allow.HiddenLinks.Union(lists).Where(k => !allow.Changed.ContainsKey(k) && oldIx.Records.ContainsKey(k)).ToDictionary(k => oldIx.Records[k].Offset);
         if (named.Count > 0)
         {
             var (_, masters, _, all) = PluginEdit.Layout(oldFile);

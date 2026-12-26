@@ -192,7 +192,7 @@ public static class Overrides
         foreach (var p in DeepCompare.Itm.Properties(a.GetType()))   // the comparer's own lists, so the top level can't drift from it
         {
             var sw = depth == 0 && Profile ? System.Diagnostics.Stopwatch.StartNew() : null;
-            var eq = DeepCompare.Itm.Eq(p.GetValue(a), p.GetValue(b), depth + 1);
+            var eq = DeepCompare.Itm.Eq(HiddenCompare.Field(a, p.Name, p.GetValue(a)), HiddenCompare.Field(b, p.Name, p.GetValue(b)), depth + 1);
             if (sw != null && sw.Elapsed.TotalSeconds > 0.2) Console.Error.WriteLine($"itm: slow field {a.GetType().Name}.{p.Name} {sw.Elapsed.TotalSeconds:F2} s");
             if (!eq) return false;
         }

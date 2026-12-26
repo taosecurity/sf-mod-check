@@ -29,7 +29,8 @@ static class PatchFields
     internal sealed record Kept(FormKey FormKey, string Sig, byte[] Data, string Plugin);
 
     /// <summary>The planned records with a field that can't be written, and why, in the plan's order; and the fields PutBack looks at.</summary>
-    internal static (List<(FormKey FormKey, string Why)> Lost, List<Kept> Kept) Look(PatchCommand.Plan plan, LoadOrderSetup lo, string dataDir, IReadOnlyList<string> overDirs)
+    /// <param name="own">the plugin's own copy of a record, for a copy of the plan (PatchLinks.Own)</param>
+    internal static (List<(FormKey FormKey, string Why)> Lost, List<Kept> Kept) Look(PatchCommand.Plan plan, LoadOrderSetup lo, string dataDir, IReadOnlyList<string> overDirs, Func<IMajorRecordGetter, IMajorRecordGetter> own)
     {
         var inPart = new Dictionary<(IMajorRecordGetter Copy, string Sig), (string Plugin, byte[] Data)>();   // each copy is one object
         var why = new Dictionary<FormKey, List<string>>();
@@ -40,7 +41,7 @@ static class PatchFields
             var source = new LinkPlaces.Source(plugin, lo, game);
             source.Load(from.Select(m => m.Copy.FormKey).ToList());
             foreach (var (_, copy) in from)
-                if (Problem(copy, source) is { } text) Add(copy.FormKey, text);
+                if (Problem(own(copy), source) is { } text) Add(copy.FormKey, text);
                 else
                     foreach (var sig in ItmFields.ReadInPart)
                         if (ItmFields.Of(source.Records[copy.FormKey], sig) is [var data])
@@ -147,10 +148,16 @@ static class PatchFields
     }
 
     /// <summary>The fields of a record as Mutagen writes it, with the masters of the plugin it comes from.</summary>
-    static List<(string Sig, byte[] Data)> Written(IMajorRecordGetter copy, IReadOnlySeparatedMasterPackage package)
+    internal static List<(string Sig, byte[] Data)> Written(IMajorRecordGetter copy, IReadOnlySeparatedMasterPackage package)
     {
         var rec = PatchCommand.CopyOf(copy);
         PatchCommand.ClearChildRecords(rec);
+        return Written(rec, package);
+    }
+
+    /// <summary>The fields of a record made in memory, as Mutagen writes it with these masters.</summary>
+    internal static List<(string Sig, byte[] Data)> Written(IMajorRecord rec, IReadOnlySeparatedMasterPackage package)
+    {
         rec.MajorRecordFlagsRaw &= ~(int)BuildKit.RawRecord.Compressed;
         var bundle = new WritingBundle(GameConstants.Starfield) { MasterReferences = package.Raw };
         // Mutagen sets this one itself when it writes a whole plugin; its setter isn't public

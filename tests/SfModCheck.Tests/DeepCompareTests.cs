@@ -67,6 +67,12 @@ public class DeepCompareTests
         new Keyword(FormKey.Factory("000801:TestFull.esm"), StarfieldRelease.Starfield) { EditorID = "L" },
     ];
 
+    /// <summary>conflict's rules without rule 12 (0.38.1), which leaves out of the hash what it compares otherwise: 0.5.1 had no such rule.</summary>
+    static readonly DeepCompare IgnoringUnknownAsStored = new()
+    {
+        EqualsFirst = true, WalkValueTypeLists = true, TypesByEquals = false, EmptyByEquals = false, IgnoreUnknown = true, SelectProperties = FieldCompare.NestedProperties,
+    };
+
     static int Disagreements(object? a, object? b, int depth, List<string> report)
     {
         int bad = 0;
@@ -79,8 +85,10 @@ public class DeepCompareTests
         Same("itm", Outcome(() => Old051.ItmEq(a, b, depth)), Outcome(() => DeepCompare.Itm.Eq(a, b, depth)));
         Same("conflict", Outcome(() => Old051.ConflictEq(a, b, depth)), Outcome(() => FieldCompare.DeepEq(a, b, depth)));
         Same("conflict ignoring unknown", Outcome(() => Old051.ConflictEq(a, b, depth, true)), Outcome(() => FieldCompare.DeepEq(a, b, depth, ignoreUnknown: true)));
-        Same("hash", Outcome(() => Old051.ConflictHash(a, depth)), Outcome(() => FieldCompare.DeepHash(a, depth)));
-        Same("hash ignoring unknown", Outcome(() => Old051.ConflictHash(a, depth, true)), Outcome(() => FieldCompare.DeepHash(a, depth, ignoreUnknown: true)));
+        Same("hash", Outcome(() => Old051.ConflictHash(a, depth)), Outcome(() => DeepCompare.AsStored.Hash(a, depth)));
+        Same("hash ignoring unknown", Outcome(() => Old051.ConflictHash(a, depth, true)), Outcome(() => IgnoringUnknownAsStored.Hash(a, depth)));
+        // with rule 12: equal values have one hash
+        if (depth == 0 && Outcome(() => FieldCompare.DeepEq(a, b, 0)) == "True") Same("hash of equal values", Outcome(() => FieldCompare.DeepHash(a, 0)), Outcome(() => FieldCompare.DeepHash(b, 0)));
         return bad;
     }
 

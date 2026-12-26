@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.38.1 (unreleased)
+
+### Added
+
+- **Compare two builds after a rename.** `diff` with `--renamed` matches the records by FormID, whatever the plugin is called now, and lists every changed EditorID. Tell it the names you changed with `--map` (a plugin, an EditorID prefix, a script namespace or any text), and those renames are no longer differences, also inside script properties and conditions. What is left is the real change, plus any old name you missed. Records with the same content under another FormID and name are suggested as pairs, as guesses to check.
+
 ## 0.38.0 (2026-12-26)
 
 sf-mod-check reads a record that has a component Mutagen, the library it reads plugins with, doesn't know. Some ship records (GBFM) have such a component, the mark `BGSCustomShipForm`.

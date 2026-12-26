@@ -279,6 +279,7 @@ public class CommandTableTests
         Assert.Equal($"{ScenesCommand.DefaultMax}", ScenesCommand.Spec.Option("--max")!.Default);
         Assert.Equal($"{SummaryCommand.DefaultMax}", SummaryCommand.Spec.Option("--max")!.Default);
         Assert.Equal($"{FlagsCommand.DefaultMax}", FlagsCommand.Spec.Option("--max")!.Default);
+        Assert.Equal($"{SpecCheckCommand.DefaultMax}", SpecCheckCommand.Spec.Option("--max")!.Default);
         Assert.Equal($"{TextCommand.DefaultMax}", TextCommand.Spec.Option("--max")!.Default);
         Assert.Equal($"{ForbiddenTextCommand.DefaultMax}", ForbiddenTextCommand.Spec.Option("--max")!.Default);
         Assert.Equal($"{OverridesCommand.DefaultMax}", OverridesCommand.Spec.Option("--max")!.Default);
@@ -288,6 +289,7 @@ public class CommandTableTests
         Assert.Equal(PatchCommand.DefaultName, PatchCommand.Spec.Option("--name")!.Default);
         Assert.Equal(new ReleaseOptions().Profile, ReleaseCommand.Spec.Option("--profile")!.Default);
         Assert.Equal($"{Ba2Find.DefaultMax}", Ba2Find.Spec.Option("--max")!.Default);
+        Assert.Equal($"{AssetUse.DefaultMax}", AssetUseCommand.Spec.Option("--max")!.Default);
         Assert.Equal($"{Ba2Command.DefaultMaxBytes / 1_000_000_000}", Ba2Command.ExtractSpec.Option("--max-size")!.Default);
         Assert.Equal(EditCommand.Spec.Option("--response")!.Default, $"{EditCommand.Parse(["My.esm", "--set-text", "MyMod_Line", "--text", "x"], out _, out _)!.Plan.Texts[0].Response}");
     }
@@ -333,9 +335,9 @@ public class CommandTableTests
     [Fact]
     public void Load_order_options_follow_what_the_command_takes()
     {
-        Assert.Equal(["--plugins", "--mo2", "--profile", "--data", "--extra-data"], LoadOrderInput.Options().Select(o => o.Name));
+        Assert.Equal(["--plugins", "--mo2", "--profile", "--vortex-loadorder", "--vortex-modlist", "--vortex-staging", "--data", "--extra-data"], LoadOrderInput.Options().Select(o => o.Name));
         var find = LoadOrderInput.Options(allowPlugin: true, ArchiveInput.Use.PluginsOnly).ToDictionary(o => o.Name);
-        Assert.Equal(7, find.Count);
+        Assert.Equal(10, find.Count);
         Assert.Equal([Accepts.Plugin, Accepts.Archive], find["--plugin"].Accepts);
         Assert.Equal([Accepts.Folder, Accepts.Archive], find["--extra-data"].Accepts);
         Assert.False(find["--plugin"].Repeatable);

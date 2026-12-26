@@ -39,6 +39,10 @@ public static class ReleaseVoice
     internal sealed record Line(string Info, string Hex, string Full, List<string> VoiceTypes)
     {
         public bool UnknownSpeaker { get; init; }
+
+        /// <summary>The voice types of a form list inside the condition's list. release doesn't ask for their files: whether
+        /// the game looks inside the inner list isn't known (asset-use counts such a file as used).</summary>
+        public IReadOnlyCollection<string> InnerListVoices { get; init; } = [];
     }
 
     public static IEnumerable<ReleaseFinding> Run(ReleaseContext c)
@@ -223,6 +227,12 @@ public static class ReleaseVoice
         foreach (var m in GameData.HeaderMasters(path))
             if (game.TryOpen(m) == null) { Log.Write($"voice: {name}: master {m} isn't installed, so the voice check is skipped"); return null; }
         using var mod = ReadRepair.OpenPastUnknown(path, game.ReadParams());
+        return Lines(mod, game, name);
+    }
+
+    /// <summary>The same for an open plugin whose masters are open.</summary>
+    internal static List<Line> Lines(IStarfieldModGetter mod, MasterSet game, string name)
+    {
         var own = new Dictionary<FormKey, IStarfieldMajorRecordGetter>();
         foreach (var r in mod.EnumerateMajorRecords<IVoiceTypeGetter>()) own[r.FormKey] = r;
         foreach (var r in mod.EnumerateMajorRecords<INpcGetter>()) own[r.FormKey] = r;
@@ -248,6 +258,7 @@ public static class ReleaseVoice
                 if (i.FormKey.ModKey != mod.ModKey || i.Responses.Count == 0 || !i.SharedDialog.IsNull) continue;
                 if (player) { Log.Write($"voice: {name}: {i.FormKey} is a player line (unvoiced), skipped"); continue; }
                 var vts = new SortedSet<string>(StringComparer.Ordinal);
+                var inner = new SortedSet<string>(StringComparer.Ordinal);
                 var unknown = false;   // a named speaker whose voice type can't be read (an NPC with a template voice)
                 foreach (var cnd in i.Conditions)
                 {
@@ -263,12 +274,20 @@ public static class ReleaseVoice
                         var k = gv.VoiceTypeOrList.Link.FormKey;
                         if (VoiceName(k) is { } v2) vts.Add(v2);
                         else if (Get<IFormListGetter>(k) is { } list)
+                        {
                             foreach (var x in list.Items) if (VoiceName(x.FormKey) is { } v3) vts.Add(v3);
+                            var seen = new HashSet<FormKey> { k };
+                            var open = new Queue<FormKey>(list.Items.Select(x => x.FormKey));
+                            while (open.TryDequeue(out var q))
+                                if (seen.Add(q) && Get<IFormListGetter>(q) is { } within)
+                                    foreach (var x in within.Items)
+                                        if (VoiceName(x.FormKey) is { } v4) inner.Add(v4); else open.Enqueue(x.FormKey);
+                        }
                     }
                 }
                 var label = i.EditorID is { Length: > 0 } ed ? $"{SafeText.OneLine(ed)} ({i.FormKey})" : i.FormKey.ToString();
                 foreach (var r in i.Responses)
-                    if (r.WEMFile != 0) lines.Add(new Line(label, (r.WEMFile & 0xFFFFFF).ToString("x8"), r.WEMFile.ToString("x8"), [.. vts]) { UnknownSpeaker = unknown });
+                    if (r.WEMFile != 0) lines.Add(new Line(label, (r.WEMFile & 0xFFFFFF).ToString("x8"), r.WEMFile.ToString("x8"), [.. vts]) { UnknownSpeaker = unknown, InnerListVoices = inner });
             }
         }
         return lines;

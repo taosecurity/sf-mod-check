@@ -178,7 +178,7 @@ public static class Impact
         var node = TreeNodes.FromType(l.RecordType);
         var what = node != null ? TreeNodes.Describe(node) : TypeMeaning.TryGetValue(l.RecordType, out var tm) ? tm : TypeName(l.RecordType);
         var id = l.RecordName is { Length: > 0 } rn ? $"\"{rn}\" ({l.EditorID ?? l.FormKey.ToString()})" : (l.EditorID ?? l.FormKey.ToString());
-        var whatLine = $"{Cap(TypeName(l.RecordType))} {id}: {what}. The conflict is in {Meaning(f.Field)}.";
+        var whatLine = $"{Cap(TypeName(l.RecordType))} {id}: {what}. The conflict is in {Meaning(f.Name)}.";
         // 0.10.0: Story Manager and Planet Content Manager nodes say the conflict-free alternative
         if (node != null) whatLine += " " + TreeNodes.Alternative;
         if (l.EditorID is { } ed && Regex.IsMatch(ed, "(Debug|Test|Dev)(?![a-z])"))
@@ -247,7 +247,7 @@ public static class Impact
     {
         var lines = new List<string>();
         var byField = g.SelectMany(l => l.Fields.Select(f => (l, f)))
-            .GroupBy(x => (x.f.Field, x.l.RecordType))
+            .GroupBy(x => (Field: x.f.Name, x.l.RecordType))
             .OrderByDescending(x => x.Count());
         foreach (var fg in byField)
         {
@@ -268,9 +268,9 @@ public static class Impact
         return lines;
     }
 
-    // What differs between the lost value and the one in game, worded from the game's side.
-    public static List<Difference> Differences(string field, object? lost, object? inGame, Func<IFormLinkGetter, string> name, Action? unreadable = null) =>
-        Raw(field, lost, inGame, name, unreadable).Select(d => new Difference(d.Kind switch
+    // What differs between the lost value and the one in game, worded from the game's side. shown: the field's name when it isn't field (Misread.NameOf).
+    public static List<Difference> Differences(string field, object? lost, object? inGame, Func<IFormLinkGetter, string> name, Action? unreadable = null, string? shown = null) =>
+        Raw(field, shown, lost, inGame, name, unreadable).Select(d => new Difference(d.Kind switch
         {
             "changed" => $"{d.Path} is {d.To} in game instead of {d.From}{(d.Minor ? " (an undocumented field)" : "")}",
             "removed" => $"{d.Path} is missing {d.From} in game",
@@ -282,8 +282,8 @@ public static class Impact
         }, d.Minor)).ToList();
 
     // What a plugin changed relative to the base game, worded as actions.
-    public static List<Difference> Changes(string field, object? from, object? to, Func<IFormLinkGetter, string> name, Action? unreadable = null) =>
-        Raw(field, from, to, name, unreadable).Select(d => new Difference(d.Kind switch
+    public static List<Difference> Changes(string field, object? from, object? to, Func<IFormLinkGetter, string> name, Action? unreadable = null, string? shown = null) =>
+        Raw(field, shown, from, to, name, unreadable).Select(d => new Difference(d.Kind switch
         {
             "changed" => $"changes {d.Path} from {d.From} to {d.To}{(d.Minor ? " (an undocumented field)" : "")}",
             "removed" => $"removes {d.From} from {d.Path}",
@@ -315,7 +315,7 @@ public static class Impact
             object? pv;
             try { pv = Misread.Get(p, v); } catch (Exception err) when (Fatal.Recoverable(err)) { continue; }
             if (FieldCompare.IsEmpty(pv)) continue;
-            parts.Add($"{Words(p.Name)} {Describe(pv, name, depth + 1)}");
+            parts.Add($"{Words(Misread.NameOf(p))} {Describe(pv, name, depth + 1)}");
             if (parts.Count >= 5) break;
         }
         return parts.Count == 0 ? TypeLabel(v) : string.Join(", ", parts);
@@ -324,18 +324,19 @@ public static class Impact
     // unreadable: called when a part of the value can't be read during the walk, so the caller can count it under
     // "Tool limits hit" instead of the part silently dropping out of the text (0.5.1). Kept in Overrides.OnUnreadable,
     // which LandFlagsText also calls; without one given, the caller's own (if any) stays in force.
-    static List<RawDiff> Raw(string field, object? a, object? b, Func<IFormLinkGetter, string> name, Action? unreadable)
+    static List<RawDiff> Raw(string field, string? shown, object? a, object? b, Func<IFormLinkGetter, string> name, Action? unreadable)
     {
         var res = new List<RawDiff>();
         var outer = SfModCheck.Overrides.OnUnreadable;
         SfModCheck.Overrides.OnUnreadable = unreadable ?? outer;
-        try { Walk(Misread.Value(null, field, a), Misread.Value(null, field, b), Noun(field).Replace(' ', '_'), 0, res, name); }
+        try { Walk(Misread.Value(null, field, a), Misread.Value(null, field, b), Noun(shown ?? field).Replace(' ', '_'), 0, res, name); }
         finally { SfModCheck.Overrides.OnUnreadable = outer; }
         return res;
     }
 
     static void Walk(object? a, object? b, string path, int depth, List<RawDiff> res, Func<IFormLinkGetter, string> name)
     {
+        (a, b) = HiddenCompare.Whole(a, b);
         if (res.Count >= 6 || FieldCompare.DeepEq(a, b, 0)) return;
         // An unset list next to a filled one reads as "adds/removes entries", not "changes from not set to ...".
         if (a is null && b is IEnumerable && !IsLeaf(b)) a = Array.Empty<object>();
@@ -401,7 +402,8 @@ public static class Impact
                 return;
             }
             // Top-level field paths come through Noun() in lower case ("unknown"), nested ones keep Mutagen's case.
-            var minor = path.Split(' ').Any(t => t.StartsWith("Unknown", StringComparison.OrdinalIgnoreCase));
+            // One that Mutagen has no name for, but that names a record, is known (0.38.1).
+            var minor = a is not HiddenCompare.Named && b is not HiddenCompare.Named && path.Split(' ').Any(t => t.StartsWith("Unknown", StringComparison.OrdinalIgnoreCase));
             // long byte blobs of the same length would both read "N bytes of data": show where they differ (code review)
             var (from, to) = a is not null && b is not null && BlobPair(a, b) is { } pair ? pair : (Describe(a, name, 1), Describe(b, name, 1));
             res.Add(new(Label(path), "changed", from, to, minor));
@@ -418,8 +420,8 @@ public static class Impact
                 continue;
             }
             object? va, vb;
-            try { va = Misread.Get(p, a); vb = Misread.Get(p, b); } catch (Exception e) when (Fatal.Recoverable(e)) { SfModCheck.Overrides.OnUnreadable?.Invoke(); continue; }
-            Walk(va, vb, $"{path} {p.Name}", depth + 1, res, name);
+            try { (va, vb) = HiddenCompare.Shown(p, a, b); } catch (Exception e) when (Fatal.Recoverable(e)) { SfModCheck.Overrides.OnUnreadable?.Invoke(); continue; }
+            Walk(va, vb, $"{path} {Misread.NameOf(p)}", depth + 1, res, name);
         }
     }
 
@@ -467,7 +469,7 @@ public static class Impact
 
     // Byte blobs are one value too (0.5.1): byte[] was walked byte by byte, as boxed entries; the slice types were
     // already leaves (value types).
-    static bool IsLeaf(object v) => v is string or IFormLinkGetter or ITranslatedStringGetter or byte[] || v.GetType().IsValueType;
+    static bool IsLeaf(object v) => v is string or IFormLinkGetter or ITranslatedStringGetter or byte[] or HiddenCompare.Named || v.GetType().IsValueType;
 
     // A byte blob as text: its bytes in hex when short ("01 00 00 00"), else its length; null when v isn't a blob.
     static string? BlobText(object v)
@@ -551,8 +553,8 @@ public static class Impact
             object? v;
             try { v = p?.GetValue(item); } catch (Exception e) when (Fatal.Recoverable(e)) { continue; }
             if (v is string s && s.Length > 0) return $"\"{SafeText.OneLine(s)}\"";
-            if (v is IFormLinkGetter fl && !fl.IsNull) return $"({Words(prop)} {SafeText.OneLine(name(fl))})";
-            if (v is not null && v.GetType().IsPrimitive) return $"{prop} {v}";
+            if (v is IFormLinkGetter fl && !fl.IsNull) return $"({Words(Misread.NameOf(p!))} {SafeText.OneLine(name(fl))})";
+            if (v is not null && v.GetType().IsPrimitive) return $"{Misread.NameOf(p!)} {v}";
         }
         var d = Describe(item, name, 1);
         return d.Length > 120 ? $"({d[..120]}…)" : $"({d})";
@@ -568,6 +570,7 @@ public static class Impact
         IFormLinkGetter fl => fl.IsNull ? "not set" : SafeText.OneLine(name(fl)),
         ITranslatedStringGetter ts => $"\"{SafeText.OneLine(ts.String)}\"",
         string s => $"\"{SafeText.OneLine(s)}\"",
+        HiddenCompare.Named n => SafeText.OneLine(n.ToString()),
         _ when BlobText(v) is { } blob => blob,
         IEnumerable e => $"a list of {e.Cast<object?>().Count()}",
         _ when v.GetType().IsValueType => v.ToString() ?? "",

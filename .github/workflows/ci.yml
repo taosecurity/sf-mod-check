@@ -76,7 +76,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           run=$(gh run list --workflow ci.yml --event push --branch main --commit "$GITHUB_SHA" --status success --limit 1 --json url -q '.[].url')
-          [ -n "$run" ] || { echo "::error::No release: commit $GITHUB_SHA has no green run of this workflow for a push to main. Push the commit to main, wait until its run is green, then choose 'Re-run failed jobs' on this run."; exit 1; }
+          [ -n "$run" ] || { echo "::error::No release: commit $GITHUB_SHA has no green run of this workflow for a push to main. Tag a commit whose own push run on main was green (only the last commit of a push gets a run)."; exit 1; }
           echo "The tests passed on main for commit $GITHUB_SHA: $run"
 
   release:

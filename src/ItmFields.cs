@@ -97,7 +97,7 @@ static class ItmFields
             if (a.Count == 0 && IsPartial(mine)) continue;   // left to the earlier versions
             var from = Holder(sig);
             var b = Of(from.Records[fk], sig);
-            if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, self, p.Second, from))) changed.Add(Values(sig, b, a, whole));
+            if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, self, p.Second, from, outside: true))) changed.Add(Values(sig, b, a, whole));
         }
         // a partial form without such a component leaves them to the earlier versions
         if (!IsPartial(mine) || mine.InUnknown[true].Any())
@@ -125,10 +125,12 @@ static class ItmFields
     /// <summary>What differs between two versions of one plugin's record in the plugin files and not in Mutagen's view (diff,
     /// 0.37.0): the fields Mutagen doesn't know, and the two it reads in part.</summary>
     /// <param name="onePlugin">the two files are versions of one plugin; false for a copy in another one</param>
-    /// <param name="copies">copy --as-new: the records whose links must name their copy</param>
+    /// <param name="moved">the record a link must name in the new file, for the one it names in the old (copy --as-new: its copy; diff --renamed:
+    /// the same record under its new name); null: the same</param>
     /// <param name="whole">every byte of a value from the first that differs, not only the first 16</param>
+    /// <param name="small">copy (Same); diff looks such links up (DiffLinks) and says so when it can't</param>
     internal static List<(string Sig, string From, string To)> Between(IMajorRecordGetter old, LinkPlaces.Source oldFile, IMajorRecordGetter now, LinkPlaces.Source newFile, bool onePlugin = true,
-        IReadOnlyDictionary<FormKey, FormKey>? copies = null, bool whole = false)
+        Func<(string File, uint Local), (string File, uint Local)>? moved = null, bool whole = false, bool small = false)
     {
         var (was, has) = (oldFile.Records[old.FormKey], newFile.Records[now.FormKey]);
         var unknown = Unknown(old, oldFile).Union(Unknown(now, newFile)).ToList();
@@ -136,9 +138,9 @@ static class ItmFields
         foreach (var sig in unknown)
         {
             var (a, b) = (Of(was, sig), Of(has, sig));
-            if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, oldFile, p.Second, newFile, onePlugin, copies))) changed.Add(Values(sig, a, b, whole));
+            if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, oldFile, p.Second, newFile, onePlugin, moved, small: small))) changed.Add(Values(sig, a, b, whole));
         }
-        changed.AddRange(Components(was, oldFile, has, newFile, whole, onePlugin, copies));
+        changed.AddRange(Components(was, oldFile, has, newFile, whole, onePlugin, moved));
         foreach (var sig in ReadInPart.Except(unknown))
             if (InPart(sig, Of(was, sig), Of(has, sig)) is { } part) changed.Add(part);
         return WithoutEnds(changed);
@@ -154,11 +156,11 @@ static class ItmFields
     /// <summary>What differs in the components Mutagen doesn't know. Nothing lists the links in them, so a number that names a record
     /// with an ID below 000800 counts as one.</summary>
     static List<(string Sig, string From, string To)> Components(LinkPlaces.Stored was, LinkPlaces.Source oldFile, LinkPlaces.Stored now, LinkPlaces.Source newFile, bool whole,
-        bool onePlugin = false, IReadOnlyDictionary<FormKey, FormKey>? copies = null)
+        bool onePlugin = false, Func<(string File, uint Local), (string File, uint Local)>? moved = null)
     {
         var (from, to) = (was.InUnknown[true].ToLookup(f => f.Sig, f => f.Data), now.InUnknown[true].ToLookup(f => f.Sig, f => f.Data));
         return from.Concat(to).Select(g => g.Key).Distinct().Select(sig => (Sig: sig, A: from[sig].ToList(), B: to[sig].ToList()))
-            .Where(f => f.A.Count != f.B.Count || !f.A.Zip(f.B).All(p => Same(p.First, oldFile, p.Second, newFile, onePlugin, copies, low: true)))
+            .Where(f => f.A.Count != f.B.Count || !f.A.Zip(f.B).All(p => Same(p.First, oldFile, p.Second, newFile, onePlugin, moved, low: true)))
             .Select(f => f.Sig == "BFCB" ? ComponentNames(f.A, f.B) : Values(f.Sig, f.A, f.B, whole)).ToList();
     }
 
@@ -241,7 +243,10 @@ static class ItmFields
     /// two numbers can be one record, and one number two.</summary>
     /// <param name="low">a link to a record with an ID below 000800 counts too (LinkPlaces.Source.MayBeLink)</param>
     /// <param name="onePlugin">the two are versions of one plugin, so a link to a record of its own is the same one, whatever the files' names</param>
-    internal static bool Same(byte[] a, LinkPlaces.Source from, byte[] b, LinkPlaces.Source other, bool onePlugin = false, IReadOnlyDictionary<FormKey, FormKey>? copies = null, bool low = false)
+    /// <param name="outside">check, clean and conflict: a link to a record below 000800 counts too, but not into the first master (IsLink)</param>
+    /// <param name="small">copy: a link to an ID below 000800 of a full plugin is one too, when that plugin's digits stand in front of it</param>
+    internal static bool Same(byte[] a, LinkPlaces.Source from, byte[] b, LinkPlaces.Source other, bool onePlugin = false, Func<(string File, uint Local), (string File, uint Local)>? moved = null,
+        bool low = false, bool outside = false, bool small = false)
     {
         if (a.Length != b.Length) return false;
         for (int i = 0; i < a.Length; i++)
@@ -250,16 +255,24 @@ static class ItmFields
             {
                 var (x, y) = (BitConverter.ToUInt32(a, i), BitConverter.ToUInt32(b, i));
                 var (p, q) = (from.Decode(x), other.Decode(y));
-                if (copies != null && copies.TryGetValue(new FormKey(ModKey.FromFileName(p.File), p.Local), out var copy)) p = (copy.ModKey.FileName, copy.ID);
+                if (moved != null) p = moved(p);
                 bool one = p.Local == q.Local && (onePlugin && (p.File == from.Name || q.File == other.Name) ? p.File == from.Name && q.File == other.Name
                     : p.File.Equals(q.File, StringComparison.OrdinalIgnoreCase));
-                if (x != y && one && from.MayBeLink(x, low)) { i += 3; continue; }
-                if (x == y && !one && (from.MayBeLink(x, low) || other.MayBeLink(y, low))) return false;
+                if (x != y && one && Link(from, x, small)) { i += 3; continue; }
+                if (x == y && !one && (Link(from, x) || Link(other, y))) return false;
             }
             if (a[i] != b[i]) return false;
         }
         return true;
+
+        bool Link(LinkPlaces.Source plugin, uint number, bool small = false) => outside && IsLink(plugin, number) || plugin.MayBeLink(number, low: low, small: small);
     }
+
+    /// <summary>Whether a stored number can be a link. Also one to a record below 000800, when it isn't into the first master: a count or an index is
+    /// never that big, and one into the first master would be a small number.</summary>
+    static bool IsLink(LinkPlaces.Source plugin, uint number) => plugin.MayBeLink(number)
+        || number >> 24 is > 0 and < 0xFD && plugin.Decode(number) is { Local: > 0 and < LinkPlaces.FirstModId } r
+            && (r.File != plugin.Name || plugin.OwnFirsts.Contains(LinkPlaces.Source.FirstOf(number))) && plugin.Exists(r.File, r.Local);
 
     /// <summary>The records that the first link stored as the same number in two plugins means in each, when they aren't the same one.
     /// The number has to be an existing record's in the master version, or a value that is no link would count.</summary>
@@ -273,7 +286,7 @@ static class ItmFields
             var number = LinkPlaces.U32(a, i);
             if (number != LinkPlaces.U32(b, i)) continue;
             var (p, q) = (from.Decode(number), other.Decode(number));
-            if (!p.File.Equals(q.File, StringComparison.OrdinalIgnoreCase) && from.MayBeLink(number) && !InListed(i) && !Seen(Key(p), Key(q))) return (Shown(p), Shown(q));
+            if (!p.File.Equals(q.File, StringComparison.OrdinalIgnoreCase) && IsLink(from, number) && !InListed(i) && !Seen(Key(p), Key(q))) return (Shown(p), Shown(q));
         }
         return null;
 
@@ -293,10 +306,11 @@ static class ItmFields
     /// in them can look like a FormID.</summary>
     static readonly string[] NoBytesLink = ["VMAD", "ACBS", "NVNM"];
 
-    /// <summary>The links Mutagen reads in a record; none when it can't list them, and then every number counts.</summary>
+    /// <summary>The links Mutagen reads in a record, and those it gives as numbers and DeepCompare reads as links; none when it can't list them, and then every
+    /// number counts.</summary>
     static HashSet<(string, uint)> Listed(IMajorRecordGetter r)
     {
-        try { return r.EnumerateFormLinks(iterateNestedRecords: false).Where(l => !l.IsNull).Select(l => (l.FormKey.ModKey.FileName.String.ToUpperInvariant(), l.FormKey.ID)).ToHashSet(); }
+        try { return r.EnumerateFormLinks(iterateNestedRecords: false).Where(l => !l.IsNull).Select(l => l.FormKey).Concat(HiddenCompare.LinksOf(r)).Select(k => (k.ModKey.FileName.String.ToUpperInvariant(), k.ID)).ToHashSet(); }
         catch (Exception e) when (Fatal.Recoverable(e))
         {
             Log.Write($"itm: the links of {r.FormKey} can't be listed: {SafeText.OneLine(e.Message)}");

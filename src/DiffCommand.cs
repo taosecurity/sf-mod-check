@@ -1,7 +1,7 @@
 // Command "diff" (0.11.0): compares two versions of a plugin, or of a mod (a .zip, .7z or .rar download, or a folder),
 // and says what changed between them.
 //   sf-mod-check diff <old> <new> [--data <Data folder>] [--json] [--out <file>] [--all] [--quiet] [--verbose] [--log <file>]
-// --raw (0.37.1) compares two plugins byte by byte instead (ByteDiff.cs).
+// --raw (0.37.1) compares two plugins byte by byte instead (ByteDiff.cs), and --renamed (0.38.1) two builds after a rename (RenameDiff.cs).
 // It is read-only: it never writes next to its inputs, only to --out and --log, and an archive is unpacked into a temp
 // folder that is always removed. Exit 0 = no real differences, 1 = differences, 2 = bad input or setup.
 // Design: NOTES.md "0.11.0 diff relay". This file holds the arguments, the input checks, the plugin pairing, the run
@@ -30,7 +30,7 @@ public sealed class DiffOptions
     public bool Quiet { get; set; }
     /// <summary>--all: the text report lists everything (no caps), and each cell's records.</summary>
     public bool All { get; set; }
-    /// <summary>--max: rows of each list of --raw (0 = all). Without it only 0, which lifts every limit.</summary>
+    /// <summary>--max: rows of each list of --raw and --renamed (0 = all). Without them only 0, which lifts every limit.</summary>
     public int? Max { get; set; }
     /// <summary>--raw and what goes with it (0.37.1, ByteDiff.cs).</summary>
     public bool Raw { get; set; }
@@ -39,6 +39,9 @@ public sealed class DiffOptions
     public List<(string Old, string New)> Pairs { get; } = [];
     public bool OnlyPairs { get; set; }
     public string? Type { get; set; }
+    /// <summary>--renamed and its --map (0.38.1, RenameDiff.cs).</summary>
+    public bool Renamed { get; set; }
+    public List<RenamePair> Map { get; } = [];
 }
 
 /// <summary>What the argument parser found: options, or an error text (exit 2), or a request for help.</summary>
@@ -85,6 +88,7 @@ public static class DiffCommand
         "usage: sf-mod-check diff <old> <new> [--data <Data folder>] [--json] [--out <file>] [--all | --max 0] [--quiet] [--verbose] [--log <file>]\n" +
         "       sf-mod-check diff <old plugin> <new plugin> --raw [--type <SIG>] [--max <n>]\n" +
         "                         [--copies [--prefix <text>] [--pair <old>=<new>]... [--only-pairs]]\n" +
+        "       sf-mod-check diff <old plugin> <new plugin> --renamed [--map <old>=<new>]... [--max <n>]\n" +
         "         <old> and <new> are two plugins (.esm .esp .esl), or two mods: each a .zip, .7z or .rar download or a folder.\n" +
         "         Plugins in two mods are paired by file name; one in only one of them is listed as added or removed.\n" +
         "         The report counts records per type, names the fields that changed (with each changed value, a\n" +
@@ -104,7 +108,8 @@ public static class DiffCommand
         "         --all       list everything in the text report (long lists are cut short otherwise), and each cell's records\n" +
         "         --raw       compare two plugins byte by byte and name each subrecord that differs (0.37.1). A link is\n" +
         "                     compared by the record it names, so a link that only follows a new master order or a new\n" +
-        "                     FormID isn't a difference. The new order or FormID itself is a difference. Compression, group\n" +
+        "                     FormID isn't a difference. The new order or FormID itself is a difference. A link that Mutagen gives as a\n" +
+        "                     number or as bytes is compared as bytes, so a new number is a difference there. Compression, group\n" +
         "                     and record order, form versions and version control bytes are listed apart and don't count.\n" +
         "                     exit 2 = also when something couldn't be compared\n" +
         "         --type      with --raw: compare only this record type, such as WEAP, and not the plugin header\n" +
@@ -112,12 +117,16 @@ public static class DiffCommand
         "                     record and long values whole, also in --json (0.37.1). A value with parts of its own, such\n" +
         "                     as a condition, shows only as its type's name when it is more than three levels deep in\n" +
         "                     another value. Another number goes only with\n" +
-        $"                     --raw: rows of each list (default {DefaultMax}; its --json always lists them all)\n" +
+        $"                     --raw or --renamed: rows of each list (default {DefaultMax}; their --json always lists them all)\n" +
         "         --copies    with --raw: <new> holds records copied from <old> under new FormIDs. Each copy is compared\n" +
         "                     with its original, the record of the same type and EditorID\n" +
         "         --prefix    with --copies: what the copies' EditorIDs have before the original's name\n" +
         "         --pair      with --copies: one original and its copy, by EditorID or FormID (000801:MyMod.esm)\n" +
         "         --only-pairs  with --copies: compare only the --pair records\n" +
+        "         --renamed   compare two builds after the plugin or its records were renamed (0.38.1). Records are matched by\n" +
+        "                     FormID, and the renames you give with --map are no differences. exit 2 as for --raw\n" +
+        "         --map       with --renamed: an expected rename: a plugin (Old.esm=New.esm), an EditorID prefix (Old_=New_),\n" +
+        "                     a script namespace (Old:=New:) or any other text. It can be given more than once\n" +
         "         Records whose bytes differ but whose fields are all equal count as noise, which is no difference.\n" +
         "         Scripts and script properties are matched by name, so a new order alone is noise.\n" +
         "         exit 0 = no real differences (noise only counts as none), 1 = differences, 2 = bad input or setup";
@@ -141,9 +150,9 @@ public static class DiffCommand
             new("--json", "Report as JSON instead of text. It lists every row. Without --max 0 a changed record has at most 200 detail lines and a value 2,000 characters, and cut_short says what is left out.", Accepts.Switch),
             new("--out", "Write the report to this file. Standard output then gets only the RESULT line.", Accepts.File)
                 { What = "a file name for the report", Example = "diff-report.txt", Output = true },
-            new("--all", "List everything in the text report, where long lists are otherwise cut short, and each cell's records.", Accepts.Switch) { Excludes = ["--raw"] },
-            new("--raw", "Compare two plugins byte by byte and name each subrecord that differs. A link is compared by the record it names, so a link that only follows a new master order or a new FormID isn't a difference. The new order or FormID itself is a difference.", Accepts.Switch)
-                { Excludes = ["--all"] },
+            new("--all", "List everything in the text report, where long lists are otherwise cut short, and each cell's records.", Accepts.Switch) { Excludes = ["--raw", "--renamed"] },
+            new("--raw", "Compare two plugins byte by byte and name each subrecord that differs. A link is compared by the record it names, so a link that only follows a new master order or a new FormID isn't a difference. The new order or FormID itself is a difference. A link that Mutagen gives as a number or as bytes is compared as bytes.", Accepts.Switch)
+                { Excludes = ["--all", "--renamed"] },
             new("--type", "With --raw: compare only this record type, and not the plugin header.", Accepts.RecordType) { What = "a four-letter record type", Example = "WEAP", Needs = ["--raw"] },
             new("--copies", "With --raw: the new plugin holds records copied from the old one under new FormIDs. Compare each copy with its original, the record of the same type and EditorID.", Accepts.Switch)
                 { Needs = ["--raw"] },
@@ -152,7 +161,11 @@ public static class DiffCommand
             new("--pair", "With --copies: one original and its copy, each by EditorID or FormID (000801:MyMod.esm).", Accepts.Text)
                 { What = PairWhat, Example = PairExample, ValueName = "old=new", Repeatable = true, Needs = ["--copies"] },
             new("--only-pairs", "With --copies: compare only the --pair records.", Accepts.Switch) { Needs = ["--pair"] },
-            new("--max", $"0 lifts every limit on rows, lines and the length of values, also in --json. Any other number goes only with --raw: rows of each list. Without it the limit there is {DefaultMax}, and its --json always lists every row.", Accepts.Integer)
+            new("--renamed", "Compare two builds after the plugin or its records were renamed. Records are matched by FormID, and the renames given with --map are no differences.", Accepts.Switch)
+                { Excludes = ["--all", "--raw"] },
+            new("--map", "With --renamed: an expected rename: a plugin (Old.esm=New.esm), an EditorID prefix (Old_=New_), a script namespace (Old:=New:) or any other text. The two file names are mapped without it.", Accepts.Text)
+                { What = "an old name and its new one, as OLD=NEW", Example = "Old_=New_", ValueName = "old=new", Repeatable = true, Needs = ["--renamed"] },
+            new("--max", $"0 lifts every limit on rows, lines and the length of values, also in --json. Any other number goes only with --raw or --renamed: rows of each list. Without it the limit there is {DefaultMax}, and their --json always lists every row.", Accepts.Integer)
                 { What = "a number of rows (0 = all)", Example = "0", Minimum = 0 },
             CommonOptions.Quiet,
             CommonOptions.Verbose,
@@ -169,11 +182,11 @@ public static class DiffCommand
         [
             new(0, ExitResult.Ok, "There are no real differences."),
             new(1, ExitResult.Attention, "The two versions differ."),
-            new(2, ExitResult.Failed, "It could not run, or --raw couldn't compare everything."),
+            new(2, ExitResult.Failed, "It could not run, or --raw or --renamed couldn't compare everything."),
         ],
     };
 
-    /// <summary>--max when it isn't given: rows of each list of --raw.</summary>
+    /// <summary>--max when it isn't given: rows of each list of --raw and --renamed.</summary>
     public const int DefaultMax = 20;
 
     const string PairWhat = "an original and its copy, as OLD=NEW", PairExample = "Widget=MyMod_Widget";
@@ -197,6 +210,13 @@ public static class DiffCommand
         reader.Switch("--all", () => o.All = true);
         reader.Switch("--raw", () => o.Raw = true);
         reader.Switch("--copies", () => o.Copies = true);
+        reader.Switch("--renamed", () => o.Renamed = true);
+        reader.Value("--map", v =>
+        {
+            if (RenamePair.Parse(v, out var why) is not { } pair) return new($"--map: {SafeText.OneLine(why)}");
+            o.Map.Add(pair);
+            return null;
+        });
         reader.Switch("--only-pairs", () => o.OnlyPairs = true);
         reader.Value("--prefix", v => { o.Prefix = v; });
         reader.Value("--type", v => { o.Type = v.ToUpperInvariant(); });
@@ -236,11 +256,14 @@ public static class DiffCommand
     {
         var ofCopies = o.Prefix != null ? "--prefix" : o.Pairs.Count > 0 ? "--pair" : o.OnlyPairs ? "--only-pairs" : null;
         var ofRaw = o.Copies ? "--copies" : o.Type != null ? "--type" : ofCopies;
-        if (o.Max > 0 && !o.Raw) return $"--max {o.Max} goes with --raw: leave it out, or use --max 0 to list everything.";
+        if (o.Raw && o.Renamed) return "--raw and --renamed are two ways to compare: give one of them.";
+        if (!o.Renamed && o.Map.Count > 0) return "--map goes with --renamed: add --renamed, or leave --map out.";
+        if (o.Max > 0 && !o.Raw && !o.Renamed) return $"--max {o.Max} goes with --raw or --renamed: leave it out, or use --max 0 to list everything.";
+        if (o.Renamed && ofRaw != null) return $"{ofRaw} doesn't go with --renamed: leave it out. It belongs to --raw, the byte compare.";
         if (!o.Raw && ofRaw != null) return $"{ofRaw} goes with --raw, the byte compare: add --raw, or leave {ofRaw} out.";
         if (!o.Copies && ofCopies != null) return $"{ofCopies} goes with --copies: add --copies, or leave {ofCopies} out.";
         if (o.OnlyPairs && o.Pairs.Count == 0) return $"--only-pairs compares only the records given with --pair, and there is none. Give one, for example: --pair {PairExample}";
-        if (o.Raw && o.All) return "--all doesn't go with --raw: use --max 0 to list everything.";
+        if (o.All && (o.Raw || o.Renamed)) return $"--all doesn't go with {(o.Raw ? "--raw" : "--renamed")}: use --max 0 to list everything.";
         if (o.Type != null && (!FindCommand.Signature.IsMatch(o.Type) || !FindCommand.KnownSigs.Value.Contains(o.Type)))
             return $"--type needs a Starfield record type of four letters, digits or underscores, such as LCTN, MISC, NPC_ or QUST, not \"{SafeText.OneLine(o.Type)}\".";
         return null;
@@ -273,8 +296,8 @@ public static class DiffCommand
         if (oldPlugin != newPlugin)
             return $"can't compare a plugin with a whole mod ({TriageCommand.Shown(o.Old)} and {TriageCommand.Shown(o.New)}). Give two plugins, " +
                    "or two mods (each a .zip, .7z, .rar or folder).";
-        if (o.Raw && !oldPlugin)
-            return $"--raw compares two plugins, not two mods ({TriageCommand.Shown(o.Old)} and {TriageCommand.Shown(o.New)}). Unpack them and give the two plugins (.esm .esp .esl).";
+        if ((o.Raw || o.Renamed) && !oldPlugin)
+            return $"{(o.Raw ? "--raw" : "--renamed")} compares two plugins, not two mods ({TriageCommand.Shown(o.Old)} and {TriageCommand.Shown(o.New)}). Unpack them and give the two plugins (.esm .esp .esl).";
         if (o.Out != null && OutProblem(o.Out, o.Old, o.New) is { } outError) return outError;
         if (o.DataGiven && !Directory.Exists(o.DataDir))
             return $"can't use --data {System.IO.Path.GetFullPath(o.DataDir)}: that folder doesn't exist. Give the game's Data folder, the one that holds " +
@@ -673,6 +696,7 @@ public static class DiffCommand
             }
 
             if (o.Raw) return RunRaw(o, oldIn, newIn, pluginData, $"sf-mod-check {version}");
+            if (o.Renamed) return RunRenamed(o, oldIn, newIn, pluginData, $"sf-mod-check {version}");
 
             var pairing = oldIn.IsPackage ? PairPlugins(oldIn.Files, newIn.Files) : PairTwoPlugins(oldIn.Files[0], newIn.Files[0]);
             if (pairing.Error != null) return CantRun("two plugins share a name; see the message above", pairing.Error);
@@ -707,10 +731,10 @@ public static class DiffCommand
                 var byBytes = d.Changed.Count;
                 SfModCheck.Log.Write($"{pp.Name}: {byBytes} records changed by bytes; reading them with Mutagen to compare their fields ({sw.Elapsed.TotalSeconds:F1} s)");
                 var newPaths = MasterPaths(newIn, pluginData); var oldPaths = MasterPaths(oldIn, pluginData);
-                DiffFields.Apply(d, pp.Name, newMaster: newPaths, oldMaster: oldPaths, cut: cut, longest: o.Json ? TriageDetail.MaxValue : RecordVersions.MaxTextValue);
+                DiffFields.Apply(d, pp.Name, newMaster: newPaths, oldMaster: oldPaths, cut: cut, longest: o.Json ? TriageDetail.MaxValue : RecordVersions.MaxTextValue, links: true, tell: Tell(o));
                 foreach (var c in d.Changed)
                     SfModCheck.Log.Write($"{pp.Name}: changed {c.Old.Sig} {c.Key.Show(pp.Name)} {c.New.EditorId ?? "(no EditorID)"}: " +
-                                         (c.NotCompared ?? string.Join(", ", c.Fields)));
+                                         (c.NotCompared ?? string.Join(", ", c.FieldNames)));
                 foreach (var c in d.Noise)
                     SfModCheck.Log.Write($"{pp.Name}: noise {c.Old.Sig} {c.Key.Show(pp.Name)} {c.New.EditorId ?? "(no EditorID)"}: the bytes differ, every field is equal");
                 d.Details = DiffDetails.Build(d);
@@ -780,6 +804,20 @@ public static class DiffCommand
                 : CantRun($"no {o.Type} record", $"nothing to compare: neither plugin has a {o.Type} record. Check --type, or leave it out.");
         return Finish(o, tool, ByteDiff.Lines(r, o.Max ?? DefaultMax), () => ByteDiff.Json(r), r.Complete, r.ContentDiffers, ByteDiff.Summary(r));
     }
+
+    /// <summary>--renamed (0.38.1): the compare of two builds after a rename (RenameDiff.cs).</summary>
+    static int RunRenamed(DiffOptions o, DiffInput oldIn, DiffInput newIn, string pluginData, string tool)
+    {
+        var (oldMaster, newMaster) = MastersOfBoth(oldIn, newIn, pluginData);
+        var (oldPath, newPath) = (MasterPaths(oldIn, pluginData), MasterPaths(newIn, pluginData));
+        var r = RenameDiff.Run(new(oldIn.Full(oldIn.Files[0]), newIn.Full(newIn.Files[0]), newMaster)
+            { OldMasterHeader = oldMaster, Map = o.Map, MasterPath = m => newPath(m) ?? oldPath(m), OldMasterPath = m => oldPath(m) ?? newPath(m), Tell = Tell(o) });
+        if (r.Error != null) return CantRun("the two plugins can't be compared; see the message above", $"can't compare the two plugins: {r.Error}");
+        return Finish(o, tool, RenameDiff.Lines(r, o.Max ?? DefaultMax), () => RenameDiff.Json(r), r.Complete, r.Differs, RenameDiff.Summary(r));
+    }
+
+    /// <summary>Where a line about a long step goes: stderr, or nowhere with --quiet.</summary>
+    static Action<string>? Tell(DiffOptions o) => o.Quiet ? null : Console.Error.WriteLine;
 
     /// <summary>Finds a master's header for each of two plugins: first where its own compare looks, then where the other's does.</summary>
     static (Func<string, RawHeader?> Old, Func<string, RawHeader?> New) MastersOfBoth(DiffInput oldIn, DiffInput newIn, string pluginData)
@@ -992,6 +1030,7 @@ public sealed class DiffReport
                 sb.AppendLine($"    {sig.PadRight(w)}  own: {Counts(o, true)}  |  overrides: {Counts(v, false)}");
         }
         if (d.FieldsNote != null) sb.AppendLine($"  note: fields not compared, so every record changed by bytes is listed as changed: {d.FieldsNote}");
+        if (d.LinksNote != null) sb.AppendLine($"  note: {d.LinksNote}");
         d.Details.Text(sb, pp.Name, all);
         if (d.Changed.Count > 0)
         {
@@ -1000,7 +1039,7 @@ public sealed class DiffReport
             foreach (var c in all ? d.Changed : d.Changed.Take(ChangedShown))
             {
                 sb.AppendLine($"    {c.Old.Sig} {c.Key.Show(pp.Name)} {c.New.EditorId ?? "(no EditorID)"}{(c.Key.Own ? "" : " (override)")}: " +
-                              (c.NotCompared ?? string.Join(", ", c.Fields)));
+                              (c.NotCompared ?? string.Join(", ", c.FieldNames)));
                 valuesCut |= DetailText(sb, c, all);
             }
             if (!all && d.Changed.Count > ChangedShown) sb.AppendLine($"    ... and {d.Changed.Count - ChangedShown:N0} more (--all or --json lists them all)");
@@ -1070,11 +1109,11 @@ public sealed class DiffReport
             {
                 ["name"] = pp.Name, ["status"] = status, ["old"] = FilesDiff.Spell(Old, pp.OldRel!), ["new"] = FilesDiff.Spell(New, pp.NewRel!),
                 ["header"] = HeaderJson(d), ["records"] = RecordsJson(d), ["types"] = TypesJson(d),
-                ["fields_not_compared"] = d.FieldsNote,
+                ["fields_not_compared"] = d.FieldsNote, ["links_not_compared"] = d.LinksNote,
                 ["changed"] = new JsonArray(d.Changed.Select(c => (JsonNode)new JsonObject
                 {
                     ["key"] = c.Key.Show(pp.Name), ["type"] = c.Old.Sig, ["editor_id"] = c.New.EditorId, ["override"] = !c.Key.Own,
-                    ["fields"] = new JsonArray(c.Fields.Select(f => (JsonNode)f).ToArray()), ["not_compared"] = c.NotCompared,
+                    ["fields"] = new JsonArray(c.FieldNames.Select(f => (JsonNode)f).ToArray()), ["not_compared"] = c.NotCompared,
                     ["detail"] = new JsonArray(c.Detail.Select(x => (JsonNode)new JsonObject
                     {
                         ["field"] = x.Field, ["path"] = x.Line.Path, ["kind"] = x.Line.Kind, ["before"] = x.Line.Before, ["after"] = x.Line.After,

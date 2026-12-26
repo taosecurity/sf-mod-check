@@ -210,10 +210,10 @@ class RemasteredPlugin
     public DiffAllowance Allow(DiffAllowance allow)
     {
         allow.MastersAdded.UnionWith(NewMasters.Except(Masters, StringComparer.OrdinalIgnoreCase));
-        // a link Mutagen doesn't know is a number or bytes to it, which rightly differ; a count it takes for a link into the first master seems to
+        // a link Mutagen doesn't know is a number or bytes to it, which rightly differ; a count or a rank it takes for a link into the first master seems to
         // name another record when that master is another one. CopyProof.Renumbered compares these records in the files
         bool otherFirst = !string.Equals(Source.Ids.List(Style.Full).FirstOrDefault(), now.List(Style.Full).FirstOrDefault(), StringComparison.OrdinalIgnoreCase);
-        foreach (var rec in Records.Where(r => MovedLinks(r) is { Count: > 0 } moved && (moved.Any(p => p.Place.Unlisted) || otherFirst && HiddenNumbers.Counts(r.Sig, Source.Records[KeyOf(r)].Fields).Count > 0)))
+        foreach (var rec in Records.Where(r => MovedLinks(r) is { Count: > 0 } moved && (moved.Any(p => p.Place.Unlisted) || otherFirst && (HiddenNumbers.Counts(r.Sig, Source.Records[KeyOf(r)].Fields).Count > 0 || Source.Ranks(Source.Records[KeyOf(r)]).Count > 0))))
             allow.Changed[KeyOf(rec) is var key && key.ModKey.FileName == Name ? new("", key.ID) : new(key.ModKey.FileName.String.ToLowerInvariant(), key.ID)] = "renumbered in a field Mutagen doesn't read as a link";
         return allow;
     }

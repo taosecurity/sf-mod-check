@@ -17,6 +17,7 @@ public static class ConflictCommand
         "usage: sf-mod-check conflict [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]] [--data <Data folder>]\n" +
         "                           [--extra-data <folder or archive>] [--out <folder>] [--max-memory <GB>] [--no-assets] [--no-priorities]\n" +
         "                           [--ini <file>]... [--language <code>] [--quiet] [--verbose] [--log <file>]\n" +
+        LoadOrderInput.VortexUsage +
         "  --extra-data  a folder, or a mod archive (.zip, .7z or .rar, unpacked to a temporary folder that is deleted afterwards);\n" +
         "                its files win over the Data folder's, and a plugin in it that Plugins.txt doesn't list is read as the last plugin";
 
@@ -143,10 +144,10 @@ public static class ConflictCommand
                   $"({critical} with a critical field, listed first), {analysis.Benign.Count} benign entries shown apart");
         foreach (var l in analysis.Benign)
             Log.Write($"field priorities: shown apart: {l.RecordType} {SafeText.OneLine(l.EditorID)} [{l.FormKey}] {l.Winner} over {l.Loser}: " +
-                      string.Join(", ", l.Fields.Select(f => $"{f.Field} ({table.NameOf(l, f)})")));
+                      string.Join(", ", l.Fields.Select(f => $"{f.Name} ({table.NameOf(l, f)})")));
         foreach (var l in analysis.Lost.Where(l => l.Fields.Any(analysis.CriticalFields.Contains)))
             Log.Write($"field priorities: critical: {l.RecordType} {SafeText.OneLine(l.EditorID)} [{l.FormKey}] {l.Winner} over {l.Loser}: " +
-                      string.Join(", ", l.Fields.Where(analysis.CriticalFields.Contains).Select(f => f.Field)) +
+                      string.Join(", ", l.Fields.Where(analysis.CriticalFields.Contains).Select(f => f.Name)) +
                       (l.Injected == true ? $" (injected: {l.FormKey.ModKey.FileName} holds no version)"
                        : l.Injected is null && FieldPriorityTable.IsInjected(l) ? $" (taken as injected: {l.FormKey.ModKey.FileName} or its version of the record couldn't be read in full)" : ""));
     }
@@ -228,11 +229,13 @@ public static class ConflictCommand
         // The load order (LoadOrderInput, 0.16.0): --plugins, else the game's own Plugins.txt, or an MO2 profile with --mo2.
         // Without one it stops: guessing an order (every plugin in Data, alphabetical) gives wrong answers.
         if (!input.Resolve(out var why)) { cantWhy = why; return 2; }
+        if (input.PluginNotSettled(out var open)) { cantWhy = open; return 2; }
         if (AssetIndex.IniProblem(inis) is { } badIni) { Console.Error.WriteLine(badIni.Message); cantWhy = badIni.Why; return 2; }
         var dataDir = input.DataDir;
         var pluginsTxt = input.PluginsTxt!;
         outDir = Path.GetFullPath(outDir ?? "sf-mod-check-conflict");
         Log.Write($"report folder: {outDir}");
+        if (input.OutInStaging(outDir) is { } inStaging) { Console.Error.WriteLine(inStaging.Message); cantWhy = inStaging.Why; return 2; }
         if (maxGb > 0) { Analyzer.MaxManagedBytes = (long)(maxGb * 1e9); Log.Write($"memory limit: {maxGb.ToString(CultureInfo.InvariantCulture)} GB"); }
 
         var sw = Stopwatch.StartNew();
@@ -254,6 +257,8 @@ public static class ConflictCommand
             Log.Write($"loaded {lo.Plugins.Count} plugins ({lo.Plugins.Count - mods} official, {mods} mods), {lo.ProblemCounts}");
             lo.LogProblems();
             if (!quiet) Console.Error.WriteLine($"Loaded {lo.Plugins.Count} plugins ({lo.ProblemCounts}) in {sw.Elapsed.TotalSeconds:F0} s");
+
+            if (LoadOrderInput.NoneRead(lo, input.Order().Listed, LoadOrderInput.WhereToLook, out var none)) { cantWhy = none; return 2; }
 
             Analysis analysis;
             try { analysis = Analyzer.Run(lo.Plugins); }
@@ -306,6 +311,7 @@ public static class ConflictCommand
             Recommend.DataDir = dataDir;
             Recommend.PluginsTxt = pluginsTxt;
             Recommend.Mo2 = input.Mo2 is { } m2 ? (m2.Instance, m2.Profile) : null;
+            Recommend.Vortex = input.Vortex;
             Recommend.Mo2Options = input.RerunOptions();
             try { Report.Write(outDir, lo, analysis); }
             catch (Exception e)

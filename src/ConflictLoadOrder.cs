@@ -179,8 +179,9 @@ public class LoadOrderSetup
 
     /// <summary>A load order as a list: the active plugins in order, the plugins turned off, and where it came from
     /// (0.16.0: a Plugins.txt file, or an MO2 profile's loadorder.txt and plugins.txt). Exact (0.16.1, find --plugin):
-    /// load only the listed plugins, without the official files the game always loads.</summary>
-    public sealed record PluginOrder(List<string> Listed, HashSet<string> TurnedOff, string Source, bool Exact = false);
+    /// load only the listed plugins, without the official files the game always loads. Staged (0.38.1): a Vortex load order
+    /// whose mods are read from their staging folders.</summary>
+    public sealed record PluginOrder(List<string> Listed, HashSet<string> TurnedOff, string Source, bool Exact = false, bool Staged = false);
 
     /// <summary>Reads a Plugins.txt: active lines start with '*'; '#' lines are comments; any other line is a plugin
     /// turned off.</summary>
@@ -243,7 +244,7 @@ public class LoadOrderSetup
         void Add(string name)
         {
             if (wanted.Contains(name, StringComparer.OrdinalIgnoreCase)) return;
-            if (!onDisk.TryGetValue(name, out var real)) { setup.AddProblem($"{name}: listed but not found in Data{(overDirs.Count > 0 ? " or the extra and MO2 mod folders" : "")}"); return; }
+            if (!onDisk.TryGetValue(name, out var real)) { setup.AddProblem($"{name}: listed but not found in Data{(overDirs.Count > 0 ? order?.Staged == true ? " or the extra and Vortex mod folders" : " or the extra and MO2 mod folders" : "")}"); return; }
             wanted.Add(real);
         }
         bool exact = order?.Exact == true;

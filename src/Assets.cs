@@ -53,9 +53,10 @@ public sealed class AssetIndex
     /// of other languages ("Voices_de") and console archives (ConsoleArchive) are skipped. names: false reads only each archive's type, for the archive
     /// counts (conflict --no-assets); the index then finds nothing in archives. own (check, 0.16.2): the checked
     /// plugin and its folder, searched first for that plugin's own archives and for loose files; the other plugins'
-    /// archives and the INIs' archives are looked for in dirs only, in order.</summary>
+    /// archives and the INIs' archives are looked for in dirs only, in order. foundIn (asset-use): the folder a plugin was
+    /// found in, searched before dirs for that plugin's archives; null for one that dirs alone decide.</summary>
     public static AssetIndex Build(IEnumerable<string> plugins, IReadOnlyList<string> dirs, IEnumerable<string> inis, string language, bool names = true,
-        (string Plugin, string Dir)? own = null)
+        (string Plugin, string Dir)? own = null, Func<string, string?>? foundIn = null)
     {
         // off Windows "/g/Data" and "/g/data" may be two folders, so they stay apart (at worst one is searched twice)
         var cmp = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -73,7 +74,8 @@ public sealed class AssetIndex
         foreach (var plugin in plugins)
         {
             var stem = Path.GetFileNameWithoutExtension(plugin);
-            var searched = own is { } o && string.Equals(plugin, o.Plugin, StringComparison.OrdinalIgnoreCase) ? ownDirs : archiveDirs;
+            var searched = own is { } o && string.Equals(plugin, o.Plugin, StringComparison.OrdinalIgnoreCase) ? ownDirs
+                : foundIn?.Invoke(plugin) is { } home ? archiveDirs.Prepend(Path.GetFullPath(home)).Distinct(cmp).ToList() : archiveDirs;
             foreach (var dir in searched)
             {
                 if (!Directory.Exists(dir)) continue;
@@ -1151,6 +1153,11 @@ public static class Assets
     internal static string FaceNif(string plugin, uint id) => $@"meshes\actors\character\facegendata\facegeom\{plugin.ToLowerInvariant()}\{id:x8}.nif";
     internal static string FaceTexture(string plugin, uint id, string suffix) => $@"textures\actors\character\facecustomization\{plugin.ToLowerInvariant()}\{id:x8}{suffix}.dds";
 
+    /// <summary>The numbers a face .nif of an NPC can have in its name: its local ID in 24, 16 or 12 bits, or its 16-bit ID
+    /// under any third byte (see FindFaces).</summary>
+    internal static IEnumerable<uint> FaceNifIds(uint id) =>
+        new[] { id & 0xFFFFFF, id & 0xFFFF, id & 0xFFF }.Concat(Enumerable.Range(0, 256).Select(b => ((uint)b << 16) | (id & 0xFFFF))).Distinct();
+
     // Tints is null when the NPC has no tint subrecords (Mutagen 0.54.4).
     static bool HasFace(INpcGetter n) => n.HeadParts.Count > 0 || n.Tints?.Count > 0 || n.FaceMorphs.Count > 0 || n.MorphBlends.Count > 0;
 
@@ -1186,7 +1193,7 @@ public static class Assets
                 var id = npc.FormKey.ID;
                 var ids = new[] { id & 0xFFFFFF, id & 0xFFFF, id & 0xFFF }.Distinct().ToList();
                 var found = ids.SelectMany(i => FaceTextureSuffixes.Select(s => FaceTexture(origin, i, s)).Prepend(FaceNif(origin, i)))
-                    .Concat(Enumerable.Range(0, 256).Select(b => FaceNif(origin, ((uint)b << 16) | (id & 0xFFFF))))
+                    .Concat(FaceNifIds(id).Select(i => FaceNif(origin, i)))
                     .Where(index.Has).Distinct().ToList();
                 // the name to report: the plugin's own style for its own NPCs, else the 24-bit local ID
                 var shown = added && style == MasterStyle.Small ? id & 0xFFF : added && style == MasterStyle.Medium ? id & 0xFFFF : id & 0xFFFFFF;

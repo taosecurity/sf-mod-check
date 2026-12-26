@@ -221,6 +221,10 @@ public static class PatchCheck
             return Cant($"the Plugins.txt {Path.GetFullPath(pluginsTxt)} doesn't exist",
                 $"can't read the load order: {Path.GetFullPath(pluginsTxt)} doesn't exist. Give --plugins the Plugins.txt your mod manager uses.");
         pluginsTxt = Path.GetFullPath(pluginsTxt);
+        if (VortexOrder.IsExport(pluginsTxt))
+            return Cant("--plugins names a Vortex export",
+                $"{SafeText.OneLine(pluginsTxt)} is a Vortex export, not a Plugins.txt. patch check doesn't read a Vortex load order: deploy in Vortex, " +
+                "then leave --plugins out (the game's own Plugins.txt is read) or give a Plugins.txt.");
         Log.Write($"load order: {pluginsTxt}: {pluginsWhy}");
         if (extraDir != null)
         {
@@ -249,6 +253,11 @@ public static class PatchCheck
             if (!quiet) Console.Error.WriteLine($"Loaded {lo.Plugins.Count} plugins ({lo.ProblemCounts}) in {sw.Elapsed.TotalSeconds:F0} s");
             lo.LogProblems();
             var report = Check(man, keys, Path.GetFileName(patch), lo, listed, pluginDir, extraDir);
+            // every master would count as removed, and the user would rebuild a patch that may be fine; a patch that isn't in the
+            // load order says NOT CHECKED
+            if (report.State != "not active" && LoadOrderInput.NoneRead(lo, listed, "Check --data and --extra-data. patch check doesn't read Vortex's staging folder or a Mod " +
+                    "Organizer 2 profile: install the patch there and run conflict with --vortex-loadorder and --vortex-modlist, or with --mo2.", out var none, Path.GetFileName(patch)))
+                return Cant(none, "Nothing was checked.");
             foreach (var f in report.Findings) Console.WriteLine($"{f.Level} [{f.Rule}] {SafeText.OneLine(f.Text)}");   // 0.29.0: plugin names and EditorIDs from the load order
             Console.WriteLine(report.Result);
             WriteJson(json, report);

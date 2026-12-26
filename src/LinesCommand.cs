@@ -29,6 +29,7 @@ public static class LinesCommand
         "                          [--data <Data folder>] [--extra-data <folder or archive>] [--compare <NPC>] [--type <name>] [--max <n>]\n" +
         "                          [--no-files] [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "       sf-mod-check lines <EditorID | FormKey> --plugin <plugin file or archive> [--masters-dir <folder>]... [...]\n" +
+        LoadOrderInput.VortexUsage +
         "  Lists the dialogue lines one NPC can speak, grouped by type (the topic's Category / Subtype, for example\n" +
         "  Combat / Hit), and counts them per type. A line counts when its speaker is the NPC, a condition names the NPC\n" +
         "  (GetIsID) or an alias it fills (GetIsAliasRef), or a scene gives the line to an alias the NPC fills. Lines for\n" +
@@ -207,6 +208,7 @@ public static class LinesCommand
             refQuery = rq;
         }
         if (!input.Resolve(out var why)) { cantWhy = why; return 2; }
+        if (input.PluginNotSettled(out var open)) { cantWhy = open; return 2; }
 
         var sw = Stopwatch.StartNew();
         LoadOrderSetup lo;
@@ -236,6 +238,8 @@ public static class LinesCommand
                            $"The load order searched was {source}. " +
                            (input.Plugin != null
                                ? "--plugin searches only that plugin and its masters; to search your whole load order, leave out --plugin."
+                               : input.Vortex != null
+                               ? $"If the mod isn't in that load order, check that it was enabled in Vortex when the load order was exported{input.Vortex.AndDeployed}, or read the plugin alone with --plugin."
                                : "If the mod isn't in that load order, give its Plugins.txt with --plugins (with Mod Organizer 2: --mo2 <MO2 folder>), or read the plugin alone with --plugin.");
                 resultPrinted = true;
                 if (json) Console.WriteLine(new JsonObject

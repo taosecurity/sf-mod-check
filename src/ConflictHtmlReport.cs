@@ -231,7 +231,7 @@ public static class HtmlReport
                 foreach (var l in a.Benign)
                     foreach (var f in l.Fields)
                         h.Append($"<tr class=\"f\"><td>{HtmlEncode(l.RecordType)} {HtmlEncode(l.EditorID ?? "")} <code>{HtmlEncode(l.FormKey.ToString())}</code></td><td>{HtmlEncode(LoadOrderSetup.Display(l.Winner))}</td>" +
-                                 $"<td>{HtmlEncode(LoadOrderSetup.Display(l.Loser))}</td><td>{HtmlEncode(f.Field)}</td><td><span class=\"badge minor\">{table.NameOf(l, f)}</span></td>" +
+                                 $"<td>{HtmlEncode(LoadOrderSetup.Display(l.Loser))}</td><td>{HtmlEncode(f.Name)}</td><td><span class=\"badge minor\">{table.NameOf(l, f)}</span></td>" +
                                  $"<td class=\"val\">{Value(f.LoserValue)}</td><td class=\"val\">{Value(f.WinnerValue)}</td></tr>");
                 h.Append("</table></div></details>");
             }
@@ -422,7 +422,7 @@ public static class HtmlReport
             {
                 h.Append($"<tbody class=\"rec-block\"><tr class=\"rec\"><td colspan=\"4\">{HtmlEncode(l.RecordType)} {HtmlEncode(l.EditorID ?? "")} <code>{HtmlEncode(l.FormKey.ToString())}</code></td></tr>");
                 foreach (var f in l.Fields)
-                    h.Append($"<tr><td>{HtmlEncode(f.Field)}</td><td>{KindBadge(Impact.Kind(l, f))}" +
+                    h.Append($"<tr><td>{HtmlEncode(f.Name)}</td><td>{KindBadge(Impact.Kind(l, f))}" +
                              $"{(a.CriticalFields.Contains(f) ? " <span class=\"badge p1\">Critical</span>" : "")}</td>" +
                              $"<td class=\"val\">{Value(f.LoserValue)}</td><td class=\"val\">{Value(f.WinnerValue)}</td></tr>" +
                              ImpactRow(Impact.ForField(l, f), l));

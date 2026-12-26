@@ -10,6 +10,7 @@
 // difference is padding gets one line that says so (bug hunt 0.17.0: a leveled-list mod gave a padding row for every
 // entry, 290 of its 681 rows).
 using System.Collections;
+using System.Reflection;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Strings;
 
@@ -52,13 +53,41 @@ public sealed class TriageDetail
     // conflict's comparison without the padding members (rule 7); scripts stay compared by position, as conflict does
     static readonly DeepCompare NoPadding = new()
     {
+        EqualsFirst = true, WalkValueTypeLists = true, TypesByEquals = false, EmptyByEquals = false, IgnorePadding = true, HiddenLinks = true, OwnersByMeaning = true,
+        SelectProperties = FieldCompare.NestedProperties,
+    };
+    static readonly DeepCompare NoPaddingByNumber = new()
+    {
         EqualsFirst = true, WalkValueTypeLists = true, TypesByEquals = false, EmptyByEquals = false, IgnorePadding = true,
         SelectProperties = FieldCompare.NestedProperties,
     };
+    /// <summary>(0.38.1, diff) Compares and shows a link that Mutagen gives as a number by that number, but where Rules know it. By the record it names (HiddenCompare),
+    /// a field that changed only in the number would have no line.</summary>
+    internal bool ByNumber { get; init; }
     /// <summary>The note on a field's one line when only padding differs.</summary>
     public const string PaddingOnly = " (only padding differs: Mutagen's Unused members, which the game doesn't read)";
 
-    readonly DeepCompare cmp = NoPadding;
+    DeepCompare cmp => Rules ?? (ByNumber ? NoPaddingByNumber : NoPadding);
+    /// <summary>(0.38.1, diff) Rules that also know the links Mutagen doesn't give as such (rule 11), which then get a line that names the records.</summary>
+    internal DeepCompare? Rules { get; init; }
+
+    /// <summary>These rules for two builds with the same masters.</summary>
+    internal static DeepCompare NoPaddingWith(DeepCompare.LinkPair links) => new()
+    {
+        EqualsFirst = true, WalkValueTypeLists = true, TypesByEquals = false, EmptyByEquals = false, IgnorePadding = true, Links = links,
+        SelectProperties = FieldCompare.NestedProperties,
+    };
+
+    /// <summary>Adds the line of a member with such a link. False when the two values hold none, when only one of them is there, and when the masters are the
+    /// same and only the number is another (a voice file has two forms): those get the line that any value gets.</summary>
+    bool Linked(string path, object? ha, object? hb, string member, object? a, object? b)
+    {
+        if (a == null || b == null || cmp.LinksIn(ha, hb, member, a, b) is not var (x, y, same)) return false;
+        if (same) return cmp.NewKeys != null;
+        var (from, to) = x != null && y != null ? DiffLinks.Show(x, y, cmp.Links!.Moved) : (x != null ? DiffLinks.Whole(x) : Show(a, true), y != null ? DiffLinks.Whole(y) : Show(b, true));
+        AddText(path, Changed, () => from, () => to);
+        return true;
+    }
     readonly List<DetailLine> lines = new(), trLines = new();   // real lines, translation lines
     /// <summary>Lines found past <see cref="Limit"/>.</summary>
     public int NotShown { get; private set; }
@@ -80,17 +109,23 @@ public sealed class TriageDetail
     /// knownEqual: the caller has found the two values equal (conflict's comparison), so the walk only looks for the
     /// translation kinds and compares nothing again (code review 0.17.0: an equal field was compared at every level).
     /// When the walk throws, the lines it added are taken back, so they don't use up the record's limit unseen.</summary>
-    public (List<DetailLine> Lines, int NotShown) Field(string field, object? before, object? after, string? translations, bool knownEqual = false)
+    /// <param name="holders">the two records, for the links in the field's own value</param>
+    public (List<DetailLine> Lines, int NotShown) Field(PropertyInfo field, object? before, object? after, string? translations, bool knownEqual = false, (object Before, object After)? holders = null) =>
+        Field(field.Name, before, after, translations, knownEqual, Misread.NameOf(field), holders);
+
+    /// <summary>The same for a field that isn't one of the record's class; shown: the name the lines have, when it isn't field.</summary>
+    public (List<DetailLine> Lines, int NotShown) Field(string field, object? before, object? after, string? translations, bool knownEqual = false, string? shown = null,
+        (object Before, object After)? holders = null)
     {
         translationKind = translations;
         (before, after) = (Misread.Value(null, field, before), Misread.Value(null, field, after));
         int start = lines.Count, trStart = trLines.Count, hidden = NotShown, startReal = real;
         try
         {
-            Walk(field, before, after, 0, knownEqual ? true : null);
+            if (knownEqual || holders is not var (ha, hb) || !Linked(shown ?? field, ha, hb, field, before, after)) Walk(shown ?? field, before, after, 0, knownEqual ? true : null);
             // conflict calls the field changed, but the walk (without padding) found nothing: only padding differs
-            if (!knownEqual && real == startReal && !DeepCompare.Conflict.Eq(before, after, 0))
-                Add(field, Changed, before, after, PaddingOnly);
+            if (!knownEqual && real == startReal && cmp.NewKeys == null && !(ByNumber ? DeepCompare.ByNumber : DeepCompare.Conflict).Eq(before, after, 0))
+                Add(shown ?? field, Changed, before, after, PaddingOnly);
         }
         catch
         {
@@ -108,14 +143,20 @@ public sealed class TriageDetail
     int real;
 
     // The values are shown (Show, a full dump) only for a line that is kept.
-    void Add(string path, string kind, object? before, object? after, string afterNote = "")
+    void Add(string path, string kind, object? before, object? after, string afterNote = "") =>
+        AddText(path, kind, () => Show(before, WholeValues || Shorten != null), () => Show(after, WholeValues || Shorten != null), afterNote);
+
+    void AddText(string path, string kind, Func<string> before, Func<string> after, string afterNote = "")
     {
         bool tr = kind == TranslationsDropped || kind == TranslationsAdded;
         if (!tr) real++;
         var to = tr ? trLines : lines;
         if (to.Count >= Limit) NotShown++;
-        else if (Shorten is { } s) to.Add(Short(new(path, kind, Show(before, true), Show(after, true) + afterNote) { Note = afterNote }, s));
-        else to.Add(new(path, kind, Show(before, WholeValues), Show(after, WholeValues) + afterNote) { Note = afterNote });
+        else
+        {
+            var line = new DetailLine(path, kind, before(), after() + afterNote) { Note = afterNote };
+            to.Add(Shorten is { } s ? Short(line, s) : line);
+        }
     }
 
     /// <summary>A line of whole values with each cut at Max characters.</summary>
@@ -143,6 +184,7 @@ public sealed class TriageDetail
     // knownEqual: true when an outer value was found equal (so this one is too, and isn't compared again)
     void Walk(string path, object? a, object? b, int depth, bool? knownEqual = null)
     {
+        if (!ByNumber) (a, b) = HiddenCompare.Whole(a, b);
         bool equal = knownEqual ?? Eq(a, b, depth);
         bool? inner = equal ? true : null;
         if (equal && translationKind is null) return;
@@ -166,12 +208,16 @@ public sealed class TriageDetail
         if (!leaf && a is IEnumerable ea && b is IEnumerable eb) Lists(path, ea.Cast<object?>().ToList(), eb.Cast<object?>().ToList(), equal, depth);
         else if (!leaf && !t.IsValueType)
         {
-            foreach (var p in cmp.Properties(t)) Walk($"{path}.{p.Name}", Misread.Get(p, a), Misread.Get(p, b), depth + 1, inner);
+            foreach (var p in cmp.Properties(t))
+            {
+                var (va, vb) = ByNumber ? (Misread.Get(p, a), Misread.Get(p, b)) : HiddenCompare.Shown(p, a, b);
+                if (equal || !Linked($"{path}.{Misread.NameOf(p)}", a, b, p.Name, va, vb)) Walk($"{path}.{Misread.NameOf(p)}", va, vb, depth + 1, inner);
+            }
             foreach (var f in cmp.Fields(t)) Walk($"{path}.{f.Name}", f.GetValue(a), f.GetValue(b), depth + 1, inner);
         }
         // a difference the walk couldn't place below this value (a simple value, or one only its own Equals tells apart);
         // translation lines below it don't count as placing it (code review 0.17.0)
-        if (!equal && real == before) Add(path, Changed, a, b);
+        if (!equal && real == before && !Linked(path, null, null, "", a, b)) Add(path, Changed, a, b);
     }
 
     void Lists(string path, List<object?> la, List<object?> lb, bool equal, int depth)
@@ -194,6 +240,7 @@ public sealed class TriageDetail
         // entries matched by a key member every entry has, distinct in each list
         if (KeyOf(la, lb) is { } key)
         {
+            var keyName = Misread.NameOf(la.Concat(lb).First()!.GetType(), key);
             var bByKey = lb.ToDictionary(x => KeyValue(x, key)!, x => x);
             var aKeys = new HashSet<string>(la.Select(x => KeyValue(x, key)!));
             if (!la.Select(x => KeyValue(x, key)!).Where(bByKey.ContainsKey).SequenceEqual(lb.Select(x => KeyValue(x, key)!).Where(aKeys.Contains)))
@@ -201,11 +248,11 @@ public sealed class TriageDetail
             foreach (var x in la)
             {
                 var k = KeyValue(x, key)!;
-                if (bByKey.TryGetValue(k, out var y)) Walk($"{path}[{key} {k}]", x, y, depth + 1);
-                else Add($"{path}[{key} {k}]", Removed, x, null);
+                if (bByKey.TryGetValue(k, out var y)) Walk($"{path}[{keyName} {k}]", x, y, depth + 1);
+                else Add($"{path}[{keyName} {k}]", Removed, x, null);
             }
             foreach (var y in lb)
-                if (!aKeys.Contains(KeyValue(y, key)!)) Add($"{path}[{key} {KeyValue(y, key)}]", Added, null, y);
+                if (!aKeys.Contains(KeyValue(y, key)!)) Add($"{path}[{keyName} {KeyValue(y, key)}]", Added, null, y);
             return;
         }
         if (la.Count == lb.Count)

@@ -125,7 +125,7 @@ public static class ByteDiffLinks
             else foreach (var n in g) result[n.Offset] = new RecordLinks { Unread = "Mutagen reads two records under its FormID" };
         try
         {
-            using var view = new BytesView(Small(f, wanted), f.Name, new BinaryReadParameters { MasterFlagsLookup = DiffFields.Styles(f.Index) }, stringsFrom: null);
+            using var view = new BytesView(Small(f, wanted), f.Name, new BinaryReadParameters { MasterFlagsLookup = DiffFields.Styles(f.Index) }, stringsFrom: null, owners: false);
             foreach (var rec in view.Mod.EnumerateMajorRecords())
                 if (left.Remove(DiffFields.KeyOf(rec.FormKey, view.Mod.ModKey), out var n)) result[n.Offset] = Of(f, n, rec);
         }

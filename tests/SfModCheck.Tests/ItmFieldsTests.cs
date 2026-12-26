@@ -165,12 +165,12 @@ public class ItmFieldsTests
         var path = Path.Combine(game.Data, "Late.esm");
         var (code, stdout, stderr) = ExeTests.RunSplit(["summary", path, "--data", game.Data]);
         Assert.True(code == 0, stdout + stderr);
-        Assert.Contains($"{record}: 000801:Early.esm -> 000801:Extra.esm", stdout);
+        Assert.Matches($@"{record}: 000801:Early\.esm( 0+)? -> 000801:Extra\.esm", stdout);   // a ship arrival has 13 bytes after its link
     }
 
     /// <summary>A link Mutagen reads that keeps its number and names another mod's record is one change, not two (0.37.1, code
     /// review round 12): a patch that takes one mod's keyword over another's, each the first record of its plugin. A link that
-    /// Mutagen keeps as bytes still gets its line beside it.</summary>
+    /// Mutagen gives as a number still gets its line beside it.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -192,23 +192,26 @@ public class ItmFieldsTests
         var (code, stdout, stderr) = ExeTests.RunSplit(["find", "B_Misc", "--versions", "--data", game.Data, "--plugins", txt]);
         Assert.True(code == 0, stdout + stderr);
         var late = stdout.Replace("\r", "")[stdout.Replace("\r", "").IndexOf("Late.esm (winner)", StringComparison.Ordinal)..];
-        Assert.StartsWith($"Late.esm (winner): built on Early.esm, {(alsoBytes ? "2 changes" : "1 change")}\n         Keywords[0]: changed: 000800:Early.esm -> 000800:Extra.esm\n"
-            + (alsoBytes ? "         DSDL: changed: 000801:Early.esm -> 000801:Extra.esm\n" : "RESULT: "), late);
+        Assert.StartsWith($"Late.esm (winner): built on Early.esm, {(alsoBytes ? "2 changes\n         Destructible.DSDL: changed: 000801:Early.esm -> 000801:Extra.esm" : "1 change")}\n"
+            + "         Keywords[0]: changed: 000800:Early.esm -> 000800:Extra.esm\nRESULT: ", late);
     }
 
-    /// <summary>The number of the same record, and a number that is no record's, are no change in such a field.</summary>
+    /// <summary>The number of the same record is no change in such a field. Nor is a number that is no record's in bytes that nothing calls a link.</summary>
     [Theory]
-    [InlineData(0x00000801u)]   // Base.esm is master 00 in both
-    [InlineData(0x01000FFFu)]   // no plugin has a record 000FFF
-    [InlineData(0x01000005u)]
-    public void The_same_number_with_the_same_meaning_is_still_an_itm(uint number)
+    [InlineData("DSDL", 0x00000801u)]   // Base.esm is master 00 in both
+    [InlineData("REFL", 0x00000801u)]
+    [InlineData("REFL", 0x01000FFFu)]   // no plugin has a record 000FFF
+    [InlineData("REFL", 0x01000005u)]
+    public void The_same_number_with_the_same_meaning_is_still_an_itm(string sig, uint number)
     {
         using var game = new Game();
-        static void Records(PatchLinksTests.Builder b) { b.Fill(4); b.Top<MiscItem>("B_Misc"); }
+        var record = sig == "REFL" ? "B_Weather" : "B_Misc";
+        byte[] Link(uint _) => sig == "REFL" ? [.. Game.Refl(8, 0)[..^4], .. Id(number)] : Id(number);
+        void Records(PatchLinksTests.Builder b) { b.Fill(4); if (sig == "REFL") b.Top<WeatherSetting>(record); else b.Top<MiscItem>(record); }
         game.Mod("Extra.esm", PluginStyle.Full, b => b.Fill(4));
-        game.Mod("Early.esm", PluginStyle.Full, Records, null, ("B_Misc", "DSDL", _ => Id(number)));
-        game.Mod("Late.esm", PluginStyle.Full, Records, ["Extra.esm", "Early.esm"], ("B_Misc", "DSDL", _ => Id(number)));
-        Assert.Equal(["B_Misc"], Itms(game, "Late.esm", "Base.esm", "Extra.esm", "Early.esm", "Late.esm"));
+        game.Mod("Early.esm", PluginStyle.Full, Records, null, (record, sig, Link));
+        game.Mod("Late.esm", PluginStyle.Full, Records, ["Extra.esm", "Early.esm"], (record, sig, Link));
+        Assert.Equal([record], Itms(game, "Late.esm", "Base.esm", "Extra.esm", "Early.esm", "Late.esm"));
     }
 
     /// <summary>Bytes that only look like the number of Early.esm's record in Early.esm and Extra.esm's in Late.esm: the end of a leveled

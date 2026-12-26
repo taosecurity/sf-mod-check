@@ -216,7 +216,7 @@ public static class ReadRepair
             MasterFlagsLookup = param.MasterFlagsLookup,
             StringsParam = param.StringsParam ?? new StringsReadParameters { StringsFolderOverride = Path.Combine(dir, "Strings"), BsaFolderOverride = dir },
         };
-        return StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(bytes, writable: false), StarfieldRelease.Starfield, key, read);
+        return BytesView.WithOwners(StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(bytes, writable: false), StarfieldRelease.Starfield, key, read), bytes, key);
     }
 
     // Per plugin read (the object Open returned): the records whose child group lost a record left out (a cell whose

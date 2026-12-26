@@ -30,7 +30,7 @@ public class HiddenLinksTests
             .. Chunk("LIST", [.. Id(0x50), .. Id((uint)refs.Length), .. list])];
     }
 
-    static byte[] Condition(ushort function, byte flags, uint first, uint second, uint runOn = 0, uint third = 0xFFFFFFFF)
+    internal static byte[] Condition(ushort function, byte flags, uint first, uint second, uint runOn = 0, uint third = 0xFFFFFFFF)
     {
         var d = new byte[32];
         d[0] = flags;
@@ -40,21 +40,21 @@ public class HiddenLinksTests
         return d;
     }
 
-    static (int Code, string Out, string Err) Edit(string mod, Game game, params string[] args)
+    internal static (int Code, string Out, string Err) Edit(string mod, Game game, params string[] args)
     {
         var (o, e) = (new StringWriter(), new StringWriter());
         var code = EditCommand.Run([mod, "--out", New(game), "--data", game.Data, "--quiet", .. args], "9.9.9", "byline", o, e);
         return (code, o.ToString(), e.ToString());
     }
 
-    static string Kept(string mod, Game game, params string[] args)
+    internal static string Kept(string mod, Game game, params string[] args)
     {
         var (code, stdout, stderr) = Edit(mod, game, args);
         Assert.True(code == 0 && stdout.Contains("RESULT: KEPT (3 proofs passed; New.esm; "), stdout + stderr);
         return stdout;
     }
 
-    static Game WithMasters()
+    internal static Game WithMasters()
     {
         var game = new Game();
         game.Mod("Full2.esm", PluginStyle.Full, b => b.Fill(4));
@@ -587,14 +587,14 @@ public class HiddenLinksTests
     }
 
     /// <summary>The last two bytes of one link and the two zeros after it read as the number of the record's other link, so a search for that number finds it in
-    /// the middle of the first. It counts only when the plugin's first master gets another place: in `copy` with --into or with Starfield.esm further down,
+    /// the middle of the first, also when Mutagen doesn't list that one (hidden). It counts only when the plugin's first master gets another place: in `copy` with --into or with Starfield.esm further down,
     /// in a patch, and in a sort.</summary>
     [Theory]
     [InlineData(0x02B714u, 0x000002u, false)]
     [InlineData(0x02B714u, 0x000002u, true)]
     [InlineData(0x08B714u, 0x0008B7u, false)]
     [InlineData(0x08B714u, 0x0008B7u, true)]
-    public void Two_links_whose_numbers_overlap_are_right_or_refused(uint big, uint small, bool hidden)
+    public void Two_links_whose_numbers_overlap_are_right(uint big, uint small, bool hidden)
     {
         foreach (var how in new[] { "into", "copy", "patch", "sort" })
         {
@@ -625,11 +625,6 @@ public class HiddenLinksTests
                 _ => Copy(game, ["--record", "B_Recipe", .. how == "into" ? new[] { "--into", Path.Combine(game.Data, "Mine.esm") } : []]),
             };
             var made = how == "patch" ? game.PatchFile : New(game);
-            if (hidden)
-            {
-                Assert.True(code == 2 && !File.Exists(made) && (how == "patch" ? game.Report : stdout + stderr).Contains("CTDA"), $"{how}: {stdout}{stderr}");
-                continue;
-            }
             Assert.True(code == 0, $"{how}: {stdout}{stderr}");
             var read = Reader(game, made, null);
             Assert.Equal([$"First.esm {big:X6}", $"First.esm {small:X6}"], Record(made, "B_Recipe").Subrecords().Where(s => s.Sig == "CTDA").Select(s => read(BitConverter.ToUInt32(s.Data, 12))));
@@ -785,7 +780,7 @@ public class HiddenLinksTests
         ("H_LTopic", "TPIC", [0]), ("H_LLine", "TROI", [0]), ("H_Ench", "ENIT", [19]), ("H_Voice", "TRDA", [4]),
     ];
 
-    static string Make(Game game, string name, PluginStyle style, string[]? masters = null, string? only = null, uint? voice = null, bool withLink = false)
+    internal static string Make(Game game, string name, PluginStyle style, string[]? masters = null, string? only = null, uint? voice = null, bool withLink = false)
     {
         game.Mod(name, style, b =>
         {
@@ -836,17 +831,17 @@ public class HiddenLinksTests
         return path;
     }
 
-    static byte[] Field(string path, string record, string sig) => Record(path, record).Subrecords().Single(s => s.Sig == sig).Data;
+    internal static byte[] Field(string path, string record, string sig) => Record(path, record).Subrecords().Single(s => s.Sig == sig).Data;
 
     /// <summary>What a number of a plugin names, such as "Base.esm 000801".</summary>
     /// <param name="self">the plugin's name in the text, when its file has another one</param>
-    static Func<uint, string> Reader(Game game, string path, string? self)
+    internal static Func<uint, string> Reader(Game game, string path, string? self)
     {
         var ids = Ids(game, path);
         return n => ids.Decode(n) is var (file, local, _) ? $"{(file == ids.Self ? self ?? file : file ?? "none")} {local:X6}" : "";
     }
 
-    static IdMap Ids(Game game, string path)
+    internal static IdMap Ids(Game game, string path)
     {
         var name = Path.GetFileName(path);
         Style StyleOf(string n) => RawHeader.Read(n == name ? path : Path.Combine(game.Data, n))!.Style;

@@ -68,7 +68,7 @@ public class PatchLinksTests
             var raw = RawPlugin.Read(path);
             var ids = Map(path, name);
             var own = raw.Records().Select(r => r.FormId).First(f => ids.DecodeAsRead(f).File == name);
-            var first = own & ((own >> 24) == 0xFE ? 0xFFFFF000 : 0xFF000000);
+            var first = LinkPlaces.Source.FirstOf(own);
             var records = raw.Records().ToDictionary(r => Edid(r));
             var replace = new Dictionary<uint, BuildKit.RawRecord>();
             foreach (var (record, sig, data) in bytes)
@@ -328,27 +328,26 @@ public class PatchLinksTests
     }
 
     /// <summary>Code review round 2: Late.esm stores its second keyword under 03, past the end of its master list, which
-    /// Mutagen and xEdit read as its own. Nothing here can renumber a link to it, so the record is refused, also when the
-    /// plugin's other numbers stay the same.</summary>
+    /// Mutagen and xEdit read as its own. BuildKit's RecordCopy leaves a link to it as it was, so patch refused the record. Since 0.38.1 only
+    /// BuildKit's list of places is asked, and the link is followed like one that Mutagen lists.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void A_link_to_a_record_stored_past_the_master_list_is_refused(bool lateMoves)
+    public void A_link_to_a_record_stored_past_the_master_list_is_followed(bool lateMoves)
     {
         using var game = new Game();
         game.Mod("Early.esm", PluginStyle.Full, Early);
         game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 77; }, null, ("B_Misc", "DSDL", _ => Id(0x03000801)));
         game.Restore("Late.esm", 0x01000801, 0x03000801);
         var (code, stdout, stderr) = lateMoves ? game.Patch("Base.esm", "Early.esm", "Late.esm") : game.Patch("Base.esm", "Late.esm", "Early.esm");
-        Assert.True(code == 2, stdout + stderr);
-        Assert.Contains("it has a link in a field that can't be renumbered: DSDL, Late.esm", game.Report);
-        Assert.False(File.Exists(game.PatchFile));   // it was the only record to patch
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Equal("Late.esm 000801", game.Link("B_Misc", "DSDL"));
     }
 
     /// <summary>Code review round 2: the record that holds the link is itself stored under 03, and two partial forms change
     /// other fields of it, so the link in the patch comes from there.</summary>
     [Fact]
-    public void A_link_in_a_record_stored_past_the_master_list_is_refused()
+    public void A_link_in_a_record_stored_past_the_master_list_is_followed()
     {
         using var game = new Game();
         game.Mod("Early.esm", PluginStyle.Full, Early);
@@ -367,43 +366,74 @@ public class PatchLinksTests
                 b.Mod.MiscItems.Add(m);
             }, ["Late.esm"]);
         var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm", "PartA.esm", "PartB.esm");
-        Assert.True(code == 2, stdout + stderr);
-        Assert.Contains("it has a link in a field that can't be renumbered: DSDL, Late.esm", game.Report);
-        Assert.DoesNotContain("L_Misc", game.Records);
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Equal("Late.esm 000800", game.Link("L_Misc", "DSDL"));
     }
 
-    /// <summary>Both mods store 01000802 in the field, each for a record of its own, so the bytes don't say whose the patch took.</summary>
+    /// <summary>A spline's reflection data (XNSE) whose second part is cut off, so nobody knows which of its numbers are links.</summary>
+    static byte[] Broken(uint number) => [.. "BETH"u8, .. Id(4), .. Id(number), .. "LIST"u8, .. Id(99)];
+
+    static byte[] Snap(uint link) => [.. Id(1), .. Id(link), .. Id(0)];
+
+    /// <summary>Both mods store 01000802 in the field, each for a record of its own. The patch has the record of the one it took.</summary>
     [Fact]
-    public void A_link_that_cant_be_told_apart_is_refused_with_its_record()
+    public void A_link_with_the_same_number_in_two_mods_is_the_one_the_patch_took()
     {
         using var game = new Game();
         game.Mod("Early.esm", PluginStyle.Full, Early, null, ("B_Ref", "XSAD", own => Id(own | 0x802, 17)));
-        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 77; b.Ref().Position = new P3Float(1, 2, 3); },
-            null, ("B_Ref", "XSAD", own => Id(own | 0x802, 17)));
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Ref().Position = new P3Float(1, 2, 3); }, null, ("B_Ref", "XSAD", own => Id(own | 0x802, 17)));
         var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
-        Assert.True(code == 2, stdout + stderr);
-        Assert.StartsWith("RESULT: INCOMPLETE, patch ", ExeTests.ResultLine(stdout));
-        Assert.Contains("1 to do by hand", ExeTests.ResultLine(stdout));
-        Assert.Contains("it has a link in a field that can't be renumbered: XSAD, Late.esm", game.Report);
-        Assert.Equal(["B_Misc"], game.Records);   // the object's cell was there only for it
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("1 choice kept the winner's value", ExeTests.ResultLine(stdout));
+        Assert.Equal("Late.esm 000802", game.Link("B_Ref", "XSAD"));
+    }
+
+    /// <summary>Both mods give the object a snap link of their own, stored as one number. That field is one value: Mutagen writes a merged list of them as two
+    /// fields and reads back the first. So the winner's is kept (0.38.1), with its own record.</summary>
+    [Fact]
+    public void Snap_links_of_two_mods_are_a_choice()
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", PluginStyle.Full, Early, null, ("B_Ref", "XSL1", own => Snap(own | 0x802)));
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 77; b.Ref().Position = new P3Float(1, 2, 3); },
+            null, ("B_Ref", "XSL1", own => Snap(own | 0x802)));
+        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("1 choice kept the winner's value", ExeTests.ResultLine(stdout));
+        Assert.Equal("Late.esm 000802", game.Link("B_Ref", "XSL1", 4));
     }
 
     /// <summary>Code review round 3: a refused record added the plugin its other link points into to the patch's masters.</summary>
     [Fact]
     public void A_refused_record_leaves_no_master_behind()
     {
-        static byte[] Snap(uint link) => [.. Id(1), .. Id(link), .. Id(0)];
         using var game = new Game();
         game.Mod("Extra.esm", PluginStyle.Full, b => b.Fill(4));
-        game.Mod("Early.esm", PluginStyle.Full, Early, null, ("B_Ref", "XSL1", own => Snap(own | 0x802)));
-        // 01000801 and 01000802 are Extra.esm's here; Early.esm stores the second one for a record of its own
+        game.Mod("Early.esm", PluginStyle.Full, Early);
+        // 01000802 is Extra.esm's here
         game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 77; b.Ref().Position = new P3Float(1, 2, 3); }, ["Extra.esm"],
-            ("B_Ref", "XSAD", _ => Id(0x01000801, 17)), ("B_Ref", "XSL1", _ => Snap(0x01000802)));
+            ("B_Ref", "XNSE", _ => Broken(0x02000801)), ("B_Ref", "XSL1", _ => Snap(0x01000802)));
         var (code, stdout, stderr) = game.Patch("Base.esm", "Extra.esm", "Early.esm", "Late.esm");
         Assert.True(code == 2, stdout + stderr);
-        Assert.Contains("it has a link in a field that can't be renumbered: XSL1, Late.esm", game.Report);
+        Assert.Contains("it has a link in a field that can't be renumbered: XNSE, Late.esm (it isn't laid out as expected, so patch can't tell which numbers in it are links)", game.Report);
         Assert.Equal(["B_Misc"], game.Records);
         Assert.Equal(["Base.esm", "Early.esm", "Late.esm"], GameData.HeaderMasters(game.PatchFile));
+    }
+
+    /// <summary>Nobody knows whether 01000801 in Late.esm's spline is a link. Extra.esm becomes a master only through another record's link, and then the number is right
+    /// as it is. So the record isn't refused before the master list is known.</summary>
+    [Fact]
+    public void A_doubtful_number_that_is_right_under_the_final_master_list_is_no_reason_to_refuse()
+    {
+        using var game = new Game();
+        game.Mod("Extra.esm", PluginStyle.Full, b => b.Fill(4));
+        game.Mod("Early.esm", PluginStyle.Full, Early);
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 77; b.Ref().Position = new P3Float(1, 2, 3); }, ["Extra.esm"],
+            ("B_Ref", "XNSE", _ => Broken(0x01000801)), ("B_Misc", "DSDL", _ => Id(0x01000802)));
+        var (code, stdout, stderr) = game.Patch("Base.esm", "Extra.esm", "Early.esm", "Late.esm");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Equal(["Base.esm", "Extra.esm", "Early.esm", "Late.esm"], GameData.HeaderMasters(game.PatchFile));
+        Assert.Equal("Extra.esm 000801", game.Link("B_Ref", "XNSE", 8));
     }
 
     /// <summary>Code review round 3: the report still named a BlueprintShips master after the one record that needed it was refused.</summary>
@@ -413,7 +443,7 @@ public class PatchLinksTests
         using var game = new Game();
         const string ships = "BlueprintShips-sfta09.esm";   // an official BlueprintShips name: it loads last
         game.Mod(ships, PluginStyle.Full, b => b.Fill(4));
-        game.Mod("Early.esm", PluginStyle.Full, Early, null, ("B_Ref", "XSAD", own => Id(own | 0x802, 17)));
+        game.Mod("Early.esm", PluginStyle.Full, Early);
         game.Mod("Late.esm", PluginStyle.Full, b =>
         {
             b.Fill(4);
@@ -421,7 +451,7 @@ public class PatchLinksTests
             var r = b.Ref();
             r.Position = new P3Float(1, 2, 3);
             r.Emittance.SetTo(FormKey.Factory($"000801:{ships}"));
-        }, [ships], ("B_Ref", "XSAD", _ => Id(0x01000802, 17)));
+        }, [ships], ("B_Ref", "XNSE", _ => Broken(0x01000801)), ("B_Ref", "XSL1", _ => Snap(0x01000802)));
         var (code, stdout, stderr) = game.Patch("Base.esm", ships, "Early.esm", "Late.esm");
         Assert.True(code == 2, stdout + stderr);
         Assert.Equal(["B_Misc"], game.Records);
@@ -635,8 +665,8 @@ public class PatchLinksTests
     {
         using var game = new Game();
         Directory.CreateDirectory(game.Out);
-        game.Mod("Early.esm", PluginStyle.Full, b => { b.Fill(4); b.Ref().Scale = 2; }, null, ("B_Ref", "XSAD", own => Id(own | 0x802, 17)));
-        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Ref().Position = new P3Float(1, 2, 3); }, null, ("B_Ref", "XSAD", own => Id(own | 0x802, 17)));
+        game.Mod("Early.esm", PluginStyle.Full, b => { b.Fill(4); b.Ref().Scale = 2; });
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Ref().Position = new P3Float(1, 2, 3); }, null, ("B_Ref", "XNSE", _ => Broken(0x01000801)));
         var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
         Assert.True(code == 2, stdout + stderr);
         Assert.StartsWith("RESULT: INCOMPLETE, no patch written", ExeTests.ResultLine(stdout));

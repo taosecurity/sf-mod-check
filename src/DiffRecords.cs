@@ -239,6 +239,8 @@ public sealed class PluginDiff
     public List<ChangedRecord> Noise { get; } = [];
     /// <summary>Why the fields weren't compared at all (a plugin Mutagen can't read), or null.</summary>
     public string? FieldsNote { get; set; }
+    /// <summary>(0.38.1) Records with a number that may be a link and was compared as a plain number, or null.</summary>
+    public string? LinksNote { get; set; }
     /// <summary>The detail views (cells, leveled lists, base swaps), filled after the field compare.</summary>
     public DiffDetails Details { get; set; } = new();
     /// <summary>Own records with a new FormID: same type and EditorID, one removed and one added.</summary>
@@ -314,9 +316,11 @@ public sealed class PluginDiff
             d.Added.Add((k, r));
             d.Counts(r.Sig, k.Own).Added++;
         }
-        d.Changed.Sort((a, b) => a.Key.File != b.Key.File ? string.CompareOrdinal(a.Key.File, b.Key.File) : a.Key.Local.CompareTo(b.Key.Local));
+        d.Changed.Sort(ByKey);
         return d;
     }
+
+    internal static int ByKey(ChangedRecord a, ChangedRecord b) => a.Key.File != b.Key.File ? string.CompareOrdinal(a.Key.File, b.Key.File) : a.Key.Local.CompareTo(b.Key.Local);
 
     static string StyleName(Style s) => s.ToString().ToLowerInvariant();
 

@@ -152,9 +152,9 @@ public class MisreadTests
     {
         using var g = new Game();
         var (old, now) = (Path.Combine(g.Old, "MisBuild.esm"), Path.Combine(g.New, "MisBuild.esm"));
-        var o = g.Run("diff", old, now, "--data", g.Data);
-        foreach (var (path, a, b) in Changes)
-            Assert.Matches($@"{path}: .*\b{a} -> {b}\n".Replace("\\b-", "-"), o);
+        foreach (var o in new[] { g.Run("diff", old, now, "--data", g.Data), g.Run("diff", old, now, "--data", g.Data, "--renamed") })
+            foreach (var (path, a, b) in Changes.Select(c => o.Contains("ObjectBoundsMin.x") && c.Path == "ObjectBoundsMin" ? ("ObjectBoundsMin.x", "-500", "-700") : c))
+                Assert.Matches($@"{path}: .*\b{a} -> {b}\n".Replace("\\b-", "-"), o);
     }
 
     [Fact]
@@ -166,6 +166,121 @@ public class MisreadTests
         Assert.Contains("0.25 -> 0.8", s);
         Assert.Contains("-500, 0 -> -700, 0", s);
         Assert.Contains("Area=4.5", g.Run("summary", Path.Combine(g.Data, "MisMod.esm"), "--data", g.Data, "--json"));
+    }
+
+    /// <summary>Four object mods with a max rank of 3 and a level tier scaled offset of 7 in the bytes behind the class name.</summary>
+    static string ObjectMods(Sandbox s)
+    {
+        var data = s.Sub("Data");
+        using (var g = new GameData(data)) PluginWriter.Write(Plugin.New("Starfield.esm", PluginStyle.Full, "test", "made-up base game"), data, g, new WriteOptions { GapCheck = false, FixEffects = false });
+        var m = Plugin.New("OmMod.esm", PluginStyle.Full, "test", "made-up mod");
+        foreach (var mod in new AObjectModification[] { new WeaponModification(m) { EditorID = "OM_Weapon" }, new ArmorModification(m) { EditorID = "OM_Armor" }, new NpcModification(m) { EditorID = "OM_Npc" },
+                     new FloraModification(m) { EditorID = "OM_Flora" }, new ObjectModification(m) { EditorID = "OM_None" }, new UnknownObjectModification(m) { EditorID = "OM_Ship", ObjectModificationTargetName = "Spaceship_InstanceData" } })
+        {
+            mod.Unknown2 = 3 | 7 << 8;
+            m.ObjectModifications.Add(mod);
+        }
+        using (var g = new GameData(data)) PluginWriter.Write(m, data, g, new WriteOptions { GapCheck = false, FixEffects = false });
+        return Path.Combine(data, "OmMod.esm");
+    }
+
+    [Theory]
+    [InlineData("OM_Weapon", "TESObjectWEAP_InstanceData", 0)]
+    [InlineData("OM_Armor", "TESObjectARMOR_InstanceData", 1)]
+    [InlineData("OM_Npc", "TESNPC_InstanceData", 2)]
+    [InlineData("OM_Flora", "TESFlora_InstanceData", 3)]
+    [InlineData("OM_None", " NONE", 4)]
+    [InlineData("OM_Ship", "Spaceship_InstanceData", 5)]
+    public void An_object_mods_rank_offset_and_class_name_are_the_files(string record, string name, int nth)
+    {
+        using var s = new Sandbox();
+        var mod = ObjectMods(s);
+        // the file: two counts, two bytes, the name's length, the name with its end byte, the rank, the offset
+        var raw = Raw(mod, "DATA", nth);
+        var end = 14 + BitConverter.ToInt32(raw, 10);
+        Assert.Equal(name, System.Text.Encoding.ASCII.GetString(raw, 14, end - 14).TrimEnd('\0'));
+        Assert.Equal([3, 7], raw[end..(end + 2)]);
+
+        string[] here = ["--plugin", mod, "--data", Path.GetDirectoryName(mod)!];
+        var shown = ExeTests.RunSplit(["find", record, "--full", .. here]).Stdout.Replace("\r\n", "\n");
+        Assert.Matches(@"(?m)^ *MaxRank: 3$", shown);
+        Assert.Matches(@"(?m)^ *LevelTierScaledOffset: 7$", shown);
+        Assert.Matches($@"(?m)^ *DataName: ""?{name}""?$", shown);
+        foreach (var (filter, found) in new[] { ("MaxRank = 3", true), ("MaxRank = 84", false), ("LevelTierScaledOffset = 7", true), ($"DataName ~ {name.Trim()}", true) })
+            Assert.True(ExeTests.RunSplit(["find", "--type", "OMOD", "--where", $"EditorID = {record}", "--where", filter, .. here]).Stdout.Contains("RESULT: FOUND 1 ") == found, filter);
+        foreach (var (field, value, code) in new[] { ("MaxRank", "3", 0), ("MaxRank", "84", 1), ("LevelTierScaledOffset", "7", 0), ("LevelTierScaledOffset", "69", 1), ("DataName", $"\"{name}\"", 0) })
+        {
+            var spec = Path.Combine(s.Dir, "spec.json");
+            File.WriteAllText(spec, $$"""{ "records": [ { "record": "{{record}}", "fields": { "{{field}}": {{value}} } } ] }""");
+            Assert.Equal(code, ExeTests.RunSplit("spec-check", mod, spec, "--data", Path.GetDirectoryName(mod)!).Code);
+        }
+    }
+
+    /// <summary>A quest with a scene and two lines, and a terminal menu with a locked item.</summary>
+    static string Named(Sandbox s)
+    {
+        var data = s.Sub("Data");
+        var m = Plugin.New("NmMod.esm", PluginStyle.Full, "test", "made-up mod");
+        var quest = m.Quests.AddNew("NM_Quest");
+        quest.Scenes.Add(new Scene(m) { EditorID = "NM_Scene", Quest = quest.ToNullableLink<IQuestGetter>(), Flags = (Scene.Flag)0x3C3E });
+        var topic = new DialogTopic(m) { EditorID = "NM_Topic", Quest = quest.ToNullableLink<IQuestGetter>() };
+        foreach (var n in new[] { 0, 3 }) topic.Responses.Add(new DialogResponses(m) { EditorID = $"NM_Line{n}", SubtitlePriority = (DialogResponses.SubtitlePriorityLevel)n });
+        quest.DialogTopics.Add(topic);
+        var menu = m.TerminalMenus.AddNew("NM_Menu");
+        menu.MenuItems = [.. new[] { 5, 1 }.Select((n, i) => new TerminalMenuItem { ID = (ushort)i, Target = new TerminalMenuItemSubmenu(), Lock = new LockData { Level = LockLevel.Master, Flags = (LockData.Flag)n } })];
+        using (var g = new GameData(data)) PluginWriter.Write(m, data, g, new WriteOptions { GapCheck = false, FixEffects = false });
+        return Path.Combine(data, "NmMod.esm");
+    }
+
+    /// <summary>The names of a scene's flags, a line's subtitle priority and a lock's flags, by the numbers in the file. The names and numbers were
+    /// written into this test by hand from xEdit's Core/wbDefinitionsSF1.pas, commit b0e67b16 (0x2 after the Creation Kit's label); the test
+    /// doesn't read that file, and doesn't prove what the game does with a bit.</summary>
+    [Theory]
+    [InlineData("SCEN", "NM_Scene", "Flags", "StopQuestWhenSceneEnds, TopLevelTopicsOnEnd, Interruptable, PlayerDialogue, PreventPlayerExitDialogue, AllowOrDisableDialogueCamera, NoFollowerIdleChatter, Greeting, TopLevel", "TopLevelTopicsOnEnd")]
+    [InlineData("INFO", "NM_Line0", "SubtitlePriority", "Low", "Normal")]
+    [InlineData("INFO", "NM_Line3", "SubtitlePriority", "Force", "High")]
+    [InlineData("TMLM", "NM_Menu", "MenuItems[0].Lock.Flags", "0x1, LeveledLock", "LeveledLock")]
+    [InlineData("TMLM", "NM_Menu", "MenuItems[1].Lock.Flags", "0x1", "LeveledLock")]
+    public void Scene_subtitle_and_lock_names_stand_on_the_bits_written_here_from_xEdits_definitions(string type, string record, string field, string right, string wrong)
+    {
+        using var s = new Sandbox();
+        var mod = Named(s);
+        string[] here = ["--plugin", mod, "--data", Path.GetDirectoryName(mod)!];
+        if (type != "TMLM")   // a list: the item that a filter means can't be named there
+        {
+            Assert.Matches($"(?m)^ *{field}: {right}\\r?$", ExeTests.RunSplit(["find", record, "--full", .. here]).Stdout);
+            foreach (var (value, found) in new[] { (right, true), (wrong, false) })
+                Assert.True(ExeTests.RunSplit(["find", "--type", type, "--where", $"EditorID = {record}", "--where", $"{field} = {value}", .. here]).Stdout.Contains("RESULT: FOUND 1 ") == found, value);
+        }
+        foreach (var (value, code) in new[] { (right, 0), (wrong, 1) })
+        {
+            var spec = Path.Combine(s.Dir, "spec.json");
+            File.WriteAllText(spec, $$"""{ "records": [ { "record": "{{record}}", "fields": { "{{field}}": "{{value}}" } } ] }""");
+            var (exit, o, _) = ExeTests.RunSplit("spec-check", mod, spec, "--data", Path.GetDirectoryName(mod)!);
+            Assert.True(code == exit, o);
+        }
+    }
+
+    /// <summary>`has` takes the same names. The ones that aren't used any more are refused in every filter and never mean another bit.</summary>
+    [Fact]
+    public void A_flag_name_that_is_not_used_any_more_is_refused()
+    {
+        using var s = new Sandbox();
+        var mod = Named(s);
+        (string Out, string Err) Where(string type, string filter) { var (_, o, e) = ExeTests.RunSplit("find", "--type", type, "--where", filter, "--plugin", mod, "--data", Path.GetDirectoryName(mod)!); return (o, e); }
+        foreach (var name in new[] { "StopQuestWhenSceneEnds", "Interruptable", "PlayerDialogue", "Greeting", "TopLevel" }) Assert.Contains("RESULT: FOUND 1 ", Where("SCEN", $"Flags has {name}").Out);
+        Assert.Contains("RESULT: NOT FOUND", Where("SCEN", "Flags has BeginOnQuestStart").Out);
+        Assert.Contains("RESULT: FOUND 1 ", Where("TMLM", "MenuItems.Lock.Flags has LeveledLock").Out);
+        const string Refused = "sf-mod-check has no proven scene flag of the name RepeatConditionsWhileTrue: the bit that had it up to 0.38.0 (0x8) is Interruptable";
+        foreach (var op in new[] { "has", "=", "!=", "~" }) { var (o, e) = Where("SCEN", $"Flags {op} RepeatConditionsWhileTrue"); Assert.Contains(Refused, o + e); Assert.DoesNotContain("FOUND", o); }
+        foreach (var (old, now) in new[] { ("StopOnQuestEnd", "StopQuestWhenSceneEnds"), ("ShowAllText", "TopLevelTopicsOnEnd"), ("DisableDialogueCamera", "AllowOrDisableDialogueCamera") })
+        {
+            Assert.Contains($"is named {now} since 0.38.1", string.Concat(Where("SCEN", $"Flags has {old}")));
+            Assert.Contains("RESULT: FOUND 1 ", Where("SCEN", $"Flags has {now}").Out);
+        }
+        var spec = Path.Combine(s.Dir, "spec.json");
+        File.WriteAllText(spec, """{ "records": [ { "record": "NM_Scene", "fields": { "Flags": { "holds": ["RepeatConditionsWhileTrue"] } } } ] }""");
+        Assert.Contains(Refused, ExeTests.RunSplit("spec-check", mod, spec, "--data", Path.GetDirectoryName(mod)!).Stdout);
     }
 
     [Fact]
@@ -180,9 +295,9 @@ public class MisreadTests
     [NeedsStarfieldFact]
     public void The_games_own_spell_has_an_area_of_30()
     {
-        var o = ExeTests.RunSplit("find", "2C5391:Starfield.esm", "--full", "--plugin", Path.Combine(NeedsStarfieldFactAttribute.Data, "Starfield.esm"),
-            "--data", NeedsStarfieldFactAttribute.Data).Stdout;
-        Assert.Contains("Area: 30", o);
+        var (code, o, e) = ExeTests.RunSplit("find", "2C5391:Starfield.esm", "--full", "--plugin", Path.Combine(NeedsStarfieldFactAttribute.Data, "Starfield.esm"),
+            "--data", NeedsStarfieldFactAttribute.Data);
+        Assert.True(o.Contains("Area: 30"), $"exit {code}, error text: {e}\noutput: {o}");
         Assert.DoesNotContain("1106247680", o);
     }
 }

@@ -787,7 +787,7 @@ public class DataMirrorTests
     }
 
     /// <summary>The built program with SFMODCHECK_MIRROR set to mirror (null = not set; ExeTests.RunSplit always clears it).</summary>
-    static (int Code, string Stdout, string Stderr) Run(string? mirror, params string[] args)
+    internal static (int Code, string Stdout, string Stderr) Run(string? mirror, params string[] args)
     {
         var dir = AppContext.BaseDirectory;
         var exe = Path.Combine(dir, OperatingSystem.IsWindows() ? "sf-mod-check.exe" : "sf-mod-check");

@@ -5,13 +5,15 @@
 // modlist.txt down, then Data. patch check and triage still read their own options.
 // 0.26.0: --plugin and --extra-data also take a mod archive (.zip, .7z or .rar; ArchiveInput.cs), unpacked into one
 // temp folder per run that Dispose deletes, so each command holds its LoadOrderInput in a using.
+// 0.38.1: with --vortex-loadorder the order comes from a Vortex export, and with --vortex-modlist too each plugin comes
+// from its mod's staging folder (VortexOrder.cs), for every command here but clean.
 using SfModCheck.Conflict;
 
 namespace SfModCheck;
 
 public sealed class LoadOrderInput : IDisposable
 {
-    /// <summary>The Plugins.txt the order comes from (with --mo2: the profile's plugins.txt).</summary>
+    /// <summary>The Plugins.txt the order comes from (with --mo2: the profile's plugins.txt; with --vortex-loadorder: the export).</summary>
     public string? PluginsTxt { get; private set; }
     public string DataDir { get; private set; } = "";
     /// <summary>0.33.0: the folder Data's plugins are read from: the mirror's copy (SFMODCHECK_MIRROR), else DataDir.
@@ -20,7 +22,8 @@ public sealed class LoadOrderInput : IDisposable
     /// <summary>The --extra-data folder (after Resolve, for an archive: the folder its plugins were unpacked to).</summary>
     public string? ExtraDir { get; private set; }
     /// <summary>0.18.0: the --data and --extra-data the user gave, as text to add to a rerun command line (empty when neither was given).</summary>
-    public string RerunOptions() => (dataOption != null ? $" --data {QuotedPath(DataDir)}" : "") +
+    public string RerunOptions() => (vortexStaging != null ? $" --vortex-staging {QuotedPath(Path.GetFullPath(vortexStaging))}" : "") +
+        (dataOption != null ? $" --data {QuotedPath(DataDir)}" : "") +
         (extraArchive != null ? $" --extra-data {QuotedPath(Path.GetFullPath(extraArchive.Archive))}" : ExtraDir != null ? $" --extra-data {QuotedPath(Path.GetFullPath(ExtraDir))}" : "");
     /// <summary>0.26.0: with --plugin &lt;archive&gt;, the archive's plugins (file names, sorted); empty otherwise.</summary>
     public IReadOnlyList<string> ArchivePlugins => pluginArchive?.Plugins ?? [];
@@ -59,12 +62,19 @@ public sealed class LoadOrderInput : IDisposable
     }
     /// <summary>The MO2 profile, with --mo2 (after Resolve).</summary>
     public Mo2Profile? Mo2 { get; private set; }
+    /// <summary>The Vortex export, with --vortex-loadorder (after Resolve).</summary>
+    public VortexOrder? Vortex { get; private set; }
+    /// <summary>The order isn't the lines of a Plugins.txt: it comes from an MO2 profile or a Vortex export.</summary>
+    public bool FromManager => Mo2 != null || Vortex != null;
+    /// <summary>The usage line of the Vortex options, for the commands that take them.</summary>
+    public const string VortexUsage =
+        "       (instead of --plugins or --mo2: --vortex-loadorder <export.json> [--vortex-modlist <export.json> [--vortex-staging <folder>]])\n";
     /// <summary>With --plugin (0.16.1, find only): the plugin's full path (after Resolve); the load order is then its
     /// masters (each master's own masters first) and the plugin, with no Plugins.txt.</summary>
     public string? Plugin { get; private set; }
     /// <summary>--masters-dir folders, in the order given (full paths after Resolve).</summary>
     public List<string> MastersDirs { get; } = new();
-    string? dataOption, mo2Option, profileOption;
+    string? dataOption, mo2Option, profileOption, vortexOption, vortexModlist, vortexStaging;
     PluginOrderOfOne? single;
     /// <summary>The options this command takes (Options below).</summary>
     readonly Param[] options;
@@ -176,7 +186,8 @@ public sealed class LoadOrderInput : IDisposable
         var archive = archives != ArchiveInput.Use.Refuse;
         var options = new List<Param>
         {
-            CommonOptions.Plugins, CommonOptions.Mo2, CommonOptions.Profile, CommonOptions.Data,
+            CommonOptions.Plugins, CommonOptions.Mo2, CommonOptions.Profile,
+            CommonOptions.VortexLoadOrder, CommonOptions.VortexModlist, CommonOptions.VortexStaging, CommonOptions.Data,
             archive ? CommonOptions.ExtraData with { Help = "A folder or a mod archive with more plugins, archives and files, which win over the Data folder's.",
                 Accepts = [Accepts.Folder, Accepts.Archive], What = "a folder or a mod archive (.zip, .7z or .rar)" } : CommonOptions.ExtraData,
         };
@@ -218,6 +229,9 @@ public sealed class LoadOrderInput : IDisposable
         else if (option == CommonOptions.ExtraData.Name) ExtraDir = value;
         else if (option == CommonOptions.Mo2.Name) mo2Option = value;
         else if (option == CommonOptions.Profile.Name) profileOption = value;
+        else if (option == CommonOptions.VortexLoadOrder.Name) vortexOption = value;
+        else if (option == CommonOptions.VortexModlist.Name) vortexModlist = value;
+        else if (option == CommonOptions.VortexStaging.Name) vortexStaging = value;
         else if (option == CommonOptions.MastersDir.Name) MastersDirs.Add(value);
         else if (option == CommonOptions.Plugin.Name)
         {
@@ -248,6 +262,22 @@ public sealed class LoadOrderInput : IDisposable
             return Stop(out cantWhy, "--plugin with --plugins or --mo2: give one load order",
                 "--plugin and --plugins (or --mo2) both give a load order: give one of them. --plugin reads the plugin and its masters only, " +
                 "with no Plugins.txt; --plugins or --mo2 read your whole load order.", "--plugin with --plugins, --mo2 or --profile");
+        if (vortexOption != null && (Plugin != null || PluginsTxt != null || mo2Option != null || profileOption != null))
+        {
+            var other = Plugin != null ? "--plugin" : PluginsTxt != null ? "--plugins" : mo2Option != null ? "--mo2" : "--profile";
+            return Stop(out cantWhy, $"--vortex-loadorder with {other}: give one load order",
+                $"--vortex-loadorder reads a Vortex export as the load order, so it doesn't go with {other}: give one of them.", $"--vortex-loadorder with {other}");
+        }
+        if (vortexOption == null && (vortexModlist ?? vortexStaging) != null)
+        {
+            var alone = vortexModlist != null ? "--vortex-modlist" : "--vortex-staging";
+            return Stop(out cantWhy, $"{alone} without --vortex-loadorder",
+                $"{alone} belongs to a Vortex load order, so it needs --vortex-loadorder \"<the load order export>\" too.", $"{alone} without --vortex-loadorder");
+        }
+        if (vortexStaging != null && vortexModlist == null)
+            return Stop(out cantWhy, "--vortex-staging without --vortex-modlist",
+                "--vortex-staging needs --vortex-modlist \"<the modlist export>\" too, the mod list of the same export: without it sf-mod-check can't know which of the staged mods are enabled.",
+                "--vortex-staging without --vortex-modlist");
         if (Plugin != null && ExtraDir != null)
             return Stop(out cantWhy, "--plugin with --extra-data: use --masters-dir",
                 "--extra-data adds a folder to a whole load order, so it doesn't go with --plugin. To say where the plugin's masters are, " +
@@ -328,6 +358,7 @@ public sealed class LoadOrderInput : IDisposable
             PluginsTxt = Mo2.PluginsTxt;
             Log.Write($"load order: {Mo2.Order.Source}");
         }
+        else if (vortexOption != null) PluginsTxt = Path.GetFullPath(vortexOption);   // read below: --extra-data's files come first
         else
         {
             // Without --plugins or the game's own Plugins.txt it stops: guessing an order gives wrong answers.
@@ -345,6 +376,11 @@ public sealed class LoadOrderInput : IDisposable
                     "manager uses (the game's is %LOCALAPPDATA%\\Starfield\\Plugins.txt; with MO2, give --mo2 \"<the MO2 instance folder>\" instead).",
                     $"no Plugins.txt at {Path.GetFullPath(PluginsTxt)}");
             PluginsTxt = Path.GetFullPath(PluginsTxt);
+            // read as a Plugins.txt it has no active line, so the run would find nothing wrong with no mods
+            if (VortexOrder.IsExport(PluginsTxt))
+                return Stop(out cantWhy, "--plugins names a Vortex export",
+                    $"{SafeText.OneLine(PluginsTxt)} is a Vortex export, not a Plugins.txt. Commands that read a Vortex load order take it with --vortex-loadorder " +
+                    "(a modlist export goes with --vortex-modlist).", $"--plugins {PluginsTxt} is a Vortex export");
             Log.Write($"load order: {PluginsTxt}: {pluginsWhy}");
         }
         if (ExtraDir != null && ArchiveInput.IsArchive(ExtraDir))
@@ -353,7 +389,7 @@ public sealed class LoadOrderInput : IDisposable
             extraArchive = u;
             ExtraDir = u.Folder;
             Log.Write($"extra plugin folder (its files win over Data's{(Mo2 != null ? " and MO2's" : "")}): {ExtraDir}, from {Path.GetFullPath(u.Archive)}");
-            return AppendInactive(u, out cantWhy);
+            return ReadVortex(out cantWhy) && AppendInactive(u, out cantWhy);
         }
         if (ExtraDir != null)
         {
@@ -364,8 +400,87 @@ public sealed class LoadOrderInput : IDisposable
             ExtraDir = Path.GetFullPath(ExtraDir);
             Log.Write($"extra plugin folder (its files win over Data's{(Mo2 != null ? " and MO2's" : "")}): {ExtraDir}");
         }
+        return ReadVortex(out cantWhy);
+    }
+
+    /// <summary>--vortex-loadorder: reads the export, once the Data folder and --extra-data are known, and prints what it
+    /// found. True when the option wasn't given.</summary>
+    bool ReadVortex(out string cantWhy)
+    {
+        cantWhy = "";
+        if (vortexOption == null) return true;
+        string error;
+        try { Vortex = VortexOrder.Read(new(vortexOption, DataDir, vortexStaging, vortexModlist, ExtraDir: ExtraDir), out error); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            error = $"a file or folder can't be read ({e.GetType().Name}: {SafeText.OneLine(e.Message)}). Check that this account may read the export, the staging folder and Data.";
+        }
+        if (Vortex is null)
+            return Stop(out cantWhy, "the Vortex load order can't be used", $"can't use the Vortex load order: {error}", $"Vortex: {error}");
+        if (!DataFolder.Quiet) Console.Error.Write(VortexOrder.Text(Vortex));
+        foreach (var line in VortexOrder.Text(Vortex, int.MaxValue).TrimEnd('\n').Split('\n')) Log.Write($"Vortex: {line}");
         return true;
     }
+
+    /// <summary>The refusal for an --out (a file or a folder) inside Vortex's staging folder, where it would become part of
+    /// a mod, or null (after Resolve). Links are followed.</summary>
+    public (string Message, string Why)? OutInStaging(string? path)
+    {
+        if (path == null || Vortex?.StagingDir is not { } staging) return null;
+        static string Real(string p) => Path.TrimEndingDirectorySeparator(DiffCommand.RealPath(p) ?? Path.GetFullPath(p));
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var (real, top) = (Real(path), Real(staging));
+        if (!real.Equals(top, cmp) && !real.StartsWith(top + Path.DirectorySeparatorChar, cmp)) return null;
+        return ($"--out {SafeText.OneLine(Path.GetFullPath(path))} is inside Vortex's staging folder ({SafeText.OneLine(staging)}), whose files belong to your mods. " +
+                "Give --out another place.", "--out is inside Vortex's staging folder");
+    }
+
+    /// <summary>For the commands that name a record's winner (after Resolve): true, with the message printed, when an enabled
+    /// plugin was left out because it isn't known which staged copy wins. Any record's winner could be in it.</summary>
+    public bool PluginNotSettled(out string cantWhy)
+    {
+        cantWhy = "";
+        var open = Vortex?.LeftOut.ToList() ?? [];
+        if (open.Count == 0) return false;
+        foreach (var p in open.Take(5)) Console.Error.WriteLine($"{SafeText.OneLine(p.Name)}: {SafeText.OneLine(p.Note!)}");
+        Console.Error.WriteLine("A record's winner may be in it, so nothing is answered. Set a rule for the two mods in Vortex, deploy and export again, " +
+                                "or give the folder of the copy you want with --extra-data.");
+        cantWhy = $"it isn't known which copy of {SafeText.OneLine(open[0].Name)} wins{(open.Count > 1 ? $", nor of {open.Count - 1} more" : "")}";
+        return true;
+    }
+
+    /// <summary>Why the copy of a file (its Data-relative name) that was read may not be the one the game uses, with a
+    /// Vortex load order; else null.</summary>
+    public string? CopyDoubt(string rel, string path)
+    {
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (Vortex?.CopiesOf(rel) is { } two && two.All.Any(c => c.Path.Equals(path, cmp)))
+            return path.Equals(two.Winner, cmp) ? null
+                : $"not read: {two.In(rel)}: {(two.Winner == null ? two.Why : "the winners go in a circle")}";
+        return path.StartsWith(Path.TrimEndingDirectorySeparator(DataDir) + Path.DirectorySeparatorChar, cmp) && Vortex?.MayGo(rel) is { } why ? $"not read: {why}" : null;
+    }
+
+    /// <summary>For conflict, patch and patch check, whose "OK" would say nothing about a load order whose mods aren't where
+    /// the run looks: true, with the load-order problems and the advice on stderr, when none of the listed mods was read and at
+    /// least one wasn't found. (Mods that were found but skipped, for a missing master or a damaged file, are the report's
+    /// load-order problems.)</summary>
+    /// <param name="listed">the active plugins of the load order that was read</param>
+    /// <param name="patch">patch check: the patch itself, which isn't one of the mods it was made for</param>
+    public static bool NoneRead(LoadOrderSetup lo, IEnumerable<string> listed, string advice, out string cantWhy, string? patch = null)
+    {
+        cantWhy = "";
+        bool Mod(string n) => !LoadOrderSetup.IsOfficial(n) && !n.Equals(patch, StringComparison.OrdinalIgnoreCase);
+        var mods = listed.Where(Mod).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (lo.Plugins.Any(p => !p.Official && Mod(p.FileName)) ||
+            mods.All(n => lo.NotLoaded.Any(p => p.Plugin.Equals(n, StringComparison.OrdinalIgnoreCase)))) return false;
+        foreach (var l in lo.ProblemLines.Take(10)) Console.Error.WriteLine(l);
+        Console.Error.WriteLine(advice);
+        cantWhy = mods.Count == 1 ? "the load order's only mod wasn't read" : $"none of the load order's {mods.Count} mods was read";
+        return true;
+    }
+
+    /// <summary>NoneRead's advice for the commands that take --vortex-loadorder and --mo2.</summary>
+    public const string WhereToLook = "Check --data and --extra-data. Mods that Vortex hasn't deployed are read with --vortex-loadorder and --vortex-modlist, and a Mod Organizer 2 profile's with --mo2.";
 
     /// <summary>--extra-data &lt;archive&gt; (0.26.0): a plugin of the archive that isn't active in the load order is
     /// added at the end, as if installed last: alphabetically, each one after its own masters from the archive. A
@@ -374,7 +489,7 @@ public sealed class LoadOrderInput : IDisposable
     {
         cantWhy = "";
         List<string> active;
-        try { active = (Mo2?.Order ?? LoadOrderSetup.ReadPluginsTxt(PluginsTxt!)).Listed; }
+        try { active = (Mo2?.Order ?? Vortex?.Order ?? LoadOrderSetup.ReadPluginsTxt(PluginsTxt!)).Listed; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return Stop(out cantWhy, "the load order can't be read",
@@ -394,7 +509,7 @@ public sealed class LoadOrderInput : IDisposable
             appended.Add(name);
         }
         foreach (var p in u.Plugins) Visit(p);   // u.Plugins is sorted
-        var where = Mo2 != null ? $"the MO2 profile {SafeText.OneLine(Mo2.Profile)}" : "Plugins.txt";
+        var where = Mo2 != null ? $"the MO2 profile {SafeText.OneLine(Mo2.Profile)}" : Vortex != null ? "the Vortex load order" : "Plugins.txt";
         foreach (var p in appended)
         {
             var note = $"note: {SafeText.OneLine(p)} from {SafeText.OneLine(Path.GetFileName(u.Archive))} isn't active in {where}, so it is read as the last plugin";
@@ -689,10 +804,10 @@ public sealed class LoadOrderInput : IDisposable
     }
 
     /// <summary>Folders whose plugins, archives and loose files win over Data's, highest priority first: --extra-data,
-    /// then (with --mo2) MO2's Overwrite and the enabled mods from the top of modlist.txt down; with --plugin, the
-    /// plugin's own folder and each --masters-dir.</summary>
+    /// then (with --mo2) MO2's Overwrite and the enabled mods from the top of modlist.txt down, or (with
+    /// --vortex-modlist) the staged mods; with --plugin, the plugin's own folder and each --masters-dir.</summary>
     public IReadOnlyList<string> OverDirs => single?.Dirs ??
-        (ExtraDir is null ? [] : new[] { ExtraDir }).Concat(Mo2?.ModDirs ?? []).ToList();
+        (ExtraDir is null ? [] : new[] { ExtraDir }).Concat(Mo2?.ModDirs ?? Vortex?.ModDirs ?? []).ToList();
 
     /// <summary>Folders searched for archives and loose files, first match wins: OverDirs, then Data.</summary>
     public List<string> AssetDirs => OverDirs.Select(DataFolder.ForAssets).Append(DataDir).ToList();   // 0.33.0: a copy's folder stands for Data
@@ -714,7 +829,7 @@ public sealed class LoadOrderInput : IDisposable
     /// <summary>The load order as a list (after Resolve).</summary>
     public LoadOrderSetup.PluginOrder Order()
     {
-        var o = single?.Order ?? Mo2?.Order ?? LoadOrderSetup.ReadPluginsTxt(PluginsTxt!);
+        var o = single?.Order ?? Mo2?.Order ?? Vortex?.Order ?? LoadOrderSetup.ReadPluginsTxt(PluginsTxt!);
         if (appended.Count == 0) return o;
         // 0.26.0: --extra-data <archive>'s inactive plugins, at the end
         var turnedOff = new HashSet<string>(o.TurnedOff, StringComparer.OrdinalIgnoreCase);
@@ -727,11 +842,11 @@ public sealed class LoadOrderInput : IDisposable
     }
 
     /// <summary>Opens the load order (after Resolve); order: a changed copy of Order() (patch leaves out its own
-    /// older copy). The MO2 profile's problems are added to the load-order problems.</summary>
+    /// older copy). The MO2 profile's or the Vortex export's problems are added to the load-order problems.</summary>
     public LoadOrderSetup Build(LoadOrderSetup.PluginOrder? order = null)
     {
-        var lo = LoadOrderSetup.Build(DataDir, order ?? Order(), OverDirs, manyPaths, PluginDir);
-        foreach (var p in Mo2?.Problems ?? []) lo.AddProblem(p);
+        var lo = LoadOrderSetup.Build(DataDir, order ?? Order(), OverDirs, Vortex?.PluginPaths ?? manyPaths, PluginDir);
+        foreach (var p in Mo2?.Problems ?? Vortex?.Problems ?? []) lo.AddProblem(p);
         if (tempDir != null) built.Add(lo);   // closed by Dispose, so the temp folder can be deleted
         return lo;
     }

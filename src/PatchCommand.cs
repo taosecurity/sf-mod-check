@@ -46,6 +46,7 @@ public static class PatchCommand
         "                          [--extra-data <folder>] [--out <folder>]\n" +
         "                          [--name <Patch.esm>] [--only <a.esm>[,<b.esm>...]]... [--pick <FormKey>[:<Field>]=<plugin>]...\n" +
         "                          [--include-official] [--max-memory <GB>] [--quiet] [--verbose] [--log <file>]\n" +
+        LoadOrderInput.VortexUsage +
         "       sf-mod-check patch check <patch.esm> [...]   (is a patch still up to date? sf-mod-check patch check --help)";
 
     public const string DefaultName = "ConflictPatch.esm";
@@ -99,6 +100,9 @@ public static class PatchCommand
     /// <summary>A --pick: use this plugin's value for one field of a record, or for all its Choice fields (Field null).</summary>
     public record Pick(FormKey FormKey, string? Field, string Plugin)
     {
+        /// <summary>The field as the user gave it (0.38.1); Field has Mutagen's name once BuildRecord knows the record (Misread.NameOf).</summary>
+        public string? Typed { get; } = Field;
+        public string? Field { get; set; } = Field;
         public bool Used { get; set; }
         /// <summary>Why a pick that was looked at gave way after all (a later --pick on the same field decides).</summary>
         public string? Overruled { get; set; }
@@ -108,10 +112,10 @@ public static class PatchCommand
 
     /// <summary>The "was not used" warning for a pick nothing took.</summary>
     internal static string NotUsedWarning(Pick pk) =>
-        $"WARNING: --pick {pk.FormKey}{(pk.Field is null ? "" : ":" + pk.Field)}={pk.Plugin} was not used: " +
+        $"WARNING: --pick {pk.FormKey}{(pk.Typed is null ? "" : ":" + pk.Typed)}={pk.Plugin} was not used: " +
         (pk.Why ?? (pk.Field is null
             ? $"that record has no Choice field that {pk.Plugin} supplies, or the record isn't patched"
-            : $"that record has no field {pk.Field} that {pk.Plugin} supplies, or the record isn't patched"));
+            : $"that record has no field {pk.Typed} that {pk.Plugin} supplies, or the record isn't patched"));
 
     /// <summary>Field --pick options on the mesh of one navmesh that name two plugins. A navmesh's mesh comes whole from
     /// one plugin, so the run stops with this message rather than choosing one of them (code review 0.13.0, round 7:
@@ -330,10 +334,20 @@ public static class PatchCommand
 
         // The load order (LoadOrderInput, 0.16.0): --plugins, else the game's own Plugins.txt, or an MO2 profile with --mo2.
         if (!input.Resolve(out var why)) { cantWhy = why; return 2; }
+        if (input.PluginNotSettled(out var open)) { cantWhy = open; return 2; }
+        // the patch writer finds each master by the order of the folders, so a plugin that order gives another copy of stops it
+        if (input.Vortex?.OutOfPlace is { Count: > 0 } outOfPlace)
+        {
+            cantWhy = "the staged mods win over each other in a circle";
+            Console.Error.WriteLine($"can't build a patch: {SafeText.OneLine(outOfPlace[0])} is in two staged mods that each win some of the other's files, so no one order of the mods gives every winner. " +
+                                    "In Vortex, set one rule for the two mods (Mods, the lightning bolt), or disable the one you don't use, then deploy and export again.");
+            return 2;
+        }
         var dataDir = input.DataDir;
         var pluginsTxt = input.PluginsTxt!;
         var overDirs = input.OverDirs;
         outDir = Path.GetFullPath(outDir ?? "sf-mod-check-patch");
+        if (input.OutInStaging(outDir) is { } inStaging) { Console.Error.WriteLine(inStaging.Message); cantWhy = inStaging.Why; return 2; }
         // Never into the game's folders: the patch goes in with the mod manager, like any other mod.
         if (SamePath(outDir, dataDir) || overDirs.Any(d => SamePath(outDir, d)))
         {
@@ -389,7 +403,7 @@ public static class PatchCommand
                 return 2;
             }
             if (oldPath != null) Log.Write($"{oldPath} is an older patch: {evidence}");
-            if (input.Mo2 is null)
+            if (!input.FromManager)
             {
                 // a Plugins.txt copy without it, kept beside the patch (as before 0.16.0)
                 var lines = File.ReadAllLines(pluginsTxt);
@@ -409,12 +423,12 @@ public static class PatchCommand
                 };
             }
             if (!quiet) Console.Error.WriteLine($"note: your load order already has {name}; it is left out while the new one is built (the new one replaces it)");
-            Log.Write($"{name} is in the load order: analyzed without it ({(input.Mo2 is null ? orderTxt : "the MO2 profile's order, in memory")})");
+            Log.Write($"{name} is in the load order: analyzed without it ({(!input.FromManager ? orderTxt : "the mod manager's order, in memory")})");
         }
         Directory.CreateDirectory(outDir);
-        // Plugins-with-patch.txt is this plus the patch: the Plugins.txt lines, or with --mo2 the profile's active order
+        // Plugins-with-patch.txt is this plus the patch: the Plugins.txt lines, or with --mo2 or --vortex-loadorder the active order
         // (turned-off plugins kept as unstarred lines, so a later --plugins run doesn't load a turned-off official Creation)
-        IEnumerable<string> withoutPatch = input.Mo2 is null ? File.ReadAllLines(orderTxt)
+        IEnumerable<string> withoutPatch = !input.FromManager ? File.ReadAllLines(orderTxt)
             : order.Listed.Select(n => "*" + n).Concat(order.TurnedOff.Where(n => !order.Listed.Contains(n, StringComparer.OrdinalIgnoreCase))
                 .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)).ToList();
 
@@ -433,6 +447,7 @@ public static class PatchCommand
         {
             if (!quiet) Console.Error.WriteLine($"Loaded {lo.Plugins.Count} plugins ({lo.ProblemCounts}) in {sw.Elapsed.TotalSeconds:F0} s");
             lo.LogProblems();
+            if (LoadOrderInput.NoneRead(lo, order.Listed, LoadOrderInput.WhereToLook, out var none)) { cantWhy = none; return 2; }
             var byName = lo.Plugins.ToDictionary(p => p.FileName, StringComparer.OrdinalIgnoreCase);
             // --only names must be loaded plugins (spelled any way)
             var onlySet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -450,7 +465,7 @@ public static class PatchCommand
             foreach (var pk in picks.Where(pk => !byName.ContainsKey(pk.Plugin)))
             {
                 cantWhy = $"--pick names {SafeText.OneLine(pk.Plugin)}, which is not in the load order";
-                Console.Error.WriteLine($"--pick {pk.FormKey}{(pk.Field is null ? "" : ":" + pk.Field)}={SafeText.OneLine(pk.Plugin)}: that plugin isn't active in the load order.");
+                Console.Error.WriteLine($"--pick {pk.FormKey}{(pk.Typed is null ? "" : ":" + pk.Typed)}={SafeText.OneLine(pk.Plugin)}: that plugin isn't active in the load order.");
                 return 2;
             }
 
@@ -471,8 +486,11 @@ public static class PatchCommand
             }
             analysis.RuleNotApplied.ForEach(PartialQuest.Say);   // such a quest may have no lost change, and then nothing below names it
             Analyzer.Where = "working out the patch";
+            using var links = new PatchLinks(lo, input.PluginDir, overDirs);   // 0.33.0: from the mirror's copy when on
+            var functions = FragmentFunctionsFor(lo, dataDir, overDirs, input.CopyDoubt);
             Plan plan;
-            try { plan = Build(lo, analysis, onlySet, picks, FragmentFunctionsFor(lo, dataDir, overDirs)); }
+            Ready ready;
+            try { (plan, ready) = MakePlan(() => Build(lo, analysis, onlySet, picks, functions, links.Of), links, lo, picks, input.PluginDir, overDirs); }
             catch (MeshPickConflict e)
             {
                 cantWhy = "two --pick options name different plugins for one navmesh's mesh";
@@ -483,7 +501,8 @@ public static class PatchCommand
             plan.NotCompared.AddRange(lo.NotLoaded.Concat(analysis.NotCompared));
             foreach (var n in plan.NotCompared) Log.Write($"patch: not fully compared: {n.Plugin}: {SafeText.OneLine(n.Why)}");
             var patchPath = Path.Combine(outDir, name);
-            var (masters, mismatches) = MakePatch(plan, lo, input.PluginDir, overDirs, outDir, name);   // 0.33.0: masters from the mirror's copy when on
+            var masters = ready.Masters;
+            var mismatches = MakePatch(plan, ready, lo, input.PluginDir, overDirs, outDir, name);
             UnusePicksOfLeftOut(plan, picks);   // a record refused while writing
             foreach (var pk in picks.Where(pk => !pk.Used && pk.Why is null))
                 if (plan.NotBuilt.FirstOrDefault(r => r.FormKey == pk.FormKey) is { } nb) pk.Why = $"that record isn't built: {nb.Why}";
@@ -491,7 +510,7 @@ public static class PatchCommand
                 Console.Error.WriteLine(NotUsedWarning(pk));
             foreach (var line in plan.NotKept) Console.WriteLine($"NOT KEPT: {line}");
             foreach (var pk in picks.Where(pk => pk.Used && pk.Overruled is not null))
-                Console.Error.WriteLine($"WARNING: --pick {pk.FormKey}{(pk.Field is null ? "" : ":" + pk.Field)}={pk.Plugin} was not used: {pk.Overruled}");
+                Console.Error.WriteLine($"WARNING: --pick {pk.FormKey}{(pk.Typed is null ? "" : ":" + pk.Typed)}={pk.Plugin} was not used: {pk.Overruled}");
 
             // 0.36.0: said in the RESULT line, because such a record would have gone in with a wrong value before
             int inPart = plan.NotBuilt.Count(n => n.Why.Contains(InPartWords, StringComparison.Ordinal));
@@ -502,6 +521,7 @@ public static class PatchCommand
             // and so does a run that couldn't compare some plugins in full: a lost change may be missing from the patch
             var incomplete = plan.NotFullyCompared;
             if (incomplete > 0) byHandText += $", {PluginCount(incomplete)} not fully compared";
+            var problems = lo.Problems.Count == 0 ? "" : $", {lo.Problems.Count} load-order problem{(lo.Problems.Count == 1 ? "" : "s")}";
             int okCode = byHand == 0 && incomplete == 0 ? 0 : 2;
             var reportPath = Path.Combine(outDir, ReportName);
             var withPatchTxt = Path.Combine(outDir, WithPatchName);
@@ -514,9 +534,9 @@ public static class PatchCommand
                 if (File.Exists(withPatchTxt)) File.Delete(withPatchTxt);
                 // and its manifest, which would describe that patch (0.15.0)
                 if (File.Exists(sourcesPath)) File.Delete(sourcesPath);
-                WriteReport(reportPath, plan, lo, name, null, version, input.Mo2, input.RerunOptions());
+                WriteReport(reportPath, plan, lo, name, null, version, input.Mo2, input.RerunOptions(), input.Vortex);
                 resultPrinted = true;
-                Console.WriteLine($"RESULT: {(plan.NotKept.Count == 0 ? "OK, nothing to patch" : "INCOMPLETE, no patch written")}: {plan.Forwarded} forwardable fields, {plan.NotBuilt.Count} records not built{inPartText}{byHandText} " +
+                Console.WriteLine($"RESULT: {(plan.NotKept.Count == 0 ? "OK, nothing to patch" : "INCOMPLETE, no patch written")}: {plan.Forwarded} forwardable fields, {plan.NotBuilt.Count} records not built{inPartText}{byHandText}{problems} " +
                                   $"(report: {reportPath}; {sw.Elapsed.TotalSeconds:F0} s)");
                 return okCode;
             }
@@ -541,14 +561,14 @@ public static class PatchCommand
             PatchSources.Write(sourcesPath, sources);
             Log.Write($"patch-sources: {sourcesPath}: {sources.Masters.Count} masters, {sources.Records.Count} records, " +
                       $"{sources.Records.Sum(r => r.Editors.Count(e => e.Hash is null))} editor copies without a hash");
-            WriteReport(reportPath, plan, lo, name, masters, version, input.Mo2, input.RerunOptions());
+            WriteReport(reportPath, plan, lo, name, masters, version, input.Mo2, input.RerunOptions(), input.Vortex);
             resultPrinted = true;
             var choiceKept = plan.Choices.Count(c => !c.Picked && !c.Forward);
             var listsMerged = plan.Choices.Count(c => c.Merged);
             var head = plan.NotKept.Count == 0 ? "RESULT: OK" : "RESULT: INCOMPLETE";
             Console.WriteLine($"{head}, patch {patchPath}: {plan.Records.Count} records, {plan.Forwarded} fields forwarded, {plan.Choices.Count(c => c.Picked && !c.Merged)} picks used, {listsMerged} shared lists merged, " +
                               $"{choiceKept} choice{(choiceKept == 1 ? "" : "s")} kept the winner's value, {plan.NotBuilt.Count} record{(plan.NotBuilt.Count == 1 ? "" : "s")} not built{inPartText}{byHandText}, " +
-                              $"{masters.Count} masters (report: {reportPath}; {sw.Elapsed.TotalSeconds:F0} s)");
+                              $"{masters.Count} masters{problems} (report: {reportPath}; {sw.Elapsed.TotalSeconds:F0} s)");
             Fatal.AfterResult(() => Log.Write($"result: {plan.Records.Count} records, {plan.Forwarded} forwarded, {sw.Elapsed.TotalSeconds:F1} s"));
             return okCode;
         }
@@ -565,7 +585,7 @@ public static class PatchCommand
     /// <summary>0.19.0: a script's function names as the game loads it (loose files, then the archives in the game's
     /// order, last-loaded first), for the stage fragment rule of a quest's script data. The archive index is built on
     /// the first call only, so a patch with no quest fragments to merge reads no archive.</summary>
-    static Func<string, ISet<string>?> FragmentFunctionsFor(LoadOrderSetup lo, string dataDir, IReadOnlyList<string> overDirs)
+    static Func<string, ISet<string>?> FragmentFunctionsFor(LoadOrderSetup lo, string dataDir, IReadOnlyList<string> overDirs, Func<string, string, string?>? doubt = null)
     {
         QuestStages.ScriptSource? src = null;
         bool failed = false;
@@ -578,7 +598,7 @@ public static class PatchCommand
                 try
                 {
                     var index = AssetIndex.Build(names, overDirs.Append(dataDir).ToList(), AssetIndex.DefaultInis(dataDir, []), "en");
-                    src = new QuestStages.ScriptSource(index, names.Count == 0 ? [] : QuestStages.ArchivesFor(index, names[^1], names.SkipLast(1), dataDir));
+                    src = new QuestStages.ScriptSource(index, names.Count == 0 ? [] : QuestStages.ArchivesFor(index, names[^1], names.SkipLast(1), dataDir), doubt);
                     Log.Write($"patch: script index for stage fragments built ({index.Loaded.Count} archives)");
                 }
                 catch (Exception e) when (Fatal.Recoverable(e))
@@ -618,6 +638,10 @@ public static class PatchCommand
         /// <summary>Fields whose value the patch built in memory from several versions (0.19.0: a quest's merged script
         /// data), with that value: the read-back compares the written field with it.</summary>
         public Dictionary<string, object> Built { get; init; } = new();
+        /// <summary>For each entry in Merged, the plugin it was taken from; null for one made of several plugins' versions of it (0.38.1).</summary>
+        public Dictionary<string, List<string?>> MergedFrom { get; init; } = new();
+        /// <summary>Every copy of the record that was read for it, in load order (0.38.1).</summary>
+        public required List<IMajorRecordGetter> Versions { get; init; }
         /// <summary>The copies the record is made from: the ones that make it up in the game today, and those of the plugins
         /// whose changes are brought back (0.36.1).</summary>
         public required List<(PluginInfo Plugin, IMajorRecordGetter Copy)> MadeFrom { get; init; }
@@ -657,8 +681,11 @@ public static class PatchCommand
 
     /// <summary>Works out every patch record from the analysis. Reads only the records it needs, one record type at a
     /// time (as the analyzer does), so memory stays near the analysis's own.</summary>
-    public static Plan Build(LoadOrderSetup lo, Analysis analysis, ISet<string> only, List<Pick> picks, Func<string, ISet<string>?>? fragmentFunctions = null)
+    /// <param name="copyOf">gives the copy to use for a plugin's copy of a record (PatchLinks.Of); null for the plugin's own</param>
+    public static Plan Build(LoadOrderSetup lo, Analysis analysis, ISet<string> only, List<Pick> picks, Func<string, ISet<string>?>? fragmentFunctions = null,
+        Func<PluginInfo, IMajorRecordGetter, IMajorRecordGetter>? copyOf = null)
     {
+        copyOf ??= (_, copy) => copy;
         var plan = new Plan();
         if (fragmentFunctions is not null) plan.FragmentFunctions = fragmentFunctions;
         var relevant = analysis.Lost
@@ -757,7 +784,7 @@ public static class PatchCommand
                 {
                     if (!want.Contains(rec.FormKey)) continue;
                     if (!versions.TryGetValue(rec.FormKey, out var list)) versions[rec.FormKey] = list = new();
-                    if (list.Count == 0 || list[^1].Plugin != p) list.Add((p, rec));
+                    if (list.Count == 0 || list[^1].Plugin != p) list.Add((p, copyOf(p, rec)));
                 }
             }
         }
@@ -883,7 +910,7 @@ public static class PatchCommand
                     if (cellsNeeded.Contains(c.FormKey))
                     {
                         if (!cv.TryGetValue(c.FormKey, out var list)) cv[c.FormKey] = list = new();
-                        if (list.Count == 0 || list[^1].Plugin != p) list.Add((p, c));
+                        if (list.Count == 0 || list[^1].Plugin != p) list.Add((p, copyOf(p, c)));
                     }
                 FindPlaces(p.Mod, cellsNeeded, plan.Places);
             }
@@ -918,7 +945,7 @@ public static class PatchCommand
                 var cvs = vs!;
                 var edid = cvs[^1].Rec.EditorID;
                 plan.Records.Add(new(c, "Cell", edid, rec!, new(), cvs.Select(v => v.Plugin.FileName).ToList(),
-                    source!.ToDictionary(s => s.Key, s => cvs[s.Value].Rec), new()) { Parent = true, MadeFrom = MadeFromOf(cvs, []) });
+                    source!.ToDictionary(s => s.Key, s => cvs[s.Value].Rec), new()) { Parent = true, Versions = cvs.Select(v => v.Rec).ToList(), MadeFrom = MadeFromOf(cvs, []) });
                 plan.Notes.RemoveAll(n => n.Contains($"[{c}]") && n.EndsWith("so it is left out"));
                 NoteNotBuiltParent(plan, c, ChildrenText(refs.Select(r => r.Record)));
                 plan.Notes.Add($"Cell {edid} [{c}] is in the patch as the parent of {ChildrenText(refs.Select(r => r.Record))}: " +
@@ -945,7 +972,7 @@ public static class PatchCommand
                     if (worldsNeeded.Contains(w.FormKey))
                     {
                         if (!wv.TryGetValue(w.FormKey, out var list)) wv[w.FormKey] = list = new();
-                        list.Add((p, w));
+                        list.Add((p, copyOf(p, w)));
                     }
             }
             foreach (var w in worldsNeeded)
@@ -970,7 +997,7 @@ public static class PatchCommand
                 }
                 var edid = vs[^1].Rec.EditorID;
                 plan.Records.Add(new(w, "Worldspace", edid, rec, new(), vs.Select(v => v.Plugin.FileName).ToList(),
-                    source.ToDictionary(s => s.Key, s => vs[s.Value].Rec), new()) { Parent = true, MadeFrom = MadeFromOf(vs, []) });
+                    source.ToDictionary(s => s.Key, s => vs[s.Value].Rec), new()) { Parent = true, Versions = vs.Select(v => v.Rec).ToList(), MadeFrom = MadeFromOf(vs, []) });
                 // it may have been left out above as equal to today's record; it is in now, as the cells' parent
                 plan.Notes.RemoveAll(n => n.Contains($"[{w}]") && n.EndsWith("so it is left out"));
                 // a worldspace whose own build failed keeps its "Not built" row, which now says it is in only as a parent
@@ -983,8 +1010,8 @@ public static class PatchCommand
         // 0.19.0: a dialogue line (INFO) can only be written inside its topic, and a topic inside its quest, so a parent the
         // patch doesn't hold yet goes in as the game uses it today (as a parent cell does), its own child lists emptied:
         // the patch writes only its own topics and lines inside it. Lines first, so a topic added for them gets its quest.
-        AddDialogParents(plan, lo, typeof(IDialogResponsesGetter), typeof(IDialogTopicGetter), "topic", dialSeen, Name);
-        AddDialogParents(plan, lo, typeof(IDialogTopicGetter), typeof(IQuestGetter), "quest", dialSeen, Name);
+        AddDialogParents(plan, lo, typeof(IDialogResponsesGetter), typeof(IDialogTopicGetter), "topic", dialSeen, Name, copyOf);
+        AddDialogParents(plan, lo, typeof(IDialogTopicGetter), typeof(IQuestGetter), "quest", dialSeen, Name, copyOf);
         if (plan.Records.Any(r => r.Record is IWorldspaceGetter))
             plan.Notes.Add("Worldspaces go in without their large-reference table (RNAM) and cell offsets (OFST, CLSZ), as Creation Kit overrides do: " +
                            "they index objects and cells of the plugin that holds them, which a patch doesn't have");
@@ -1213,7 +1240,7 @@ public static class PatchCommand
     /// doesn't hold yet, as the game uses it today with its own child lists emptied, like a parent cell. A parent that
     /// can't be found or built takes its children out with it, each explained, and a topic taken out takes its lines.</summary>
     static void AddDialogParents(Plan plan, LoadOrderSetup lo, Type childType, Type parentType, string parentWord,
-        Dictionary<FormKey, List<(string Plugin, FormKey Parent)>> dialSeen, Func<IFormLinkGetter, string> name)
+        Dictionary<FormKey, List<(string Plugin, FormKey Parent)>> dialSeen, Func<IFormLinkGetter, string> name, Func<PluginInfo, IMajorRecordGetter, IMajorRecordGetter> copyOf)
     {
         var planKeys = plan.Records.Select(r => r.FormKey).ToHashSet();
         var children = plan.Records.Where(r => childType.IsInstanceOfType(r.Record)).ToList();
@@ -1230,7 +1257,7 @@ public static class PatchCommand
                 if (needed.Contains(rec.FormKey))
                 {
                     if (!pv.TryGetValue(rec.FormKey, out var list)) pv[rec.FormKey] = list = new();
-                    if (list.Count == 0 || list[^1].Plugin != p) list.Add((p, rec));
+                    if (list.Count == 0 || list[^1].Plugin != p) list.Add((p, copyOf(p, rec)));
                 }
             // a parent topic's own quest, for the quest pass
             if (questsWanted.Count > 0) FindDialogParents(p, questsWanted, dialSeen);
@@ -1267,7 +1294,7 @@ public static class PatchCommand
             var type = Analyzer.TypeShort(parentType);
             var built = copies!.BuiltFrom(source!, new Dictionary<string, object>());
             plan.Records.Add(new(k, type, edid, rec!, new(), pvs.Select(v => v.Plugin.FileName).ToList(),
-                source!.Where(s => !built.ContainsKey(s.Key)).ToDictionary(s => s.Key, s => pvs[s.Value].Rec), new()) { Parent = true, Built = built, MadeFrom = MadeFromOf(pvs, []) });
+                source!.Where(s => !built.ContainsKey(s.Key)).ToDictionary(s => s.Key, s => pvs[s.Value].Rec), new()) { Parent = true, Built = built, Versions = pvs.Select(v => v.Rec).ToList(), MadeFrom = MadeFromOf(pvs, []) });
             plan.Notes.AddRange(copies.LeftOut(edid, rec!));
             plan.Notes.RemoveAll(n => n.Contains($"[{k}]") && n.EndsWith("so it is left out"));
             NoteNotBuiltParent(plan, k, kidsText);
@@ -1462,7 +1489,7 @@ public static class PatchCommand
             foreach (var p in getterFields)
                 if (FieldCompare.Provides(copies.Quest, j, vs[j].Rec, p, out _))
                 {
-                    if (!SetField(rec, p.Name, copies.Of(j))) throw new InvalidOperationException($"field {p.Name} can't be set");
+                    if (!SetField(rec, p.Name, copies.Of(j))) throw new InvalidOperationException($"field {Misread.NameOf(p)} can't be set");
                     source[p.Name] = j;
                 }
         rec.MajorRecordFlagsRaw &= ~PartialFlag;
@@ -1478,8 +1505,13 @@ public static class PatchCommand
         RefuseHeldInPart(vs, getterFields, -1, olderToo: true);
         RefuseUnread(vs, 0);   // --pick may name an older copy
         var byName = getterFields.ToDictionary(p => p.Name);
+        // the fields go by Mutagen's names here; what is typed or shown has the names of Misread.NameOf (0.38.1)
+        string Shown(string field) => Misread.NameOf(rec.GetType(), field);
+        foreach (var pk in picks.Where(pk => pk.FormKey == fk && pk.Typed is not null))
+            if (getterFields.FirstOrDefault(p => Shown(p.Name) != p.Name && Shown(p.Name) == pk.Typed) is { } renamed) pk.Field = renamed.Name;
+            else if (Misread.NoSuchField(getterFields, pk.Typed!) is { } old) (pk.Field, pk.Why) = ("", old);
         var today = new Dictionary<string, int>(source);
-        object? Held(string field, int i) => FieldCompare.Get(copies.Quest, i, byName[field], vs[i].Rec);
+        object? Held(string field, int i) => HiddenCompare.Field(vs[i].Rec, field, FieldCompare.Get(copies.Quest, i, byName[field], vs[i].Rec));
         bool Gives(int i, PropertyInfo p) => FieldCompare.Provides(copies.Quest, i, vs[i].Rec, p, out _);
 
         int IndexOf(string plugin) => vs.FindIndex(v => v.Plugin.FileName.Equals(plugin, StringComparison.OrdinalIgnoreCase));
@@ -1492,6 +1524,7 @@ public static class PatchCommand
         // two plugins that both add entries (a DLC and a mod adding references to one location) both keep them.
         // A cell's traversals (XTV2) are one value and are never merged: each entry carries data Mutagen calls Unknown*,
         // and merging entry by entry kept the game's version of entries a DLC had changed (the cells builder, 2026-11-10).
+        // A placed object's snap links (XSL1) are one stored field too, and Mutagen reads back only the first when a patch has two (0.38.1).
         var merged = new Dictionary<string, List<(object? Held, object? Mut, int Origin)>>(StringComparer.Ordinal);
         bool isNavmesh = vs[^1].Rec is INavigationMeshGetter;
         // 0.19.0: a quest's condition lists (DialogConditions, UnusedConditions) are one value: conditions chain with
@@ -1503,7 +1536,7 @@ public static class PatchCommand
         // going right after the line before it in that loser's list.
         bool isInfo = vs[^1].Rec is IDialogResponsesGetter;
         bool isTopic = vs[^1].Rec is IDialogTopicGetter;
-        bool Mergeable(string field) => field != "Traversals" && !(isNavmesh && NavmeshUnit.Contains(field)) && rec.GetType().GetProperty(field) is { } mp
+        bool Mergeable(string field) => field is not ("Traversals" or "SnapLinks") && !(isNavmesh && NavmeshUnit.Contains(field)) && rec.GetType().GetProperty(field) is { } mp
             && mp.PropertyType != typeof(byte[]) && typeof(IList).IsAssignableFrom(mp.PropertyType)
             && !((isQuest || isInfo) && QuestMerge.IsConditionList(mp.PropertyType))
             && !(isInfo && field == nameof(IDialogResponsesGetter.Responses));
@@ -1543,7 +1576,7 @@ public static class PatchCommand
             {
                 var o = Enumerable.Range(0, vs.Count).LastOrDefault(j => vs[j].Plugin.Official && FieldCompare.Provides(vs[j].Rec, p, out _), -1);
                 if (o < 0 || o == source[p.Name]) continue;
-                if (!SetField(rec, p.Name, copies.Of(o))) throw new InvalidOperationException($"field {p.Name} can't be set");
+                if (!SetField(rec, p.Name, copies.Of(o))) throw new InvalidOperationException($"field {Misread.NameOf(p)} can't be set");
                 source[p.Name] = o;
             }
         PropertyInfo? MasterTwin(string field) => isLocation && field.StartsWith("Added") && byName.TryGetValue("Master" + field[5..], out var t) ? t : null;
@@ -1983,7 +2016,7 @@ public static class PatchCommand
             if (li < 0) continue;
             foreach (var f in l.Fields.Where(f => !f.WinnerChangedToo && !Impact.IsMinor(f)))
             {
-                if (!byName.ContainsKey(f.Field)) { Log.Write($"patch: {fk} field {f.Field} is not stored in the record; not copied"); continue; }
+                if (!byName.ContainsKey(f.Field)) { Log.Write($"patch: {fk} field {Shown(f.Field)} is not stored in the record; not copied"); continue; }
                 if (IsVmad(f.Field) && VmadMerge(li, l, true) is { Handled: true } vr)
                 {
                     setBy[f.Field] = l.Loser;
@@ -2008,10 +2041,10 @@ public static class PatchCommand
                 builtOrigin.Remove(f.Field);
                 if (setBy.TryGetValue(f.Field, out var prev) && (hadMerge || !FieldCompare.DeepEq(Held(f.Field, source[f.Field]), Held(f.Field, li), 0)))
                     plan.Choices.Add(new(fk, l.RecordType, l.EditorID, f.Field, l.Loser, prev, false,
-                        $"{prev} and {l.Loser} both changed {f.Field} and the winner {l.Winner} kept neither; the patch uses {l.Loser}'s (it loads later)", Forward: true));
+                        $"{prev} and {l.Loser} both changed {Shown(f.Field)} and the winner {l.Winner} kept neither; the patch uses {l.Loser}'s (it loads later)", Forward: true));
                 // the whole value is replaced: only this plugin's line stays (two losers with one value count once)
                 forwarded.RemoveAll(x => x.Field == f.Field);
-                if (!SetField(rec, f.Field, copies.Of(li))) throw new InvalidOperationException($"field {f.Field} can't be set");
+                if (!SetField(rec, f.Field, copies.Of(li))) throw new InvalidOperationException($"field {Shown(f.Field)} can't be set");
                 source[f.Field] = li;
                 setBy[f.Field] = l.Loser;
                 var change = f.LoserChanges.Where(d => !d.Minor).Select(d => d.Text).FirstOrDefault() ?? "";
@@ -2026,7 +2059,7 @@ public static class PatchCommand
         void Take(string field, int i)
         {
             merged.Remove(field); built.Remove(field); builtOrigin.Remove(field);
-            if (!SetField(rec, field, copies.Of(i))) throw new InvalidOperationException($"field {field} can't be set");
+            if (!SetField(rec, field, copies.Of(i))) throw new InvalidOperationException($"field {Shown(field)} can't be set");
             source[field] = i;
             if (IsVmad(field) && FieldCompare.IsPartial(vs[i].Rec) && copies.Quest?.Taken(i) is { } taken) (built[field], builtOrigin[field]) = (taken, i);
         }
@@ -2060,7 +2093,7 @@ public static class PatchCommand
                         // 0.38.0: such a quest's script data can be lost to two plugins, a part to each
                         && (copies.Quest is null || !IsVmad(f.Field) || c.Winner.Equals(l.Winner, StringComparison.OrdinalIgnoreCase))))) continue;
                 // a field pick wins over a whole-record pick; the last one given wins among equals
-                if (!byName.TryGetValue(f.Field, out var field)) { Log.Write($"patch: {fk} field {f.Field} is not stored in the record; not copied"); continue; }
+                if (!byName.TryGetValue(f.Field, out var field)) { Log.Write($"patch: {fk} field {Shown(f.Field)} is not stored in the record; not copied"); continue; }
                 var pick = MeshField(f.Field) ? null : picks.Where(pk => pk.FormKey == fk && (pk.Field is null || pk.Field == f.Field))
                     .Where(pk => IndexOf(pk.Plugin) is var pi && pi >= 0 && Gives(pi, field))
                     .OrderBy(pk => pk.Field is null ? 0 : 1).LastOrDefault();
@@ -2119,7 +2152,7 @@ public static class PatchCommand
                 pk.Why = IndexOf(pk.Plugin) is var pi && pi < 0 ? $"{pk.Plugin} doesn't hold that record"
                     : !Gives(pi, fp) && copies.Quest is { } partly && field == PartialQuest.Field && partly.Unused(pi).Count > 0
                         ? $"{pk.Plugin}'s copy of that record is partial and changes only script property values there, and {PartialQuest.Fact}"
-                    : !Gives(pi, fp) ? $"{pk.Plugin}'s copy of that record is partial and doesn't set {field}" : null;
+                    : !Gives(pi, fp) ? $"{pk.Plugin}'s copy of that record is partial and doesn't set {Shown(field)}" : null;
             var usable = byField.Where(pk => pk.Why is null).ToList();
             if (usable.Count == 0) continue;
             var pick = usable[^1];
@@ -2142,11 +2175,11 @@ public static class PatchCommand
                 && !dropped.Contains(vs[by].Plugin.FileName, StringComparer.OrdinalIgnoreCase))
                 dropped.Add(vs[by].Plugin.FileName);
             if (!asToday) forwarded.Add(new(field, pick.Plugin, "picked with --pick", Picked: true));
-            var gone = dropped.Count > 0 ? $"; {string.Join(" and ", dropped)}'s change to {field} is dropped" : "";
+            var gone = dropped.Count > 0 ? $"; {string.Join(" and ", dropped)}'s change to {Shown(field)} is dropped" : "";
             // a pick that changes nothing counts as taken but adds no row (as on Choice fields)
             if (!asToday || dropped.Count > 0)
                 plan.Choices.Add(new(fk, first.RecordType, first.EditorID, field, winner, asToday ? dropped[^1] : pick.Plugin, true, $"--pick: {pick.Plugin}'s value is used{gone}"));
-            Log.Write($"patch: {LogName(first.RecordType, first.EditorID, fk)}: --pick keeps {pick.Plugin}'s {field}{(asToday ? " (today's value)" : "")}{gone}");
+            Log.Write($"patch: {LogName(first.RecordType, first.EditorID, fk)}: --pick keeps {pick.Plugin}'s {Shown(field)}{(asToday ? " (today's value)" : "")}{gone}");
         }
 
         // 0.13.0: a navmesh's mesh (NavmeshUnit: geometry, NNAM, pre-cut entries) is one value, taken whole from one
@@ -2250,22 +2283,15 @@ public static class PatchCommand
         // The merged lists go into the record (same order as their entries were collected).
         foreach (var (field, state) in merged)
         {
-            var p = rec.GetType().GetProperty(field)!;
-            var target = p.GetValue(rec) as IList;
-            if (target is null)
-            {
-                if (state.Count == 0) continue;
-                if (p.SetMethod is not { IsPublic: true }) throw new InvalidOperationException($"field {field} can't be set");
-                target = (IList)System.Activator.CreateInstance(p.PropertyType)!;
-                p.SetValue(rec, target);
-            }
+            if (state.Count == 0 && rec.GetType().GetProperty(field)!.GetValue(rec) is null) continue;
+            var target = ListOf(rec, field);
             target.Clear();
             foreach (var x in state) target.Add(x.Mut);
         }
         foreach (var (field, value) in built)
         {
             var p = rec.GetType().GetProperty(field)!;
-            if (p.SetMethod is not { IsPublic: true }) throw new InvalidOperationException($"field {field} can't be set");
+            if (p.SetMethod is not { IsPublic: true }) throw new InvalidOperationException($"field {Shown(field)} can't be set");
             p.SetValue(rec, value);
         }
         static object? VmadCopy(object? v) => v is IQuestAdapterGetter a ? a.DeepCopy() : v;
@@ -2281,12 +2307,15 @@ public static class PatchCommand
             }
             return true;
         }
+        // stages and objectives are compared as in-memory copies when one was merged one level down, so built in memory. Else as the plugins have them:
+        // a copy no longer knows its plugin's master list
+        bool Unchanged(List<object?> now, List<object?> was) => now.Concat(was).Select(x => x?.GetType()).Distinct().Count() <= 1 ? ListSame(now, was)
+            : ListSame(now.Select(QuestMerge.Plain).ToList(), was.Select(QuestMerge.Plain).ToList());
         // Nothing differs from today's record: leave it out (an ITM would only add risk).
         var changed = getterFields.Any(p => built.TryGetValue(p.Name, out var bv)
             ? !FieldCompare.DeepEq(bv, VmadCopy(Held(p.Name, today[p.Name])), 0)
             : merged.TryGetValue(p.Name, out var st)
-            // (stages and objectives as in-memory copies on both sides: one merged one level down was built in memory)
-            ? !ListSame(st.Select(x => QuestMerge.Plain(x.Held)).ToList(), Items(Held(p.Name, today[p.Name])).Select(QuestMerge.Plain).ToList())
+            ? !Unchanged(st.Select(x => x.Held).ToList(), Items(Held(p.Name, today[p.Name])))
             : source[p.Name] != today[p.Name] && !FieldCompare.DeepEq(Held(p.Name, source[p.Name]), Held(p.Name, today[p.Name]), 0));
         // the B notes go in only for a record that got this far (a refused record has its own row); a record left out
         // because it equals today's says the game keeps those entries
@@ -2313,7 +2342,7 @@ public static class PatchCommand
         var asBuilt = copies.BuiltFrom(source, built);
         var plugins = vs.Select(v => v.Plugin.FileName).ToList();
         Log.Write($"patch: {LogName(first.RecordType, first.EditorID, fk)} built: {forwarded.Count} field(s) forwarded" +
-                  (forwarded.Count > 0 ? $" ({string.Join(", ", forwarded.Select(f => $"{f.Field} from {f.From}").Distinct())})" : "") +
+                  (forwarded.Count > 0 ? $" ({string.Join(", ", forwarded.Select(f => $"{Shown(f.Field)} from {f.From}").Distinct())})" : "") +
                   (merged.Count > 0 ? $", {merged.Count} list(s) merged ({string.Join(", ", merged.Keys)})" : "") +
                   (built.Count > 0 ? $", built in memory: {string.Join(", ", built.Keys)}" : ""));
         // 0.19.0: an objective target or fragment alias the merge kept may name an alias another version's was kept
@@ -2334,7 +2363,11 @@ public static class PatchCommand
             }
         plan.Records.Add(new(fk, first.RecordType, first.EditorID, rec, forwarded, plugins,
             source.Where(s => !merged.ContainsKey(s.Key) && !asBuilt.ContainsKey(s.Key)).ToDictionary(s => s.Key, s => vs[s.Value].Rec),
-            merged.ToDictionary(m => m.Key, m => m.Value.Select(x => x.Held).ToList())) { Built = asBuilt, MadeFrom = MadeFromOf(vs, forwarded) });
+            merged.ToDictionary(m => m.Key, m => m.Value.Select(x => x.Held).ToList()))
+        {
+            Built = asBuilt, Versions = vs.Select(v => v.Rec).ToList(), MadeFrom = MadeFromOf(vs, forwarded),
+            MergedFrom = merged.ToDictionary(m => m.Key, m => m.Value.Select(x => x.Held is not null && subMerged.Contains(x.Held) ? null : vs[x.Origin].Plugin.FileName).ToList()),
+        });
     }
 
     /// <summary>List entries in hash buckets: Contains is a bucket lookup plus a deep compare (FieldCompare.DeepEq) on
@@ -2359,7 +2392,7 @@ public static class PatchCommand
 
     /// <summary>Sets rec.field to src's value (src is a deep copy, so nothing is shared with a plugin). False when the
     /// field can't be set.</summary>
-    static bool SetField(IMajorRecord rec, string field, IMajorRecord src)
+    internal static bool SetField(IMajorRecord rec, string field, IMajorRecord src)
     {
         if (field == "MajorRecordFlagsRaw")
         {
@@ -2378,6 +2411,17 @@ public static class PatchCommand
             return true;
         }
         return false;
+    }
+
+    /// <summary>A record's list, made when it has none.</summary>
+    internal static IList ListOf(IMajorRecord rec, string field)
+    {
+        var p = rec.GetType().GetProperty(field)!;
+        if (p.GetValue(rec) is IList list) return list;
+        if (p.SetMethod is not { IsPublic: true }) throw new InvalidOperationException($"field {Misread.NameOf(p)} can't be set");
+        list = (IList)System.Activator.CreateInstance(p.PropertyType)!;
+        p.SetValue(rec, list);
+        return list;
     }
 
     internal static void ClearChildRecords(IMajorRecord rec)
@@ -2446,50 +2490,78 @@ public static class PatchCommand
         return null;
     }
 
-    /// <summary>Writes the patch in a folder of its own, reads it back, renumbers the links Mutagen doesn't list (0.36.1,
-    /// PatchLinks), puts back the values Mutagen changes (0.37.0, PatchFields.PutBack) and only then moves it into place, so a
-    /// run that stops leaves the last patch as it was, and so does one whose patch reads back differently (0.37.1). A record
-    /// with a field that can't be written leaves the plan first (PatchFields). One with a link that can't be renumbered leaves it too, and the rest is written again. Nothing is
-    /// written for an empty plan.</summary>
-    static (List<string> Masters, List<string> Mismatches) MakePatch(Plan plan, LoadOrderSetup lo, string dataDir, IReadOnlyList<string> overDirs, string outDir, string name)
+    /// <param name="Masters">the patch's master list</param>
+    /// <param name="More">the masters it has for links that Mutagen doesn't list</param>
+    /// <param name="Kept">the fields PatchFields.PutBack looks at</param>
+    sealed record Ready(List<string> Masters, IReadOnlySet<string> More, List<PatchFields.Kept> Kept);
+
+    /// <summary>Works out the plan with every copy under the patch's own master list (0.38.1, PatchLinks). That list comes from the plan, so the first
+    /// plan is made from the plugins' own copies, and the next from the ones PatchLinks gives, until the list stays the same. Mostly no copy
+    /// needs that, and the first plan stays. A record with a link that can't be renumbered, or a field that can't be written (PatchFields), leaves the plan.</summary>
+    static (Plan Plan, Ready Ready) MakePlan(Func<Plan> build, PatchLinks links, LoadOrderSetup lo, List<Pick> picks, string dataDir, IReadOnlyList<string> overDirs)
+    {
+        var refused = new List<(FormKey FormKey, string Why)>();
+        var more = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int round = 1; round <= 20; round++)
+        {
+            foreach (var pk in picks) { pk.Used = false; pk.Overruled = null; pk.Why = null; }
+            Analyzer.Where = "working out the patch";
+            var plan = build();
+            // a number that may be a link stays as it is, and Mutagen can read it as another plugin's record under each list, so that the list never settles
+            if (round > 5) refused.AddRange(Quietly(() => links.Check(plan)).Refused.ExceptBy(refused.Select(x => x.FormKey), x => x.FormKey));
+            foreach (var (key, why) in refused) DropRefused(plan, key, why);
+            while (true)
+            {
+                Analyzer.Where = "renumbering links for the patch";
+                var masters = MastersOf(plan, lo, more);
+                if (links.Renumber(masters, MastersOf(plan, lo, new HashSet<string>()))) break;
+                var (cant, into) = Quietly(() => links.Check(plan));
+                List<PatchFields.Kept> kept = [];
+                if (cant.Count == 0 && into.SetEquals(more))
+                {
+                    Analyzer.Where = "looking for fields the patch can't hold";
+                    (cant, kept) = Quietly(() => PatchFields.Look(plan, lo, dataDir, overDirs, links.Own));
+                    if (cant.Count == 0) return (plan, new(masters, more, kept));
+                }
+                // a number that must change under this master list may stay under the next one
+                if (into.SetEquals(more))
+                {
+                    refused.AddRange(cant);
+                    foreach (var (key, why) in cant) DropRefused(plan, key, why);
+                }
+                more = into;
+            }
+            Log.Write($"patch: copies were renumbered, so the patch is worked out again (round {round + 1})");
+        }
+        throw new InvalidOperationException("the patch's master list changes every time the patch is worked out");
+    }
+
+    /// <summary>Writes the patch in a folder of its own, reads it back, puts back the values Mutagen changes (0.37.0,
+    /// PatchFields.PutBack) and only then moves it into place, so a run that stops leaves the last patch as it was, and so does one
+    /// whose patch reads back differently (0.37.1). Nothing is written for an empty plan.</summary>
+    /// <returns>what reads back differently</returns>
+    static List<string> MakePatch(Plan plan, Ready ready, LoadOrderSetup lo, string dataDir, IReadOnlyList<string> overDirs, string outDir, string name)
     {
         var target = Path.Combine(outDir, name);
         ClearLeftovers(outDir);
+        if (plan.Records.Count == 0) return [];
         var work = Path.Combine(outDir, $"{WorkPrefix}{Guid.NewGuid():N}"[..18]);
-        var more = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         FileStream? inUse = null;
         try
         {
             Directory.CreateDirectory(work);
             inUse = new FileStream(Path.Combine(work, InUseName), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
-            Analyzer.Where = "looking for fields the patch can't hold";
-            var (lost, kept) = Quietly(() => PatchFields.Look(plan, lo, dataDir, overDirs));
-            foreach (var (key, why) in lost) DropRefused(plan, key, why);
-            while (plan.Records.Count > 0)
-            {
-                Analyzer.Where = $"writing {target}";
-                var masters = WritePatch(plan, lo, dataDir, overDirs, work, name, more);
-                var file = Path.Combine(work, name);
-                Analyzer.Where = $"reading {target} back";
-                var mismatches = ReadBack(file, plan, lo);
-                Analyzer.Where = $"renumbering links in {target}";
-                var links = Quietly(() => PatchLinks.Fix(file, plan.Records, lo, dataDir, overDirs, masters, work));
-                foreach (var (key, why) in links.Refused) DropRefused(plan, key, why);
-                more.UnionWith(links.MoreMasters);
-                if (links.Refused.Count > 0 || links.MoreMasters.Count > 0)
-                {
-                    plan.Notes.RemoveAll(n => n.StartsWith("the patch has the master "));   // the next write adds the ones that still hold
-                    continue;
-                }
-                if (mismatches.Count > 0) return (masters, mismatches);
-                Log.Write($"patch: {links.Renumbered} field(s) with links Mutagen doesn't list renumbered");
-                Analyzer.Where = $"writing {target}";
-                var back = Quietly(() => PatchFields.PutBack(file, kept.Where(k => plan.Records.Any(r => r.FormKey == k.FormKey)).ToList(), dataDir, overDirs, masters));
-                Log.Write($"patch: {back} field(s) that Mutagen changes written with the plugin's own values");
-                Replace(file, target, work);
-                return (masters, mismatches);
-            }
-            return ([], []);
+            Analyzer.Where = $"writing {target}";
+            WritePatch(plan, ready, dataDir, overDirs, work, name);
+            var file = Path.Combine(work, name);
+            Analyzer.Where = $"reading {target} back";
+            var mismatches = ReadBack(file, plan, lo);
+            if (mismatches.Count > 0) return mismatches;
+            Analyzer.Where = $"writing {target}";
+            var back = Quietly(() => PatchFields.PutBack(file, ready.Kept, dataDir, overDirs, ready.Masters));
+            Log.Write($"patch: {back} field(s) that Mutagen changes written with the plugin's own values");
+            Replace(file, target, work);
+            return [];
         }
         finally
         {
@@ -2581,18 +2653,29 @@ public static class PatchCommand
         }
     }
 
-    /// <param name="more">plugins that must be masters too, because a link Mutagen doesn't list points into them</param>
-    static List<string> WritePatch(Plan plan, LoadOrderSetup lo, string dataDir, IReadOnlyList<string> overDirs, string outDir, string name, IReadOnlySet<string> more)
+    /// <summary>The masters of the patch: every plugin that has a version of a patched record (so the patch loads after all of them), and
+    /// every plugin a copied value points into, in load order.</summary>
+    /// <param name="more">the plugins that links Mutagen doesn't list point into</param>
+    static List<string> MastersOf(Plan plan, LoadOrderSetup lo, IReadOnlySet<string> more)
     {
-        // a second write (MakePatch) puts the records inside their parents again
         foreach (var r in plan.Records)
-            switch (r.Record)
-            {
-                case Worldspace w: w.TopCell = null; w.SubCells.Clear(); break;
-                case Cell c: c.Persistent.Clear(); c.Temporary.Clear(); c.NavigationMeshes.Clear(); break;
-                case Quest q: q.DialogTopics.Clear(); break;
-                case DialogTopic t: t.Responses.Clear(); break;
-            }
+            Owned.ForEach(r.Record, x => KeepRank((ExtraData)x, key => lo.Plugins.Any(p => p.FileName.Equals(key.ModKey.FileName, StringComparison.OrdinalIgnoreCase) && p.Mod.Factions.ContainsKey(key))));
+        var index = lo.Plugins.ToDictionary(p => p.FileName, p => p.Index, StringComparer.OrdinalIgnoreCase);
+        var masters = new HashSet<string>(plan.Records.SelectMany(r => r.Plugins), StringComparer.OrdinalIgnoreCase);
+        foreach (var r in plan.Records)
+        {
+            masters.Add(r.FormKey.ModKey.FileName);
+            // (a number that may be a link stays as it is in a copy PatchLinks made, and can name that small plugin itself: PatchLinks.Check refuses the record)
+            foreach (var l in r.Record.EnumerateFormLinks()) if (!l.IsNull && l.FormKey.ModKey.FileName != PatchLinks.SmallName) masters.Add(l.FormKey.ModKey.FileName);
+        }
+        masters.UnionWith(more);
+        var missing = masters.Where(m => !index.ContainsKey(m)).ToList();
+        if (missing.Count > 0) throw new InvalidOperationException($"the patch would need masters that aren't loaded: {string.Join(", ", missing.Select(m => SafeText.OneLine(m)))}");
+        return masters.OrderBy(m => index[m]).Select(m => lo.Plugins[index[m]].FileName).ToList();
+    }
+
+    static void WritePatch(Plan plan, Ready ready, string dataDir, IReadOnlyList<string> overDirs, string outDir, string name)
+    {
         var patch = Plugin.New(name, PluginStyle.Light, PatchAuthor,"Local conflict patch for one load order. For your own game only: it holds other authors' data.");
         if (name.EndsWith(".esp", StringComparison.OrdinalIgnoreCase)) patch.ModHeader.Flags &= ~StarfieldModHeader.HeaderFlag.Master;
         // Worldspaces go in before the cells: an exterior cell is written inside its worldspace's block (0.13.0).
@@ -2633,25 +2716,15 @@ public static class PatchCommand
             foreach (var r in byTopic.OrderBy(r => order.TryGetValue(r.FormKey, out var i) ? i : int.MaxValue))
                 topic.Responses.Add((DialogResponses)r.Record);
         }
-        // Masters: every plugin that has a version of a patched record (so the patch loads after all of them), and
-        // every plugin a copied value points into, in load order.
-        var index = lo.Plugins.ToDictionary(p => p.FileName, p => p.Index, StringComparer.OrdinalIgnoreCase);
-        var masterSet = new HashSet<string>(plan.Records.SelectMany(r => r.Plugins), StringComparer.OrdinalIgnoreCase);
-        foreach (var r in plan.Records) masterSet.Add(r.FormKey.ModKey.FileName);
-        foreach (var l in patch.EnumerateFormLinks()) if (!l.IsNull) masterSet.Add(l.FormKey.ModKey.FileName);
-        masterSet.UnionWith(more);
-        var missing = masterSet.Where(m => !index.ContainsKey(m)).ToList();
-        if (missing.Count > 0) throw new InvalidOperationException($"the patch would need masters that aren't loaded: {string.Join(", ", missing.Select(m => SafeText.OneLine(m)))}");
-        var masters = masterSet.OrderBy(m => index[m]).Select(m => lo.Plugins[index[m]].FileName).ToList();
         // A BlueprintShips file can become a master (a copied value points at a record it defines, or it holds a
         // version of a patched record). That file still loads after the patch, as after every plugin, so say so in
         // the report (0.12.0 code review, rounds 1 and 2).
-        foreach (var m in masters.Where(LoadOrderSetup.IsBlueprint))
+        foreach (var m in ready.Masters.Where(LoadOrderSetup.IsBlueprint))
         {
             var why = new List<string>();
             if (plan.Records.Any(r => r.Plugins.Contains(m, StringComparer.OrdinalIgnoreCase) || r.FormKey.ModKey.FileName.String.Equals(m, StringComparison.OrdinalIgnoreCase)))
                 why.Add("it has a version of a patched record");
-            if (more.Contains(m) || patch.EnumerateFormLinks().Any(l => !l.IsNull && l.FormKey.ModKey.FileName.String.Equals(m, StringComparison.OrdinalIgnoreCase)))
+            if (ready.More.Contains(m) || patch.EnumerateFormLinks().Any(l => !l.IsNull && l.FormKey.ModKey.FileName.String.Equals(m, StringComparison.OrdinalIgnoreCase)))
                 why.Add("a value the patch copies points at a record that file defines");
             plan.Notes.Add($"the patch has the master {m}, because {string.Join(" and ", why)}; " +
                            "the game loads BlueprintShips files after every plugin, so the patch loads before this master, " +
@@ -2660,13 +2733,29 @@ public static class PatchCommand
         }
 
         using var game = new GameData(dataDir, overDirs.Count > 0 ? overDirs : null);
-        foreach (var m in masters) game.Open(m);
+        foreach (var m in ready.Masters) game.Open(m);
         Quietly(() => PluginWriter.Write(patch, outDir, game, new WriteOptions
         {
-            Masters = masters.Select(m => ModKey.FromFileName(m)).ToList(),
+            Masters = ready.Masters.Select(m => ModKey.FromFileName(m)).ToList(),
             GapCheck = false,   // the gap check is a separate script; sf-mod-check check covers the plugin instead
         }));
-        return masters;
+    }
+
+    static readonly PartWalker Owned = new(typeof(IExtraDataGetter));
+
+    /// <summary>After an entry's owner comes a faction's rank or an actor's global variable. Mutagen gives that number as a link when another plugin has the faction, and
+    /// always for an actor: -1 (no rank, no variable) is record FFFFFF of the plugin it read, and a rank a record of its first full master. Under the patch's
+    /// masters it can write another number. As a faction owner, whose fields are the same bytes, both are written as they were (0.38.1).</summary>
+    static void KeepRank(ExtraData x, Func<FormKey, bool> isFaction)
+    {
+        var (owner, number) = x.Owner switch
+        {
+            NpcOwner n => (n.Npc.FormKey, n.Global.FormKey.ID),
+            UntypedOwner u => (u.OwnerData.FormKey, u.VariableData.FormKey.ID),
+            _ => default,
+        };
+        if (number == DeepCompare.NoRank || x.Owner is UntypedOwner && isFaction(owner))
+            x.Owner = new FactionOwner { Faction = new FormLink<IFactionGetter>(owner), RequiredRank = number == DeepCompare.NoRank ? -1 : (int)number };
     }
 
     /// <summary>A component's kind (its class, the same for a plugin's copy and an in-memory one), or null for a kind
@@ -2702,7 +2791,7 @@ public static class PatchCommand
     }
 
     /// <summary>Opens the written patch and compares every field of every record with what was meant. Returns one line
-    /// per difference.</summary>
+    /// per difference. Those are the copies under the patch's master list (PatchLinks), so a number that is a link must be the same too.</summary>
     static List<string> ReadBack(string path, Plan plan, LoadOrderSetup lo)
     {
         var diffs = new List<string>();
@@ -2723,17 +2812,17 @@ public static class PatchCommand
                     // in-memory copy of the written one (DeepEq compares values of one type)
                     // (only stages and objectives are copied, so any other mismatch is reported, not thrown)
                     if (have.Count != want.Count || have.Zip(want).Any(x => !(x.First is not null && x.Second is not null && x.First.GetType() != x.Second.GetType()
-                            ? FieldCompare.DeepEq(QuestMerge.Plain(x.First), QuestMerge.Plain(x.Second), 0)
-                            : FieldCompare.DeepEq(x.First, x.Second, 0))))
-                        diffs.Add($"{r.RecordType} {r.EditorID} [{r.FormKey}]: merged list {p.Name} reads back differently ({have.Count} entries, {want.Count} meant)");
+                            ? DeepCompare.AsStored.Eq(QuestMerge.Plain(x.First), QuestMerge.Plain(x.Second), 0)
+                            : DeepCompare.AsStored.Eq(x.First, x.Second, 0))))
+                        diffs.Add($"{r.RecordType} {r.EditorID} [{r.FormKey}]: merged list {Misread.NameOf(p)} reads back differently ({have.Count} entries, {want.Count} meant){HighRank(r)}");
                     continue;
                 }
                 // 0.19.0: a value built in memory (a quest's merged script data), against an in-memory copy of the written one
                 if (r.Built.TryGetValue(p.Name, out var wantBuilt))
                 {
                     var haveBuilt = FieldCompare.Get(p, w) is IQuestAdapterGetter qa ? qa.DeepCopy() : FieldCompare.Get(p, w);
-                    if (!FieldCompare.DeepEq(haveBuilt, wantBuilt, 0))
-                        diffs.Add($"{r.RecordType} {r.EditorID} [{r.FormKey}]: merged field {p.Name} reads back differently from the value built");
+                    if (!DeepCompare.AsStored.Eq(haveBuilt, wantBuilt, 0))
+                        diffs.Add($"{r.RecordType} {r.EditorID} [{r.FormKey}]: merged field {Misread.NameOf(p)} reads back differently from the value built");
                     continue;
                 }
                 // the written value against the plugin version it was copied from (both read from files)
@@ -2746,12 +2835,21 @@ public static class PatchCommand
                 // quest with no dialogue and Unknown 0; any other mismatch is still reported.
                 if (w is IQuestGetter wq && p.Name == nameof(IQuestGetter.Unknown) && wq.Unknown == 0 && wq.DialogTopics.Count == 0) continue;
                 var sp = src.GetType() == w.GetType() ? p : src.GetType().GetProperty(p.Name);
-                if (sp is null || !FieldCompare.DeepEq(FieldCompare.Get(p, w), FieldCompare.Get(sp, src), 0))
-                    diffs.Add($"{r.RecordType} {r.EditorID} [{r.FormKey}]: field {p.Name} reads back differently from the plugin it was copied from");
+                if (sp is null || !DeepCompare.AsStored.Eq(FieldCompare.Get(p, w), FieldCompare.Get(sp, src), 0))
+                    diffs.Add($"{r.RecordType} {r.EditorID} [{r.FormKey}]: field {Misread.NameOf(p)} reads back differently from the plugin it was copied from{HighRank(r)}");
             }
         }
         if (got.Count != plan.Records.Count) diffs.Add($"the written patch holds {got.Count} records, not {plan.Records.Count}");
         return diffs;
+
+        // Mutagen reads a rank as a record of the first full master, and as one of the patch itself when it has none; DeepCompare tells ranks from records only below 256
+        string HighRank(PatchRecord r)
+        {
+            int rank = 0;
+            Owned.ForEach(r.Record, x => { if (((ExtraData)x).Owner is FactionOwner { RequiredRank: >= 256 } f) rank = f.RequiredRank; });
+            return rank == 0 || GameData.HeaderMasters(path).Any(m => RawHeader.Read(lo.Plugins.First(p => p.FileName.Equals(m, StringComparison.OrdinalIgnoreCase)).Path)!.Style == Style.Full) ? ""
+                : $": the owner of one of its items has the faction rank {rank}, and a rank of 256 or more can't be checked in a patch without a full master";
+        }
     }
 
     // ---------- the report ----------
@@ -2763,7 +2861,7 @@ public static class PatchCommand
     static string Md(FormKey k) => Md(k.ToString());
     static string PluginCount(int n) => $"{n} plugin{(n == 1 ? "" : "s")}";
 
-    static void WriteReport(string path, Plan plan, LoadOrderSetup lo, string name, List<string>? masters, string version, Mo2Profile? mo2 = null, string rerunOptions = "")
+    static void WriteReport(string path, Plan plan, LoadOrderSetup lo, string name, List<string>? masters, string version, Mo2Profile? mo2 = null, string rerunOptions = "", VortexOrder? vortex = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"# Conflict patch: {name}");
@@ -2785,6 +2883,11 @@ public static class PatchCommand
                 // MO2 (0.16.0): the patch goes in as a mod of its own; the check runs on the profile again
                 sb.AppendLine($"1. In MO2, use Create empty mod, copy `{name}` from this folder into the new mod's folder, enable the mod, and put `{name}` at the end of the plugin list.");
                 sb.AppendLine($"2. Check it: run `sf-mod-check conflict --mo2 {LoadOrderInput.QuotedPath(mo2.Instance)} --profile \"{SafeText.OneLine(mo2.Profile)}\"{rerunOptions}` again: these lost changes should be gone. (`sf-mod-check check` doesn't read MO2 profiles yet, so it would report the masters kept in MO2 mod folders as not installed.)");
+            }
+            else if (vortex != null)
+            {
+                sb.AppendLine($"1. Install `{name}` from this folder in Vortex (zip it and drop the zip on Vortex's Mods page), enable it, and put it at the end of the load order.");
+                sb.AppendLine($"2. Check it: {(vortex.ModlistFile == null ? "deploy, " : "")}export the load order again and run `{vortex.RerunCommand(rerunOptions)}`: these lost changes should be gone.");
             }
             else
             {
@@ -2813,8 +2916,17 @@ public static class PatchCommand
                         : kids.Any(k => k.Record is INavigationMeshGetter) ? "navmeshes" : "placed objects";
                     sb.AppendLine($"  - the parent of patched {what}, as the game uses it today (no field changed)");
                 }
-                foreach (var f in r.Fields) sb.AppendLine($"  - {Md(f.Field)} from {Md(f.From)}{(f.Text.Length > 0 ? $": {Md(f.Text)}" : "")}");
+                foreach (var f in r.Fields) sb.AppendLine($"  - {Md(Misread.NameOf(r.RecordType, f.Field))} from {Md(f.From)}{(f.Text.Length > 0 ? $": {Md(f.Text)}" : "")}");
             }
+            sb.AppendLine();
+        }
+        if (lo.Problems.Count > 0)
+        {
+            sb.AppendLine($"## Load-order problems ({lo.Problems.Count})");
+            sb.AppendLine();
+            sb.AppendLine("The patch was built without the plugins named here as not found or skipped.");
+            sb.AppendLine();
+            foreach (var p in lo.Problems) sb.AppendLine($"- {Md(p)}");
             sb.AppendLine();
         }
         var kept = plan.Choices.Count(c => !c.Picked && !c.Forward);
@@ -2830,9 +2942,9 @@ public static class PatchCommand
             sb.AppendLine();
             foreach (var c in plan.Choices)
             {
-                sb.AppendLine($"- {Md(c.RecordType)} {Md(c.EditorID)} [{Md(c.FormKey)}], {Md(c.Field)}: {Md(c.Text)}");
+                sb.AppendLine($"- {Md(c.RecordType)} {Md(c.EditorID)} [{Md(c.FormKey)}], {Md(Misread.NameOf(c.RecordType, c.Field))}: {Md(c.Text)}");
                 // the ready-to-copy option sits in a code span, which shows its text as is (no escapes to strip)
-                if (!c.Picked) sb.AppendLine($"  - to use {Md(c.Other)}'s: {SfModCheck.Conflict.Report.Code(SafeText.OneLine($"--pick {c.FormKey}:{c.Field}={c.Other}"))}");
+                if (!c.Picked) sb.AppendLine($"  - to use {Md(c.Other)}'s: {SfModCheck.Conflict.Report.Code(SafeText.OneLine($"--pick {c.FormKey}:{Misread.NameOf(c.RecordType, c.Field)}={c.Other}"))}");
             }
             sb.AppendLine();
         }
@@ -2844,7 +2956,7 @@ public static class PatchCommand
                 : $"## Not built ({plan.NotBuilt.Count}): do these by hand in xEdit, except where the reason says otherwise");
             sb.AppendLine();
             foreach (var n in plan.NotBuilt)
-                sb.AppendLine($"- {Md(n.RecordType)} {Md(n.EditorID)} [{Md(n.FormKey)}]{(n.Fields.Count > 0 ? $" ({string.Join(", ", n.Fields.Select(f => Md(f)))})" : "")}: {Md(n.Why)}");
+                sb.AppendLine($"- {Md(n.RecordType)} {Md(n.EditorID)} [{Md(n.FormKey)}]{(n.Fields.Count > 0 ? $" ({string.Join(", ", n.Fields.Select(f => Md(Misread.NameOf(n.RecordType, f))))})" : "")}: {Md(n.Why)}");
             sb.AppendLine();
         }
         if (plan.NotCompared.Count > 0)

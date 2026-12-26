@@ -14,11 +14,11 @@ namespace SfModCheck.Tests;
 
 public class DiffStoredTests
 {
-    static byte[] Id(uint id) => BitConverter.GetBytes(id);
+    internal static byte[] Id(uint id) => BitConverter.GetBytes(id);
 
     static byte[] Traversal(uint flags) => Game.Traversal(flags, 0x801);
 
-    static byte[] Field(string sig, int version) => (sig, version) switch
+    internal static byte[] Field(string sig, int version) => (sig, version) switch
     {
         ("MDOB" or "OPDS", 1) => Id(0x00000801),
         ("MDOB" or "OPDS", _) => Id(0x00000802),
@@ -29,7 +29,7 @@ public class DiffStoredTests
         _ => Game.Refl(76000, (byte)(version + 6)),
     };
 
-    static void Records(PatchLinksTests.Builder b)
+    internal static void Records(PatchLinksTests.Builder b)
     {
         b.Mod.Keywords.AddNew("K0"); b.Mod.Keywords.AddNew("K1");
         b.Top<Spell>("B_Spell"); b.Top<Hazard>("B_Hazard"); b.Top<WeatherSetting>("B_Weather");
@@ -37,7 +37,7 @@ public class DiffStoredTests
     }
 
     /// <summary>Builds a version of the mod in the Data folder and moves it out, under this name.</summary>
-    static string Version(Game game, int version, Action<PatchLinksTests.Builder> build, string[]? masters, string name = "Mod.esm", params (string Record, string Sig, Func<uint, byte[]> Data)[] bytes)
+    internal static string Version(Game game, int version, Action<PatchLinksTests.Builder> build, string[]? masters, string name = "Mod.esm", params (string Record, string Sig, Func<uint, byte[]> Data)[] bytes)
     {
         game.Mod(name, PluginStyle.Full, build, masters, bytes);
         var path = Path.Combine(Directory.CreateDirectory(Path.Combine(game.Dir, $"v{version}")).FullName, name);

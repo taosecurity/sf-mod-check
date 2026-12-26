@@ -159,6 +159,9 @@ public static class LinkFields
         return fields;
     }
 
+    /// <summary>A field of Each as a message names it: with the name used instead of Mutagen's, when that is wrong (0.38.1).</summary>
+    public static string Shown(string field) => field.Split('.') is [var owner, var name] ? $"{owner}.{Misread.NameOf(owner, name)}" : field;
+
     /// <summary>Every field of Mutagen's Starfield records and their parts that holds links itself, with the kind (not of a
     /// type that only stands for others, such as every object mod).</summary>
     internal static HashSet<(string Field, Type Kind)> All() =>

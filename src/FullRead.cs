@@ -77,7 +77,7 @@ public static class FullRead
 
     /// <summary>The names of a record's fields that throw when they are read.</summary>
     internal static List<string> UnreadFields(IMajorRecordGetter rec) =>
-        Readable(rec.GetType()).Where(p => Fails(() => p.GetValue(rec), 0)).Select(p => p.Name).ToList();
+        Readable(rec.GetType()).Where(p => Fails(() => p.GetValue(rec), 0)).Select(Misread.NameOf).ToList();
 
     /// <summary>Whether a field's value, or anything inside it, throws when it is read (0.36.1).</summary>
     internal static bool CannotRead(object? value) => Fails(() => value, 0);

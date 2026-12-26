@@ -47,7 +47,9 @@ internal static class FindWhere
         /// <summary>Set by Check: the path is a list or goes through one, so it may reach several values (--fields'
         /// JSON gives it as an array).</summary>
         public bool Many;
-        public string Field => string.Join(".", Path);
+        /// <summary>Set by Check: the names of the path as every command shows them (Misread.NameOf); Path has Mutagen's then.</summary>
+        public string[]? Names;
+        public string Field => string.Join(".", Names ?? Path);
     }
 
     internal const string FieldsGrammar = "--fields needs field names separated by commas, for example --fields \"Name,Keywords,Value\"";
@@ -153,7 +155,7 @@ internal static class FindWhere
         foreach (var c in Classes.Value.GetValueOrDefault(sig) ?? [])
             if (c != first)
                 foreach (var p in TopFields(c))
-                    if (!list.Any(q => q.Name.Equals(p.Name, StringComparison.OrdinalIgnoreCase))) list.Add(p);
+                    if (!list.Any(q => Misread.Is(q, Misread.NameOf(p)))) list.Add(p);
         return list;
     }
 
@@ -165,7 +167,7 @@ internal static class FindWhere
         if (t.IsAbstract || t.IsInterface)
             foreach (var sub in t.Assembly.GetTypes().Where(x => x.IsClass && !x.IsAbstract && t.IsAssignableFrom(x) && !x.Name.Contains("BinaryOverlay")))
                 foreach (var p in FieldCompare.NestedProperties(sub))
-                    if (!DeepCompare.IsPadding(sub, p.Name) && !list.Any(q => q.Name.Equals(p.Name, StringComparison.OrdinalIgnoreCase))) list.Add(p);
+                    if (!DeepCompare.IsPadding(sub, p.Name) && !list.Any(q => Misread.Is(q, Misread.NameOf(p)))) list.Add(p);
         return list;
     }
 
@@ -193,6 +195,11 @@ internal static class FindWhere
 
     static bool IsFlags(Type t) => t.IsEnum && t.IsDefined(typeof(FlagsAttribute), false);
 
+    /// <summary>The first of the flags after = or != that is no name of the type and no 0x number, as find prints the bits without a name; null when
+    /// there is none. One plain number is right too.</summary>
+    static string? BadFlag(Type flags, string value) => Regex.IsMatch(value, @"^-?[0-9]+\z") ? null
+        : value.Split(',', StringSplitOptions.TrimEntries).FirstOrDefault(x => !Enum.GetNames(flags).Contains(x, StringComparer.OrdinalIgnoreCase) && !Regex.IsMatch(x, @"^0[xX][0-9A-Fa-f]+\z"));
+
     /// <summary>What a declared type is, with its article: "a link", "text", "a number".</summary>
     static string Kind(Type t)
     {
@@ -218,35 +225,44 @@ internal static class FindWhere
         foreach (var f in filters)
         {
             var props = SigFields(sig, tt.Class);
+            PropertyInfo last = null!;
             Type declared = typeof(object);
+            var names = (string[])(f.Names ?? f.Path).Clone();
             bool viaList = false;
             for (int i = 0; i < f.Path.Length; i++)
             {
-                var part = f.Path[i];
-                var p = props.FirstOrDefault(x => x.Name.Equals(part, StringComparison.OrdinalIgnoreCase));
+                var part = names[i];
+                var p = props.FirstOrDefault(x => Misread.Is(x, part));
                 if (p == null)
                 {
-                    var names = string.Join(", ", props.Select(x => x.Name).Distinct().Order(StringComparer.OrdinalIgnoreCase));
+                    if (Misread.NoSuchField(props, part) is { } renamed) return renamed;
+                    var known = string.Join(", ", props.Select(Misread.NameOf).Distinct().Order(StringComparer.OrdinalIgnoreCase));
                     return i == 0
-                        ? $"{sig} has no field \"{SafeText.OneLine(part)}\". Its fields: {names}"
-                        : $"{string.Join(".", f.Path[..i])} has no part \"{SafeText.OneLine(part)}\". Its parts: {names}";
+                        ? $"{sig} has no field \"{SafeText.OneLine(part)}\". Its fields: {known}"
+                        : $"{string.Join(".", names[..i])} has no part \"{SafeText.OneLine(part)}\". Its parts: {known}";
                 }
-                f.Path[i] = p.Name;
+                (last, f.Path[i], names[i]) = (p, p.Name, Misread.NameOf(p));
                 declared = Unwrap(p.PropertyType);
                 if (i == f.Path.Length - 1) break;
                 var below = declared;
                 if (ListType(declared, out var entry)) { viaList = true; below = Unwrap(entry); }
                 if (LeafType(below))
-                    return $"{string.Join(".", f.Path[..(i + 1)])} is {Kind(below)} and has no parts: leave out \".{string.Join(".", f.Path[(i + 1)..])}\"";
+                    return $"{string.Join(".", names[..(i + 1)])} is {Kind(below)} and has no parts: leave out \".{string.Join(".", names[(i + 1)..])}\"";
                 props = Members(below);
             }
+            f.Names = names;
             f.Many = viaList || ListType(declared, out _);
+            declared = Misread.Names(last);
+            if (Misread.NoSuchName(last, f.Value) is { } gone) return gone;
+            string NoFlag(string name) => $"{f.Field} has no flag \"{SafeText.OneLine(name)}\". Its flags: {string.Join(", ", Enum.GetNames(declared))}";
+            if (f.Op is Op.Eq or Op.Ne && IsFlags(declared) && BadFlag(declared, f.Value!) is { } item)
+                return item.Length > 0 ? NoFlag(item) : $"{f.Field} {f.OpText} \"{SafeText.OneLine(f.Value!)}\" has a comma with no flag before or behind it";
             if (f.Op != Op.Has) continue;
             if (ListType(declared, out _)) continue;
             if (IsFlags(declared))
             {
                 var name = Enum.GetNames(declared).FirstOrDefault(n => n.Equals(f.Value, StringComparison.OrdinalIgnoreCase));
-                if (name == null) return $"{f.Field} has no flag \"{SafeText.OneLine(f.Value ?? "")}\". Its flags: {string.Join(", ", Enum.GetNames(declared))}";
+                if (name == null) return NoFlag(f.Value ?? "");
                 f.Flag = (Enum)Enum.Parse(declared, name);
                 continue;
             }
@@ -602,7 +618,7 @@ internal static class FindWhere
     }
 
     /// <summary>A value that is a list of entries (not text, a link, an asset path or bytes).</summary>
-    static bool IsList(object? v) => v is IEnumerable and not (string or ITranslatedStringGetter or IAssetLinkGetter or IFormLinkGetter or IEnumerable<byte>);
+    internal static bool IsList(object? v) => v is IEnumerable and not (string or ITranslatedStringGetter or IAssetLinkGetter or IFormLinkGetter or IEnumerable<byte>);
 
     /// <summary>The values the filter's path reaches on the winning copy: the top-level field (a partial form's absent
     /// field from the earlier copy), then one member per part, fanning out over every list on the way.</summary>
@@ -624,8 +640,8 @@ internal static class FindWhere
                 if (quest.Provides(i)) break;
                 continue;
             }
-            try { if (FieldCompare.ProvidesOptional(r, p, out top)) break; }
-            catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"where: {r.FormKey}'s {p.Name} in {copies[i].Plugin.FileName} can't be read ({e.GetType().Name})"); top = null; break; }
+            try { if (FieldCompare.ProvidesOptional(r, p, out top)) { top = Misread.Own(r, p.Name, top); break; } }
+            catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"where: {r.FormKey}'s {Misread.NameOf(p)} in {copies[i].Plugin.FileName} can't be read ({e.GetType().Name})"); top = null; break; }
             top = null;
         }
         var now = new List<object?> { Misread.Value(null, f.Path[0], top) };
@@ -678,7 +694,7 @@ internal static class FindWhere
         Op.Ne => !Flat(values).Any(v => Equal(f, v, eid)),
         Op.Contains => Flat(values).Any(v => Contains(v, f.Value!, eid)),
         Op.Has => f.Flag != null
-            ? values.Any(v => v is Enum e && e.GetType() == f.Flag.GetType() && HasFlag(e, f.Flag))
+            ? values.Any(v => v is Enum e && Misread.SameFlag(f.Flag, e) is { } flag && HasFlag(e, flag))
             : Flat(values).Any(v => Equal(f, v, eid)),
         _ => false,
     };
@@ -691,7 +707,7 @@ internal static class FindWhere
     }
 
     /// <summary>An enum's bits (a negative signed value keeps its bit pattern).</summary>
-    static ulong Bits(Enum e) => Type.GetTypeCode(Enum.GetUnderlyingType(e.GetType())) switch
+    internal static ulong Bits(Enum e) => Type.GetTypeCode(Enum.GetUnderlyingType(e.GetType())) switch
     {
         TypeCode.SByte or TypeCode.Int16 or TypeCode.Int32 or TypeCode.Int64 => unchecked((ulong)Convert.ToInt64(e, CultureInfo.InvariantCulture)),
         _ => Convert.ToUInt64(e, CultureInfo.InvariantCulture),
@@ -717,6 +733,8 @@ internal static class FindWhere
         return names.Count == 0 ? s : string.Join(", ", names);
     }
 
+    static HashSet<string> Names(string flags) => new(flags.Split(',', StringSplitOptions.TrimEntries), StringComparer.OrdinalIgnoreCase);
+
     static readonly Regex Bracketed = new(@"\[([0-9A-Fa-f]{6}:[^\]]+)\]\s*\z", RegexOptions.CultureInvariant);
 
     static bool Equal(Filter f, object? v, Func<IFormLinkGetter, string?> eid)
@@ -738,6 +756,8 @@ internal static class FindWhere
             case bool b: return string.Equals(b ? "true" : "false", want, StringComparison.OrdinalIgnoreCase);
             case Enum e:
                 if (string.Equals(EnumText(e), want, StringComparison.OrdinalIgnoreCase) || string.Equals(e.ToString(), want, StringComparison.OrdinalIgnoreCase)) return true;
+                // several flags in any order
+                if (IsFlags(e.GetType()) && want.Contains(',') && Names(EnumText(e)).SetEquals(Names(want))) return true;
                 return ulong.TryParse(want, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ev) && Bits(e) == ev;
         }
         if (IsNumber(v) && double.TryParse(want, NumberStyles.Float, CultureInfo.InvariantCulture, out var d))

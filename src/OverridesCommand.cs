@@ -24,6 +24,7 @@ public static class OverridesCommand
         "                              [--data <Data folder>] [--extra-data <folder or archive>] [--masters-dir <folder>]...\n" +
         "                              [--type <SIG>[,<SIG>...]] [--min <n>] [--records <file>] [--max <n>]\n" +
         "                              [--json] [--quiet] [--verbose] [--log <file>]\n" +
+        LoadOrderInput.VortexUsage +
         "  Lists the records that two or more non-official plugins hold: a mod's override of a record, or a mod's own new\n" +
         "  record that another mod overrides. Each record names its plugins in load order; the last one wins among the\n" +
         "  mods (an official plugin that loads later isn't counted, so it could still hold the record in game).\n" +
@@ -241,6 +242,7 @@ public static class OverridesCommand
         Log.Write($"arguments: {string.Join(" ", a.Select(x => x.Contains(' ') ? $"\"{x}\"" : x))}");
         Log.Write($"working folder: {Environment.CurrentDirectory}");
         if (!input.Resolve(out var why)) { cantWhy = why; return 2; }
+        if (input.PluginNotSettled(out var open)) { cantWhy = open; return 2; }
 
         var sw = Stopwatch.StartNew();
         LoadOrderSetup lo;

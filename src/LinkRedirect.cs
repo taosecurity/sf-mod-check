@@ -316,7 +316,7 @@ sealed class LinkRedirect
             if (!before.Remove(r.FormKey, out var old)) return $"Mutagen doesn't find {name} in the input";
             if (!Links(old).Select(k => map.GetValueOrDefault(k, k)).SequenceEqual(links)) return $"{name} links to other records than planned";
             var texts = edited.Where(t => PluginEdit.KeyFor(ids, t.OutFormId) == r.FormKey).Select(EditProof.MutagenName).ToList();
-            if (DiffFields.Differ(old, r, DeepCompare.DiffWith(map)).Except(texts).ToList() is { Count: > 0 } other) return $"{name} reads otherwise in {string.Join(", ", other)}";
+            if (DiffFields.Differ(old, r, DeepCompare.DiffWith(map)).Except(texts).ToList() is { Count: > 0 } other) return $"{name} reads otherwise in {string.Join(", ", other.Select(f => Misread.NameOf(r.GetType(), f)))}";
         }
         if (before.Count > 0) return $"Mutagen doesn't find {before.Keys.First()} in the new file";
         Log.Write($"edit: redirect: second reader: {moved.Count} records and {checkedLinks} links of the new file are right");

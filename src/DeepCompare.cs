@@ -87,8 +87,43 @@ public sealed class DeepCompare
     /// to one in the second that has the new key, and not to one that kept the old. Not with EqualsFirst, which would see only the old.</summary>
     public IReadOnlyDictionary<FormKey, FormKey>? NewKeys { get; init; }
 
+    /// <summary>Rule 11 (diff, 0.38.1). The two records the values are from, so that a link Mutagen gives as a number or as bytes is compared by the record it
+    /// names. Not with EqualsFirst when the two builds' masters differ, which would see only the numbers.</summary>
+    internal LinkPair? Links { get; init; }
+
+    /// <summary>Which two records are compared, and the link of the new build that an old one is.</summary>
+    internal sealed class LinkPair(Func<HiddenLink, HiddenLink> moved)
+    {
+        public DiffLinks.View? Old, New;
+        public Func<HiddenLink, HiddenLink> Moved => moved;
+    }
+
+    /// <summary>The links and other parts of two values, when one of them holds such a link; null when neither does.</summary>
+    /// <param name="ha">the object that has the member; null for an entry of a list</param>
+    internal (IReadOnlyList<object>? Old, IReadOnlyList<object>? New, bool Same)? LinksIn(object? ha, object? hb, string member, object? a, object? b)
+    {
+        if (Links is not { Old: { } old, New: { } now } pair || a is null && b is null) return null;
+        var (x, y) = (old.Parts(ha, member, a), now.Parts(hb, member, b));
+        if (x is null && y is null)
+            return a is uint or int && b is uint or int && !a.Equals(b) && DiffLinks.View.Renumbered(old, Number(a), now, Number(b), pair.Moved) ? ([], [], true) : null;
+        return (x, y, x != null && y != null && x.Select(p => p is HiddenLink l ? pair.Moved(l) : p).SequenceEqual(y));
+
+        static uint Number(object v) => v is int i ? unchecked((uint)i) : (uint)v;
+    }
+
+    /// <summary>Whether a and b, the values of one member of two records, are the same.</summary>
+    internal bool EqMember(object ha, object hb, string member, object? a, object? b) => LinksIn(ha, hb, member, a, b)?.Same ?? Eq(a, b, 0);
+
+    /// <summary>Rule 12 (conflict, patch, find --versions, triage, check and clean, 0.38.1). A link that Mutagen gives as a number, as bytes or as text is the
+    /// record it names in its own plugin (HiddenCompare), so one number can be two values and two numbers one.</summary>
+    public bool HiddenLinks { get; init; }
+
+    /// <summary>Rule 13 (the same commands and patch's read-back, 0.38.1). The owner of a container's entry is compared by what it says, whatever type Mutagen
+    /// gives it (SameOwner). diff has neither this nor rule 12.</summary>
+    public bool OwnersByMeaning { get; init; }
+
     /// <summary>Whether a member's list is matched by name (rule 8); holder: the type that holds the member.</summary>
-    static bool NamedList(Type holder, string member) => member is "Scripts" or "Properties"
+    internal static bool NamedList(Type holder, string member) => member is "Scripts" or "Properties"
         || (member == "Members" && typeof(IScriptEntryStructsGetter).IsAssignableFrom(holder));
 
     /// <summary>A script's or script property's name; null for anything else.</summary>
@@ -108,7 +143,7 @@ public sealed class DeepCompare
     /// several entries, only entries with the same Hash are compared (equal values hash alike under the walking
     /// options rule 8 runs with), so many entries sharing one name cost one hash each instead of a compare per pair;
     /// an entry whose hash is 2 (a part couldn't be read) is compared with every free entry of its name, and so is every
-    /// entry with new keys (rule 10), which the hash doesn't know.</summary>
+    /// entry with new keys (rule 10) or links (rule 11), which the hash doesn't know.</summary>
     bool NamedEq(List<object?> la, List<object?> lb, int depth)
     {
         var free = new Dictionary<string, List<(object? Value, int? Hash)>>(StringComparer.Ordinal);
@@ -122,7 +157,7 @@ public sealed class DeepCompare
             {
                 for (int k = 0; k < c.Count; k++) c[k] = (c[k].Value, c[k].Hash ?? Hash(c[k].Value, depth + 1));
                 int hx = Hash(x, depth + 1);
-                i = c.FindIndex(y => (NewKeys != null || hx == 2 || y.Hash == 2 || y.Hash == hx) && Eq(x, y.Value, depth + 1));
+                i = c.FindIndex(y => (NewKeys != null || Links != null || hx == 2 || y.Hash == 2 || y.Hash == hx) && Eq(x, y.Value, depth + 1));
             }
             if (i < 0) return false;
             c.RemoveAt(i);
@@ -146,6 +181,8 @@ public sealed class DeepCompare
     /// list rule 8 matches by name (<see cref="NamedList"/>).</summary>
     bool Eq(object? a, object? b, int depth, bool named)
     {
+        // an undocumented member that names another record is no undocumented difference (rule 12 over rule 6)
+        if (IgnoreUnknown && HiddenLinks && depth == 0 && !HiddenCompare.SameLinks(a, b)) return false;
         if (NewKeys != null)
         {
             if (a is IFormLinkGetter la0 && b is IFormLinkGetter lb0)
@@ -157,17 +194,20 @@ public sealed class DeepCompare
             if (a?.GetType() is { IsGenericType: true } pair && pair.GetGenericTypeDefinition() == typeof(KeyValuePair<,>) && b?.GetType() == pair)
                 return Properties(pair).All(p => Eq(p.GetValue(a), p.GetValue(b), depth + 1));
         }
-        if (EqualsFirst && Equals(a, b)) return true;
+        if (HiddenLinks) (a, b) = HiddenCompare.Whole(a, b);
+        if (EqualsFirst && Equals(a, b)) return !HiddenLinks || HiddenCompare.SameLinks(a, b);
         if (a is null || b is null) return a is null && b is null;
+        if (a is HiddenCompare.Named || b is HiddenCompare.Named) return Equals(a, b);
         if (EqualsFirst && depth > MaxDepth) return false;
         // names and texts: the text itself (default language), whether it's stored in the plugin or in .strings files.
         // Walking a translated string's properties loads every language's strings files (1-2 s per record).
         if (a is ITranslatedStringGetter ta && b is ITranslatedStringGetter tb)
             return string.Equals(ta.String, tb.String, StringComparison.Ordinal);
         if (a is string || b is string) return a is string sa && b is string sb && string.Equals(sa, sb, StringComparison.Ordinal);
+        if (OwnersByMeaning && a is IOwnerTargetGetter oa && b is IOwnerTargetGetter ob && (a.GetType() != b.GetType() || a is IUntypedOwnerGetter)) return SameOwner(oa, ob);
         if (a.GetType() != b.GetType()) return false;
         // byte blobs (unknown data, navmesh geometry): compare bytes, not slice positions in two different files
-        if (Overrides.BlobEq(a, b) is bool blobs) return blobs || BlobsAlwaysEqual;
+        if (Overrides.BlobEq(a, b) is bool blobs) return LinksIn(null, null, "", a, b)?.Same ?? (blobs || BlobsAlwaysEqual);
         // XCLC (cell grid) = X, Y, one byte of land flags, 3 unused bytes (xEdit wbDefinitionsCommon.pas). Mutagen 0.54.4
         // reads flags + unused as one 4-byte value, and Bethesda leaves junk in the unused bytes (Starfield.esm cell
         // 0151D8: A9CE0000), so compare only the point and the low byte (0.5.0).
@@ -190,15 +230,56 @@ public sealed class DeepCompare
         var ps = Properties(t);
         var fs = Fields(t);
         if (ps.Length == 0 && fs.Length == 0) return !EmptyByEquals || Equals(a, b);
-        foreach (var p in ps) if (!Eq(p.GetValue(a), p.GetValue(b), depth + 1, ScriptsByName && NamedList(t, p.Name))) return false;
+        foreach (var p in ps)
+        {
+            var (va, vb) = HiddenLinks ? HiddenCompare.Get(p, a, b) : (p.GetValue(a), p.GetValue(b));
+            if (LinksIn(a, b, p.Name, va, vb) is { } links)
+            {
+                if (!links.Same) return false;
+                continue;
+            }
+            // a condition's parameter that is a link has the stored number as its index too
+            if (HiddenLinks && a is IConditionDataGetter && ConditionWalker.Param(va) is { Kind: ConditionWalker.Kind.Link } pa && ConditionWalker.Param(vb) is { Kind: ConditionWalker.Kind.Link } pb)
+            {
+                if (pa.Key != pb.Key) return false;
+                continue;
+            }
+            if (!Eq(va, vb, depth + 1, ScriptsByName && NamedList(t, p.Name))) return false;
+        }
         foreach (var f in fs) if (!Eq(f.GetValue(a), f.GetValue(b), depth + 1, ScriptsByName && NamedList(t, f.Name))) return false;
         return true;
     }
 
+    /// <summary>One owner of a container's entry, read as two types or twice as none. Mutagen gives an actor or a faction only when the plugin itself holds that record, and
+    /// otherwise two links of any type, the second of which is a faction's rank or an actor's global variable.</summary>
+    bool SameOwner(IOwnerTargetGetter a, IOwnerTargetGetter b)
+    {
+        var ((ownerA, secondA, rankA), (ownerB, secondB, rankB)) = (Parts(a), Parts(b));
+        if (New(ownerA) != ownerB) return false;
+        // a rank that Mutagen took for a link has its low three bytes as the ID, and the rank -1 names another plugin in each file
+        return (rankA ?? rankB) is { } rank ? (rank & 0xFFFFFF) == (rankA is null ? secondA : secondB).ID
+            : New(secondA) == secondB || secondA.ID == NoRank && secondB.ID == NoRank
+            // any other rank is a record of the plugin's first full master, and the patch can have another one. Only patch's read-back (AsStored) calls these the same
+            || !HiddenLinks && secondA.ID == secondB.ID && secondA.ID < 0x100;
+
+        FormKey New(FormKey key) => NewKeys?.GetValueOrDefault(key, key) ?? key;
+
+        static (FormKey Owner, FormKey Second, int? Rank) Parts(IOwnerTargetGetter o) => o switch
+        {
+            INpcOwnerGetter n => (n.Npc.FormKey, n.Global.FormKey, null),
+            IFactionOwnerGetter f => (f.Faction.FormKey, FormKey.Null, f.RequiredRank),
+            IUntypedOwnerGetter u => (u.OwnerData.FormKey, u.VariableData.FormKey, null),
+            _ => default,
+        };
+    }
+
+    /// <summary>The ID that Mutagen gives a faction owner's rank of -1 when it takes it for a link. No record has it.</summary>
+    internal const uint NoRank = 0xFFFFFF;
+
     /// <summary>A hash that follows Eq's walk (lists in order, then the same properties and fields), for grouping long
     /// lists: values Eq finds equal by walking get the same hash. Meant for the walking options (conflict's): with
     /// EmptyByEquals or TypesByEquals two equal values may still hash apart, which only costs a slower search.
-    /// 0 = null, 1 = past the depth limit, 2 = a part couldn't be read.</summary>
+    /// 0 = null, 1 = past the depth limit, 2 = a part couldn't be read, 3 = a link of rule 11, or a value that rules 12 and 13 can call equal.</summary>
     public int Hash(object? v, int depth) => Hash(v, depth, false);
 
     int Hash(object? v, int depth, bool named)
@@ -208,7 +289,10 @@ public sealed class DeepCompare
         if (v is string s) return s.GetHashCode();
         if (v is ITranslatedStringGetter ts) return (ts.String ?? "").GetHashCode();   // as Eq
         var t = v.GetType();
+        if (Links != null && ConditionWalker.Param(v) is { Kind: ConditionWalker.Kind.Link } link) return link.Key.GetHashCode();   // it gives its number too
         if (Overrides.BlobHash(v) is int blobHash) return blobHash;
+        // what Eq can call equal although Mutagen gives it otherwise (rules 12 and 13) gets one hash
+        if (OwnersByMeaning && v is IOwnerTargetGetter || HiddenLinks && v is ISnapLinkGetter) return 3;
         if (t.IsValueType && v is not IEnumerable) return v.GetHashCode();   // slices hash by entries, as Eq walks them (0.5.0)
         var h = new HashCode();
         h.Add(t);
@@ -227,7 +311,13 @@ public sealed class DeepCompare
                 else foreach (var x in l) h.Add(Hash(x, depth + 1));
                 return h.ToHashCode();
             }
-            foreach (var p in Properties(t)) h.Add(Hash(p.GetValue(v), depth + 1, ScriptsByName && NamedList(t, p.Name)));
+            foreach (var p in Properties(t))
+            {
+                if (HiddenLinks && HiddenMembers.MayHold(v, p.Name)) continue;
+                var value = p.GetValue(v);
+                // a list's entries are matched by hash, and one record can have two numbers
+                h.Add(Links is { } l && (l.Old?.Parts(v, p.Name, value) ?? l.New?.Parts(v, p.Name, value)) != null ? 3 : Hash(value, depth + 1, ScriptsByName && NamedList(t, p.Name)));
+            }
             foreach (var f in Fields(t)) h.Add(Hash(f.GetValue(v), depth + 1, ScriptsByName && NamedList(t, f.Name)));
         }
         catch (Exception e) when (Fatal.Recoverable(e)) { return 2; }
@@ -240,12 +330,27 @@ public sealed class DeepCompare
     /// skipped at every level, texts compared last.</summary>
     public static readonly DeepCompare Itm = new()
     {
-        EqualsFirst = false, WalkValueTypeLists = false, TypesByEquals = true, EmptyByEquals = true,
+        EqualsFirst = false, WalkValueTypeLists = false, TypesByEquals = true, EmptyByEquals = true, HiddenLinks = true, OwnersByMeaning = true,
         SelectProperties = Overrides.FindCompared,
     };
 
     /// <summary>conflict: Equals first, then the walk.</summary>
     public static readonly DeepCompare Conflict = new()
+    {
+        EqualsFirst = true, WalkValueTypeLists = true, TypesByEquals = false, EmptyByEquals = false, HiddenLinks = true, OwnersByMeaning = true,
+        SelectProperties = SfModCheck.Conflict.FieldCompare.NestedProperties,
+    };
+
+    /// <summary>conflict's rules for a value of the finished patch and the copy it was made from. That copy has the patch's master list where it needs one (PatchLinks), so
+    /// links that Mutagen gives as numbers are compared as they are stored.</summary>
+    public static readonly DeepCompare AsStored = new()
+    {
+        EqualsFirst = true, WalkValueTypeLists = true, TypesByEquals = false, EmptyByEquals = false, OwnersByMeaning = true,
+        SelectProperties = SfModCheck.Conflict.FieldCompare.NestedProperties,
+    };
+
+    /// <summary>conflict's rules without rules 12 and 13: every value as Mutagen gives it (diff's detail lines).</summary>
+    public static readonly DeepCompare ByNumber = new()
     {
         EqualsFirst = true, WalkValueTypeLists = true, TypesByEquals = false, EmptyByEquals = false,
         SelectProperties = SfModCheck.Conflict.FieldCompare.NestedProperties,
@@ -260,17 +365,27 @@ public sealed class DeepCompare
         SelectProperties = SfModCheck.Conflict.FieldCompare.NestedProperties,
     };
 
-    /// <summary>The same for a version whose records have these new keys. Without EqualsFirst, an object with nothing to walk is asked itself.</summary>
-    public static DeepCompare DiffWith(IReadOnlyDictionary<FormKey, FormKey> newKeys) => new()
+    /// <summary>The same for a record and its master version, which are in two plugins (clean's proofs).</summary>
+    public static readonly DeepCompare DiffWithMaster = new()
     {
-        EqualsFirst = false, WalkValueTypeLists = true, TypesByEquals = true, EmptyByEquals = true, IgnorePadding = true, ScriptsByName = true, NewKeys = newKeys,
+        EqualsFirst = true, WalkValueTypeLists = true, TypesByEquals = false, EmptyByEquals = false, IgnorePadding = true, ScriptsByName = true, HiddenLinks = true, OwnersByMeaning = true,
+        SelectProperties = SfModCheck.Conflict.FieldCompare.NestedProperties,
+    };
+
+    /// <summary>The same for a version whose records have these new keys. Without EqualsFirst, an object with nothing to walk is asked itself.</summary>
+    public static DeepCompare DiffWith(IReadOnlyDictionary<FormKey, FormKey> newKeys) => DiffWith(newKeys, null, true);
+
+    /// <summary>The same for a build with other masters or new keys, whose records are those of links.</summary>
+    internal static DeepCompare DiffWith(IReadOnlyDictionary<FormKey, FormKey> newKeys, LinkPair? links, bool scriptsByName) => new()
+    {
+        EqualsFirst = false, WalkValueTypeLists = true, TypesByEquals = true, EmptyByEquals = true, IgnorePadding = true, ScriptsByName = scriptsByName, NewKeys = newKeys, Links = links,
         SelectProperties = SfModCheck.Conflict.FieldCompare.NestedProperties,
     };
 
     /// <summary>conflict, leaving out Mutagen's "Unknown*" members.</summary>
     public static readonly DeepCompare ConflictIgnoringUnknown = new()
     {
-        EqualsFirst = true, WalkValueTypeLists = true, TypesByEquals = false, EmptyByEquals = false, IgnoreUnknown = true,
+        EqualsFirst = true, WalkValueTypeLists = true, TypesByEquals = false, EmptyByEquals = false, IgnoreUnknown = true, HiddenLinks = true, OwnersByMeaning = true,
         SelectProperties = SfModCheck.Conflict.FieldCompare.NestedProperties,
     };
 }

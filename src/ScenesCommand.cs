@@ -26,6 +26,7 @@ public static class ScenesCommand
         "                           [--data <Data folder>] [--extra-data <folder or archive>] [--hub <scene>] [--out <file.md>] [--json] [--max <n>]\n" +
         "                           [--quiet] [--verbose] [--log <file>]\n" +
         "       sf-mod-check scenes <EditorID | FormKey> --plugin <plugin file or archive> [--masters-dir <folder>]... [...]\n" +
+        LoadOrderInput.VortexUsage +
         "  Prints an NPC's or a quest's conversations (scenes) as a tree: each part's lines, the player's choices and the\n" +
         "  NPC's answers, and where the talk goes next. Then it checks them: a line that jumps to a part a scene doesn't\n" +
         "  have, choices with no way out, stages that are needed but never set (or set but never checked), and Scene topics\n" +
@@ -179,6 +180,8 @@ public static class ScenesCommand
 
         if (LinesCommand.Parse(q, input.Plugin, "", out cantWhy) is not { } mainQ) return 2;
         if (!input.Resolve(out var why)) { cantWhy = why; return 2; }
+        if (input.PluginNotSettled(out var open)) { cantWhy = open; return 2; }
+        if (input.OutInStaging(outFile) is { } inStaging) { Console.Error.WriteLine(inStaging.Message); cantWhy = inStaging.Why; return 2; }
 
         var sw = Stopwatch.StartNew();
         LoadOrderSetup lo;
@@ -208,6 +211,8 @@ public static class ScenesCommand
                            $"The load order searched was {source}. " +
                            (input.Plugin != null
                                ? "--plugin searches only that plugin and its masters; to search your whole load order, leave out --plugin."
+                               : input.Vortex != null
+                               ? $"If the mod isn't in that load order, check that it was enabled in Vortex when the load order was exported{input.Vortex.AndDeployed}, or read the plugin alone with --plugin."
                                : "If the mod isn't in that load order, give its Plugins.txt with --plugins (with Mod Organizer 2: --mo2 <MO2 folder>), or read the plugin alone with --plugin.");
                 resultPrinted = true;
                 if (json) Console.WriteLine(new JsonObject
@@ -432,7 +437,7 @@ public static class ScenesCommand
                     }
                 }
                 Func<string, (PexFile? Pex, string? Problem)> scripts = assets != null
-                    ? new QuestStages.ScriptSource(assets, QuestStages.ArchivesFor(assets, p.FileName, p.Masters, input.DataDir)).Get
+                    ? new QuestStages.ScriptSource(assets, QuestStages.ArchivesFor(assets, p.FileName, p.Masters, input.DataDir), input.CopyDoubt).Get
                     : _ => (null, assetsFailed);
                 var mod = (IStarfieldModGetter)p.Mod;
                 var st = QuestStages.Setters(mod, scripts, rec => string.IsNullOrEmpty(rec.EditorID) ? rec.FormKey.ToString() : rec.EditorID,

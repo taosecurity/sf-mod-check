@@ -53,8 +53,8 @@ internal static class FindTree
             if (p.Name is "EditorID" or "Name" || DeepCompare.IsPadding(t, p.Name)) continue;
             object? v;
             try { v = Misread.Value(null, p.Name, get != null ? get(p) : FieldCompare.Get(p, rec)); }
-            catch (Exception e) when (Fatal.Recoverable(e)) { Add(nodes, new TreeNode { Name = p.Name, Text = $"(unreadable: {e.GetType().Name})" }, b); continue; }
-            Walk(p.Name, v, link, 0, false, b, nodes);
+            catch (Exception e) when (Fatal.Recoverable(e)) { Add(nodes, new TreeNode { Name = Misread.NameOf(p), Text = $"(unreadable: {e.GetType().Name})" }, b); continue; }
+            Walk(Misread.NameOf(p), v, link, 0, false, b, nodes);
         }
         return (nodes, b.NotShown);
     }
@@ -121,8 +121,8 @@ internal static class FindTree
             if (DeepCompare.IsPadding(t, p.Name)) continue;
             object? pv;
             try { pv = Misread.Get(p, v); }
-            catch (Exception x) when (Fatal.Recoverable(x)) { made += Add(kids, new TreeNode { Name = p.Name, Text = $"(unreadable: {x.GetType().Name})" }, b); continue; }
-            made += Walk(p.Name, pv, link, depth + 1, false, b, kids);
+            catch (Exception x) when (Fatal.Recoverable(x)) { made += Add(kids, new TreeNode { Name = Misread.NameOf(p), Text = $"(unreadable: {x.GetType().Name})" }, b); continue; }
+            made += Walk(Misread.NameOf(p), pv, link, depth + 1, false, b, kids);
         }
         if (made == 0)
         {

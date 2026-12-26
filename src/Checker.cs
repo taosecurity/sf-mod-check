@@ -14,6 +14,7 @@ using BuildKit;
 using SfModCheck.Conflict;
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
+using Mutagen.Bethesda.Plugins.Masters;
 using Mutagen.Bethesda.Plugins.Records;
 using Mutagen.Bethesda.Plugins.Records.Mapping;
 using Mutagen.Bethesda.Starfield;
@@ -89,17 +90,17 @@ public sealed class Result
 public static class Checker
 {
     /// <summary>Records the engine makes at run time (data\engine-forms.txt, from xEdit's hardcoded list): they count
-    /// as Starfield.esm records, so links to them are found and type-checked.</summary>
-    static readonly Lazy<Dictionary<(string, uint), string>> EngineForms = new(() =>
+    /// as Starfield.esm records, so links to them are found and type-checked. EditorId is "" when the list has none.</summary>
+    internal static readonly Lazy<Dictionary<(string, uint), (string Sig, string EditorId)>> EngineForms = new(() =>
     {
         using var s = typeof(Checker).Assembly.GetManifestResourceStream("engine-forms.txt")!;
         using var rd = new StreamReader(s);
-        var d = new Dictionary<(string, uint), string>();
+        var d = new Dictionary<(string, uint), (string, string)>();
         while (rd.ReadLine() is { } line)
         {
             if (line.StartsWith('#') || line.Length < 11) continue;
             var parts = line.Split(' ');
-            d[("starfield.esm", Convert.ToUInt32(parts[0], 16))] = parts[1];
+            d[("starfield.esm", Convert.ToUInt32(parts[0], 16))] = (parts[1], line.Length > 12 ? line[12..].Trim() : "");
         }
         return d;
     });
@@ -222,6 +223,12 @@ public static class Checker
         var recs = new List<RawRecord>();
         var rf = new Rules.RawFindings();
         var rff = new RequiredFields.Findings();
+        var owners = new Dictionary<(string, uint), List<ItemOwner>>();   // of each record's items
+        (string, uint) AsRead(uint number)
+        {
+            var (file, local, _, _) = ids.DecodeAsRead(number);
+            return (file.ToLowerInvariant(), IdMap.Mask(local, file == self ? h.Style : styleOf.GetValueOrDefault(file, Style.Full)));
+        }
         using (var f = new RawFile(o.Plugin))
         {
             var w = new RawWalker(f, deep: true, (sev, off, text) => Add(sev, "structure", $"at 0x{off:X}: {text}"))
@@ -232,6 +239,12 @@ public static class Checker
                 {
                     Rules.OnRawFields(rec, fields, ids, rf);
                     RequiredFields.Check(rec, fields, () => Rules.RawName(rec, fields, ids), rff);
+                    foreach (var (type, data) in fields)
+                        if (type == "COED" && data.Length >= 8)
+                        {
+                            if (!owners.TryGetValue(AsRead(rec.FormId), out var list)) owners[AsRead(rec.FormId)] = list = [];
+                            list.Add(new(AsRead(LinkPlaces.U32(data, 0)), AsRead(LinkPlaces.U32(data, 4)), data));
+                        }
                 },
             };
             w.Walk();
@@ -311,7 +324,7 @@ public static class Checker
             var st = file == null ? Style.Full : file.Equals(self, StringComparison.OrdinalIgnoreCase) ? h.Style : styleOf.GetValueOrDefault(file, Style.Full);
             navKeys.Add((rec, what, fid, file == null ? null : (file.ToLowerInvariant(), IdMap.Mask(local, st))));
         }
-        LinkPass(o, game, self, styleOf, headers, r, Add, navKeys, sw);
+        LinkPass(o, game, self, styleOf, headers, r, Add, navKeys, owners, sw);
         return Done();
 
         Result Done()
@@ -343,8 +356,11 @@ public static class Checker
         IsSnapNumber(l.FormKey) && (l.Type == typeof(IPlacedObjectGetter) || l.Type == typeof(IStaticGetter) && from is IPlacedObjectGetter)
         && LinkFields.Of(from, l.Type, l.FormKey) is { Count: > 0 } fields && fields.All(f => f is SnapNumber or WaterCount);
 
+    /// <summary>The owner of an item (COED): the owner and the second number as the records Mutagen takes them for, and the stored bytes.</summary>
+    sealed record ItemOwner((string, uint) Owner, (string, uint) Second, byte[] Data);
+
     static void LinkPass(Options o, MasterSet game, string self, Dictionary<string, Style> styleOf, Dictionary<string, RawHeader?> headers, Result r, Action<string, string, string> add,
-        List<(string Rec, string What, uint Fid, (string, uint)? Key)> navKeys, Stopwatch sw)
+        List<(string Rec, string What, uint Fid, (string, uint)? Key)> navKeys, Dictionary<(string, uint), List<ItemOwner>> owners, Stopwatch sw)
     {
         IModGetter mod;
         // 0.29.0 (PMTW6 step 2): a layout Mutagen can't read (ReadRepair) is read from a repaired copy, with a WARNING,
@@ -383,6 +399,14 @@ public static class Checker
                 }
                 catch (Exception e) when (Fatal.Recoverable(e)) { add("ERROR", "read", $"{Name(rec)}: Mutagen can't read this record ({e.GetType().Name}: {e.Message})"); }
             }
+            // 0.38.1: when another plugin has the faction that owns an item, Mutagen gives the faction and its rank as two links of any type. The rank isn't one.
+            var stored = new Lazy<LinkPlaces.Source>(() => new(self, o.Plugin,
+                SeparatedMasterPackage.Factory(GameRelease.Starfield, new ModPath(o.Plugin), game.ReadParams().MasterFlagsLookup), m => game.Locate(m)!));
+            foreach (var (rec, ls) in perRecord)
+                if (owners.TryGetValue(K(rec.FormKey), out var items))
+                    for (int i = ls.Count - 1; i > 0; i--)
+                        if (ls[i].Type == typeof(IStarfieldMajorRecordGetter) && ls[i - 1].Type == ls[i].Type
+                            && items.Any(x => x.Owner == K(ls[i - 1].FormKey) && x.Second == K(ls[i].FormKey) && stored.Value.OwnersSecondIsLink(x.Data) == false)) ls.RemoveAt(i);
             foreach (var (rec, ls) in perRecord)
             {
                 var own = ls;
@@ -416,6 +440,13 @@ public static class Checker
             }
         }
         catch (Exception e) when (Fatal.Recoverable(e)) { add("ERROR", "read", $"Mutagen stopped reading the plugin: {e.GetType().Name}: {e.Message}"); }
+        // 0.38.1: the links that Mutagen gives as a number (HiddenMembers), a gameplay option in a condition for one
+        var hidden = new List<(IMajorRecordGetter From, HiddenMembers.Hidden Link)>();
+        var its = RawHeader.Read(o.Plugin)!;
+        var selfIds = new IdMap(self, its.Style, its.Masters.Select(m => (m, styleOf.GetValueOrDefault(m, Style.Full))));
+        foreach (var (rec, _) in perRecord)
+            try { foreach (var l in HiddenMembers.Links(rec, selfIds)) { hidden.Add((rec, l)); targets.Add(K(l.Key)); } }
+            catch (Exception e) when (Fatal.Recoverable(e)) { add("WARNING", "read", $"{Name(rec)}: its links that are stored as plain numbers weren't checked ({(e.InnerException ?? e).GetType().Name}: {(e.InnerException ?? e).Message})"); }
         r.Links = links.Count;
         r.Overrides = overrides.Count;
         Stage($"Mutagen read: {perRecord.Count} records, {overrides.Count} overrides, {links.Count} links");
@@ -533,7 +564,7 @@ public static class Checker
 
         // 2. which of those records exist, raw headers only: masters in load order, then the plugin
         var found = new Dictionary<(string, uint), Target>();
-        foreach (var (key, sig) in EngineForms.Value)
+        foreach (var (key, (sig, _)) in EngineForms.Value)
             if (targets.Contains(key)) found[key] = new Target { Sig = sig, DefinedIn = "the engine" };
         var files = game.LoadOrder.Select(m => (Name: m.ModKey.FileName.String, Path: game.Locate(m.ModKey.FileName)!)).ToList();
         files.Add((self, o.Plugin));
@@ -565,6 +596,9 @@ public static class Checker
             w.Walk();
         }
         Stage($"link targets looked up: {targets.Count} wanted, {found.Count} found in {files.Count} files and the engine list");
+
+        foreach (var (from, l) in hidden)
+            if (!found.ContainsKey(K(l.Key))) add("ERROR", "links", $"{Name(from)} links to {l.Key}, which doesn't exist ({l.Where})");
 
         // 3. links
         var notTyped = new Dictionary<string, int>();
@@ -604,7 +638,7 @@ public static class Checker
                         var doubt = severity == "WARNING";
                         add(severity, "links",
                             $"{Name(from)} links to {l.FormKey}, {Conflict.Impact.WithArticle(t.Sig)}, where it expects {TypeName(l.Type)} ({Short(allowed)}"
-                            + (used?.IsSubsetOf(allowed) == false ? $" or what the official masters use there: {Short(used)}" : "") + $"; field {field})"
+                            + (used?.IsSubsetOf(allowed) == false ? $" or what the official masters use there: {Short(used)}" : "") + $"; field {LinkFields.Shown(field)})"
                             + (doubt ? $". This may be right: Mutagen's list for this field is incomplete, and the official masters {(used == null ? "never fill it" : $"just never use {Conflict.Impact.WithArticle(t.Sig)} there")}" : ""));
                     }
                 }
@@ -926,7 +960,7 @@ public static class Checker
                 },
             }.Walk();
         }
-        foreach (var (k, sig) in EngineForms.Value) index.TryAdd(((ulong)fileIdx["Starfield.esm"] << 32) | k.Item2, sig);
+        foreach (var (k, (sig, _)) in EngineForms.Value) index.TryAdd(((ulong)fileIdx["Starfield.esm"] << 32) | k.Item2, sig);
         Console.WriteLine($"indexed {index.Count} records in {files.Count} masters ({sw.Elapsed.TotalSeconds:F0} s)");
 
         // Each record's own fields (LinkFields.cs): a container's child records have their own turn. Where the count

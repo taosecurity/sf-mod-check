@@ -113,7 +113,8 @@ public class EditMastersTests
         Assert.Equal(["Base.esm", .. masters, master], GameData.HeaderMasters(New(game)));
         Assert.Equal((was, now), (Record(Input(game), "Mod_K0").FormId, Record(New(game), "Mod_K0").FormId));
         Assert.Equal("Base.esm 000801, own 000801, Full.esm 000802, Medium.esm 000802, Small.esm 000802", Meant(game, New(game), "B_Misc", "KWDA"));
-        Assert.Equal(style == PluginStyle.Medium ? "Medium.esm 000802" : "own 000802", Meant(game, New(game), "B_Misc", "DSDL"));
+        Assert.Equal("own 000802", Meant(game, Input(game), "B_Misc", "DSDL"));
+        Assert.Equal("own 000802", Meant(game, New(game), "B_Misc", "DSDL"));
         var first = now & 0xFFFFF000;
         Assert.Equal([first | 0x803, 2049u, first | 0x801], Stream(New(game)));
         Assert.Contains($"\"Count\":[\"{was & 0xFFFFF000 | 0x803}\"]", Encoding.UTF8.GetString(Record(New(game), "M_Perk").Bytes));   // only the Stream names forms

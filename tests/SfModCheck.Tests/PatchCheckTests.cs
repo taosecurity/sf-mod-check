@@ -17,10 +17,12 @@ public class PatchCheckTests
     sealed class Game : Sandbox
     {
         public readonly string Data;
-        public Game()
+        readonly string baseName;
+        public Game(string baseName = "Base.esm")
         {
+            this.baseName = baseName;
             Data = Sub("Data");
-            var b = Plugin.New("Base.esm", PluginStyle.Full, "test", "made-up base game");
+            var b = Plugin.New(baseName, PluginStyle.Full, "test", "made-up base game");
             var misc = b.MiscItems.AddNew("B_Misc");
             misc.Value = 5;
             misc.Weight = 1;
@@ -33,7 +35,7 @@ public class PatchCheckTests
         {
             var mod = Plugin.New(name, PluginStyle.Light, "test", "made-up mod");
             using var g = new GameData(Data);
-            change(mod.MiscItems.GetOrAddAsOverride(g.Open("Base.esm").MiscItems.First(m => m.EditorID == "B_Misc")));
+            change(mod.MiscItems.GetOrAddAsOverride(g.Open(baseName).MiscItems.First(m => m.EditorID == "B_Misc")));
             if (own != null) mod.MiscItems.AddNew(own);
             PluginWriter.Write(mod, Data, g, NoGap);
         }
@@ -83,6 +85,58 @@ public class PatchCheckTests
 
     static string[] Lines(string stdout, string rule) =>
         stdout.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.Contains($"[{rule}]")).ToArray();
+
+    /// <summary>0.38.1: a load order whose mods aren't in the folders searched. The made-up base game has the official name, so
+    /// that it isn't counted as a mod.</summary>
+    [Fact]
+    public void Patch_and_patch_check_say_no_OK_when_none_of_the_mods_was_found()
+    {
+        using var game = new Game("Starfield.esm");
+        var plugins = Path.Combine(game.Dir, "Plugins.txt");
+        (int Code, string Stdout, string Stderr) Patch(string[] active, params string[] more)
+        {
+            File.WriteAllLines(plugins, active.Select(a => "*" + a));
+            return ExeTests.RunSplit(["patch", "--plugins", plugins, "--data", game.Data, "--out", game.Out, "--quiet", .. more]);
+        }
+        foreach (var only in new string[][] { [], ["--only", "ModA.esm"] })
+        {
+            var none = Patch(["ModA.esm", "ModB.esm"], only);
+            Assert.Equal(2, none.Code);
+            Assert.Equal("RESULT: CANNOT BUILD (none of the load order's 2 mods was read)", ExeTests.ResultLine(none.Stdout));
+            Assert.Contains("ModA.esm: listed but not found", none.Stderr);
+            Assert.Contains("--vortex-loadorder", none.Stderr);
+            Assert.Empty(Directory.EnumerateFiles(game.Out));
+        }
+
+        // one of the two is there: the RESULT line and the report say what is missing
+        game.Mod("ModA.esm", m => m.Value = 10);
+        var report = Path.Combine(game.Out, "patch-report.md");
+        Assert.Contains("0 records not built, 1 load-order problem (report", ExeTests.ResultLine(Patch(["ModA.esm", "ModB.esm"]).Stdout));
+        Assert.Contains("## Load-order problems (1)", File.ReadAllText(report));
+        Assert.Contains("- ModB.esm: listed but not found", File.ReadAllText(report));
+
+        game.Mod("ModB.esm", m => m.Weight = 2);
+        Assert.Contains(" masters, 1 load-order problem (report", ExeTests.ResultLine(Patch(["ModA.esm", "ModB.esm", "Gone.esm"]).Stdout));
+        var built = Patch(["ModA.esm", "ModB.esm"]);
+        Assert.Equal(0, built.Code);
+        Assert.DoesNotContain("load-order problem", ExeTests.ResultLine(built.Stdout));
+        Assert.DoesNotContain("## Load-order problems", File.ReadAllText(report));
+
+        // patch check with the mods gone: neither "up to date" nor "rebuild"
+        Assert.Equal("RESULT: UP TO DATE", ExeTests.ResultLine(game.Check(["ModA.esm", "ModB.esm", "ConflictPatch.esm"]).Stdout));
+        foreach (var mod in new[] { "ModA.esm", "ModB.esm" }) File.Delete(Path.Combine(game.Data, mod));
+        var json = Path.Combine(game.Dir, "check.json");
+        var check = game.Check(["ModA.esm", "ModB.esm", "ConflictPatch.esm"], "--json", json);
+        Assert.Equal(2, check.Code);
+        Assert.Equal("RESULT: CANNOT CHECK (none of the load order's 2 mods was read)", ExeTests.ResultLine(check.Stdout));
+        Assert.Contains("run conflict with --vortex-loadorder and --vortex-modlist, or with --mo2", check.Stderr);
+        Assert.Contains("cannot check", File.ReadAllText(json));
+        Assert.StartsWith("RESULT: NOT CHECKED", ExeTests.ResultLine(game.Check(["ModA.esm", "ModB.esm"]).Stdout));
+
+        // an older patch isn't one of the mods, so a load order with only that misses nothing
+        File.Copy(game.PatchFile, Path.Combine(game.Data, "ConflictPatch.esm"));
+        Assert.StartsWith("RESULT: OK, nothing to patch", ExeTests.ResultLine(Patch(["ConflictPatch.esm"]).Stdout));
+    }
 
     [Fact]
     public void A_patch_built_on_this_load_order_is_up_to_date()
@@ -335,6 +389,13 @@ public class PatchCheckTests
         var (code, stdout, _) = ExeTests.RunSplit("patch", "check", game.PatchFile, "--data", game.Data, "--plugins", Path.Combine(game.Dir, "no such Plugins.txt"), "--quiet");
         Assert.Equal(2, code);
         Assert.StartsWith("RESULT: CANNOT CHECK (the Plugins.txt ", ExeTests.ResultLine(stdout));
+        // a Vortex export has no Plugins.txt line, so it would read as an empty list
+        var export = Path.Combine(game.Dir, "loadorder.json");
+        File.WriteAllText(export, "[{\"id\":\"a.esm\",\"name\":\"a.esm\",\"enabled\":true}]");
+        (code, stdout, var stderr) = ExeTests.RunSplit("patch", "check", game.PatchFile, "--data", game.Data, "--plugins", export, "--quiet");
+        Assert.Equal(2, code);
+        Assert.Equal("RESULT: CANNOT CHECK (--plugins names a Vortex export)", ExeTests.ResultLine(stdout));
+        Assert.Contains("is a Vortex export, not a Plugins.txt", stderr);
     }
 
     [Fact]

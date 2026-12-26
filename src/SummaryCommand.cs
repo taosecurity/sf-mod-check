@@ -338,7 +338,7 @@ public static class SummaryCommand
                 }
                 if (!FieldCompare.ProvidesOptional(ov, p, out var vo)) continue;
                 var vm = FieldCompare.Get(p, master);
-                if (!DeepCompare.DiffIgnoringPadding.Eq(vo, vm, 0)) l.Add(p.Name);
+                if (!DeepCompare.DiffWithMaster.Eq(HiddenCompare.Field(ov, p.Name, vo), HiddenCompare.Field(master, p.Name, vm), 0)) l.Add(p.Name);
             }
             catch (Exception e) when (Fatal.Recoverable(e)) { l.Add($"{p.Name} (unreadable)"); }
         }
@@ -438,17 +438,29 @@ public static class SummaryCommand
             var eid = EditorIdOf(ov) ?? EditorIdOf(master);
             foreach (var f in changed)
             {
-                if (!summary.Fields.TryGetValue((sig, f), out var list)) summary.Fields[(sig, f)] = list = new();
+                var key = (sig, Misread.NameOf(ov.GetType(), f));
+                if (!summary.Fields.TryGetValue(key, out var list)) summary.Fields[key] = list = new();
                 var name = f.EndsWith(" (unreadable)", StringComparison.Ordinal) ? f[..^" (unreadable)".Length] : f;
-                list.Add(script != null && name == PartialQuest.Field
-                    ? new(fk, eid, Cut(SafeText.OneLine(FieldCompare.Show(script.Before, ValueWidth * 2))), Cut(SafeText.OneLine(FieldCompare.Show(script.After, ValueWidth * 2))))
-                    : new(fk, eid, Value(master, name), Value(ov, name)));
+                if (script != null && name == PartialQuest.Field)
+                {
+                    list.Add(new(fk, eid, Cut(SafeText.OneLine(FieldCompare.Show(script.Before, ValueWidth * 2))), Cut(SafeText.OneLine(FieldCompare.Show(script.After, ValueWidth * 2)))));
+                    continue;
+                }
+                var (from, to) = (Value(master, name), Value(ov, name));
+                // a link with the same number that names another record (HiddenCompare): the records, which only the detail names
+                if (from == to && name == f && Links(master, ov, name) is { } links) (from, to) = (Cut(SafeText.OneLine(links.Before)), Cut(SafeText.OneLine(links.After)));
+                list.Add(new(fk, eid, from, to));
             }
         }
         // the value cut here, after OneLine (which would turn Show's own ellipsis into a dot)
         static string Value(IMajorRecordGetter r, string field)
         {
             return Cut(SafeText.OneLine(FieldCompare.Show(r, field, ValueWidth * 2)));
+        }
+        static DetailLine? Links(IMajorRecordGetter master, IMajorRecordGetter ov, string field)
+        {
+            var p = DiffFields.Compared(ov.GetType()).First(x => x.Name == field);
+            return new TriageDetail().Field(p, HiddenCompare.Field(master, field, FieldCompare.Get(p, master)), HiddenCompare.Field(ov, field, FieldCompare.Get(p, ov)), null).Lines.FirstOrDefault();
         }
         static string Cut(string v) => v.Length > ValueWidth ? v[..(ValueWidth - 3)] + "..." : v;
         // an override that looked like an ITM and isn't: only fields Mutagen doesn't know differ, or they couldn't be compared

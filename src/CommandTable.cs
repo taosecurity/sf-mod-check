@@ -80,6 +80,7 @@ public static class CommandTable
     /// <summary>Every command on the table, in the order a menu shows them.</summary>
     public static readonly CommandSpec[] All = [CheckCli.Spec, FindCommand.Spec, CellCommand.Spec, LinesCommand.Spec, ScenesCommand.Spec,
         SummaryCommand.Spec, FlagsCommand.Spec, TextCommand.Spec, OverridesCommand.Spec, VoiceLinesCommand.Spec, VoiceFormatCommand.Spec,
+        AssetUseCommand.Spec, SpecCheckCommand.Spec,
         ConflictCommand.Spec, PatchCommand.Spec, PatchCheck.Spec, GapCheck.Spec,
         ReleaseCommand.Spec, ForbiddenTextCommand.Spec, TriageCommand.Spec, DiffCommand.Spec, CleanCommand.Spec, EditCommand.Spec, CopyCommand.Spec,
         Ba2Command.ListSpec, Ba2Command.ExtractSpec, Ba2Find.Spec, CommandsCommand.Spec];
@@ -99,8 +100,14 @@ public static class CommonOptions
         { What = "the MO2 instance folder (the one with ModOrganizer.ini)", Example = "\"C:\\Modding\\MO2\"", Excludes = ["--plugins"] };
     public static readonly Param Profile = new("--profile", "The Mod Organizer 2 profile's name. Without it, the profile selected in ModOrganizer.ini is read.", Accepts.Text)
         { What = "an MO2 profile name", Needs = ["--mo2"] };
+    public static readonly Param VortexLoadOrder = new("--vortex-loadorder", "Read the load order from a Vortex export. The files are those in the Data folder. With --vortex-modlist too, each plugin is read from its mod's staging folder, so mods not deployed yet are read too.", Accepts.File)
+        { What = "a Vortex load order export (a .json file)", Example = "\"C:\\Exports\\loadorder.json\"", Excludes = ["--plugins", "--mo2", "--profile"] };
+    public static readonly Param VortexModlist = new("--vortex-modlist", "The Modlist Backup extension's modlist export, which says which mods are enabled and holds Vortex's conflict rules. The mods in Vortex's staging folder are read only with it.", Accepts.File)
+        { What = "a modlist export (a .json file)", Example = "\"C:\\Exports\\modlist.json\"", Needs = ["--vortex-loadorder"] };
+    public static readonly Param VortexStaging = new("--vortex-staging", "Vortex's mod staging folder. Without it, the folder that the deployment record in Data names is read, else Vortex's usual one.", Accepts.Folder)
+        { What = "Vortex's mod staging folder (in Vortex: Settings, Mods)", Example = "\"D:\\Vortex\\starfield\\mods\"", Needs = ["--vortex-loadorder", "--vortex-modlist"] };
     public static readonly Param Plugin = new("--plugin", "Read only this plugin and its masters, with no Plugins.txt.", Accepts.Plugin)
-        { What = "a plugin file (.esm, .esp or .esl)", Excludes = ["--plugins", "--mo2", "--profile", "--extra-data"] };
+        { What = "a plugin file (.esm, .esp or .esl)", Excludes = ["--plugins", "--mo2", "--profile", "--vortex-loadorder", "--extra-data"] };
     public static readonly Param MastersDir = new("--masters-dir", "A folder to look for masters in before the Data folder.", Accepts.Folder)
         { What = "a folder", Example = "\"C:\\MyBuild\\out\"", Repeatable = true };
     /// <summary>--masters-dir of the commands whose plugin is their first argument.</summary>

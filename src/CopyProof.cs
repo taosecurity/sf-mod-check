@@ -114,7 +114,7 @@ static class CopyProof
             {
                 int nth = seen[a[i].Type] = seen.GetValueOrDefault(a[i].Type, -1) + 1;
                 if (edited?.Any(t => t.OutFormId == id && t.Field == a[i].Type && t.Index == nth) == true) continue;
-                if (a[i].Type != b[i].Type || !OnlyRenumbered(rec.Sig, a[i], b[i], recode, n => VoiceIn(ids, n, target.Source.Ids))) return $"{target.Shown(rec)}'s {SafeText.OneLine(a[i].Type)} field changed in more than the numbers of its links";
+                if (a[i].Type != b[i].Type || !OnlyRenumbered(rec.Sig, a[i], b[i], recode, n => VoiceIn(ids, n, target.Source.Ids), target.Source)) return $"{target.Shown(rec)}'s {SafeText.OneLine(a[i].Type)} field changed in more than the numbers of its links";
             }
             var fields = b.Where(f => f.Type != "EDID").ToList();
             foreach (var p in target.Links[target.KeyOf(rec)].Links.Where(p => p.Text == 0 && !p.Voice))   // text and voice file numbers were compared whole
@@ -126,13 +126,17 @@ static class CopyProof
     /// <summary>Whether a field differs only in the numbers of its links, those written as text included. A count that Mutagen takes for a link must
     /// stay, and a line's voice file number must be the one asked for.</summary>
     /// <param name="voice">the voice file number the new field must hold, from the old one</param>
-    internal static bool OnlyRenumbered(string record, (string Type, byte[] Data) a, (string Type, byte[] Data) b, IdRecode recode, Func<uint, uint> voice)
+    /// <param name="source">the plugin the old field is from; it tells an item owner's rank, which must stay, from a global variable</param>
+    internal static bool OnlyRenumbered(string record, (string Type, byte[] Data) a, (string Type, byte[] Data) b, IdRecode recode, Func<uint, uint> voice, LinkPlaces.Source? source = null)
     {
         if (a.Type == PerkActivityLinks.Field) return PerkActivityLinks.Recoded(a.Data, recode).AsSpan().SequenceEqual(b.Data);
         if (a.Data.Length != b.Data.Length) return false;
+        if (a.Type == "COED" && a.Data.Length >= 8 && !a.Data.AsSpan(4, 4).SequenceEqual(b.Data.AsSpan(4, 4)) && source?.OwnersSecondIsLink(a.Data) != true) return false;
         if (HiddenNumbers.Links(record, a.Type, a.Data) is { } links)
             return Enumerable.Range(0, a.Data.Length).Where(i => !links.Any(at => i >= at && i < at + 4)).All(i => a.Data[i] == b.Data[i])
                 && links.All(at => (BitConverter.ToUInt32(a.Data, at), BitConverter.ToUInt32(b.Data, at)) is var (was, now) && (was == now || recode.Recode(was) == now));
+        // a condition's parameter that is a link must have its new number; an unchanged one names another record
+        if (HiddenNumbers.InCondition(a.Type, a.Data).Any(at => recode.Recode(BitConverter.ToUInt32(a.Data, at)) is { } due && due != BitConverter.ToUInt32(b.Data, at))) return false;
         if (!HiddenNumbers.HasVoice(record, a.Type, a.Data)) return CleanRenumber.OnlyRenumbered(a.Data, b.Data, recode);
         if (BitConverter.ToUInt32(b.Data, HiddenNumbers.VoiceAt) != voice(BitConverter.ToUInt32(a.Data, HiddenNumbers.VoiceAt))) return false;
         var rest = b.Data.ToArray();
@@ -196,7 +200,7 @@ static class CopyProof
                 a[name] = b[name];
             }
             for (int i = 0; i < a.Count; i++)
-                if (a[i].Type != b[i].Type || !OnlyRenumbered(r.Sig, a[i], b[i], recode, n => c.AsNew ? n & 0xFFFFFF | id & 0xFF000000 : VoiceIn(ids, n, donor.Ids)))
+                if (a[i].Type != b[i].Type || !OnlyRenumbered(r.Sig, a[i], b[i], recode, n => c.AsNew ? n & 0xFFFFFF | id & 0xFF000000 : VoiceIn(ids, n, donor.Ids), donor))
                     return Bad($"{c.Shown}'s {SafeText.OneLine(a[i].Type)} field differs from the original in more than the numbers of its links");
         }
 
@@ -205,6 +209,7 @@ static class CopyProof
         FormKey New(CopiedRecord c) => NewKey(c, copy.Name);
         copy.Load(copied.Select(New).ToList());
         var toNew = copied.Where(c => c.AsNew).ToDictionary(c => c.Key, New);
+        (string, uint) ToCopy((string File, uint Local) p) => toNew.TryGetValue(new FormKey(ModKey.FromFileName(p.File), p.Local), out var to) ? (to.ModKey.FileName, to.ID) : p;
         using var game = new BuildKit.GameData(folders[^1], folders.SkipLast(1));
         foreach (var m in donor.Masters.Concat(copy.Masters)) game.Open(m);
         using var donorMod = game.OpenPlugin(donorPath);
@@ -224,17 +229,18 @@ static class CopyProof
             static List<FormKey> Links(IMajorRecordGetter r) => (r is IWorldspaceGetter ? PatchCommand.CopyOf(r) : r).EnumerateFormLinks(iterateNestedRecords: false).Select(l => l.FormKey).ToList();
             // a count Mutagen takes for a link into the first master names another record there when that master is another one
             var counts = First(donor.Ids) == First(ids) ? [] : HiddenNumbers.Counts(c.Rec.Sig, donor.Records[c.Key].Fields);
-            List<FormKey> Real(List<FormKey> links, IdMap of) => links.Where(k => !(counts.Contains(k.ID) && k.ModKey.FileName == First(of))).ToList();
-            if (!Real(Links(a), donor.Ids).Select(k => c.AsNew ? toNew.GetValueOrDefault(k, k) : k).SequenceEqual(Real(Links(b), ids))) return Bad($"{c.Shown} links to other records in the new file");
+            var (ranks, newRanks) = (donor.Ranks(donor.Records[c.Key]), copy.Ranks(copy.Records[New(c)]));   // the same for the ranks of item owners
+            List<FormKey> Real(List<FormKey> links, IdMap of, HashSet<FormKey> its) => links.Where(k => !its.Contains(k) && !(counts.Contains(k.ID) && k.ModKey.FileName == First(of))).ToList();
+            if (!Real(Links(a), donor.Ids, ranks).Select(k => c.AsNew ? toNew.GetValueOrDefault(k, k) : k).SequenceEqual(Real(Links(b), ids, newRanks))) return Bad($"{c.Shown} links to other records in the new file");
             // a link Mutagen doesn't know is a number or bytes to it, which rightly differ
-            if (!c.Unlisted && counts.Count == 0 && (c.AsNew ? DiffFields.Differ(AsCopied(a, c, toNew), PatchCommand.CopyOf(b)).Where(f => f != "TitleString").ToList() : DiffFields.Differ(a, b)) is { Count: > 0 } fields) return Bad($"{c.Shown} reads otherwise in {string.Join(", ", fields)}");
+            if (!c.Unlisted && counts.Count == 0 && ranks.SetEquals(newRanks) && (c.AsNew ? DiffFields.Differ(AsCopied(a, c, toNew), PatchCommand.CopyOf(b)).Where(f => f != "TitleString").ToList() : DiffFields.Differ(a, b)) is { Count: > 0 } fields) return Bad($"{c.Shown} reads otherwise in {string.Join(", ", fields.Select(f => Misread.NameOf(a.GetType(), f)))}");
             foreach (var p in c.Links.Where(p => p.Text == 0 && !p.Voice))   // text and voice file numbers were compared whole above
             {
                 var (sig, data) = copy.Records[New(c)].Fields[p.Field];
                 if ((c.AsNew ? toCopies : plain).Recode(p.Number) != BitConverter.ToUInt32(data, p.At)) return Bad($"{c.Shown}'s {SafeText.OneLine(sig)} field links to another record in the new file");
             }
             // a new topic's list was compared whole above; when it is empty Mutagen doesn't write it, so it would seem to be a field Mutagen doesn't know
-            if (ItmFields.Between(a, donor, b, copy, onePlugin: false, c.AsNew ? toNew : null).Where(s => !(c.NewTopic && s.Sig == RecordRemoval.LineList)).ToList() is { Count: > 0 } stored) return Bad($"{c.Shown} differs in {string.Join(", ", stored.Select(s => SafeText.OneLine(s.Sig)))}");
+            if (ItmFields.Between(a, donor, b, copy, onePlugin: false, c.AsNew ? ToCopy : null, small: true).Where(s => !(c.NewTopic && s.Sig == RecordRemoval.LineList)).ToList() is { Count: > 0 } stored) return Bad($"{c.Shown} differs in {string.Join(", ", stored.Select(s => SafeText.OneLine(s.Sig)))}");
         }
         return new("copies", true, $"the new file holds the {copied.Count} record{(copied.Count == 1 ? "" : "s")} and nothing else{(target != null ? $" but {SafeText.OneLine(target.Name)}'s" : "")}, each equal to the original but for {(toNew.Count > 0 ? "the new IDs and EditorIDs and " : "")}the numbers of its links ({copied.Sum(c => c.Renumbered + c.Followed)})");
     }

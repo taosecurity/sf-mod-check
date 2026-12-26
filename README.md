@@ -390,6 +390,7 @@ file is a mod's loss, so it is counted with the "mod vs mod" entries (the line k
 Then open `sf-mod-check-conflict\report.html` in a browser.
 
     sf-mod-check conflict [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]] [--data <Data folder>]
+                        [--vortex-loadorder <export.json> [--vortex-modlist <export.json> [--vortex-staging <folder>]]]
                         [--extra-data <folder or archive>] [--out <folder>] [--max-memory <GB>] [--no-assets] [--no-priorities]
                         [--ini <file>]... [--language <code>] [--quiet] [--verbose] [--log <file>]
 
@@ -404,6 +405,9 @@ Then open `sf-mod-check-conflict\report.html` in a browser.
   profile instead (see "Mod Organizer 2" below). `--mo2` takes the MO2 instance folder, the one that holds
   `ModOrganizer.ini`, `profiles` and `mods`. `--profile` defaults to the profile selected in MO2. Give `--mo2` or
   `--plugins`, not both (exit 2), and `--profile` only with `--mo2`.
+- `--vortex-loadorder <export.json>`, `--vortex-modlist <export.json>` and `--vortex-staging <folder>` (0.38.1): read a
+  Vortex load order export instead and, with the modlist, the mods in Vortex's staging folder (see "Vortex, before you
+  deploy" below).
 - `--data`: the game's Data folder, where the plugins are read (default: Steam's usual one; with `--mo2`, the
   `Data` folder in MO2's game path first; Game Pass: `--data "C:\XboxGames\Starfield\Content\Data"`).
 - `--extra-data`: a second folder of plugins, read before the Data folder (its files win), for example a patch you
@@ -504,12 +508,54 @@ folder. `--mo2` reads the profile the way MO2 builds that merged folder:
 - It reads the instance only and never writes there. It was tested on made-up MO2 folders; check the report's
   load-order line (`MO2 profile <name> (<folder>), <n> active entries`) and its problems the first time.
 
+**Vortex, before you deploy (0.38.1):** Vortex keeps each mod in its own staging folder and puts the files in Data when
+you deploy. Without these options a run reads Data, so it sees the last deploy. With an exported load order and the
+modlist of the same export, each plugin is read from its mod's staging folder, so mods you haven't deployed yet are
+checked too:
+
+    sf-mod-check conflict --vortex-loadorder loadorder.json --vortex-modlist modlist.json
+
+- **What each option does:**
+  - `--vortex-loadorder` alone is a load order and nothing more: it stands in for a Plugins.txt. Plugins, archives and
+    loose files are those in the Data folder as it is now, and no staged mod is read or named. A note says so.
+  - `--vortex-loadorder` with `--vortex-modlist` reads the enabled mods in the staging folder, and says which of them
+    wins a file. The deployment record that Vortex keeps in Data is read too, when there is one: it says where the staging
+    folder is and what the last deploy used.
+  - `--vortex-staging` names the staging folder. It needs `--vortex-modlist` (exit 2 without it), because only the
+    modlist says which of the staged mods are enabled.
+- **The load order** is Vortex's own Load Order Export, or a `loadorder` file of the Modlist Backup extension. Disabled
+  plugins stay off, and Bethesda's own files are read from Data.
+- **The modlist** (`--vortex-modlist`, a `modlist` file of the Modlist Backup extension) says which mods are enabled and
+  holds Vortex's conflict rules. Give the one that was exported with the load order.
+- **The staging folder** is `--vortex-staging`, else the one that Vortex's deployment record in Data names, else
+  Vortex's usual `%APPDATA%\Vortex\starfield\mods`. With none of them, the run stops (exit 2).
+- **The files** (plugins, archives and loose files) are looked up, with the modlist, in `--extra-data` first, then
+  the enabled staged mods, then `Documents\My Games\Starfield\Data` when it exists, then Data.
+- **Two enabled mods with the same file** (with the modlist): when the copies differ, a winner is named only when it is
+  known:
+  - A **file override** in the modlist is a file that Vortex doesn't deploy from that mod (you chose another mod for
+    it), so that mod's copy never wins.
+  - Of the copies left, the modlist's before and after **rules** name the winner.
+  - With no rule, the **last deploy** does, when every mod with another copy was in it and no copy was added or changed
+    since (the deployment record's times against the staged files').
+
+  Otherwise, and when the last deploy used another copy than an override or a rule says, the file is **not settled**.
+  A load-order problem counts such files, `ba2 find` marks each one and names no winner, and a plugin is left out. Every
+  command but `ba2 find` then stops with exit 2, because that plugin could hold the winner of any record. A rule between
+  the two mods in Vortex settles it: deploy, then export again. Or give the folder of the copy you want with
+  `--extra-data`. The mod that the export names for a plugin settles nothing: it is the first enabled mod with that file.
+- `conflict`, `patch`, `find`, `cell`, `lines`, `scenes`, `overrides` and `ba2 find` take these options.
+- **Limits:** Vortex's own database isn't read, only the export, the staging folder and the deployment record in Data.
+  The export is as old as the day you made it: export again after a change. When another profile is deployed, its files
+  in Data still count as there; with the modlist, a load-order problem says so. Nothing is written to Vortex's
+  folders or to Data, and an `--out` inside the staging folder is refused.
+
 **Time and memory:** on the author's PC, 148 plugins (about 2,650 records changed by mods, including city cells and
 navmeshes) took about 2 minutes and 8.4 to 8.8 GB at its peak; a small load order takes seconds. Large numbers of changed cells,
 placed objects and navmeshes cost the most. `--max-memory` sets a hard stop.
 
 **Exit codes:** 0 = report written (whatever it found); 2 = couldn't run (bad arguments, a missing folder or file,
-a report it couldn't write, or it ran out of memory; the RESULT line says `CANNOT CHECK` and, when it stopped while
+since 0.38.1 a load order whose mods aren't in the folders searched, so none was read, a report it couldn't write, or it ran out of memory; the RESULT line says `CANNOT CHECK` and, when it stopped while
 reading or comparing, which plugin and record it was on; no report is written); 3 = stopped at `--max-memory`
 (`RESULT: STOPPED`). The last line on stdout is
 always the RESULT line, for example:
@@ -713,6 +759,10 @@ the same `--out` that gets as far as writing removes it (since 0.37.0). To check
     sf-mod-check conflict --plugins sf-mod-check-patch\Plugins-with-patch.txt --extra-data sf-mod-check-patch
     sf-mod-check check sf-mod-check-patch\ConflictPatch.esm
 
+This works when the mods are in Data. For a patch made with `--vortex-loadorder` or `--mo2` it doesn't, because these
+commands don't look in your mod manager's folders: install the patch, enable it at the end of the load order, and run
+`conflict` again with the same options (with Vortex, on a new export). `patch-report.md` gives that command.
+
 That `conflict` run still lists the records the patch didn't build, any Choice that kept the winner's value, and
 lost changes that `conflict` already calls harmless ("probably has no visible effect": a change that only reorders a
 list, changes letter case or touches undocumented fields), which the patch leaves alone.
@@ -802,7 +852,8 @@ is now. It reads files only and changes nothing.
                              [--extra-data <folder>] [--json <file>] [--quiet] [--verbose] [--log <file>]
 
 - `--plugins`, `--data`, `--extra-data`: the load order to check against, as for `patch`. Before you install the
-  patch, use `--plugins sf-mod-check-patch\Plugins-with-patch.txt --extra-data sf-mod-check-patch`.
+  patch, use `--plugins sf-mod-check-patch\Plugins-with-patch.txt --extra-data sf-mod-check-patch` (only when the mods
+  are in Data: `patch check` doesn't read Vortex's staging folder or an MO2 profile).
 - `--manifest`: the `patch-sources.json` to read (default: the one beside the patch).
 - `--json <file>`: also writes the findings as JSON: `patch`, `state` (`up to date`, `rebuild`, `not active` or
   `cannot check`), `result` (the RESULT line), and `findings`, each with `level`, `rule`, `plugin`, `text` and
@@ -835,7 +886,7 @@ The last line is `RESULT: UP TO DATE`, `RESULT: REBUILD (n reasons)` (the PROBLE
 `RESULT: NOT CHECKED (...)` (the patch isn't in the load order, so nothing was checked) or
 `RESULT: CANNOT CHECK (...)`. **Exit codes:** 0 = up to date (NOTE lines only), 1 =
 something to rebuild or review, 2 = nothing was checked (the patch isn't active; before 0.29.0 this was exit 0) or couldn't check (no `patch-sources.json`, a schema this version doesn't know, a
-patch or load order that can't be read, a bad argument). `--help` prints the usage and exits 0.
+patch or load order that can't be read, since 0.38.1 a load order whose mods aren't in the folders searched, a bad argument). `--help` prints the usage and exits 0.
 
 **For your own game only:** the patch holds other authors' data, so don't publish it.
 
@@ -846,8 +897,9 @@ left out records you have to do by hand, or couldn't compare every plugin in ful
 `RESULT: OK`, or with `RESULT: INCOMPLETE` when a record would have lost a field or held a wrong link, and says
 `<n> to do by hand` or `<n> plugins not fully compared`, and the patch, if there was anything to
 patch, holds the rest), or it couldn't run (`RESULT: CANNOT BUILD`, no patch
-written); 3 = stopped at `--max-memory` (`RESULT: STOPPED`). In a script, tell the two kinds of 2 apart by the start
-of the RESULT line. It is always the last line on stdout, for example:
+written; since 0.38.1 also for a load order whose mods aren't in the folders searched, so none was read); 3 = stopped at `--max-memory` (`RESULT: STOPPED`). In a script, tell the two kinds of 2 apart by the start
+of the RESULT line. Since 0.38.1 that line also counts the load-order problems, such as a listed mod that wasn't found,
+and `patch-report.md` lists them: the patch is built without such a mod. It is always the last line on stdout, for example:
 
     RESULT: OK, patch C:\Mods\sf-mod-check-patch\ConflictPatch.esm: 3 records, 5 fields forwarded, 0 picks used, 1 shared lists merged, 1 choice kept the winner's value, 2 records not built, 6 masters (report: ...\patch-report.md; 9 s)
 
@@ -2264,6 +2316,8 @@ the load order and the INI archive lists and changes nothing.
   problem gets a `load-order problem:` line and the RESULT line counts them and the plugins that didn't load.
   Records Mutagen can't read are listed and counted apart (0.36.0); they don't change this answer. Linked
   loose files and folders (symlinks, junctions) count; a link whose target is gone doesn't.
+- With `--vortex-loadorder` and `--vortex-modlist` (0.38.1), a file whose winner isn't known has no `<- wins`: a `not settled:` line under it
+  says why, and the RESULT line counts these files. See "Vortex, before you deploy" under `conflict`.
 - `--archives <folder>`: also search the `.ba2` files in a folder that the load order doesn't load (shown as not
   loaded; they never win), for example a downloaded mod's archives before you install it.
 - `--plugins`, `--mo2`, `--profile`, `--data`, `--extra-data`, `--ini` and `--language` choose the load order and the
@@ -3005,6 +3059,11 @@ Run it when a mod you use or build on has a new version, to see what changed bet
 - `--quiet`, `--verbose`, `--log <file>`: as for `check`. Like `--out`, the log never goes onto an input, a plugin,
   an archive or a script, or inside an input folder, and `--out` and `--log` must be different files.
 - `--raw` and the options that go with it: see "Compare two plugins byte by byte" below.
+- `--renamed` (0.38.1): compare two builds of a plugin after it or its records were renamed. Records are matched by FormID, and
+  each `--map <old>=<new>` names an expected rename (a plugin, an EditorID prefix that ends in `_`, a script namespace that ends
+  in `:`, or any other text), which is then no difference. An old name that is still there is one. The guesses it lists are never
+  used to compare anything. It says nothing about noise or about the order a topic's dialogue lines are stored in, records
+  without an EditorID that got new FormIDs show as changed, and a name inside a field Mutagen doesn't read isn't mapped.
 
 For each plugin the report counts the records added, removed, changed and renumbered per record type, split into the
 plugin's own records and its overrides of master records, lists the changed records with the fields that differ, and

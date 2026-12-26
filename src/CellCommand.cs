@@ -36,6 +36,7 @@ public static class CellCommand
         "       sf-mod-check cell --near <worldspace EditorID | FormKey | FormID> <x> <y> <radius> [...]\n" +
         "       sf-mod-check cell --near-ref <reference EditorID | FormKey | FormID> <radius> [--up <n>] [--down <n>] [--keyword <keyword>] [--script <name>] [...]\n" +
         "       sf-mod-check cell <cell> --at <x> <y> <z> <radius> [--up <n>] [--down <n>] [--keyword <keyword>] [--script <name>] [...]\n" +
+        LoadOrderInput.VortexUsage +
         "       (instead of --plugins or --mo2: --plugin <plugin file or archive> [--masters-dir <folder>]...)\n" +
         "  Lists what a cell holds: every placed reference (its base, position, persistent and initially disabled marks,\n" +
         "  enable parent and location reference types), the plugin that added it and the plugins that changed it, the\n" +
@@ -349,6 +350,7 @@ public static class CellCommand
         Log.Write($"arguments: {string.Join(" ", a.Select(x => x.Contains(' ') ? $"\"{x}\"" : x))}");
         Log.Write($"working folder: {Environment.CurrentDirectory}");
         if (!input.Resolve(out var why)) { cantWhy = why; return 2; }
+        if (input.PluginNotSettled(out var open)) { cantWhy = open; return 2; }
 
         var sw = Stopwatch.StartNew();
         LoadOrderSetup lo;
@@ -962,6 +964,8 @@ public static class CellCommand
                        (lo.Problems.Count + lo.RecordsNotRead > 0 ? $", with {lo.ProblemCounts} (plugins that didn't load, and what Mutagen can't read of a record, are not searched; --verbose lists them)" : "") + ". " +
                        (input.Plugin != null
                            ? "--plugin searches only that plugin and its masters; to search your whole load order, leave out --plugin (and give --plugins or --mo2)."
+                           : input.Vortex != null
+                           ? $"If the mod isn't in that load order, check that it was enabled in Vortex when the load order was exported{input.Vortex.AndDeployed}, or name the folder that holds the plugin with --extra-data."
                            : "If the mod isn't in that load order, give its Plugins.txt with --plugins (with Mod Organizer 2: --mo2 <MO2 folder>), or name the folder that holds the plugin with --extra-data.") +
                        (kind == Kind.FormId ? " A console FormID depends on the load order; the FormKey form (0008CF:ShatteredSpace.esm) doesn't." : "");
         resultPrinted = true;

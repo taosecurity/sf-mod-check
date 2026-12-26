@@ -56,6 +56,9 @@ static class OutGuard
         if (IsLoadOrderList(real))
             return ($"{option} {SafeText.OneLine(outFile)} is already a load order (a Plugins.txt list of plugins, by its lines), and {what} would overwrite it: give another file name, such as {example}.",
                     $"{option} names a load order");
+        if (VortexOrder.IsExport(real))
+            return ($"{option} {SafeText.OneLine(outFile)} is already a Vortex export (a load order or a modlist, by its entries), and {what} would overwrite it: give another file name, such as {example}.",
+                    $"{option} names a Vortex export");
         return null;
     }
 

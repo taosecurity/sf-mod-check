@@ -455,6 +455,7 @@ public static class PluginEdit
                         if (k != j && isLink[k]) return true;
                     return false;
                 }
+                var parameters = HiddenNumbers.InCondition(fields[f].Type, d);   // links, whether or not the record exists
                 bool voiced = HiddenNumbers.HasVoice(rec.Sig, fields[f].Type, d);   // a line's voice file number is no FormID: Payload moves it
                 for (int j = 0; j + 4 <= d.Length; j++)
                 {
@@ -465,9 +466,9 @@ public static class PluginEdit
                         // a value that isn't a link but would be renumbered and names a real record: in doubt, unless it
                         // overlaps a link window (that window is the FormID) or is the plugin itself written in a style
                         // it never uses for its own IDs (a light or medium style other than its own)
-                        if (!OverlapsLink(j) && oldIds.Decode(v) is var u && u.File != null
+                        if ((parameters.Contains(j) || !OverlapsLink(j)) && oldIds.Decode(v) is var u && u.File != null
                             && !(u.File == oldIds.Self && u.Written != Style.Full && u.Written != oldIds.SelfStyle)
-                            && Remap(v) != v && doubt != null && !HiddenNumbers.ReadWhole(rec.Sig) && namesRecord(u.File, u.Local))
+                            && Remap(v) != v && doubt != null && !HiddenNumbers.ReadWhole(rec.Sig) && (parameters.Contains(j) || namesRecord(u.File, u.Local)))
                             doubt.Add((rec, f, j));
                         continue;
                     }

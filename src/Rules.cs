@@ -20,32 +20,23 @@ using Mutagen.Bethesda.Starfield;
 
 namespace SfModCheck;
 
-/// <summary>Finds every condition inside a record, whatever field it sits in, through Mutagen's getter interfaces.
-/// Which types can hold a condition is worked out once per type (reflection), so records that can't are skipped fast.
+/// <summary>Finds every part of some types inside a record, whatever field it sits in, through Mutagen's getter interfaces.
+/// Which types can hold one is worked out once per type (reflection), so records that can't are skipped fast.
 /// Child records (a quest's topics and scenes) are not entered: they are checked as records of their own.</summary>
-public static class ConditionWalker
+sealed class PartWalker(params Type[] wanted)
 {
     static readonly Assembly Asm = typeof(Condition).Assembly;
-    static readonly Dictionary<Type, bool> reach = new();
-    static readonly Dictionary<Type, PropertyInfo[]> propsFor = new();
+    readonly Dictionary<Type, bool> reach = new();
+    readonly Dictionary<Type, PropertyInfo[]> propsFor = new();
 
-    public static void ForEach(IMajorRecordGetter root, Action<IConditionGetter> f)
-    {
-        Walk(root, root, f, 0);
-        // 0.10.0: a package's data inputs are a dictionary (index -> data), which the reflection walk doesn't enter, so
-        // the conditions of its target inputs (PTDA + CITC + CTDA; 75 in 14 official packages, mostly CCT_* creature
-        // packages) were never seen. Mutagen 0.54.4 reads them into PackageDataTarget.Conditions.
-        if (root is IPackageGetter pk)
-            foreach (var d in pk.Data.Values)
-                if (d is IPackageDataTargetGetter t)
-                    foreach (var c in t.Conditions) f(c);
-    }
+    /// <summary>Calls f with each such part of a record or value, the outer ones first.</summary>
+    public void ForEach(object root, Action<object> f) => Walk(root, root, f, 0);
 
-    static void Walk(object o, object root, Action<IConditionGetter> f, int depth)
+    void Walk(object o, object root, Action<object> f, int depth)
     {
         if (depth > 40) return;
-        if (o is IConditionGetter c) { f(c); return; }
         if (o is string) return;
+        if (Wanted(o.GetType())) f(o);
         if (!ReferenceEquals(o, root) && o is IMajorRecordGetter) return;
         if (o is System.Collections.IEnumerable e)
         {
@@ -65,7 +56,7 @@ public static class ConditionWalker
     static IEnumerable<Type> GetterInterfaces(Type t) =>
         (t.IsInterface ? t.GetInterfaces().Append(t) : t.GetInterfaces()).Where(i => i.Assembly == Asm && i.Name.EndsWith("Getter"));
 
-    static PropertyInfo[] PropsFor(Type rt)
+    PropertyInfo[] PropsFor(Type rt)
     {
         if (propsFor.TryGetValue(rt, out var ps)) return ps;
         ps = GetterInterfaces(rt).SelectMany(i => i.GetProperties())
@@ -80,14 +71,17 @@ public static class ConditionWalker
         return t.GetInterfaces().FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>))?.GetGenericArguments()[0];
     }
 
+    bool Wanted(Type t) => wanted.Any(w => w.IsAssignableFrom(t));
+
     // Reach() on recursive types: a type met again while it is still being worked out counts as "no" for now
     // (usedProvisional). A "no" built on such a guess can be wrong once the outer type turns out "yes", so the outermost
     // call drops those "no" answers and runs again until the set of "yes" types stops growing ("yes" answers never
     // change). Before 2026-11-16 the guesses were kept, so condition lists behind a type cycle were never walked.
-    static readonly HashSet<Type> inProgress = new();
-    static bool usedProvisional;
+    readonly HashSet<Type> inProgress = new();
+    bool usedProvisional;
 
-    static bool Reach(Type t)
+    /// <summary>Whether a value of this type is one of the parts looked for, or can hold one.</summary>
+    public bool Reach(Type t)
     {
         if (reach.TryGetValue(t, out var r)) return r;
         if (inProgress.Contains(t)) { usedProvisional = true; return false; }
@@ -106,11 +100,11 @@ public static class ConditionWalker
         }
     }
 
-    static bool ReachOnce(Type t)
+    bool ReachOnce(Type t)
     {
         inProgress.Add(t);
         bool res;
-        if (typeof(IConditionGetter).IsAssignableFrom(t)) res = true;
+        if (Wanted(t)) res = true;
         else if (t == typeof(string) || t.IsPrimitive || t.IsEnum) res = false;
         else if (typeof(IMajorRecordGetter).IsAssignableFrom(t)) res = false;   // child records are checked on their own
         else if (ElementType(t) is { } el) res = Reach(el);
@@ -126,6 +120,24 @@ public static class ConditionWalker
         }
         inProgress.Remove(t);
         return reach[t] = res;
+    }
+}
+
+/// <summary>Finds every condition inside a record (PartWalker), and says what a condition's parameters hold.</summary>
+public static class ConditionWalker
+{
+    static readonly PartWalker Conditions = new(typeof(IConditionGetter));
+
+    public static void ForEach(IMajorRecordGetter root, Action<IConditionGetter> f)
+    {
+        Conditions.ForEach(root, c => f((IConditionGetter)c));
+        // 0.10.0: a package's data inputs are a dictionary (index -> data), which the reflection walk doesn't enter, so
+        // the conditions of its target inputs (PTDA + CITC + CTDA; 75 in 14 official packages, mostly CCT_* creature
+        // packages) were never seen. Mutagen 0.54.4 reads them into PackageDataTarget.Conditions.
+        if (root is IPackageGetter pk)
+            foreach (var d in pk.Data.Values)
+                if (d is IPackageDataTargetGetter t)
+                    foreach (var c in t.Conditions) f(c);
     }
 
     // ---- parameters ----

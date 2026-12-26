@@ -154,7 +154,7 @@ public static class Report
                 md.AppendLine("|---|---|---|---|---|---|---|");
                 var rows = a.Benign.SelectMany(l => l.Fields.Select(f => (l, f))).ToList();
                 foreach (var (l, f) in rows.Take(BenignRows))
-                    md.AppendLine($"| {Md(l.RecordType)} {Md(SafeText.OneLine(l.EditorID))} {Code(l.FormKey.ToString())} | {Md(LoadOrderSetup.Display(l.Winner))} | {Md(LoadOrderSetup.Display(l.Loser))} | {Md(f.Field)} | {table.NameOf(l, f)} | {Cut(f.LoserValue)} | {Cut(f.WinnerValue)} |");
+                    md.AppendLine($"| {Md(l.RecordType)} {Md(SafeText.OneLine(l.EditorID))} {Code(l.FormKey.ToString())} | {Md(LoadOrderSetup.Display(l.Winner))} | {Md(LoadOrderSetup.Display(l.Loser))} | {Md(f.Name)} | {table.NameOf(l, f)} | {Cut(f.LoserValue)} | {Cut(f.WinnerValue)} |");
                 if (rows.Count > BenignRows) md.AppendLine($"\n… {rows.Count - BenignRows} more fields in conflicts.json");
                 md.AppendLine();
             }
@@ -516,7 +516,7 @@ public static class Report
             md.AppendLine("|---|---|---|---|---|---|");
             foreach (var l in g.Take(RowsPerGroup))
                 foreach (var f in l.Fields)
-                    md.AppendLine($"| {Md(l.RecordType)} {Md(SafeText.OneLine(l.EditorID))} {Code(l.FormKey.ToString())} | {Md(f.Field)} | {Impact.Kind(l, f)} | {(a.CriticalFields.Contains(f) ? CriticalNote : "")}{Md(Impact.Flat(Impact.ForField(l, f)))} | {Cut(f.LoserValue)} | {Cut(f.WinnerValue)} |");
+                    md.AppendLine($"| {Md(l.RecordType)} {Md(SafeText.OneLine(l.EditorID))} {Code(l.FormKey.ToString())} | {Md(f.Name)} | {Impact.Kind(l, f)} | {(a.CriticalFields.Contains(f) ? CriticalNote : "")}{Md(Impact.Flat(Impact.ForField(l, f)))} | {Cut(f.LoserValue)} | {Cut(f.WinnerValue)} |");
             if (g.Count() > RowsPerGroup) md.AppendLine($"\n… {g.Count() - RowsPerGroup} more records in conflicts.json");
             md.AppendLine();
         }

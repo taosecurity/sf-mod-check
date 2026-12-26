@@ -283,6 +283,7 @@ public class PartialDefaultFieldTests
         var read = new HashSet<string>();
         var wrong = new HashSet<string>();
         var unread = new HashSet<string>();
+        var unsure = new HashSet<string>();
         void Try(string name, byte[] groups)
         {
             var path = Path.Combine(box.Dir, name + ".esm");
@@ -301,7 +302,18 @@ public class PartialDefaultFieldTests
                     if (p.Name is "EditorID" or "QuestSubGroupTriggerSpecs") continue;
                     // part of the DATA this test puts in an object mod
                     if (p.Name is "DataName" or "MaxRank" or "LevelTierScaledOffset" && type.EndsWith("Modification", StringComparison.Ordinal) && type != "UnknownObjectModification") continue;
-                    try { if (FieldCompare.Provides(r, p, out _)) wrong.Add($"{type}.{p.Name}"); }
+                    try
+                    {
+                        if (FieldCompare.Provides(r, p, out _)) wrong.Add($"{type}.{p.Name}");
+                        // the zeros of the subrecord this test gives these are values they hold
+                        if (type is "Projectile" or "AimOpticalSightMarker" || type.EndsWith("Modification", StringComparison.Ordinal) && type != "UnknownObjectModification") continue;
+                        if (p.Name is "MajorRecordFlagsRaw" or "IsDeleted")   // the record's header, which every form has
+                        {
+                            if (PartialForm.Holds(r, p) != true) wrong.Add($"{type}.{p.Name} (spec-check)");
+                            continue;
+                        }
+                        if (PartialForm.Holds(r, p) is not { } held) unsure.Add($"{type}.{p.Name}"); else if (held) wrong.Add($"{type}.{p.Name} (spec-check)");
+                    }
                     catch (TargetInvocationException) { unread.Add($"{type}.{p.Name}"); }
                 }
             }
@@ -346,6 +358,8 @@ public class PartialDefaultFieldTests
         string[] throws = ["ColorRecord.Data", "ColorRecord.Flags", "Note.Data", "Npc.Flags", "Npc.Level",
             .. new[] { "AttachPoint", "DataName", "LevelTierScaledOffset", "MaxRank", "Unknown", "Unknown2", "Unknown3" }.Select(f => "UnknownObjectModification." + f)];
         Assert.True(unread.SetEquals(throws), string.Join(", ", unread.Order()));
+        // two counts of unused bytes, and two numbers in a group's header: spec-check doesn't compare a 0 there
+        Assert.Equal(["Cell.NumTraversalFluffBytes", "DialogTopic.Unknown", "PlacedObject.NumTraversalFluffBytes", "Quest.Unknown"], unsure.Order());
         Assert.True(wrong.Count == 0, $"{wrong.Count} fields: {string.Join(", ", wrong)}");
     }
 }

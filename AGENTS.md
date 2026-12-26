@@ -395,6 +395,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
         sf-mod-check conflict --plugins sf-mod-check-patch\Plugins-with-patch.txt --extra-data sf-mod-check-patch
         sf-mod-check check sf-mod-check-patch\ConflictPatch.esm
 
+    The second and third commands need the mods in Data. After `patch --vortex-loadorder` or `patch --mo2`, have the user
+    install the patch first, then run `conflict` again with the same options (with Vortex, on a new export).
     Without `--only` it patches every conflict in the load order. Read `sf-mod-check-patch\patch-report.md` with the
     user. Since 0.22.0, when one plugin removed entries from a quest stage's log entries or an objective's targets and
     the other plugin changed the same list, the merge is the same as before (no Choice row) and the report adds one
@@ -474,6 +476,14 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
 
         sf-mod-check diff OldMod.esm MyMod.esm --raw --copies --prefix My
 
+    `--renamed` (0.38.1) compares two builds after the plugin or its records were renamed. Records are matched by FormID, and each
+    `--map <old>=<new>` names an expected rename (a plugin, an EditorID prefix that ends in `_`, a script namespace that ends in `:`, or
+    any other text), which is then no difference. An old name that is still there is one. The GUESSES it lists are never used to
+    compare anything, so check each one. Like plain `diff`, it says nothing about bytes that differ in a record whose fields are all
+    equal (`--raw` is for those). `--max` and exit 2 are as for `--raw`:
+
+        sf-mod-check diff OldMod.esm NewMod.esm --renamed --map Old_=New_ --map "Old Mod=New Mod"
+
     Check a plugin a Mutagen-based tool wrote for the data Mutagen loses (found on 0.54.4; 0.55.0 loses the same fields) (0.15.0; the same check as the
     `release` command's `mutagen-gap` rule):
 
@@ -488,7 +498,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
         sf-mod-check patch check sf-mod-check-patch\ConflictPatch.esm --plugins "%LOCALAPPDATA%\Starfield\Plugins.txt"
         sf-mod-check patch check sf-mod-check-patch\ConflictPatch.esm --plugins sf-mod-check-patch\Plugins-with-patch.txt --extra-data sf-mod-check-patch --json check.json
 
-    Use the second form before the patch is installed. Read the exit code and the last stdout line: exit 0 and
+    Use the second form before the patch is installed, and only when the mods are in Data (not for a patch made with
+    `--vortex-loadorder` or `--mo2`). Read the exit code and the last stdout line: exit 0 and
     `RESULT: UP TO DATE` (`RESULT: NOT CHECKED (the patch isn't in the load order; nothing was checked)` with exit 2 when the patch isn't active; before 0.29.0 that was exit 0),
     exit 1 and `RESULT: REBUILD (n reasons)` (run the same `patch` command again, or follow the `[moved]` or
     `[duplicate]` advice), exit 2 and `RESULT: CANNOT CHECK (...)` (the message above it names the file and the fix;
@@ -923,7 +934,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     loose file replaces an archived copy only when the INIs set `[Archive] bInvalidateOlderFiles=1` and
     `sResourceDataDirsFinal=`; without both, a name that is loose and in a loaded archive gets a `note:` line that the
     game may use the archived copy (`--ini` adds a mod manager's INI). Exit
-    0 = a file matched, 1 = none, 2 = couldn't run.  `--json` has `tool`, `version`, `pattern`, `loadOrder`, `files` (each with `name` and `holders`: `kind`, `archive` or `path`, `why`, `type`, `loaded`, `served`, `winner`), `listed`, `total`, `archivesRead`, `looseFilesReplaceArchives` (whether the INIs read set both keys), `skipped` (archives left out, such as another language's voices or an Xbox or PlayStation archive, each with `archive` and `why`), `unreadable` (each with `archive` and `why`) and `loadOrderProblems` (one text per problem; a plugin that didn't load has its archives left out, and the text output prints each as a `load-order problem:` line) and `recordsNotRead` (0.36.0; the plugins with records Mutagen can't read, which doesn't change this answer). Linked loose files and folders (symlinks, junctions) count; a link whose target is gone doesn't.
+    0 = a file matched, 1 = none, 2 = couldn't run.  `--json` has `tool`, `version`, `pattern`, `loadOrder`, `files` (each with `name` and `holders`: `kind`, `archive` or `path`, `why`, `type`, `loaded`, `served`, `winner`), `listed`, `total`, `archivesRead`, `looseFilesReplaceArchives` (whether the INIs read set both keys), `skipped` (archives left out, such as another language's voices or an Xbox or PlayStation archive, each with `archive` and `why`), `unreadable` (each with `archive` and `why`) and, with `--vortex-loadorder` (0.38.1), `notes`, and with `--vortex-modlist` too, `notSettled` (on each file: why no copy is known to win, or `null`; on the whole: how many files; such a file has no `winner` that is `true`), and `loadOrderProblems` (one text per problem; a plugin that didn't load has its archives left out, and the text output prints each as a `load-order problem:` line) and `recordsNotRead` (0.36.0; the plugins with records Mutagen can't read, which doesn't change this answer). Linked loose files and folders (symlinks, junctions) count; a link whose target is gone doesn't.
 
 30b. (0.28.1) `--out` of `text`, `scenes` and `voice-lines`, and `--json` of `patch check`, refuse a mod file's name
     (plugin, archive, string file, script, DLL), a file stream and a folder with exit 2. A `--plugin` given twice to a command that
@@ -1190,7 +1201,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
       the totals `own` and `overrides`, each a count object: `added`, `removed`, `changed`, `noise`, `renumbered`,
       `same`.
     - `types`: each `type` (the record type, such as REFR) with `own` and `overrides` count objects.
-    - `fields_not_compared` (why Mutagen couldn't read the plugin, or null), and `changed`: each `key`, `type`,
+    - `fields_not_compared` (why Mutagen couldn't read the plugin, or null), `links_not_compared` (0.38.1: how many records hold
+      a number that may be a link and was compared as a plain number, and why, or null), and `changed`: each `key`, `type`,
       `editor_id`, `override`, `fields` (the field names that differ), `not_compared`, and (0.22.0) `detail`: one
       object per changed value or list entry, as triage's field-by-field table has it: `field`, `path` (such as
       `Keywords` or `Aliases[ID 3].Factions`), `kind` (`changed`, `added`, `removed`, `same entries, other order`,
@@ -1240,6 +1252,21 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   `plugins.txt`, and plugins, archives and loose files from `--extra-data`, then MO2's Overwrite, then the enabled
   mods from the top of `modlist.txt` down, then `Documents\My Games\Starfield\Data` when it exists (0.16.1), then Data (`--data`, else `<gamePath>\Data` from the ini, else Steam's).
   `--mo2` with `--plugins`, or `--profile` without `--mo2`, is exit 2. `loadOrderSource` then starts `MO2 profile `.
+  Since 0.38.1, `--vortex-loadorder <export.json>` (Vortex's Load Order Export, or a Modlist Backup `loadorder` file)
+  gives the load order instead. Alone it stands in for a Plugins.txt: the files are those in the Data folder as it is
+  now, and a `note` says so. With `--vortex-modlist <export.json>` (the modlist of the same export: which mods are
+  enabled, and the conflict rules) each plugin is read from its mod's staging folder, so mods not deployed yet are read
+  too; ask the user for both files. `--vortex-staging <folder>` names the staging folder (default: the one the deployment
+  record in Data names, else Vortex's usual one) and needs `--vortex-modlist` (exit 2 without it). With `--plugins`,
+  `--mo2`, `--profile` or `--plugin`, `--vortex-loadorder` is exit 2. With the modlist, files come from `--extra-data`, then the
+  staged mods, then the My Games Data folder, then Data. stderr says where the plugins were read, which weren't found
+  and which files two mods hold (not with `--quiet`). When two enabled mods hold different copies of a file, a winner is
+  named only when it is known: a mod with a file override for the file never wins it (Vortex doesn't deploy that copy),
+  then a before or after rule decides, then the last deploy, when every such mod was in it and no copy was added or
+  changed since. When the last deploy contradicts an override or a rule, or nothing decides, the file is not settled (the
+  mod that the export names for a plugin decides nothing): a load-order problem counts it, `ba2 find` marks it and names no winner, and a plugin is left out. When a plugin was left out for this, every
+  command but `ba2 find` stops with exit 2 (`which copy of <plugin> wins`): have the user set a rule between the two mods in Vortex, deploy and
+  export again, or give the folder of the copy to use with `--extra-data`. An `--out` inside the staging folder is refused. `loadOrderSource` then starts `Vortex load order `.
   An enabled mod with no folder is a `loadOrderProblems` line. Profile-local INIs aren't read (give `--ini`). Bethesda's own files load first
   (since 0.35.1 in the game's own order: Starfield.esm, Constellation.esm, OldMars.esm, ShatteredSpace.esm, SFBGS00D.esm,
   SFBGS050.esm, SFBGS003.esm, SFBGS004.esm, SFBGS006.esm, SFBGS007.esm, SFBGS008.esm, SFBGS047.esm, then Creations),
@@ -1281,7 +1308,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   too), go to stderr with each line starting `mutagen: `, and to the `--log` file; stdout holds only sf-mod-check's own
   lines. sf-mod-check doesn't count these as findings, so scripts should read only the exit code and the `RESULT: `
   line (in `check`, also the `ERROR ` and `WARNING ` lines).
-- **conflict exit codes:** 0 = report written (whatever it found); 2 = couldn't run (running out of memory included:
+- **conflict exit codes:** 0 = report written (whatever it found); 2 = couldn't run (since 0.38.1 a load order whose mods aren't in the folders searched, so none was read; running out of memory included:
   no report); 3 = stopped at `--max-memory` (no report).
 - **patch input:** the same as `conflict`, plus `--only` (plugin file names), `--pick` lines and `--include-official`. **patch output:** in
   `--out` (default `sf-mod-check-patch`): the patch plugin (light, loads last; `--name`, default
@@ -1315,7 +1342,9 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   `1 plugin`) follows when a plugin couldn't be opened, lacks a master, or has a copy Mutagen can't read of a record
   another plugin may change too: exit code 2 as well, and the report's "Not fully compared" list has one line per
   plugin and reason), or `RESULT: OK, nothing to patch: ...`, `RESULT: FAILED, <n> read-back difference(s), no patch written; the old patch <path>
-  is unchanged (<s> s)` (0.37.1; the part from `;` only when there is an old patch; no report is written), `RESULT: CANNOT BUILD (...)` or `RESULT: STOPPED (...)`. Exit codes: 0 = written (or nothing to patch); 1 =
+  is unchanged (<s> s)` (0.37.1; the part from `;` only when there is an old patch; no report is written), `RESULT: CANNOT BUILD (...)` or `RESULT: STOPPED (...)`. Since 0.38.1 `, <n> load-order problems` (or `1 load-order problem`) comes before
+  ` (report:` when there are any, with a "Load-order problems" list in the report, and a load order whose mods aren't in the
+  folders searched gives `RESULT: CANNOT BUILD (none of the load order's <n> mods was read)`. Exit codes: 0 = written (or nothing to patch); 1 =
   the read-back found a difference, so no patch was written (0.37.0 and older wrote it: don't use it); 2 = `RESULT: OK` or `RESULT: INCOMPLETE` with `<n> to do by hand` or `not fully compared` (0.36.1:
   the patch is written and can be used, or there was nothing else to patch), or `RESULT: CANNOT BUILD` (couldn't run);
   3 = stopped at `--max-memory`.
@@ -1334,7 +1363,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   REVIEW `[patch-changed]` (the loaded patch file isn't the manifest's build);
   NOTE `[patch-off]` (the patch isn't active; nothing else is checked).
   Then `RESULT: UP TO DATE`, `RESULT: NOT CHECKED (...)` (the patch isn't active), `RESULT: REBUILD (n reasons)` (n = PROBLEM and REVIEW lines) or
-  `RESULT: CANNOT CHECK (...)`. Texts show up to 5 FormKeys. `--json` writes {`patch`, `state` (`up to date`,
+  `RESULT: CANNOT CHECK (...)` (since 0.38.1 also when the patch is active but none of the load order's mods was found). Texts show up to 5 FormKeys. `--json` writes {`patch`, `state` (`up to date`,
   `rebuild`, `not active`, `cannot check`), `result`, `findings` [{`level`, `rule`, `plugin`, `text`, `records`
   (all FormKeys)}], and `why` for `cannot check`}. Exit codes: 0 = up to date; 1 = rebuild or review;
   2 = nothing checked (the patch isn't active; `state` `not active`) or can't check (no or unknown manifest, an unreadable patch or load order, a bad argument). `--help` exits 0.

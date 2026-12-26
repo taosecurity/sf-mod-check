@@ -298,10 +298,24 @@ public class FindWhereTests(WhereGame game) : IClassFixture<WhereGame>
     [Fact]
     public void The_other_operators_on_flags_numbers_links_and_lists()
     {
-        // = and != on a flags value compare its whole text; has (above) tests one flag
+        // = and != on a flags value compare all its flags, in any order; has (above) tests one flag
         var (code, ids, o) = Where("--type", "NPC_", "--where", "Flags = \"essential, unique\"");
         Assert.True(code == 0, o);
         Assert.Equal(["W_Boss"], ids);
+        var (_, turned, _) = Where("--type", "NPC_", "--where", "Flags = \"unique, Essential\"");   // in any order
+        Assert.NotEmpty(ids);
+        Assert.Equal(ids, turned);
+        foreach (var (value, why) in new[]
+        {
+            ("Uniqe", "Flags has no flag \"Uniqe\". Its flags: "), ("Essential, Uniqe", "Flags has no flag \"Uniqe\". Its flags: "), ("Unique, 5", "Flags has no flag \"5\". Its flags: "),
+            ("Unique,", "\"Unique,\" has a comma with no flag before or behind it"), ("Unique,, Essential", "has a comma with no flag"), (",", "has a comma with no flag"),
+        })
+            foreach (var op in new[] { "=", "!=" })
+            {
+                (code, _, o) = Where("--type", "NPC_", "--where", $"Flags {op} {value}");
+                Assert.True(code == 2 && o.Contains(why), $"{op} {value}: {code} {o}");
+            }
+        foreach (var value in new[] { "0x2000000", "Unique, 0x2000000", "0", "34" }) Assert.NotEqual(2, Where("--type", "NPC_", "--where", $"Flags = {value}").Code);
         (code, ids, o) = Where("--type", "NPC_", "--where", "Flags = Unique");
         Assert.True(code == 1, o);   // W_Boss is Essential too, and W_Later's winning copy has no flags
         (_, ids, _) = Where("--type", "NPC_", "--where", "Flags != Essential, Unique");

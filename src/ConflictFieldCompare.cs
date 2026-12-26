@@ -88,6 +88,14 @@ public static class FieldCompare
     public static object? Get(PartialQuest? quest, int i, PropertyInfo p, IMajorRecordGetter rec) =>
         quest is null || p.Name != PartialQuest.Field ? Get(p, rec) : quest.Used(i);
 
+    /// <summary>Provides, for copy i, for a compare with another plugin's copy: links in a field Mutagen gives as bytes are the records they name (0.38.1).</summary>
+    public static bool Compared(PartialQuest? quest, int i, IMajorRecordGetter r, PropertyInfo p, out object? value)
+    {
+        var provides = Provides(quest, i, r, p, out var held);
+        value = HiddenCompare.Field(r, p.Name, held);
+        return provides;
+    }
+
     /// <summary>Whether the plugin's own copy of the record holds the subrecord a field is read from (0.36.0). Mutagen gives
     /// some fields a value even when the file doesn't hold them (a size of zeros, a light's field of view of 90, an empty
     /// description, a topic's priority of 50), so the value can't tell. Its reader keeps what it found of
@@ -99,7 +107,7 @@ public static class FieldCompare
         return TestOf(r.GetType(), p.Name) is not { } held || held(r);
     }
 
-    static Func<object, bool>? TestOf(Type t, string field)
+    internal static Func<object, bool>? TestOf(Type t, string field)
     {
         lock (HeldBy)
             return HeldBy.TryGetValue((t, field), out var held) ? held : HeldBy[(t, field)] = HeldTest(t, field);
@@ -138,7 +146,7 @@ public static class FieldCompare
     }
 
     // a male and a female value, each from subrecords of its own; Mutagen's class for the two is a list as well
-    static bool IsGendered(Type t) => t.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IGenderedItemGetter<>));
+    internal static bool IsGendered(Type t) => t.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IGenderedItemGetter<>));
 
     static void AddLeftOut(object? part, object? whole, string[] path, List<string[]> left)
     {
@@ -251,6 +259,6 @@ public static class FieldCompare
             return "[" + string.Join("; ", e.Cast<object?>().Take(take).Select(x => Dump(x, depth + 1, take))) + "]";
         if (v is string || t.IsPrimitive || t.IsEnum || depth > 3 || t.Namespace?.StartsWith("Mutagen") != true) return v.ToString() ?? "";
         return t.Name.Replace("BinaryOverlay", "") + "{" + string.Join(", ", t.GetProperties().Where(p => p.CanRead && p.GetIndexParameters().Length == 0 && !SkipNested(t, p))
-            .Select(p => p.Name + "=" + Dump(Misread.Get(p, v), depth + 1, take))) + "}";
+            .Select(p => Misread.NameOf(p) + "=" + Dump(Misread.Get(p, v), depth + 1, take))) + "}";
     }
 }

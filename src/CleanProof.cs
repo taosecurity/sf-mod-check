@@ -135,7 +135,7 @@ public static class CleanProof
             var orig = masters.LinkCache.ResolveAll<ICellGetter>(hit.Cell).Select(c => c.EnumerateMajorRecords().FirstOrDefault(x => x.FormKey == rec.FormKey)).FirstOrDefault(x => x != null);
             if (orig == null) return $"{shown} was removed as a near-ITM, but no master version of its cell holds it";
             if ((orig.MajorRecordFlagsRaw & DeletedFlag) != 0) return $"{shown} was removed as a near-ITM, but its master version is deleted";
-            var differ = DiffFields.Differ(rec, orig);
+            var differ = DiffFields.Differ(rec, orig, DeepCompare.DiffWithMaster);
             var other = differ.Where(f => f is not ("Position" or "Rotation")).ToList();
             if (other.Count > 0) return $"{shown} was removed as a near-ITM, but it differs from its master version in {string.Join(", ", other)}";
             if (Placed(rec) is not { } a || Placed(orig) is not { } b) return $"{shown} was removed as a near-ITM, but it isn't a placed reference";
@@ -262,8 +262,8 @@ public static class CleanProof
             bool persistent = (inRec.MajorRecordFlagsRaw & (int)SfModCheck.Clean.PersistentFlag) != 0;
 
             // fields
-            var differ = DiffFields.Differ(outRec, mv.Rec).Where(f => !UndeleteFields.Contains(f) && !ReadRaw.Contains(f)).ToList();
-            if (differ.Count > 0) return $"{shown} was undeleted, but it differs from its version in {mv.Master} in {string.Join(", ", differ)}";
+            var differ = DiffFields.Differ(outRec, mv.Rec, DeepCompare.DiffWithMaster).Where(f => !UndeleteFields.Contains(f) && !ReadRaw.Contains(f)).ToList();
+            if (differ.Count > 0) return $"{shown} was undeleted, but it differs from its version in {mv.Master} in {string.Join(", ", differ.Select(f => Misread.NameOf(outRec.GetType(), f)))}";
             if (Placed(outRec) is not { } o || Placed(mv.Rec) is not { } m) return $"{shown} was undeleted, but it isn't a placed reference";
             if (o.EnableParent is not { } ep || ep.Flags != EnableParent.Flag.SetEnableStateToOppositeOfParent
                 || ep.Reference.FormKey != player)
@@ -465,8 +465,8 @@ public static class CleanProof
             if (orig.GetType() != rec.GetType()) return $"{shown} was removed as an ITM, but its master version is another type";
             if ((rec.MajorRecordFlagsRaw & ~CompressedFlag) != (orig.MajorRecordFlagsRaw & ~CompressedFlag))
                 return $"{shown} was removed as an ITM, but its record flags differ from its master version's ({rec.MajorRecordFlagsRaw:X8} and {orig.MajorRecordFlagsRaw:X8})";
-            var differ = DiffFields.Differ(rec, orig);
-            if (differ.Count > 0) return $"{shown} was removed as an ITM, but it differs from its master version in {string.Join(", ", differ)}";
+            var differ = DiffFields.Differ(rec, orig, DeepCompare.DiffWithMaster);
+            if (differ.Count > 0) return $"{shown} was removed as an ITM, but it differs from its master version in {string.Join(", ", differ.Select(f => Misread.NameOf(rec.GetType(), f)))}";
             compared++;
         }
         Log.Write($"clean: proof diff: {compared} removed ITM(s) re-proved identical to their master version");

@@ -13,6 +13,7 @@
 //   sf-mod-check find <record> [...]             (looks up one record in a load order: FindCommand.cs, 0.16.0; exit 0, 1 or 2)
 //   sf-mod-check overrides [...]                 (records two or more mods hold, by type: OverridesCommand.cs, 0.26.0; exit 0, 1 or 2)
 //   sf-mod-check summary <plugin | archive>    (what one plugin adds and changes: SummaryCommand.cs, 0.26.0; exit 0 or 2)
+//   sf-mod-check spec-check <plugin> <spec>    (a built plugin against the table that described it: SpecCheckCommand.cs, 0.38.1; exit 0, 1 or 2)
 //   sf-mod-check flags <plugin | archive>...   (what a plugin's header holds and which record flags it sets: FlagsCommand.cs, 0.36.1; exit 0, 1 or 2)
 //   sf-mod-check text <plugin | archive>       (the player-facing strings one plugin adds or changes: TextCommand.cs, 0.28.0; exit 0, 1 or 2)
 //   sf-mod-check forbidden-text <input> --words <file>   (words that must not appear in a release: ForbiddenTextCommand.cs, 0.36.1; exit 0, 1 or 2)
@@ -20,6 +21,7 @@
 //   sf-mod-check lines <NPC> [...]               (the dialogue lines one NPC can speak: LinesCommand.cs, 0.21.0; exit 0, 1 or 2)
 //   sf-mod-check scenes <NPC | quest> [...]      (an NPC's or a quest's conversations as a tree, checked: ScenesCommand.cs, 0.24.0; exit 0, 1 or 2)
 //   sf-mod-check voice-lines <plugin> [...]      (a plugin's voiced lines as a voice-tool TSV: VoiceLinesCommand.cs, 0.21.0; exit 0 or 2)
+//   sf-mod-check asset-use <plugin> [...]        (the model and voice files a plugin names, and the mod's files nothing names: AssetUseCommand.cs, 0.38.1; exit 0, 1 or 2)
 //   sf-mod-check ba2 list|extract <archive> ... (lists or extracts a BA2's files: Ba2Command.cs, 0.22.0; exit 0, 1 or 2)
 //   sf-mod-check voice-format <input>... (a report of voice files' formats and lip files: VoiceFormatCommand.cs, 0.23.0; exit 0 or 2)
 //   sf-mod-check edit <plugin> --out <new> ...  (a few safe edits written to a new, proved file: EditCli.cs, 0.25.0; exit 0, 1 or 2)
@@ -90,9 +92,9 @@ int Dispatch(string[] args)
             Console.WriteLine("RESULT: CANNOT CHECK (SFMODCHECK_MIRROR is not a usable folder path)");
             return 2;
         }
-        // every command spells it --quiet, and no option takes a value starting with "--" (OptionReader.TakeValue)
-        DataFolder.Quiet = args.Contains("--quiet");
     }
+    // every command spells it --quiet, and no option takes a value starting with "--" (OptionReader.TakeValue)
+    DataFolder.Quiet = args.Contains("--quiet");
     if (args.Length == 1 && args[0] == "--version")
     {
         Console.WriteLine(Byline);
@@ -162,12 +164,14 @@ int Dispatch(string[] args)
     if (args.Length > 0 && args[0] == "find") return FindCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.16.0
     if (args.Length > 0 && args[0] == "overrides") return OverridesCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.26.0
     if (args.Length > 0 && args[0] == "summary") return SummaryCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.26.0
+    if (args.Length > 0 && args[0] == "spec-check") return SpecCheckCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.38.1
     if (args.Length > 0 && args[0] == "flags") return FlagsCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.36.1
     if (args.Length > 0 && args[0] == "text") return TextCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.28.0
     if (args.Length > 0 && args[0] == "forbidden-text") return ForbiddenTextCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.36.1
     if (args.Length > 0 && args[0] == "lines") return LinesCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.21.0
     if (args.Length > 0 && args[0] == "scenes") return ScenesCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.24.0
     if (args.Length > 0 && args[0] == "voice-lines") return VoiceLinesCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.21.0
+    if (args.Length > 0 && args[0] == "asset-use") return AssetUseCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.38.1
     if (args.Length > 0 && args[0] == "ba2") return Ba2Command.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.22.0
     if (args.Length > 0 && args[0] == "cell") return CellCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.27.0
     if (args.Length > 0 && args[0] == "voice-format") return VoiceFormatCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.23.0

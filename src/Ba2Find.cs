@@ -23,6 +23,7 @@ public static class Ba2Find
         "usage: sf-mod-check ba2 find <pattern> [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]] [--data <Data folder>]\n" +
         "                             [--extra-data <folder>] [--ini <file>]... [--language <xx>] [--archives <folder>] [--max <n>]\n" +
         "                             [--json] [--quiet] [--verbose] [--log <file>]\n" +
+        LoadOrderInput.VortexUsage +
         "  Lists which archives (.ba2) the game loads and which loose folders hold a file, in load order, and marks the\n" +
         "  copy the game uses: a loose file beats every archive, and a later archive beats an earlier one. A loose file\n" +
         "  replaces an archived copy only when an INI's [Archive] section sets bInvalidateOlderFiles=1 and has an empty\n" +
@@ -80,10 +81,72 @@ public static class Ba2Find
     internal sealed record Holder(string Kind, string? Archive, string? Path, string Why, string? Type, bool Loaded, bool Served)
     {
         public bool Winner { get; set; }
+        /// <summary>With a Vortex load order: why this archive may not be the one the game loads; else null.</summary>
+        public string? Doubt { get; init; }
     }
 
     /// <summary>An archive to search, in order: loaded ones first (load order), then the --archives ones.</summary>
-    sealed record Source(string Path, string Type, string Why, bool Loaded);
+    sealed record Source(string Path, string Type, string Why, bool Loaded, string? Doubt = null)
+    {
+        /// <summary>The left-out plugin that would load this archive (WithLeftOut); else null.</summary>
+        public string? LeftOut { get; init; }
+    }
+
+    /// <summary>The load order with the plugins that were left out (it isn't known which staged copy wins) and those skipped
+    /// for want of one of them as a master, each at its own place, so their archives can be told apart from the ones that
+    /// load before them. Null when none was left out.</summary>
+    static List<string>? WithLeftOut(LoadOrderInput input)
+    {
+        if (input.Vortex is not { } vortex || !vortex.LeftOut.Any()) return null;
+        var order = input.Order();
+        var listed = vortex.Plugins.Where(p => p.Enabled).Select(p => p.Name).ToList();
+        // any staged copy will do: only the order is wanted
+        var lo = input.Build(order with { Listed = [.. listed, .. order.Listed.Except(listed, StringComparer.OrdinalIgnoreCase)] });
+        try { return lo.Plugins.Select(p => p.FileName).ToList(); }
+        finally { foreach (var p in lo.Plugins) p.Mod.Dispose(); }
+    }
+
+    /// <summary>With a Vortex load order, an archive that two staged mods hold with different content is searched in the
+    /// winner's copy, or in every copy, each in doubt, when the winner isn't known.</summary>
+    static IEnumerable<Source> Copies(Source s, LoadOrderInput input, StringComparison cmp)
+    {
+        var name = Path.GetFileName(s.Path);
+        string TypeOf(string path)
+        {
+            try { return Ba2Names.Type(path); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { return s.Type; }   // named as unreadable when its names are read
+        }
+        if (input.Vortex?.CopiesOf(name) is not { } two || !two.All.Any(c => c.Path.Equals(s.Path, cmp)))
+            return [s with { Doubt = InData(s.Path, input, cmp) ? input.Vortex?.MayGo(name) : null }];
+        if (two.Winner != null) return [s with { Path = two.Winner, Type = TypeOf(two.Winner) }];
+        return two.All.Select(c => s with { Path = c.Path, Type = TypeOf(c.Path), Why = $"{s.Why}, the copy of mod {c.Mod}", Doubt = NotKnown(name, two) });
+    }
+
+    static bool InData(string path, LoadOrderInput input, StringComparison cmp) =>
+        path.StartsWith(Path.TrimEndingDirectorySeparator(input.DataDir) + Path.DirectorySeparatorChar, cmp);
+
+    static string NotKnown(string file, VortexOrder.Copies two) => $"{two.In(file)}: {two.Why}";
+
+    /// <summary>Marks the copy the game uses. With a Vortex load order nothing is marked when that isn't known, and the
+    /// reason is returned; else null.</summary>
+    static string? MarkWinner(string name, List<Holder> holders, string? wouldWin, LoadOrderInput input, StringComparison cmp)
+    {
+        var win = holders.LastOrDefault(h => h.Kind == "loose");
+        if (win == null)
+        {
+            win = holders.LastOrDefault(h => h.Kind == "archive" && h.Loaded && h.Served);
+            if (win != null && (win.Doubt ?? wouldWin) is { } doubt) return doubt;
+        }
+        else if (input.Vortex?.CopiesOf(name) is { } two && two.All.Any(c => c.Path.Equals(win.Path, cmp)))
+        {
+            // the mods' folders are in one order, which can't always put each file's own winner first
+            win = holders.FirstOrDefault(h => h.Kind == "loose" && two.Winner != null && two.Winner.Equals(h.Path, cmp));
+            if (win == null) return NotKnown(name, two);
+        }
+        else if (InData(win.Path!, input, cmp) && input.Vortex?.MayGo(name) is { } why) return why;
+        if (win != null) win.Winner = true;
+        return null;
+    }
 
     public static int Run(string[] a, string version, string byline)
     {
@@ -229,7 +292,13 @@ public static class Ba2Find
         var index = AssetIndex.Build(plugins, input.AssetDirs, iniFiles, language, names: false);
         var looseReplaces = AssetIndex.LooseFilesReplaceArchives(iniFiles);
         var cmp = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        var sources = index.ArchivesInLoadOrder().Select(x => new Source(x.Path, x.Type, x.Why, true)).ToList();
+        var pathCase = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var loads = new HashSet<string>(index.ArchivesInLoadOrder().Select(x => x.Path), cmp);
+        var withLeftOut = WithLeftOut(input);
+        string? Without(string archive) => loads.Contains(archive) ? null
+            : withLeftOut!.FirstOrDefault(p => Path.GetFileName(archive).StartsWith(Path.GetFileNameWithoutExtension(p) + " - ", StringComparison.OrdinalIgnoreCase));
+        var sources = (withLeftOut == null ? index : AssetIndex.Build(withLeftOut, input.AssetDirs, iniFiles, language, names: false))
+            .ArchivesInLoadOrder().SelectMany(x => Copies(new Source(x.Path, x.Type, x.Why, true) { LeftOut = Without(x.Path) }, input, pathCase)).ToList();
         var unreadable = index.Unreadable.Select(u => (Archive: u.Archive, Why: u.Why)).ToList();
         if (archivesDir != null)
         {
@@ -253,6 +322,7 @@ public static class Ba2Find
         var found = new SortedDictionary<string, List<Holder>>(StringComparer.Ordinal);
         int archivesRead = 0;
         var archivesWithMatch = new HashSet<string>(cmp);
+        var wouldWin = new Dictionary<string, string>(StringComparer.Ordinal);   // a later archive whose plugin was left out has the file
         foreach (var s in sources)
         {
             var name = Path.GetFileName(s.Path);
@@ -264,6 +334,13 @@ public static class Ba2Find
                 Log.Write($"ba2 find: archive {name} could not be read: {e.Message}");
                 continue;
             }
+            if (s.LeftOut != null)
+            {
+                foreach (var n in names.Where(n => Named(n) && (s.Type != "DX10" || n.EndsWith(".dds", StringComparison.Ordinal))))
+                    wouldWin[n] = $"{name} has it too and loads later, but its plugin {s.LeftOut} was left out (see the load-order problem)";
+                Log.Write($"ba2 find: {name}: its plugin {s.LeftOut} was left out");
+                continue;
+            }
             archivesRead++;
             int hits = 0;
             foreach (var n in names.Distinct(StringComparer.Ordinal))
@@ -271,8 +348,9 @@ public static class Ba2Find
                 if (!Named(n)) continue;
                 hits++;
                 bool served = s.Type != "DX10" || n.EndsWith(".dds", StringComparison.Ordinal);
+                if (s.Loaded && served) wouldWin.Remove(n);
                 if (!found.TryGetValue(n, out var list)) found[n] = list = new();
-                list.Add(new Holder("archive", name, null, s.Why, s.Type, s.Loaded, served));
+                list.Add(new Holder("archive", name, null, s.Why, s.Type, s.Loaded, served) { Doubt = s.Doubt });
             }
             if (hits > 0) archivesWithMatch.Add(s.Path);
             Log.Write($"ba2 find: {name} ({s.Type}{(s.Loaded ? "" : ", not loaded")}): {names.Count:N0} names, {hits:N0} matched");
@@ -303,11 +381,9 @@ public static class Ba2Find
             var at = holders.FindIndex(h => !h.Loaded);
             holders.InsertRange(at < 0 ? holders.Count : at, loose);
         }
-        foreach (var holders in found.Values)
-        {
-            var win = holders.LastOrDefault(h => h.Kind == "loose") ?? holders.LastOrDefault(h => h.Kind == "archive" && h.Loaded && h.Served);
-            if (win != null) win.Winner = true;
-        }
+        var notSettled = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (n, holders) in found)
+            if (MarkWinner(n, holders, wouldWin.GetValueOrDefault(n), input, pathCase) is { } open) notSettled[n] = open;
         // a loose copy wins over a loaded archive's copy only with the loose-file INI setting (see the note below)
         int looseOverArchive = found.Values.Count(hs => hs.Any(h => h.Kind == "loose") && hs.Any(h => h.Kind == "archive" && h.Loaded && h.Served));
         var looseNote = looseReplaces || looseOverArchive == 0 ? null
@@ -322,9 +398,11 @@ public static class Ba2Find
         var shown = max == 0 ? found.ToList() : found.Take(max).ToList();
         var total = found.Count;
         resultPrinted = true;
-        var summary = $"{total:N0} file{(total == 1 ? "" : "s")} matched in {archivesWithMatch.Count:N0} of {archivesRead:N0} archive{(archivesRead == 1 ? "" : "s")} and {loosewith.Count:N0} loose folder{(loosewith.Count == 1 ? "" : "s")}";
+        var summary = $"{total:N0} file{(total == 1 ? "" : "s")} matched in {archivesWithMatch.Count:N0} of {archivesRead:N0} archive{(archivesRead == 1 ? "" : "s")} and {loosewith.Count:N0} loose folder{(loosewith.Count == 1 ? "" : "s")}" +
+                      (notSettled.Count == 0 ? "" : $"; {notSettled.Count:N0} not settled (no copy is known to win)");
         if (json)
-            Console.WriteLine(Json(version, pattern, lo.OrderSource, shown, total, archivesRead, index.Skipped, unreadable, looseReplaces, lo));
+            Console.WriteLine(Json(version, pattern, lo.OrderSource, shown, total, archivesRead, index.Skipped, unreadable, looseReplaces, lo,
+                input.Vortex, notSettled));
         else
         {
             if (!quiet)
@@ -333,6 +411,7 @@ public static class Ba2Find
             {
                 Console.WriteLine(SafeText.OneLine(n));
                 for (int k = 0; k < holders.Count; k++) Console.WriteLine($"  {k + 1}. {Line(holders[k])}");
+                if (notSettled.TryGetValue(n, out var open)) Console.WriteLine($"  not settled: {SafeText.OneLine(open)}");
             }
             if (total > shown.Count) Console.WriteLine($"... and {total - shown.Count:N0} more (raise --max to see them; --max 0 lists them all)");
             foreach (var (u, w) in unreadable) Console.WriteLine($"unreadable: {SafeText.OneLine(u)}: {SafeText.OneLine(w)}");
@@ -340,6 +419,7 @@ public static class Ba2Find
             foreach (var l in lo.ProblemLines) Console.WriteLine(l);
             if (looseNote != null) Console.WriteLine(looseNote);
             foreach (var n in consoleNotes) Console.WriteLine(n);
+            foreach (var n in input.Vortex?.Notes ?? []) Console.WriteLine($"note: {SafeText.OneLine(n)}");
             var problems = ProblemSuffix(lo.Problems) + lo.NotReadPart;
             Console.WriteLine(total == 0
                 ? $"RESULT: NOT FOUND (no file matches {SafeText.OneLine(pattern)} in {archivesRead:N0} archive{(archivesRead == 1 ? "" : "s")} and {index.LooseDirs.Count:N0} loose folder{(index.LooseDirs.Count == 1 ? "" : "s")}{problems})"
@@ -496,7 +576,7 @@ public static class Ba2Find
 
     static string Json(string version, string pattern, string source, List<KeyValuePair<string, List<Holder>>> shown, int total, int archivesRead,
                        List<(string Archive, string Why)> skipped, List<(string Archive, string Why)> unreadable, bool looseReplaces,
-                       LoadOrderSetup lo)
+                       LoadOrderSetup lo, VortexOrder? vortex, Dictionary<string, string> notSettled)
     {
         var files = new JsonArray();
         foreach (var (n, holders) in shown)
@@ -514,9 +594,11 @@ public static class Ba2Find
                 o["winner"] = h.Winner;
                 hs.Add(o);
             }
-            files.Add(new JsonObject { ["name"] = n, ["holders"] = hs });
+            var file = new JsonObject { ["name"] = n, ["holders"] = hs };
+            if (vortex?.ModlistFile != null) file["notSettled"] = notSettled.GetValueOrDefault(n);
+            files.Add(file);
         }
-        return new JsonObject
+        var root = new JsonObject
         {
             ["tool"] = "sf-mod-check ba2 find", ["version"] = version, ["pattern"] = pattern, ["loadOrder"] = source,
             ["files"] = files, ["listed"] = shown.Count, ["total"] = total, ["archivesRead"] = archivesRead,
@@ -525,6 +607,12 @@ public static class Ba2Find
             ["unreadable"] = new JsonArray(unreadable.Select(s => (JsonNode)new JsonObject { ["archive"] = s.Archive, ["why"] = s.Why }).ToArray()),
             ["loadOrderProblems"] = new JsonArray(lo.Problems.Select(p => (JsonNode)JsonValue.Create(p)!).ToArray()),
             ["recordsNotRead"] = new JsonArray(lo.NotRead.Select(p => (JsonNode)JsonValue.Create(p)!).ToArray()),
-        }.ToJsonString(Indented);
+        };
+        if (vortex?.ModlistFile != null) root["notSettled"] = notSettled.Count;
+        if (vortex != null)
+        {
+            root["notes"] = new JsonArray(vortex.Notes.Select(n => (JsonNode)JsonValue.Create(SafeText.OneLine(n))!).ToArray());
+        }
+        return root.ToJsonString(Indented);
     }
 }
