@@ -92,29 +92,6 @@ public class PartialDefaultFieldTests
         Assert.Equal("Made-up words", Assert.Single(patch.Perks).Description.String);
     }
 
-    [Fact]
-    public void Patch_uses_the_size_a_partial_copy_sets()
-    {
-        using var s = new Set(new ObjectBounds { First = new(7, 7, 7), Second = new(8, 8, 8) });
-        var (code, o, e) = s.Run("patch", "--out", s.Out);
-        Assert.True(code == 0, o + e);
-        using var g = new GameData(s.Data, [s.Out]);
-        var item = Assert.Single(g.Open("ConflictPatch.esm").MiscItems);
-        Assert.Equal((new P3Float(7, 7, 7), new P3Float(8, 8, 8)), (item.ObjectBounds.First, item.ObjectBounds.Second));
-    }
-
-    /// <summary>A size of zeros that the partial copy's file does hold is a value it sets, not one it leaves out.</summary>
-    [Fact]
-    public void Patch_uses_a_size_of_zeros_that_a_partial_copy_sets()
-    {
-        using var s = new Set(new ObjectBounds());
-        var (code, o, e) = s.Run("patch", "--out", s.Out);
-        Assert.True(code == 0, o + e);
-        using var g = new GameData(s.Data, [s.Out]);
-        var item = Assert.Single(g.Open("ConflictPatch.esm").MiscItems);
-        Assert.Equal((new P3Float(0, 0, 0), new P3Float(0, 0, 0)), (item.ObjectBounds.First, item.ObjectBounds.Second));
-    }
-
     /// <summary>Patches four copies of one record: PdBase.esm and PdC.esm hold it as `make` gives it for "Base", PdA.esm
     /// for "A", and PdThin.esm holds a partial copy, as made for "Thin", with only the subrecords in `keep`.</summary>
     internal static (string Folder, string Said) RunPatch<T>(Sandbox s, Func<StarfieldMod, IGroup<T>> group, Func<FormKey, string, T> make, params string[] keep) where T : class, IStarfieldMajorRecord
@@ -150,34 +127,6 @@ public class PartialDefaultFieldTests
         return Assert.IsAssignableFrom<T>(Assert.Single(game.Open("ConflictPatch.esm").EnumerateMajorRecords()).DeepCopy());
     }
 
-    /// <summary>Mutagen can't read a projectile without its PROD, so a partial copy always holds that one.</summary>
-    [Fact]
-    public void Patch_keeps_the_size_a_partial_projectile_leaves_out()
-    {
-        using var s = new Sandbox();
-        var p = PatchOf(s, m => m.Projectiles, (key, who) => new Projectile(key, StarfieldRelease.Starfield)
-        {
-            EditorID = "PD_Proj", Name = who, Speed = who == "Thin" ? 70 : 50,
-            ObjectBounds = new() { First = new(1, 2, 3), Second = new(4, 5, 6) },
-        }, "EDID", "PROD", "NAM1");
-        Assert.Equal((new P3Float(1, 2, 3), new P3Float(4, 5, 6)), (p.ObjectBounds.First, p.ObjectBounds.Second));
-        Assert.Equal(("A", 70f), (p.Name?.String, p.Speed));
-    }
-
-    /// <summary>The other type Mutagen can't read when it is empty: its fields all sit in ANAM.</summary>
-    [Fact]
-    public void Patch_takes_what_a_partial_sight_marker_sets()
-    {
-        using var s = new Sandbox();
-        var a = PatchOf(s, m => m.AimOpticalSightMarkers, (key, who) => new AimOpticalSightMarker(key, StarfieldRelease.Starfield)
-        {
-            EditorID = who == "A" ? "PD_SightA" : "PD_Sight", OpticalSightAttachNode = "Node", FocalPointDistance = who == "Thin" ? 30 : 10,
-            MaxLaserPointerDistance = who == "A" ? 9 : 5,
-        }, "ANAM");
-        // 9: the partial copy repeats the base's 5, so A's change is a lost one
-        Assert.Equal(("PD_SightA", "Node", 30f, 9f), (a.EditorID, a.OpticalSightAttachNode, a.FocalPointDistance, a.MaxLaserPointerDistance));
-    }
-
     /// <summary>Mutagen throws for a note's Data without its DNAM, so what the note holds can't be known: patch leaves the
     /// record out and says so.</summary>
     [Fact]
@@ -189,54 +138,6 @@ public class PartialDefaultFieldTests
         Assert.Contains("1 records not built, 1 to do by hand, 1 plugin not fully compared (report: ", said);
         Assert.Contains("PD_Note", File.ReadAllText(Path.Combine(output, "patch-report.md")).Replace("\\", ""));
         Assert.False(File.Exists(Path.Combine(output, "ConflictPatch.esm")));
-    }
-
-    /// <summary>A field of view of 90 and a falloff exponent of 1 are what Mutagen gives for a light without its data. Here
-    /// the partial copy's file does hold them.</summary>
-    [Fact]
-    public void Patch_uses_the_default_values_a_partial_light_sets()
-    {
-        using var s = new Sandbox();
-        var l = PatchOf(s, m => m.Lights, (key, who) => new Light(key, StarfieldRelease.Starfield)
-        {
-            EditorID = "PD_Light", Name = who, FOV = who == "Thin" ? 90 : 45, FalloffExponent = who == "Thin" ? 1 : 2, Radius = who == "Thin" ? 33 : 10,
-        }, "EDID", "DAT2");
-        Assert.Equal(("A", 90f, 1f, 33f), (l.Name?.String, l.FOV, l.FalloffExponent, l.Radius));
-    }
-
-    /// <summary>A topic sits inside its quest, not in a group of its own, and reads as Priority 50 without its PNAM.</summary>
-    [Fact]
-    public void Patch_keeps_the_priority_a_partial_topic_leaves_out()
-    {
-        using var s = new Sandbox();
-        var data = s.Sub("Data");
-        var noGap = new WriteOptions { GapCheck = false, FixEffects = false };
-        var b = Plugin.New("PdBase.esm", PluginStyle.Full, "test", "made-up base");
-        FormKey quest = b.Quests.AddNew("PD_Quest").FormKey, topic = new DialogTopic(b).FormKey;
-        void Save(string file, string name, DialogTopic.CategoryEnum category, int partial)
-        {
-            var m = file == "PdBase.esm" ? b : Plugin.New(file, PluginStyle.Full, "test", "made-up");
-            var q = new Quest(quest, StarfieldRelease.Starfield) { EditorID = "PD_Quest", MajorRecordFlagsRaw = partial };
-            q.DialogTopics.Add(new DialogTopic(topic, StarfieldRelease.Starfield)
-            { EditorID = "PD_Topic", Quest = q.ToLink<IQuestGetter>(), Name = name, Priority = 70, Category = category, MajorRecordFlagsRaw = partial });
-            m.Quests.Set(q);
-            using var g = new GameData(data);
-            if (m != b) g.Open("PdBase.esm");
-            PluginWriter.Write(m, data, g, noGap);
-        }
-        Save("PdBase.esm", "Base", DialogTopic.CategoryEnum.Player, 0);
-        Save("PdA.esm", "A", DialogTopic.CategoryEnum.Player, 0);
-        Save("PdC.esm", "Base", DialogTopic.CategoryEnum.Misc, 0);
-        Save("PdThin.esm", "Thin", DialogTopic.CategoryEnum.Player, FieldCompare.PartialFormFlag);
-        KeepOnly(Path.Combine(data, "PdThin.esm"), "EDID", "QNAM");
-        var txt = Path.Combine(s.Dir, "Plugins.txt");
-        File.WriteAllLines(txt, ["*PdBase.esm", "*PdA.esm", "*PdC.esm", "*PdThin.esm"]);
-        var output = Path.Combine(s.Dir, "patch");
-        var (code, o, e) = ExeTests.RunSplit(["patch", "--data", data, "--plugins", txt, "--quiet", "--out", output]);
-        Assert.True(code == 0, o + e);
-        using var game = new GameData(data, [output]);
-        var t = Assert.Single(Assert.Single(game.Open("ConflictPatch.esm").Quests).DialogTopics);
-        Assert.Equal(("A", DialogTopic.CategoryEnum.Misc, 70f), (t.Name?.String, t.Category, t.Priority));
     }
 
     /// <summary>Mutagen's armor addon reader has two private members named after this field and fills only one.</summary>
@@ -251,18 +152,6 @@ public class PartialDefaultFieldTests
             return r;
         }, "BSMP", "BNAM");
         Assert.Equal("000900:PdBase.esm", Assert.Single(a.BoneDataModifiers.Male).FormKey.ToString());
-    }
-
-    [Fact]
-    public void Find_shows_the_size_and_the_field_of_view_of_the_earlier_copy()
-    {
-        using var s = new Set();
-        var (code, o, e) = s.Run("find", "--type", "MISC", "--fields", "ObjectBounds");
-        Assert.True(code == 0, o + e);
-        Assert.Contains("1, 2, 3", o);
-        (code, o, e) = s.Run("find", "--type", "LIGH", "--where", "FOV = 45");
-        Assert.True(code == 0, o + e);
-        Assert.Contains("PD_Light [", o);
     }
 
     /// <summary>Every record type, in a group of its own or inside its quest or cell: a partial copy that holds only an

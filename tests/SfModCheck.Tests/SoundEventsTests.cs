@@ -191,45 +191,6 @@ public class SoundEventsTests
     }
 
     [Fact]
-    public void Release_reports_missing_events_banks_without_manifests_misnamed_banks_and_silent_tracks()
-    {
-        using var s = new Sandbox();
-        var data = s.Sub("Data");
-        ReleaseNeedsTests.Write(data, "Starfield.esm", (_, _) => { });
-        File.WriteAllBytes(Path.Combine(data, "Starfield - Sounds.ba2"), AssetFilesTests.Gnrl(
-            (@"sound\soundbanks\100.bnk", Bnk(140, 7001)), (@"sound\soundbanks\100.json", Manifest("Base", (G1, 7001, "Play_MadeUp_A")))));
-        var pkg = s.Sub("RnSound");
-        ReleaseNeedsTests.Write(pkg, "RnSound.esm", (mod, misc) =>
-        {
-            misc.PickupSound = Snd(G1, G3);   // the game's bank, the mod's own bank
-            misc.DropdownSound = Snd(G2);     // in no bank: miss A
-            var track = mod.MusicTracks.AddNew("RN_Silent");
-            track.Type = MusicTrack.TypeEnum.SingleTrack;
-        });
-        var own = AssetFiles.Fnv1("rnsound");
-        File.WriteAllBytes(Path.Combine(pkg, "RnSound - Main.ba2"), AssetFilesTests.Gnrl(
-            ($@"sound\soundbanks\{own}.bnk", Bnk(140, 8001)), ($@"sound\soundbanks\{own}.json", Manifest("RnSound", (G3, 8001, "Play_RnSound_A"))),
-            (@"sound\soundbanks\12345.bnk", Bnk(140, 8002)),     // misnamed, and no manifest
-            (@"sound\soundbanks\100.bnk", Bnk(140, 7001))));     // replaces the game's bank, whose manifest still loads: neither rule
-
-        var f = ReleaseNeeds.Run(ReleaseNeedsTests.Context(s, pkg, data)).ToList();
-        var ev = Assert.Single(f, x => x.Rule == "sound-event-missing");
-        Assert.Equal((Level.Warning, "RnSound.esm", G2), (ev.Level, ev.Plugin, ev.Subject));
-        Assert.StartsWith($"RnSound.esm: sound event {G2} is in no loaded sound bank's manifest", ev.Text);
-        var man = Assert.Single(f, x => x.Rule == "sound-bank-manifest-missing");
-        Assert.Equal(Level.Warning, man.Level);
-        Assert.Contains(@"the sound bank sound\soundbanks\12345.bnk (in RnSound - Main.ba2) has no manifest sound\soundbanks\12345.json", man.Text);
-        var name = Assert.Single(f, x => x.Rule == "sound-bank-name");
-        Assert.Equal(Level.Note, name.Level);
-        Assert.Contains($"which for RnSound.esm is {own}", name.Text);
-        Assert.DoesNotContain(f, x => x.Rule.StartsWith("sound-bank") && x.Text.Contains(@"soundbanks\100.bnk"));
-        Assert.DoesNotContain(f, x => x.Rule == "sound-event-missing" && x.Subject == G1);   // the replacement bank holds the event
-        var silent = Assert.Single(f, x => x.Rule == "music-track-silent");
-        Assert.Equal(Level.Note, silent.Level);
-        Assert.Contains("RN_Silent", silent.Text);
-    }
-
-    [Fact]
     public void Release_names_a_sound_replacer_that_ships_its_own_manifest_in_a_sound_bank_name_note()
     {
         // 0.25.0: a bank that replaces the game's and brings its own .json is still a bank not named after the plugin

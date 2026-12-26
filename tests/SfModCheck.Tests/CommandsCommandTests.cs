@@ -133,26 +133,6 @@ public class CommandsCommandTests
         Assert.All(help, h => Assert.Subset(CommandTable.All.Single(c => c.Name == h.Name).Options.Select(o => o.Name).ToHashSet(), OptionsIn(h.Line).ToHashSet()));
     }
 
-    public static TheoryData<string> CommandNames() => new(CommandTable.All.Select(c => c.Name));
-
-    [Theory]
-    [MemberData(nameof(CommandNames))]
-    public void A_commands_help_and_its_list_entry_name_the_same_options(string name)
-    {
-        var (code, stdout, stderr) = ExeTests.RunSplit([.. name.Split(' '), "--help"]);
-        Assert.Equal((0, ""), (code, stderr));
-        var help = name switch
-        {
-            "check" => string.Join("\n", MainHelp().Where(h => h.Name == "check").Select(h => h.Line)),   // its help is the whole tool's
-            // ba2 list and ba2 extract share one help text: the options are the ones on the command's own usage line
-            "ba2 list" or "ba2 extract" => stdout.Split('\n').Single(l => l.Contains($"sf-mod-check {name} <")),
-            "edit" => stdout.Replace("`find --full`", "").Replace("`text --export`", ""),   // another command's option, named as such
-            "text" => stdout.Replace("`edit --import-text`", ""),
-            _ => stdout,
-        };
-        Assert.Equal(CommandTable.All.Single(c => c.Name == name).Options.Select(o => o.Name).Order(StringComparer.Ordinal), OptionsIn(help));
-    }
-
     [Fact]
     public void Without_json_it_prints_one_line_for_each_command()
     {

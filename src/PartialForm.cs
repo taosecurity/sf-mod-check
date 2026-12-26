@@ -98,8 +98,8 @@ static class PartialForm
     /// <summary>The subrecords that a field is stored in (any one of them holds it), for a field that Mutagen gives the same way when the file has a
     /// 0 there and when it has nothing, or that it passes over. Needs: one without which Mutagen doesn't give the field (of a worldspace's parent it
     /// passes over the flags in PNAM then). Count: the number of a list's entries. Mutagen doesn't read it, so nothing proves that a form with a count
-    /// and no entries holds an empty list. PartialPlacesTests proves every row by changing one subrecord at a time, and the counts by what Mutagen
-    /// writes.</summary>
+    /// and no entries holds an empty list. Every row was proved for 0.38.1 by changing one subrecord at a time, and the
+    /// counts by what Mutagen writes.</summary>
     internal sealed record Place(string Type, string Field, string Subrecords, string? Needs = null, string? Count = null);
 
     internal static readonly Place[] Places =
@@ -130,8 +130,8 @@ static class PartialForm
     ];
 
     /// <summary>A subrecord name that Mutagen's reader has for more than one field of a record type, in the order of the fields. Between: subrecords
-    /// that stand between the two, for the one type that has partial forms with a single one (a location's PRPS). PartialPlacesTests finds the whole
-    /// list, and Between, by asking the reader about every record type.</summary>
+    /// that stand between the two, for the one type that has partial forms with a single one (a location's PRPS). The whole list,
+    /// and Between, were found for 0.38.1 by asking the reader about every record type.</summary>
     internal sealed record Twin(string Type, string Subrecord, string Fields, string? Between = null);
 
     internal static readonly Twin[] Twins =

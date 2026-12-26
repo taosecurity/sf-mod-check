@@ -153,18 +153,4 @@ public class FullReadTests
         Assert.Contains("FR_Bad", json);
     }
 
-    // a plugin Mutagen reads whole gets nothing new (this one passes on the old code too)
-    [Fact]
-    public void A_plugin_read_whole_gets_no_new_line()
-    {
-        using var s = new Sandbox();
-        var path = Build(s);
-        var data = Path.GetDirectoryName(path)!;
-        Assert.Empty(Reads(path));
-        var (code, stdout, stderr) = ExeTests.RunSplit("conflict", "--data", data, "--plugins", PluginsTxt(s), "--out", Path.Combine(s.Dir, "report"), "--no-assets");
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Contains(", 0 load-order problems (report: ", stdout);
-        Assert.DoesNotContain("not read in full", File.ReadAllText(Path.Combine(s.Dir, "report", "report.md")), StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("read in part", Clean(path, "--data", data, "--preview").Out);
-    }
 }

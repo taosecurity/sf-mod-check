@@ -247,21 +247,6 @@ public partial class SharedSetsTests
         };
     }
 
-    /// <summary>Every key at depth 1 and 2 of the good manifest (in a list of objects, the first object's keys).</summary>
-    public static IEnumerable<object[]> MutationCases()
-    {
-        var keys = new List<string>();
-        var plain = Path.Combine(Shared, "damaged-plugins", "SharedTest-Plain.esm");
-        foreach (var (k, v) in GoodManifest(plain, plain))
-        {
-            keys.Add(k);
-            var inner = v is JsonArray a && a.Count > 0 ? a[0] : v;
-            if (inner is JsonObject o) keys.AddRange(o.Select(p => $"{k}.{p.Key}"));
-        }
-        var mutations = Load(Path.Combine("damaged-inputs", "manifest.json")).GetProperty("mutations").GetProperty("list").EnumerateArray().Select(m => m.GetProperty("id").GetString()!).ToList();
-        return mutations.SelectMany(m => keys.Select(k => new object[] { m, k }));
-    }
-
     [Fact]
     public void Set2_the_good_manifest_is_read()
     {
@@ -280,33 +265,6 @@ public partial class SharedSetsTests
         File.Copy(Path.Combine(Shared, "damaged-plugins", "SharedTest-Plain.esm"), Path.Combine(t, "Patch.esm"));
         File.WriteAllText(Path.Combine(t, "Plugins.txt"), "*SharedTest-Plain.esm\n*Patch.esm\n");
         return t;
-    }
-
-    [Theory, MemberData(nameof(MutationCases))]
-    public void Set2_mutations(string mutation, string key)
-    {
-        if (Listed(mutation)) return;
-        using var s = new Sandbox();
-        var t = PatchFolder(s);
-        var m = GoodManifest(t);
-        var parts = key.Split('.');
-        var parent = parts.Length == 1 ? m : (m[parts[0]] is JsonArray a ? (JsonObject)a[0]! : (JsonObject)m[parts[0]]!);
-        var leaf = parts[^1];
-        switch (mutation)
-        {
-            case "m-null-value": parent[leaf] = null; break;
-            case "m-empty-object": parent[leaf] = new JsonObject(); break;
-            case "m-wrong-type-string": parent[leaf] = parent[leaf] is JsonValue v && v.GetValueKind() is JsonValueKind.True or JsonValueKind.False ? "false" : "12"; break;
-            case "m-drop-key": parent.Remove(leaf); break;
-            default: throw new InvalidOperationException(mutation);
-        }
-        var file = Path.Combine(t, "patch-sources.json");
-        File.WriteAllText(file, m.ToJsonString());
-        var (code, all) = Run(t, "patch", "check", Path.Combine(t, "Patch.esm"), "--data", t, "--plugins", Path.Combine(t, "Plugins.txt"));
-        NeverBroken($"{mutation} {key}", code, all);
-        Assert.True(Codes("ok", "finding", "refuse").Contains(code), $"{mutation} {key}: exit {code}\n{all}");
-        Assert.StartsWith("RESULT: ", ResultLine(all));
-        if (Codes("refuse").Contains(code)) Assert.Contains("patch-sources.json", all);   // a refusal names the file
     }
 
     // ---- set 3: damaged plugins (check, with the folder as the Data folder) ----

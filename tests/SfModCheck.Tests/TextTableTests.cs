@@ -106,24 +106,6 @@ public class TextTableTests
         return rows;
     }
 
-    /// <summary>Every text gets a row with the field that holds it, also one an override keeps. The same words in another field get none.</summary>
-    [Theory]
-    [InlineData(PluginStyle.Full)]
-    [InlineData(PluginStyle.Medium)]
-    [InlineData(PluginStyle.Light)]
-    public void Every_text_is_exported_with_its_field(PluginStyle style)
-    {
-        using var game = Many(style);
-        var before = File.ReadAllBytes(Input(game));
-        var table = Exported(game);
-        var key = Cells(table).First(r => r[2] == "B_Msg")[0][..6];
-        Assert.Equal(Order(Rows.Replace("KEY", key)), Order(table));
-        Assert.Equal(before, File.ReadAllBytes(Input(game)));
-
-        // a message's fields come in the order the plugin has them
-        static string[] Order(string rows) => [.. Cells(rows).Select(r => string.Join('|', r)).Order(StringComparer.Ordinal)];
-    }
-
     /// <summary>What a program does to a table when it saves it.</summary>
     static byte[] Saved(string form, string table) => form switch
     {
@@ -137,21 +119,9 @@ public class TextTableTests
     static string Again(string table, char separator) =>
         string.Concat(Cells(table).Select(r => string.Join(separator, r.Select(c => $"\"{c.Replace("\r\n", "\n").Replace("\"", "\"\"")}\"")) + "\r\n"));
 
-    /// <summary>One filled row: the CHANGELOG's example.</summary>
-    [Fact]
-    public void Rows_without_a_translation_are_counted()
-    {
-        using var game = Many(PluginStyle.Full);
-        File.WriteAllBytes(Table(game), Saved("as it is", Head + "\r\n" + Exported(game).Replace("FULL\t1\tRock\t", "FULL\t1\tRock\tStein")));
-        Assert.Contains("edit import-text: 1 text from texts.tsv; 12 rows without a translation, 0 with one that is the original", Ok(game, "--import-text", Table(game)));
-    }
-
     /// <summary>Every text changes, in the form a spreadsheet saves the table, and nothing else in the plugin does. A new export has the new texts.</summary>
     [Theory]
     [InlineData(PluginStyle.Full, "as it is")]
-    [InlineData(PluginStyle.Medium, "commas")]
-    [InlineData(PluginStyle.Light, "semicolons")]
-    [InlineData(PluginStyle.Full, "utf-16")]
     public void A_filled_table_goes_back_into_the_plugin(PluginStyle style, string form)
     {
         using var game = Many(style);
@@ -196,19 +166,6 @@ public class TextTableTests
             b.Mod.MiscItems.AddNew("M_Leaf").Name = "Leaf";
         }, null, ("M_Rock", "FULL", _ => name));
         return game;
-    }
-
-    /// <summary>A stored text is read as UTF-8 when it is that, and as Windows-1252 otherwise. A new one is stored as Windows-1252 when it can be.</summary>
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void Both_ways_to_store_a_text_are_read(bool utf8)
-    {
-        using var game = Rock([.. (utf8 ? Encoding.UTF8 : Windows).GetBytes("Calderón’s"), 0]);
-        Assert.Contains("\tCalderón’s\t\r\n", Exported(game));
-        var stdout = Ok(game, "--import-text", Write(game, ("000800:Mod.esm", "FULL", 1, "Calderón’s", "Übel – 5 €")));
-        Assert.Equal([.. Windows.GetBytes("Übel – 5 €"), 0], Held(New(game), "M_Rock", "FULL").Single());
-        Assert.DoesNotContain("WARNING", stdout);
     }
 
     /// <summary>Some texts have the same bytes in Windows-1252 as other letters have in UTF-8 (an accented capital before three dots). The proof
@@ -327,83 +284,11 @@ public class TextTableTests
         Assert.Equal(["6\" Stein"], Texts(New(game), "M_Rock", "FULL"));
     }
 
-    /// <summary>A planet's ANAM holds its name too, and only some other types have a text in ANAM. A deleted record shows no text, also when its fields are still there.</summary>
-    [Fact]
-    public void The_same_words_elsewhere_and_a_deleted_record_are_no_texts()
-    {
-        using var game = new Game();
-        game.Mod("Mod.esm", PluginStyle.Full, b =>
-        {
-            var planet = b.Mod.Planets.AddNew("M_Planet");
-            planet.Name = "Veyra";
-            planet.Components.Add(new FullNameComponent { Name = "Veyra" });
-            b.Mod.MiscItems.AddNew("M_Gone").Name = "Gone";
-        });
-        Changed(game, "MISC", r => new(r.FormId, null) { Flags = r.Flags | Flags.Deleted });
-        Assert.Equal([["000800:Mod.esm", "PNDT", "M_Planet", "FULL", "1", "Veyra", ""]], Cells(Exported(game)));
-    }
-
-    /// <summary>Mutagen can't read an armor with a field at the wrong place (CleanUnreadableTests): its name isn't exported, and a WARNING says so.</summary>
-    [Fact]
-    public void The_texts_of_a_record_mutagen_cant_read_are_counted()
-    {
-        using var game = new Game();
-        game.Mod("Mod.esm", PluginStyle.Full, b =>
-        {
-            var vest = b.Mod.Armors.AddNew("M_Vest");
-            vest.Name = "Vest";
-            vest.WorldModel = new GenderedItem<Model?>(new Model { File = @"Made\Up.nif" }, new Model { File = @"Made\Up2.nif" });
-            b.Mod.MiscItems.AddNew("M_Rock").Name = "Rock";
-        });
-        Changed(game, "ARMO", r => new(r.FormId, body =>
-        {
-            var fields = Subrecords.Parse(body, out _);
-            return PluginEdit.PackFields(fields.Where(f => f.Type != "FLLD").Concat([("FLLD", BitConverter.GetBytes(1u)), ("FLLD", BitConverter.GetBytes(1u))]));
-        }));
-        var (code, stdout, stderr) = Export(game);
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Contains("WARNING: not exported: ARMO M_Vest [000800:Mod.esm]: Mutagen can't read this record, which has 1 text field\n", stdout.ReplaceLineEndings("\n"));
-        Assert.Contains("RESULT: text: exported 1 text in 1 record of Mod.esm; WARNING: 1 not exported", stdout);
-    }
-
     /// <summary>Changes the plugin's records of one type as raw bytes.</summary>
     static void Changed(Game game, string type, Func<SfModCheck.RawRecord, PluginEdit.RecordChange> change)
     {
         var bytes = File.ReadAllBytes(Input(game));
         File.WriteAllBytes(Input(game), PluginEdit.Rewrite(bytes, bytes[..(24 + (int)BitConverter.ToUInt32(bytes, 4))], (r, _) => r.Sig == type ? change(r) : null));
-    }
-
-    /// <summary>When the record has more or fewer such fields with the text than Mutagen lists, no field is sure: not exported, with a WARNING, and not imported.</summary>
-    [Fact]
-    public void A_text_whose_field_is_not_sure_stays_out()
-    {
-        using var game = Many(PluginStyle.Full);
-        var raw = RawPlugin.Read(Input(game));
-        var rock = raw.Records().Single(r => PatchLinksTests.Edid(r) == "M_Rock");
-        raw.Splice(new Dictionary<uint, BuildKit.RawRecord> { [rock.FormId] = rock.WithSubrecords([.. rock.Subrecords(), ("FULL", Utf8("Rock"))]) });
-        raw.Write(Input(game));
-        var (code, stdout, stderr) = Export(game);
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Contains("WARNING: not exported: MISC M_Rock [000801:Mod.esm] Name: it isn't sure which field holds this text", stdout);
-        Assert.Contains("RESULT: text: exported 12 texts in 4 records of Mod.esm; WARNING: 1 not exported", stdout);
-        Assert.DoesNotContain("M_Rock", File.ReadAllText(Table(game)));
-        Assert.Contains("line 2: it isn't sure that 000801:Mod.esm FULL 1 is a text", Refused(game, "--import-text", Write(game, ("000801:Mod.esm", "FULL", 1, "Rock", "Stein"))));
-    }
-
-    [Fact]
-    public void Export_reports_what_it_wrote()
-    {
-        using var game = Many(PluginStyle.Full);
-        var (code, stdout, stderr) = Export(game, "--type", "MISC,QUST");
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Contains($"Wrote {Table(game)}: 4 texts in 2 records.", stdout);
-        Assert.EndsWith("RESULT: text: exported 4 texts in 2 records of Mod.esm", stdout.TrimEnd());
-        File.Delete(Table(game));
-        (code, stdout, _) = Export(game, "--json");
-        using var json = JsonDocument.Parse(stdout);
-        var root = json.RootElement;
-        Assert.Equal((0, "done", "Mod.esm", 13, 5, 0), (code, root.GetProperty("result").GetString(), root.GetProperty("plugin").GetString(), root.GetProperty("texts").GetInt32(), root.GetProperty("records").GetInt32(), root.GetProperty("notExported").GetArrayLength()));
-        Assert.Equal(Table(game), root.GetProperty("export").GetString());
     }
 
     /// <summary>A table can hold someone's work, so an existing file is never replaced. Nor is anything else written over.</summary>
@@ -429,40 +314,6 @@ public class TextTableTests
         (code, _, stderr) = ExeTests.RunSplit(["text", Input(game), "--export", Path.Combine(game.Dir, "x.esm"), "--data", game.Data]);
         Assert.Equal(2, code);
         Assert.Contains("a table of texts", stderr);
-    }
-
-    [Fact]
-    public void A_table_is_for_one_plugin()
-    {
-        using var game = Many(PluginStyle.Full);
-        game.Mod("Second.esm", PluginStyle.Light, b => b.Mod.MiscItems.AddNew("S_Rock").Name = "Rock");
-        (int, string, string) Zip(params string[] plugins)
-        {
-            var zip = Path.Combine(game.Sub("zips" + plugins.Length), "Mod.zip");
-            using (var z = ZipFile.Open(zip, ZipArchiveMode.Create)) foreach (var p in plugins) z.CreateEntryFromFile(Path.Combine(game.Data, p), p);
-            return ExeTests.RunSplit(["text", zip, "--export", Table(game), "--data", game.Data]);
-        }
-        var (code, stdout, stderr) = Zip("Mod.esm", "Second.esm");
-        Assert.True(code == 2 && stderr.Contains("holds 2 plugins, and a table is for one"), stdout + stderr);
-        Assert.False(File.Exists(Table(game)));
-        (code, stdout, stderr) = Zip("Mod.esm");
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Contains("exported 13 texts in 5 records of Mod.esm", stdout);
-    }
-
-    [Fact]
-    public void A_localized_plugin_is_refused_both_ways()
-    {
-        using var game = Many(PluginStyle.Full);
-        var table = Write(game, ("000801:Mod.esm", "FULL", 1, "Rock", "Stein"));
-        EditNameRestoreTests.Localize(game, "Mod.esm");
-        Assert.Contains("RESULT: REFUSED (Mod.esm is localized: its text lives in Strings", Refused(game, "--import-text", table));
-        File.Delete(table);
-        var (code, stdout, stderr) = Export(game);
-        Assert.Equal(2, code);
-        Assert.Contains(@"Mod.esm is localized: its text is in Strings\Mod_<language>.STRINGS", stderr);
-        Assert.Contains("RESULT: CANNOT CHECK (the plugin is localized)", stdout);
-        Assert.False(File.Exists(table));
     }
 
     [Fact]

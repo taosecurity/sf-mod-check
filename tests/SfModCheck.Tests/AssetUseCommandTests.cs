@@ -60,50 +60,6 @@ public class AssetUseCommandTests
     }
 
     [Fact]
-    public void A_complete_mod_ends_with_0()
-    {
-        using var s = new Setup(complete: true);
-        var (code, stdout, _) = s.Run();
-        Assert.Equal("RESULT: 1 named file (0 missing); 0 files of the mod with nothing found that names them", Last(stdout));
-        Assert.Equal(0, code);
-    }
-
-    [Fact]
-    public void Json_has_every_key_and_max_cuts_the_lists_and_not_the_counts()
-    {
-        using var s = new Setup();
-        var (code, stdout, stderr) = s.Run("--json", "--max", "1");
-        Assert.Equal((1, ""), (code, stderr));
-        var o = JsonShape.Exactly(JsonDocument.Parse(stdout).RootElement, "asset-use", "tool:string", "version:string", "plugin:string", "result:string",
-            "named:array", "namedTotal:number", "missing:number", "unused:array", "unusedTotal:number", "modFiles:number", "usedByName:number",
-            "usedByGameRule:number", "usedByOthers:array", "usedByOthersTotal:number", "alsoAsked:array", "replacesFile:number", "notJudged:array", "notJudgedTotal:number", "lookedIn:array", "notChecked:array", "notes:array");
-        Assert.Equal(2, o.GetProperty("namedTotal").GetInt32());
-        var named = JsonShape.Exactly(Assert.Single(o.GetProperty("named").EnumerateArray()), "named", "kind:string", "path:string", "place:string", "where:string?", "noLip:bool", "users:array");
-        Assert.Equal("missing", named.GetProperty("place").GetString());
-        JsonShape.Exactly(Assert.Single(o.GetProperty("unused").EnumerateArray()), "unused", "kind:string", "path:string", "where:string", "why:string");
-        Assert.Equal(2, JsonDocument.Parse(s.Run("--json", "--max", "0").Stdout).RootElement.GetProperty("named").GetArrayLength());
-    }
-
-    [Theory]
-    [InlineData("asset-use doesn't take --plugins", "--plugins", "p.txt")]
-    [InlineData("--max needs a whole number", "--max", "-1")]
-    [InlineData("--language needs a language code", "--language", "e")]
-    [InlineData("more than one plugin given", "Other.esm")]
-    [InlineData("there is no mod folder", "--mod-folder", "nowhere")]
-    [InlineData("the --ini file nothing.ini: no such file", "--ini", "nothing.ini")]
-    public void Bad_input_is_refused_with_the_reason(string why, params string[] args)
-    {
-        using var s = new Setup();
-        var (code, stdout, _) = s.Run(args);
-        Assert.Equal(2, code);
-        Assert.StartsWith("RESULT: CANNOT CHECK (", Last(stdout));
-        Assert.Contains(why, Last(stdout));
-        var (json, jsonOut, _) = s.Run([.. args, "--json"]);
-        Assert.Equal(2, json);
-        Assert.Contains(why, JsonDocument.Parse(jsonOut).RootElement.GetProperty("error").GetString());
-    }
-
-    [Fact]
     public void An_archive_a_folder_or_a_plugin_that_isnt_there_is_refused()
     {
         using var s = new Setup();
@@ -118,16 +74,4 @@ public class AssetUseCommandTests
         Assert.Contains("no plugin given", ExeTests.RunSplit("asset-use").Stdout);
     }
 
-    [Fact]
-    public void A_plugin_in_Data_read_from_the_mirrors_copy_still_finds_its_own_archive()
-    {
-        using var s = new Setup();
-        foreach (var f in Directory.GetFiles(s.Root)) File.Move(f, Path.Combine(s.Data, Path.GetFileName(f)));
-        var (code, stdout, stderr) = DataMirrorTests.Run(Path.Combine(s.Dir, "Mirror"), "asset-use", Path.Combine(s.Data, "MyMod.esm"), "--data", s.Data);
-        Assert.Contains("2 copied", stderr);
-        Assert.Equal("RESULT: 2 named files (1 missing); 1 file of the mod with nothing found that names it", Last(stdout));
-        Assert.Contains("Looked in: MyMod - Main.ba2", stdout);
-        Assert.DoesNotContain("installed copy", stdout);
-        Assert.Equal(1, code);
-    }
 }

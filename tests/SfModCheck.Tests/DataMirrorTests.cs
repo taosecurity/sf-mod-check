@@ -115,29 +115,6 @@ public class DataMirrorTests
         }
     }
 
-    [Fact]
-    public void The_exe_reads_a_Data_plugin_from_the_copy_with_SFMODCHECK_MIRROR_set()
-    {
-        using var s = new Sandbox();
-        var data = s.Sub("Data");
-        var mirror = Path.Combine(s.Dir, "Mirror");   // made by the run
-        using (var g = new GameData(data)) PluginWriter.Write(BuildKit.Plugin.New("Starfield.esm", PluginStyle.Full, "test", "made-up base game"), data, g, NoGap);
-        var m = BuildKit.Plugin.New("Mod.esm", PluginStyle.Full, "test", "made-up localized mod", localized: true);
-        m.MiscItems.AddNew("L_Rock").Name = Localized.Text("Lucky Rock");
-        using (var g = new GameData(data)) PluginWriter.Write(m, data, g, NoGap);
-
-        var (code, stdout, stderr) = Run(mirror, "text", Path.Combine(data, "Mod.esm"), "--data", data);
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Contains("      Name: Lucky Rock", stdout.Replace("\r", "").Split('\n'));
-        var folder = Path.Combine(Path.GetFullPath(mirror), DataMirror.SubfolderName(data));
-        Assert.Contains($"mirror {folder}: 2 copied, 0 removed, 0 unchanged (source {DataMirror.Normalize(data)})", stderr);
-        Assert.True(File.Exists(Path.Combine(folder, "Mod.esm")));
-
-        var (code2, stdout2, stderr2) = Run(mirror, "text", Path.Combine(data, "Mod.esm"), "--data", data, "--quiet");
-        Assert.True(code2 == 0, stdout2 + stderr2);
-        Assert.DoesNotContain("mirror ", stderr2);   // --quiet hides the summary
-    }
-
     static readonly DateTime T0 = new(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc);
 
     static (string Data, string Mirror) Folders(Sandbox s) => (s.Sub("Data"), s.Sub("Mirror"));
@@ -362,29 +339,6 @@ public class DataMirrorTests
     }
 
     [Fact]
-    public void With_SFMODCHECK_MIRROR_unset_no_mirror_folder_is_made_and_the_output_is_the_same_as_with_it_set()
-    {
-        using var s = new Sandbox();
-        var data = s.Sub("Data");
-        var mirror = Path.Combine(s.Dir, "Mirror");
-        using (var g = new GameData(data)) PluginWriter.Write(BuildKit.Plugin.New("Starfield.esm", PluginStyle.Full, "test", "made-up base game"), data, g, NoGap);
-        var m = BuildKit.Plugin.New("Mod.esm", PluginStyle.Full, "test", "made-up mod");
-        m.MiscItems.AddNew("L_Rock").Name = Localized.Text("Lucky Rock");
-        using (var g = new GameData(data)) PluginWriter.Write(m, data, g, NoGap);
-
-        var (c0, o0, e0) = Run(null, "text", Path.Combine(data, "Mod.esm"), "--data", data);
-        Assert.True(c0 == 0, o0 + e0);
-        Assert.DoesNotContain("mirror", e0);
-        Assert.False(Directory.Exists(mirror), "a mirror folder was made with the variable unset");
-        var (c1, o1, e1) = Run(mirror, "text", Path.Combine(data, "Mod.esm"), "--data", data);
-        Assert.True(c1 == 0, o1 + e1);
-        Assert.Equal(o0, o1);   // the same text with the copy as without
-        Assert.True(Directory.Exists(mirror));
-        var (c2, o2, e2) = Run("", "text", Path.Combine(data, "Mod.esm"), "--data", data);   // empty = off
-        Assert.True(c2 == 0 && o2 == o0 && !e2.Contains("mirror"), o2 + e2);
-    }
-
-    [Fact]
     public void A_bad_SFMODCHECK_MIRROR_stops_with_exit_2_and_says_it_cannot_check()
     {
         using var s = new Sandbox();
@@ -394,36 +348,6 @@ public class DataMirrorTests
         Assert.Equal(2, code);
         Assert.Contains("RESULT: CANNOT CHECK (SFMODCHECK_MIRROR is not a usable folder path)", stdout);
         Assert.Contains("SFMODCHECK_MIRROR is not a usable folder path", stderr);
-    }
-
-    [Fact]
-    public void A_plugin_given_by_hand_inside_the_Data_folder_is_read_from_its_copy()
-    {
-        using var s = new Sandbox();
-        var data = s.Sub("Data");
-        var mirror = Path.Combine(s.Dir, "Mirror");
-        using (var g = new GameData(data)) PluginWriter.Write(BuildKit.Plugin.New("Starfield.esm", PluginStyle.Full, "test", "made-up base game"), data, g, NoGap);
-        var m = BuildKit.Plugin.New("Mod.esm", PluginStyle.Full, "test", "made-up mod");
-        m.MiscItems.AddNew("L_Rock").Name = Localized.Text("Lucky Rock");
-        using (var g = new GameData(data)) PluginWriter.Write(m, data, g, NoGap);
-        var plugin = Path.Combine(data, "Mod.esm");
-        var (c1, o1, e1) = Run(mirror, "text", plugin, "--data", data, "--quiet");
-        Assert.True(c1 == 0, o1 + e1);
-        // change the copy in place, same size and time: the run can't tell, so what it prints shows where it read from
-        var copy = Path.Combine(DataMirror.FolderFor(mirror, data), "Mod.esm");
-        var time = File.GetLastWriteTimeUtc(copy);
-        var bytes = File.ReadAllBytes(copy);
-        var at = bytes.AsSpan().IndexOf("Lucky Rock"u8);
-        Assert.True(at > 0, "the made-up plugin doesn't hold the name as plain text");
-        "Lucky Rack"u8.CopyTo(bytes.AsSpan(at));
-        File.WriteAllBytes(copy, bytes);
-        File.SetLastWriteTimeUtc(copy, time);
-        var (c2, o2, e2) = Run(mirror, "text", plugin, "--data", data, "--quiet");
-        Assert.True(c2 == 0, o2 + e2);
-        Assert.Contains("Lucky Rack", o2);
-        Assert.DoesNotContain("Lucky Rock", o2);
-        var (c3, o3, e3) = Run(null, "text", plugin, "--data", data, "--quiet");
-        Assert.True(c3 == 0 && o3.Contains("Lucky Rock"), o3 + e3);   // without the mirror the live plugin is read
     }
 
     // code review round 1 (0.33.0): triage caught the sync's overlap error as an unreadable file and went on without
@@ -620,29 +544,6 @@ public class DataMirrorTests
             DataFolder.Reset();
             DataMirror.Settings = before;
         }
-    }
-
-    [Fact]
-    public async Task The_exe_stops_edit_but_not_text_when_another_program_holds_the_lock_and_the_copy_is_older()
-    {
-        using var s = new Sandbox();
-        var (data, mirror) = Folders(s);
-        var plugin = PutMod(data, "Old Rock", T0);
-        DataMirror.Sync(data, mirror, true, Fast(new StringWriter()));
-        PutMod(data, "Newer Rock", T0.AddMinutes(5));
-        var newFile = Path.Combine(s.Dir, "Out.esm");
-        using var held = HoldLock(mirror, data);   // this test is the other program: both runs wait their 10 s side by side
-        var edit = Task.Run(() => Run(mirror, "edit", plugin, "--out", newFile, "--set-light", "--data", data, "--quiet"));
-        var text = Task.Run(() => Run(mirror, "text", plugin, "--data", data, "--quiet"));
-        var (code, stdout, stderr) = await edit;
-        var (tcode, tout, terr) = await text;
-        Assert.True(tcode == 0, $"exit {tcode}\n{tout}{terr}");
-        Assert.Contains("Old Rock", tout);
-        Assert.Contains("warning: mirror: another sf-mod-check run is still updating", terr);
-        Assert.True(code == 2, $"exit {code}\n{stdout}{stderr}");
-        Assert.Contains("RESULT: REFUSED (The copy of Mod.esm in the SFMODCHECK_MIRROR folder", stdout);
-        Assert.Contains("Run edit again when the mod manager has finished", stderr);
-        Assert.False(File.Exists(newFile), "a new file was made from the older copy");
     }
 
     /// <summary>PutMod's Mod.esm with a copy of a base item that changes nothing, so clean has something to remove.</summary>

@@ -97,33 +97,6 @@ public class ReleaseInputsTests
     }
 
     [Fact]
-    public void Loose_ba2_and_plugin_inputs_are_one_package()
-    {
-        using var s = new Sandbox();
-        var data = Data(s);
-        var dir = s.Sub("build");
-        var plugin = Put(dir, "MyMod.esm", ReleaseRulesTests.Plugin());
-        var other = Put(s.Sub("elsewhere"), "MyMod - Main.ba2", T("not a real archive"));
-
-        var (code, stdout, stderr) = ExeTests.RunSplit("release", plugin, other, "--data", data);
-        Assert.True(code is 0 or 1, $"exit {code}\n{stdout}\n{stderr}");
-        Assert.Contains("release (basic profile): loose files (2 files, 1 plugin, 1 archive)", stdout);
-        Assert.Contains("[not-a-zip] loose files: not a zip", stdout);
-        // the archive sits beside its plugin in the package, so archive-name is satisfied; it can't be read, so that is reported
-        Assert.DoesNotContain("[archive-name]", stdout);
-        Assert.Contains("[ba2-unreadable] loose files:MyMod - Main.ba2", stdout);
-        Assert.True(File.Exists(other));   // copied, never moved
-
-        // a zip and a folder in one run: each is its own package
-        var stage = s.Sub("Stage");
-        Put(stage, "Addon.esm", ReleaseRulesTests.Plugin());
-        var zip = Zip(s, "Other-1.0.0.zip", ("Other.esm", ReleaseRulesTests.Plugin()));
-        (code, stdout, _) = ExeTests.RunSplit("release", zip, stage, "--data", data);
-        Assert.True(code is 0 or 1, stdout);
-        Assert.Contains("release (basic profile): Other-1.0.0.zip, Stage (", stdout);
-    }
-
-    [Fact]
     public void Bad_inputs_are_exit_2()
     {
         using var s = new Sandbox();

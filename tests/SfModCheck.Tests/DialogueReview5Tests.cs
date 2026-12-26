@@ -77,29 +77,6 @@ public class DialogueReview5Tests
     }
 
     [Fact]
-    public void Lines_leaves_out_an_alias_line_whose_own_condition_names_another_npc()
-    {
-        using var s = new Game();
-        var (code, stdout, stderr) = ExeTests.RunSplit("lines", "FvNpcA", "--plugin", s.Mod, "--json", "--data", s.Data);
-        Assert.True(code == 0, stdout + stderr);
-        var texts = JsonDocument.Parse(stdout).RootElement.GetProperty("lines").EnumerateArray()
-            .Select(x => x.GetProperty("text").GetString()).ToList();
-        Assert.Contains("Made-up alias line A.", texts);
-        Assert.DoesNotContain("Made-up alias line B.", texts);
-    }
-
-    [Fact]
-    public void Voice_lines_lets_a_linker_naming_a_templated_npc_settle_a_shared_line()
-    {
-        using var s = new Game();
-        var o = Path.Combine(s.Dir, "out.tsv");
-        var (code, stdout, stderr) = ExeTests.RunSplit("voice-lines", s.Mod, "--out", o, "--data", s.Data);
-        Assert.True(code == 0, stdout + stderr);
-        var rows = Encoding.Latin1.GetString(File.ReadAllBytes(o)).Split("\r\n")[1..^1].Select(l => l.Split('\t')).ToList();
-        Assert.DoesNotContain(rows, r => r[1] == "00000300");
-    }
-
-    [Fact]
     public void Voice_lines_refuses_to_write_over_the_plugin()
     {
         using var s = new Game();

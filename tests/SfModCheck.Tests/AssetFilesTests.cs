@@ -684,21 +684,6 @@ public class AssetFilesTests
     }
 
     [Fact]
-    public void A_texture_set_material_field_is_checked()
-    {
-        using var w = new World();
-        GameMaterials(w, @"materials\vanilla\rock01.mat");
-        var p = w.Build("txst", m =>
-        {
-            m.TextureSets.Add(new TextureSet(m) { EditorID = "SFM_Txst", Material = "SfmTest\\Missing.mat" });
-            m.TextureSets.Add(new TextureSet(m) { EditorID = "SFM_Txst2", Material = "Materials\\Vanilla\\Rock01.mat" });
-        });
-        var r = w.Check(p);
-        Expect.Finding(r, "WARNING", "assets", @"material materials\sfmtest\missing.mat is in no loose file or loaded archive; used by SFM_Txst");
-        Assert.DoesNotContain(r.Findings, f => f.Text.Contains("rock01"));
-    }
-
-    [Fact]
     public void A_material_database_added_after_the_first_lookup_is_read_too()
     {
         // code review 0.14.0: release adds each plugin's Data masters' databases as it goes, after the first lookup

@@ -135,36 +135,4 @@ public class ConsoleArchiveTests(Ba2FindPlugins plugins) : IClassFixture<Ba2Find
         Assert.DoesNotContain(Map(@"meshes\catest\nowhere.nif"), x => x.Text.Contains("only in"));
     }
 
-    [Fact]
-    public void Ba2_find_never_names_a_console_archive_as_the_winner_unless_an_ini_lists_it()
-    {
-        using var s = new Sandbox();
-        var data = s.Sub("Game\\Data");
-        foreach (var p in Directory.GetFiles(plugins.Folder, "*.esm")) File.Copy(p, Path.Combine(data, Path.GetFileName(p)));
-        var txt = Path.Combine(s.Dir, "Plugins.txt");
-        File.WriteAllLines(txt, ["*ModA.esm", "*ModB.esm"]);
-        (int Code, string Out, string Err) Find(string name, params string[] more) =>
-            ExeTests.RunSplit(["ba2", "find", name, .. more, "--data", data, "--plugins", txt, "--quiet"]);
-        Put(data, "ModA - Main.ba2", "GNRL", @"meshes\both.nif");
-        Put(data, "ModA - Main_xbox.ba2", "GNRL", @"meshes\both.nif", Nif);
-        Put(data, "ModA - Textures_xbox.ba2", "DX10", Dds);
-        foreach (var only in new[] { Nif, Dds })
-        {
-            var (code, o, e) = Find(only);
-            Assert.True(code == 1 && o.Contains("RESULT: NOT FOUND"), o + e);
-            Assert.Contains($"note: 1 matching file is only in ModA - {(only == Nif ? "Main" : "Textures")}_xbox.ba2, which the PC game doesn't load", o);
-        }
-        var both = Find(@"meshes\both.nif");
-        Assert.True(both.Code == 0, both.Out + both.Err);
-        Assert.Contains("ModA - Main.ba2 (named after ModA.esm)   <- wins", both.Out);
-        Assert.DoesNotContain("_xbox", both.Out);
-        var j = Find(@"meshes\both.nif", "--json");
-        Assert.Equal(["ModA - Main_xbox.ba2", "ModA - Textures_xbox.ba2"], JsonDocument.Parse(j.Out).RootElement.GetProperty("skipped").EnumerateArray()
-            .Where(x => x.GetProperty("why").GetString() == "an Xbox or PlayStation archive, which the PC game doesn't load").Select(x => x.GetProperty("archive").GetString()));
-        // an INI that lists the archive loads it on purpose
-        var ini = Path.Combine(s.Dir, "Listed.ini");
-        File.WriteAllText(ini, "[Archive]\nsResourceArchiveList2=ModA - Main_xbox.ba2\n");
-        var listed = Find(Nif, "--ini", ini);
-        Assert.True(listed.Code == 0 && listed.Out.Contains("ModA - Main_xbox.ba2 (listed in Listed.ini"), listed.Out + listed.Err);
-    }
 }

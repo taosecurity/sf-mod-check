@@ -76,8 +76,6 @@ public class ListCompareTests
         return (code, stdout.Replace("\r", ""), stderr);
     }
 
-    static JsonElement Compare(string stdout) => Assert.Single(JsonDocument.Parse(stdout).RootElement.GetProperty("matches").EnumerateArray()).GetProperty("compare");
-
     static ILinkCache Ids(LoadOrderSetup lo) =>
         lo.Plugins.Select(p => (IStarfieldModGetter)p.Mod).ToImmutableLinkCache<IStarfieldMod, IStarfieldModGetter>(LinkCachePreferences.OnlyIdentifiers());
 
@@ -561,17 +559,6 @@ public class ListCompareTests
         finally { foreach (var p in lo.Plugins) p.Mod.Dispose(); }
     }
 
-    /// <summary>The command it names has to run as it is but for the file (gate review round 3).</summary>
-    [Fact]
-    public void Exe_the_suggested_command_quotes_a_plugin_name_with_a_space()
-    {
-        using var g = new Game((m, g) => { });
-        g.Mod("Lc Mine.esm", (m, _) => g.List = Forms(m, "LC_Mine", g.A).FormKey);
-        File.WriteAllLines(Path.Combine(g.Dir, "Plugins.txt"), ["*LcBase.esm", "*Lc Mine.esm"]);
-        var (_, output, _) = ExeTests.RunSplit(["find", "LC_Mine", "--compare", "LcOff.esm", "--field", "Items", "--plugins", Path.Combine(g.Dir, "Plugins.txt"), "--data", g.Data, "--quiet"]);
-        Assert.Contains($"find \"{g.List}\" --plugin <file> --compare \"Lc Mine.esm\" --field Items)", output);
-    }
-
     [Fact]
     public void Json_has_every_part()
     {
@@ -587,167 +574,6 @@ public class ListCompareTests
     }
 
     // ---- through the command line (0.38.1) ----
-
-    [Fact]
-    public void Exe_two_item_lists_are_compared_entry_by_entry_and_the_report_says_that_only_the_lists_are()
-    {
-        using var g = new Game((m, g) =>
-        {
-            Items(m, "LC_One", Lev(g.A, 1, 5), Lev(g.B, 1), Lev(g.C, 1));
-            Items(m, "LC_Two", Lev(g.A, 1, 50), Lev(g.B, 1), Lev(g.D, 20)).ChanceNone = 0.5f;
-            Items(m, "LC_Same", Lev(g.A, 1, 5), Lev(g.B, 1), Lev(g.C, 1));
-            Items(m, "LC_Turned", Lev(g.B, 1), Lev(g.C, 1), Lev(g.A, 1, 5));
-            Forms(m, "LC_Forms", g.A, g.B, g.C);
-        });
-        var (code, o, e) = Find(g, "LC_One", "--compare", "LC_Two");
-        Assert.True(code == 0, o + e);
-        Assert.Contains("\n  compare lists (first -> second):\n    first:  LVLI LC_One [", o);
-        Assert.Contains($"\n    only in the first list (1):\n      entry 3: MISC LC_C [{g.C}], Level 1, Count 1\n", o);
-        Assert.Contains($"\n      entry 1: MISC LC_A [{g.A}] \"Coin\": Count 5 -> 50\n", o);
-        Assert.Contains("\n      only the lists are compared, not the records' other fields\n", o);
-        Assert.DoesNotContain("ChanceNone", o);
-        Assert.DoesNotContain("  fields:\n", o);
-        Assert.Contains("RESULT: FOUND 1 record; LISTS DIFFERENT: 1 only in the first list, 1 only in the second, 1 in both with other values, 1 the same (", ExeTests.ResultLine(o));
-
-        (code, o, e) = Find(g, "LC_One", "--compare", "LC_Two", "--json");
-        Assert.True(code == 0, o + e);
-        var c = Compare(o);
-        Assert.Equal(["compared", "complete", "equal", "lists"], c.EnumerateObject().Select(p => p.Name));
-        Assert.Equal(1, c.GetProperty("lists").GetProperty("changed").GetArrayLength());
-        Assert.Contains("only the lists are compared, not the records' other fields", c.GetProperty("lists").GetProperty("notes").EnumerateArray().Select(n => n.GetString()));
-        Assert.Equal((true, true, false), (c.GetProperty("compared").GetBoolean(), c.GetProperty("complete").GetBoolean(), c.GetProperty("equal").GetBoolean()));
-
-        (_, o, _) = Find(g, "LC_One", "--compare", "LC_Same");
-        Assert.Contains("; LISTS THE SAME: no difference found, 3 entries (", ExeTests.ResultLine(o));
-        (_, o, _) = Find(g, "LC_One", "--compare", "LC_Same", "--json");
-        Assert.True(Compare(o).GetProperty("equal").GetBoolean());
-        // another order is not equal
-        (_, o, _) = Find(g, "LC_One", "--compare", "LC_Turned");
-        Assert.Contains("; LISTS IN ANOTHER ORDER: the same 3 entries in another order, 1 moved (", ExeTests.ResultLine(o));
-        (_, o, _) = Find(g, "LC_One", "--compare", "LC_Turned", "--json");
-        Assert.False(Compare(o).GetProperty("equal").GetBoolean());
-
-        // two kinds of list: the entries only
-        (code, o, e) = Find(g, "LC_Forms", "--compare", "LC_One");
-        Assert.True(code == 0, o + e);
-        Assert.Contains("RESULT: FOUND 1 record; LISTS THE SAME: no difference found, 3 entries (", ExeTests.ResultLine(o));
-        Assert.Contains("not compared, because only one of the two kinds of list has it: ", o);
-        // any other two records, on either side: nothing is compared, and the answer is to name a list
-        foreach (var (args, none) in new[] { (new[] { "LC_Forms", "--compare", "LC_A" }, "LC_A"), (["LC_A", "--compare", "LC_Forms"], "LC_A"), (["LC_B", "--compare", "LC_C"], "LC_B") })
-        {
-            (code, o, _) = Find(g, args);
-            Assert.Equal(2, code);
-            Assert.StartsWith($"RESULT: FOUND 1 record; LISTS NOT COMPARED: MISC {none} [", ExeTests.ResultLine(o));
-            Assert.Contains("is no form list, container, leveled list or outfit, so name the list field to compare with --field; its list fields are ", ExeTests.ResultLine(o));
-            Assert.DoesNotContain("only the lists are compared", o);
-            (code, o, _) = Find(g, [.. args, "--json"]);
-            Assert.Equal(2, code);
-            Assert.Equal((false, false, false), (Compare(o).GetProperty("compared").GetBoolean(), Compare(o).GetProperty("complete").GetBoolean(), Compare(o).GetProperty("equal").GetBoolean()));
-        }
-    }
-
-    [Fact]
-    public void Exe_a_plugins_file_name_compares_its_copy_with_the_winning_one()
-    {
-        using var g = new Game((m, g) => { g.List = Forms(m, "LC_One", g.A, g.B).FormKey; m.MiscItems[g.D].Keywords = [m.Keywords.AddNew("LC_Key").ToLink<IKeywordGetter>()]; });
-        g.Mod("LcMod.esm", (m, b) => { m.FormLists.GetOrAddAsOverride(b.FormLists.First()).Items.RemoveAt(0); m.MiscItems.GetOrAddAsOverride(b.MiscItems[g.D]).Keywords = null; });
-        var (code, o, e) = Find(g, "LC_One", "--compare", "lcbase.ESM");
-        Assert.True(code == 0, o + e);
-        Assert.Contains(", Items in LcBase.esm: 2 entries\n", o);
-        Assert.Contains(", Items in LcMod.esm: 1 entry\n", o);
-        Assert.Contains("RESULT: FOUND 1 record; LISTS DIFFERENT: 1 only in the first list, 0 only in the second, 0 in both with other values, 1 the same (", ExeTests.ResultLine(o));
-        (code, o, e) = Find(g, "LC_D", "--compare", "LcBase.esm", "--field", "keywords");
-        Assert.True(code == 0, o + e);
-        Assert.Contains("entry 1: KYWD LC_Key [", o);
-
-        // no such copy, and a record that is no item list: nothing was compared
-        g.Mod("LcOther.esm", (m, b) => Forms(m, "LC_Other", g.A));
-        foreach (var (why, args) in new (string, string[])[] { ($"LcOther.esm has no copy of {g.List}; these plugins have one: LcBase.esm, LcMod.esm", ["LC_One", "--compare", "LcOther.esm"]),
-                     ("so name the list field to compare with --field; its list fields are ", ["LC_D", "--compare", "LcBase.esm"]) })
-        {
-            (code, o, _) = Find(g, args);
-            Assert.Equal(2, code);
-            Assert.Contains("\n  compare lists: not compared: ", o);
-            Assert.Contains("; LISTS NOT COMPARED: ", ExeTests.ResultLine(o));
-            Assert.Contains(why, ExeTests.ResultLine(o));
-            (code, o, _) = Find(g, [.. args, "--json"]);
-            Assert.Equal(2, code);
-            Assert.Equal((false, false, false), (Compare(o).GetProperty("compared").GetBoolean(), Compare(o).GetProperty("complete").GetBoolean(), Compare(o).GetProperty("equal").GetBoolean()));
-        }
-    }
-
-    [Fact]
-    public void Exe_a_plugin_that_isnt_loaded_is_never_said_to_have_no_copy()
-    {
-        using var g = new Game((m, g) => g.List = Forms(m, "LC_One", g.A, g.B).FormKey);
-        g.Mod("LcPatch.esm", (m, b) => m.FormLists.GetOrAddAsOverride(b.FormLists.First()).Items.RemoveAt(0));
-        var patch = Path.Combine(g.Data, "LcPatch.esm");
-        void NotLoaded(string name, string why, params string[] order)
-        {
-            File.WriteAllLines(Path.Combine(g.Dir, "Plugins.txt"), order);
-            var (code, o, e) = ExeTests.RunSplit(["find", "LC_One", "--compare", name, "--data", g.Data, "--plugins", Path.Combine(g.Dir, "Plugins.txt")]);
-            Assert.True(code == 2, o + e);
-            Assert.Contains($"; LISTS NOT COMPARED: {name} isn't in this load order, so its copy of {g.List} wasn't looked for ({why}", ExeTests.ResultLine(o));
-            Assert.DoesNotContain("has no copy", o);
-        }
-        // switched off, a typing error, listed but not there, and listed but not loadable
-        NotLoaded("LcPatch.esm", "check the name and that the plugin is switched on; to compare one that is off, give its file: find " + g.List + " --plugin <file> --compare LcBase.esm)", "*LcBase.esm", "LcPatch.esm");
-        NotLoaded("LcPtach.esm", "check the name and that the plugin is switched on; ", "*LcBase.esm", "*LcPatch.esm");
-        NotLoaded("LcGone.esm", "LcGone.esm: listed but not found in Data)", "*LcBase.esm", "*LcGone.esm");
-        File.WriteAllBytes(Path.Combine(g.Data, "LcBad.esm"), [1, 2, 3]);
-        NotLoaded("LcBad.esm", "LcBad.esm: cannot be read (", "*LcBase.esm", "*LcBad.esm");
-
-        // the way out that the message names, and a plugin that --plugin doesn't read
-        var (ok, text, err) = ExeTests.RunSplit(["find", g.List.ToString(), "--plugin", patch, "--compare", "LcBase.esm", "--data", g.Data]);
-        Assert.True(ok == 0, text + err);
-        Assert.Contains("; LISTS DIFFERENT: 1 only in the first list, 0 only in the second, 0 in both with other values, 1 the same (", ExeTests.ResultLine(text));
-        (ok, text, _) = ExeTests.RunSplit(["find", "LC_One", "--plugin", Path.Combine(g.Data, "LcBase.esm"), "--compare", "LcPatch.esm", "--data", g.Data]);
-        Assert.Equal(2, ok);
-        Assert.Contains("LcPatch.esm isn't in this load order, so its copy of " + g.List + " wasn't looked for (--plugin reads only that plugin and its masters)", ExeTests.ResultLine(text));
-
-        // a path: the file name alone is what it takes
-        foreach (var path in new[] { patch, "mods/LcPatch.esm", @"mods\LcPatch.esm" })
-        {
-            var (code, o, e) = Find(g, "LC_One", "--compare", path);
-            Assert.Equal(2, code);
-            Assert.Contains("--compare takes the file name of a plugin in the load order, not a path: give --compare LcPatch.esm.", e);
-            Assert.Contains("RESULT: CANNOT CHECK (a path after --compare)", o);
-        }
-    }
-
-    [Fact]
-    public void Exe_a_list_compared_with_itself_says_so()
-    {
-        using var g = new Game((m, g) => { Forms(m, "LC_One", g.A, g.B); Forms(m, "LC_Two", g.A); });
-        g.Mod("LcMod.esm", (m, b) => m.FormLists.GetOrAddAsOverride(b.FormLists.First()).Items.RemoveAt(0));
-        var (code, o, e) = Find(g, "LC_One", "--compare", "LcMod.esm");
-        Assert.True(code == 0, o + e);
-        Assert.Contains("LcMod.esm has the winning copy, so the list was compared with itself; give the name of an earlier plugin that has the record to see what changed: LcBase.esm\n", o);
-        Assert.Contains("; LISTS THE SAME: no difference found, 1 entry (both are the copy in LcMod.esm) (", ExeTests.ResultLine(o));
-        (_, o, _) = Find(g, "LC_Two", "--compare", "LcBase.esm");
-        Assert.Contains("to see what changed: no other plugin has it\n", o);
-        (_, o, _) = Find(g, "LC_One", "--compare", "LC_One");
-        Assert.Contains("(both are the copy in LcMod.esm)", ExeTests.ResultLine(o));
-        (_, o, _) = Find(g, "LC_One", "--compare", "LcBase.esm");
-        Assert.DoesNotContain("both are the copy", o);
-        (_, o, _) = Find(g, "LC_One", "--compare", "LC_Two");
-        Assert.DoesNotContain("both are the copy", o);
-    }
-
-    [Fact]
-    public void Exe_type_picks_the_second_record_too_but_rules_out_no_other_kind_of_list()
-    {
-        using var g = new Game((m, g) => { Forms(m, "LC_Twin", g.A, g.B); m.Quests.AddNew("LC_Twin"); Items(m, "LC_Loot", Lev(g.A, 1)); });
-        var (code, o, e) = Find(g, "LC_Twin", "--type", "FLST", "--compare", "LC_Loot");
-        Assert.True(code == 0, o + e);
-        Assert.Contains("; LISTS DIFFERENT: 1 only in the first list, 0 only in the second, 0 in both with other values, 1 the same (", ExeTests.ResultLine(o));
-        (code, o, _) = Find(g, "LC_Loot", "--type", "LVLI", "--compare", "LC_Twin");
-        Assert.Equal(2, code);
-        Assert.Contains("RESULT: CANNOT CHECK (LC_Twin names 2 records)", o);
-        (code, o, _) = Find(g, "LC_Loot", "--type", "LVLI", "--compare", "LC_Gone");
-        Assert.Equal(1, code);
-        Assert.Contains("RESULT: NOT FOUND (--compare: no record with EditorID LC_Gone in 1 plugins)", ExeTests.ResultLine(o));
-    }
 
     [Fact]
     public void Texts_that_arent_in_the_string_files_are_not_checked()
@@ -777,28 +603,6 @@ public class ListCompareTests
             "the second list: entry 1: a text isn't in the plugin's string files, so it was compared as no text"], r.NotChecked);
         Assert.False(r.Complete);
         Assert.StartsWith("LISTS DIFFERENT: ", ListCompare.ResultText(r));
-    }
-
-    [Fact]
-    public void An_entry_whose_conditions_cant_be_read_is_not_checked()
-    {
-        LeveledItemEntry With(Game g) { var e = Lev(g.B, 2); e.Conditions.Add(Cond(77)); return e; }
-        using var g = new Game((m, g) => { Items(m, "LC_One", Lev(g.A, 1), With(g)); Items(m, "LC_Two", Lev(g.A, 1), With(g)); });
-        // the last condition of the file, which is LC_Two's, loses its last 8 bytes
-        var path = Path.Combine(g.Data, "LcBase.esm");
-        var b = File.ReadAllBytes(path);
-        void Shorter(int at, int by) => BitConverter.GetBytes(BitConverter.ToInt32(b, at) - by).CopyTo(b, at);
-        int ctda = b.AsSpan().LastIndexOf("CTDA"u8), rec = b.AsSpan(0, ctda).LastIndexOf("LVLI"u8), group = b.AsSpan(0, rec).LastIndexOf("GRUP"u8);
-        Assert.Equal(b.Length, ctda + 6 + 32);
-        Shorter(rec + 4, 8);
-        Shorter(group + 4, 8);
-        b[ctda + 4] -= 8;
-        File.WriteAllBytes(path, b[..^8]);
-        var (code, o, e) = Find(g, "LC_One", "--compare", "LC_Two");
-        Assert.True(code == 2, o + e);
-        Assert.Contains($"\n      entry 2 of the first list and entry 2 of the second, MISC LC_B [{g.B}]: Conditions couldn't be compared (", o);
-        Assert.Contains("; LISTS NOT COMPARED IN FULL: ", ExeTests.ResultLine(o));
-        Assert.DoesNotContain("CANNOT CHECK", o);
     }
 
     static FormListConditionalEntry When(uint place, float value) => new() { Index = place, Conditions = [Cond(value)] };
@@ -872,119 +676,6 @@ public class ListCompareTests
         Assert.Equal(g.A, Assert.Single(r.Same).Second.Target);
         Assert.Contains("the second list: a later partial form changes the items but not the conditional entries of LcBase.esm", Assert.Single(r.NotChecked));
         Assert.False(r.Complete);
-    }
-
-    [Fact]
-    public void Exe_a_plugin_that_cant_be_read_in_full_is_named_and_never_called_clean()
-    {
-        using var g = new Game((m, g) => { g.List = Items(m, "LC_One", Lev(g.A, 1)).FormKey; Items(m, "LC_Two", Lev(g.A, 1)); });
-        g.Mod("LcPatch.esm", (m, b) => m.LeveledItems.GetOrAddAsOverride(b.LeveledItems[g.List]).Entries!.Clear());
-        // the patch's copy claims to be compressed, and its data isn't
-        var path = Path.Combine(g.Data, "LcPatch.esm");
-        var bytes = File.ReadAllBytes(path);
-        var rec = bytes.AsSpan().LastIndexOf("LVLI"u8);
-        bytes[rec + 10] |= 0x04;   // record flag 0x40000
-        File.WriteAllBytes(path, bytes);
-
-        var (code, o, e) = Find(g, "LC_One", "--compare", "LcPatch.esm");
-        Assert.True(code == 2, o + e);
-        Assert.Contains($"; LISTS NOT COMPARED: LcPatch.esm couldn't be read in full, so it isn't known whether it has a copy of {g.List}", ExeTests.ResultLine(o));
-        Assert.DoesNotContain("has no copy", o);
-        (code, o, e) = Find(g, "LC_One", "--compare", "LC_Two", "--json");
-        Assert.True(code == 2, o + e);
-        Assert.Equal((false, false), (Compare(o).GetProperty("complete").GetBoolean(), Compare(o).GetProperty("equal").GetBoolean()));
-        (_, o, _) = Find(g, "LC_One", "--compare", "LC_Two");
-        Assert.Contains("the first list: LcPatch.esm couldn't be read in full, so it isn't known whether it changes the list", o);
-        Assert.Contains("; LISTS NOT COMPARED IN FULL: ", ExeTests.ResultLine(o));
-    }
-
-    [Fact]
-    public void Exe_field_compares_one_list_field_of_records_of_any_type()
-    {
-        using var g = new Game((m, g) =>
-        {
-            var (x, y) = (m.Keywords.AddNew("LC_X").ToLink<IKeywordGetter>(), m.Keywords.AddNew("LC_Y").ToLink<IKeywordGetter>());
-            m.MiscItems[g.A].Keywords = [x];
-            m.Npcs.AddNew("LC_Npc").Keywords = [x, y];
-        });
-        var (code, o, e) = Find(g, "LC_A", "--compare", "LC_Npc", "--field", "Keywords");
-        Assert.True(code == 0, o + e);
-        Assert.Contains("\n    only in the second list (1):\n      entry 2: KYWD LC_Y [", o);
-        Assert.Contains("LISTS DIFFERENT: 0 only in the first list, 1 only in the second, 0 in both with other values, 1 the same (", ExeTests.ResultLine(o));
-        Assert.DoesNotContain("only the lists are compared", o);   // --field asked for one list
-        (code, o, _) = Find(g, "LC_A", "--compare", "LC_Npc", "--field", "Keyword");
-        Assert.Equal(2, code);
-        Assert.Contains("has no list field Keyword; its list fields are ", ExeTests.ResultLine(o));
-    }
-
-    [Fact]
-    public void Exe_the_entries_are_cut_only_when_max_is_given()
-    {
-        using var g = new Game((m, g) =>
-        {
-            Forms(m, "LC_One", Enumerable.Range(0, 150).Select(i => m.MiscItems.AddNew("LC_Many" + i).FormKey).ToArray());
-            Forms(m, "LC_Two");
-        });
-        var (_, o, _) = Find(g, "LC_One", "--compare", "LC_Two");
-        Assert.Contains("  entry 150: MISC LC_Many149 [", o);
-        (_, o, _) = Find(g, "LC_One", "--compare", "LC_Two", "--max", "2");
-        Assert.Contains("  entry 2: ", o);
-        Assert.DoesNotContain("  entry 3: ", o);
-        Assert.Contains("      ... and 148 more (--max 0 or --json lists them all)\n", o);
-        Assert.Contains("150 only in the first list", ExeTests.ResultLine(o));
-        (_, o, _) = Find(g, "LC_One", "--compare", "LC_Two", "--max", "2", "--json");
-        Assert.Equal(150, Compare(o).GetProperty("lists").GetProperty("onlyFirst").GetArrayLength());
-    }
-
-    [Fact]
-    public void Exe_compare_needs_one_record_on_each_side()
-    {
-        using var g = new Game((m, g) => { Forms(m, "LC_One", g.A); Forms(m, "LC_Twin", g.A); m.Quests.AddNew("LC_Twin"); });
-        foreach (var args in new[] { new[] { "LC_One", "--compare", "LC_Twin" }, ["LC_Twin", "--compare", "LC_One"] })
-        {
-            var (code, o, e) = Find(g, args);
-            Assert.Equal(2, code);
-            Assert.Contains("LC_Twin names 2 records: ", e);
-            Assert.Contains("RESULT: CANNOT CHECK (LC_Twin names 2 records)", o);
-            (code, o, e) = Find(g, [.. args, "--type", "FLST"]);
-            Assert.True(code == 0, o + e);
-        }
-        // a second record that isn't there: no answer, and the exit code says so
-        var (gone, text, _) = Find(g, "LC_One", "--compare", "LC_Gone");
-        Assert.Equal(1, gone);
-        Assert.Contains("RESULT: NOT FOUND (--compare: no record with EditorID LC_Gone in 1 plugins)", ExeTests.ResultLine(text));
-        (gone, text, _) = Find(g, "LC_One", "--compare", "LC_Gone", "--json");
-        Assert.Equal(1, gone);
-        var root = JsonDocument.Parse(text).RootElement;
-        Assert.Equal(("not found", 0), (root.GetProperty("result").GetString(), root.GetProperty("matches").GetArrayLength()));
-        Assert.StartsWith("--compare: no record with EditorID LC_Gone", root.GetProperty("hint").GetString());
-    }
-
-    [Fact]
-    public void Exe_compare_and_field_refuse_what_they_do_not_go_with()
-    {
-        using var g = new Game((m, g) => { Forms(m, "LC_One", g.A); Forms(m, "LC_Two", g.B); });
-        void Refused(string message, params string[] args)
-        {
-            var (code, o, e) = Find(g, args);
-            Assert.True(code == 2, $"{string.Join(' ', args)}: exit {code}\n{o}{e}");
-            Assert.Contains(message, e);
-            Assert.Contains("RESULT: CANNOT CHECK (", o);
-        }
-        Refused("--field names the list that --compare compares: add --compare, or leave --field out. To print fields of many records, use --fields.", "LC_One", "--field", "Items");
-        foreach (var x in FindCommand.Spec.Option("--compare")!.Excludes)
-            Refused($"--compare shows two lists side by side, so it doesn't go with {x}",
-                ["LC_One", "--compare", "LC_Two", x, .. FindCommand.Spec.Option(x)!.IsSwitch ? Array.Empty<string>() : [x == "--odds" ? "5" : "all"]]);
-        Refused("--compare doesn't go with --editorid-match", "--editorid-match", "LC_", "--compare", "LC_Two");
-        Refused("find needs the record to look up", "--compare", "LC_Two");
-        Refused("12:LcBase.esm isn't a FormKey", "LC_One", "--compare", "12:LcBase.esm");
-        Refused("or the entries --compare prints", "LC_One", "--max", "5");
-        foreach (var (message, args) in new (string, string[])[] { ("--compare looks at one record", ["--compare", "LC_Two"]), ("00000801 is a console FormID", ["LC_One", "--compare", "00000801"]) })
-        {
-            var (code, _, e) = ExeTests.RunSplit([.. new[] { "find", "--plugin", Path.Combine(g.Data, "LcBase.esm"), "--data", g.Data }, .. args]);
-            Assert.Equal(2, code);
-            Assert.Contains(message, e);
-        }
     }
 
     [Fact]

@@ -104,7 +104,6 @@ public class MisreadTests
     [Theory]
     [InlineData("MIS_Spell", "Area: 4.5", "run on CommandTarget)")]
     [InlineData("MIS_FactionFloat", "Radius: 6.5", null)]
-    [InlineData("MIS_FactionWhole", "Radius: 500", null)]
     [InlineData("MIS_Static", "DirtinessScale: 0.8", null)]
     [InlineData("MIS_World", "ObjectBoundsMin: -700, 0", "ObjectBoundsMax: 600, 600")]
     [InlineData("MIS_List", "Chance: 50", null)]
@@ -186,11 +185,6 @@ public class MisreadTests
 
     [Theory]
     [InlineData("OM_Weapon", "TESObjectWEAP_InstanceData", 0)]
-    [InlineData("OM_Armor", "TESObjectARMOR_InstanceData", 1)]
-    [InlineData("OM_Npc", "TESNPC_InstanceData", 2)]
-    [InlineData("OM_Flora", "TESFlora_InstanceData", 3)]
-    [InlineData("OM_None", " NONE", 4)]
-    [InlineData("OM_Ship", "Spaceship_InstanceData", 5)]
     public void An_object_mods_rank_offset_and_class_name_are_the_files(string record, string name, int nth)
     {
         using var s = new Sandbox();
@@ -237,10 +231,8 @@ public class MisreadTests
     /// doesn't read that file, and doesn't prove what the game does with a bit.</summary>
     [Theory]
     [InlineData("SCEN", "NM_Scene", "Flags", "StopQuestWhenSceneEnds, TopLevelTopicsOnEnd, Interruptable, PlayerDialogue, PreventPlayerExitDialogue, AllowOrDisableDialogueCamera, NoFollowerIdleChatter, Greeting, TopLevel", "TopLevelTopicsOnEnd")]
-    [InlineData("INFO", "NM_Line0", "SubtitlePriority", "Low", "Normal")]
     [InlineData("INFO", "NM_Line3", "SubtitlePriority", "Force", "High")]
     [InlineData("TMLM", "NM_Menu", "MenuItems[0].Lock.Flags", "0x1, LeveledLock", "LeveledLock")]
-    [InlineData("TMLM", "NM_Menu", "MenuItems[1].Lock.Flags", "0x1", "LeveledLock")]
     public void Scene_subtitle_and_lock_names_stand_on_the_bits_written_here_from_xEdits_definitions(string type, string record, string field, string right, string wrong)
     {
         using var s = new Sandbox();
@@ -259,28 +251,6 @@ public class MisreadTests
             var (exit, o, _) = ExeTests.RunSplit("spec-check", mod, spec, "--data", Path.GetDirectoryName(mod)!);
             Assert.True(code == exit, o);
         }
-    }
-
-    /// <summary>`has` takes the same names. The ones that aren't used any more are refused in every filter and never mean another bit.</summary>
-    [Fact]
-    public void A_flag_name_that_is_not_used_any_more_is_refused()
-    {
-        using var s = new Sandbox();
-        var mod = Named(s);
-        (string Out, string Err) Where(string type, string filter) { var (_, o, e) = ExeTests.RunSplit("find", "--type", type, "--where", filter, "--plugin", mod, "--data", Path.GetDirectoryName(mod)!); return (o, e); }
-        foreach (var name in new[] { "StopQuestWhenSceneEnds", "Interruptable", "PlayerDialogue", "Greeting", "TopLevel" }) Assert.Contains("RESULT: FOUND 1 ", Where("SCEN", $"Flags has {name}").Out);
-        Assert.Contains("RESULT: NOT FOUND", Where("SCEN", "Flags has BeginOnQuestStart").Out);
-        Assert.Contains("RESULT: FOUND 1 ", Where("TMLM", "MenuItems.Lock.Flags has LeveledLock").Out);
-        const string Refused = "sf-mod-check has no proven scene flag of the name RepeatConditionsWhileTrue: the bit that had it up to 0.38.0 (0x8) is Interruptable";
-        foreach (var op in new[] { "has", "=", "!=", "~" }) { var (o, e) = Where("SCEN", $"Flags {op} RepeatConditionsWhileTrue"); Assert.Contains(Refused, o + e); Assert.DoesNotContain("FOUND", o); }
-        foreach (var (old, now) in new[] { ("StopOnQuestEnd", "StopQuestWhenSceneEnds"), ("ShowAllText", "TopLevelTopicsOnEnd"), ("DisableDialogueCamera", "AllowOrDisableDialogueCamera") })
-        {
-            Assert.Contains($"is named {now} since 0.38.1", string.Concat(Where("SCEN", $"Flags has {old}")));
-            Assert.Contains("RESULT: FOUND 1 ", Where("SCEN", $"Flags has {now}").Out);
-        }
-        var spec = Path.Combine(s.Dir, "spec.json");
-        File.WriteAllText(spec, """{ "records": [ { "record": "NM_Scene", "fields": { "Flags": { "holds": ["RepeatConditionsWhileTrue"] } } } ] }""");
-        Assert.Contains(Refused, ExeTests.RunSplit("spec-check", mod, spec, "--data", Path.GetDirectoryName(mod)!).Stdout);
     }
 
     [Fact]

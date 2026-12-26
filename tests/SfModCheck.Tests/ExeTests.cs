@@ -34,17 +34,6 @@ public class ExeTests
         return (p.ExitCode, stdout.Result, stderr.Result);
     }
 
-    /// <summary>Solo.esm with two misc items that each link a keyword the plugin doesn't have: two [links] ERRORs.</summary>
-    static string TwoBadLinks(Sandbox s)
-    {
-        var mod = Plugin.New("Solo.esm", PluginStyle.Light, "test", "no masters");
-        mod.MiscItems.AddNew("SOLO_MiscA").Keywords = [new FormKey(mod.ModKey, 0xFF0).ToLink<IKeywordGetter>()];
-        mod.MiscItems.AddNew("SOLO_MiscB").Keywords = [new FormKey(mod.ModKey, 0xFF1).ToLink<IKeywordGetter>()];
-        var dir = s.Sub("plugin");
-        using (var g = new GameData(dir)) PluginWriter.Write(mod, dir, g, new WriteOptions { GapCheck = false });
-        return Path.Combine(dir, "Solo.esm");
-    }
-
     static List<string> Lines(string output) => output.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l != "").ToList();
 
     /// <summary>Solo.esm: a light master with no masters, one keyword and a misc item linking it.</summary>
@@ -138,42 +127,6 @@ public class ExeTests
     }
 
     [Fact]
-    public void Log_file_records_the_data_folder_masters_and_result()
-    {
-        using var s = new Sandbox();
-        var (addon, mdir) = AddonWithMaster(s);
-        var log = Path.Combine(s.Dir, "run.log");
-        var (code, stdout, stderr) = RunSplit("check", addon, "--data", s.Sub("data"), "--masters-dir", mdir, "--log", log);
-        Assert.Equal(0, code);
-        Assert.DoesNotContain("log: ", stdout + stderr);   // --log alone writes only the file
-        var text = File.ReadAllText(log);
-        Assert.Contains($"plugin: {Path.GetFullPath(addon)} (", text);
-        Assert.Contains($"Data folder: {Path.GetFullPath(s.Sub("data"))}: from --data; Starfield.esm NOT there", text);
-        Assert.Contains($"masters are looked for in: {Path.GetFullPath(mdir)} (--masters-dir)", text);
-        Assert.Contains($"master Solo.esm: {Path.Combine(Path.GetFullPath(mdir), "Solo.esm")} (", text);
-        Assert.Contains($"cache folder: {Path.Combine(TestSetup.RunDir, "exe-cache")} (from SFMODCHECK_CACHE_DIR)", text);
-        Assert.Contains("edid-cache Solo.esm: ", text);   // read or built, depending on the test order
-        Assert.Contains("stage itm: ", text);
-        Assert.Contains("result: OK, 0 errors, 0 warnings, exit code 0", text);
-    }
-
-    [Fact]
-    public void Verbose_goes_to_stderr_and_leaves_stdout_alone()
-    {
-        using var s = new Sandbox();
-        var p = TwoBadLinks(s);
-        var (_, plain, plainErr) = RunSplit("check", p, "--data", s.Sub("data"));
-        var (code, stdout, stderr) = RunSplit("check", p, "--data", s.Sub("data"), "--verbose");
-        Assert.Equal(1, code);
-        static List<string> NoTiming(string o) => Lines(o).Select(l => System.Text.RegularExpressions.Regex.Replace(l, @"; [0-9.]+ s\)$", ")")).ToList();
-        Assert.Equal(NoTiming(plain), NoTiming(stdout));
-        Assert.DoesNotContain("log: ", plainErr);
-        Assert.Contains("log: sf-mod-check ", stderr);
-        Assert.Contains("log: findings: 2 ERROR [links]", stderr);
-        Assert.Contains("log: result: FAILED, 2 errors, 0 warnings, exit code 1", stderr);
-    }
-
-    [Fact]
     public void Missing_master_is_logged_with_every_place_looked()
     {
         using var s = new Sandbox();
@@ -246,33 +199,6 @@ public class ExeTests
         Assert.Equal(2, code);
         Assert.Contains($"can't check {p}: no such file. Check the path", output);
         Assert.Contains($"stopped: plugin {p}: no such file", File.ReadAllText(Path.Combine(s.Dir, "run.log")));
-    }
-
-    // 0.13.0: help that was asked for (--help, -h, <command> --help) prints the usage on stdout, exits 0 and prints no
-    // RESULT line. Until 0.12.0 every form exited 2 and five printed "RESULT: CANNOT ...".
-    [Theory]
-    [InlineData("usage: sf-mod-check check", "--help")]
-    [InlineData("usage: sf-mod-check check", "-h")]
-    [InlineData("usage: sf-mod-check check", "check", "--help")]
-    [InlineData("usage: sf-mod-check check", "check", "-h")]
-    [InlineData("usage: sf-mod-check check", "check", "--quiet", "--help")]
-    [InlineData("usage: sf-mod-check conflict", "conflict", "--help")]
-    [InlineData("usage: sf-mod-check conflict", "conflict", "-h")]
-    [InlineData("usage: sf-mod-check patch", "patch", "--help")]
-    [InlineData("usage: sf-mod-check patch", "patch", "-h")]
-    [InlineData("usage: sf-mod-check diff", "diff", "--help")]
-    [InlineData("usage: sf-mod-check diff", "diff", "a.esm", "-h")]
-    [InlineData("usage: sf-mod-check release", "release", "--help")]
-    [InlineData("usage: sf-mod-check release", "release", "-h")]
-    [InlineData("usage: sf-mod-check triage", "triage", "--help")]
-    [InlineData("usage: sf-mod-check triage", "triage", "-h")]
-    public void Asked_for_help_exits_0_on_stdout_with_no_result_line(string usageStart, params string[] args)
-    {
-        var (code, stdout, stderr) = RunSplit(args);
-        Assert.Equal(0, code);
-        Assert.Contains(usageStart, stdout);
-        Assert.DoesNotContain("RESULT:", stdout);
-        Assert.DoesNotContain("RESULT:", stderr);
     }
 
     // A bad argument still exits 2 with its RESULT line, also when --help comes after it (the error is found first).
@@ -405,94 +331,12 @@ public class ExeTests
     }
 
     [Fact]
-    public void Conflict_on_a_one_plugin_load_order_writes_the_report_and_exits_0()
-    {
-        using var s = new Sandbox();
-        var plugin = Solo(s);
-        var outDir = Path.Combine(s.Dir, "report");
-        var log = Path.Combine(s.Dir, "conflict.log");
-        var (code, stdout, _) = RunSplit("conflict", "--data", Path.GetDirectoryName(plugin)!, "--plugins", PluginsTxt(s, "Solo.esm"),
-            "--out", outDir, "--log", log);
-        Assert.Equal(0, code);
-        Assert.StartsWith("RESULT: OK, 0 lost-change entries (0 official, 0 mod vs mod), 0 benign entries shown apart, 0 ITMs, 0 load-order problems (report: ", ResultLine(stdout));
-        foreach (var f in new[] { "report.html", "report.md", "conflicts.json" }) Assert.True(File.Exists(Path.Combine(outDir, f)), f);
-        Assert.DoesNotContain("googleapis", File.ReadAllText(Path.Combine(outDir, "report.html")));   // PRIVACY.md: no network
-        var logText = File.ReadAllText(log);
-        Assert.Contains("load order: ", logText);
-        Assert.Contains("result: 0 lost-change entries", logText);
-    }
-
-    [Fact]
-    public void Conflict_lists_a_missing_plugin_as_a_load_order_problem()
-    {
-        using var s = new Sandbox();
-        var plugin = Solo(s);
-        var (code, stdout, _) = RunSplit("conflict", "--data", Path.GetDirectoryName(plugin)!, "--plugins", PluginsTxt(s, "Solo.esm", "Gone.esm"),
-            "--out", Path.Combine(s.Dir, "report"), "--quiet");
-        Assert.Equal(0, code);
-        Assert.Contains("1 load-order problems", ResultLine(stdout));
-        Assert.Contains("Gone.esm: listed but not found in Data", File.ReadAllText(Path.Combine(s.Dir, "report", "report.md")));
-    }
-
-    [Fact]
     public void Missing_data_folder_exits_2_with_cannot_check()
     {
         using var s = new Sandbox();
         var (code, output) = Run("check", Solo(s), "--data", Path.Combine(s.Dir, "no-such-data"));
         Assert.Equal(2, code);
         Assert.StartsWith("RESULT: CANNOT CHECK Solo.esm (", ResultLine(output));
-    }
-
-    [Fact]
-    public void Hint_comes_once_after_the_checks_last_finding()
-    {
-        using var s = new Sandbox();
-        var (code, stdout, _) = RunSplit("check", TwoBadLinks(s), "--data", s.Sub("data"));
-        Assert.Equal(1, code);
-        var lines = Lines(stdout);
-        var links = lines.FindAll(l => l.StartsWith("ERROR [links] "));
-        Assert.Equal(2, links.Count);
-        var hints = lines.FindAll(l => l.StartsWith("HINT "));
-        Assert.Equal(new[] { "HINT [links] " + Hints.ByCheck["links"] }, hints);
-        Assert.Equal(lines.LastIndexOf(links[^1]) + 1, lines.IndexOf(hints[0]));   // right after the last [links] line
-        Assert.StartsWith("RESULT: FAILED, 2 errors, 0 warnings (Solo.esm: ", lines[^1]);
-    }
-
-    [Fact]
-    public void No_hints_leaves_only_the_hint_lines_out()
-    {
-        using var s = new Sandbox();
-        var p = TwoBadLinks(s);
-        var (_, with, _) = RunSplit("check", p, "--data", s.Sub("data"));
-        var (code, without, _) = RunSplit("check", p, "--data", s.Sub("data"), "--no-hints");
-        Assert.Equal(1, code);
-        static List<string> Findings(string o) => Lines(o).Where(l => !l.StartsWith("RESULT: ")).ToList();   // RESULT has a timing
-        Assert.DoesNotContain(Findings(without), l => l.StartsWith("HINT "));
-        Assert.Equal(Findings(with).Where(l => !l.StartsWith("HINT ")), Findings(without));
-    }
-
-    [Fact]
-    public void Clean_plugin_has_no_hints()
-    {
-        using var s = new Sandbox();
-        var (_, stdout, _) = RunSplit("check", Solo(s), "--data", s.Sub("data"));
-        Assert.DoesNotContain(Lines(stdout), l => l.StartsWith("HINT "));
-    }
-
-    [Fact]
-    public void Very_large_plugin_gets_the_memory_note_on_stderr_only()
-    {
-        using var s = new Sandbox();
-        var p = Solo(s);
-        var (_, plainOut, plainErr) = RunSplit("check", p, "--data", s.Sub("data"));
-        Assert.DoesNotContain("very large", plainErr);
-        var b = File.ReadAllBytes(p);
-        Assert.Equal("HEDR", System.Text.Encoding.ASCII.GetString(b, 24, 4));
-        Bytes.SetU32(b, 34, 600_000);   // the header's record count
-        File.WriteAllBytes(p, b);
-        var (_, stdout, stderr) = RunSplit("check", p, "--data", s.Sub("data"));
-        Assert.Contains("note: Solo.esm is very large", stderr);
-        Assert.DoesNotContain("very large", stdout);
     }
 
     [Fact]

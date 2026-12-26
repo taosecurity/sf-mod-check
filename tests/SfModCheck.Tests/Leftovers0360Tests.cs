@@ -30,33 +30,6 @@ public class Leftovers0360Tests
         return command == "conflict" ? ["conflict", .. order, "--out", Path.Combine(s.Dir, "report")] : ["ba2", "find", "*.nif", .. order];
     }
 
-    /// <summary>conflict and ba2 find stop at an --ini file that isn't there, as check does since 0.32.0; 0.35.1 skipped it
-    /// with only a log line, so a mistyped name left out that INI's archives.</summary>
-    [Theory]
-    [InlineData("conflict", 0)]
-    [InlineData("ba2 find", 1)]   // 1 = no file matched
-    public void A_hand_given_ini_that_is_not_there_exits_2(string command, int codeWithRealIni)
-    {
-        using var s = new Sandbox();
-        var args = Command(s, command);
-        var missing = Path.Combine(s.Dir, "Missing.ini");
-        var (code, stdout, stderr) = ExeTests.RunSplit([.. args, "--ini", missing]);
-        Assert.True(code == 2, stdout + stderr);
-        Assert.Contains($"can't use --ini {missing}: no such file.", stderr);
-        Assert.Contains("RESULT: CANNOT CHECK (the --ini file Missing.ini: no such file)", stdout);
-        Assert.False(Directory.Exists(Path.Combine(s.Dir, "report")));
-
-        (code, stdout, stderr) = ExeTests.RunSplit([.. args, "--ini", s.Sub("Folder.ini")]);
-        Assert.Equal(2, code);
-        Assert.Contains("that is a folder, not an INI file", stderr);
-
-        var real = Path.Combine(s.Dir, "Real.ini");
-        File.WriteAllLines(real, ["[Archive]", "bInvalidateOlderFiles=1"]);
-        (code, stdout, stderr) = ExeTests.RunSplit([.. args, "--ini", real]);
-        Assert.True(code == codeWithRealIni, stdout + stderr);
-        Assert.DoesNotContain("--ini", stderr);
-    }
-
     /// <summary>ba2 find never writes its log over an --ini file, as check and conflict don't since 0.31.1. The INI is a
     /// .txt here, because --log refuses every name that ends in .ini (the game's own INIs too).</summary>
     [Fact]

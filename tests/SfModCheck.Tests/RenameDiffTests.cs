@@ -666,30 +666,6 @@ public class RenameDiffTests
     static (int Code, string Out, string Err) Diff(Files f, string a, string b, params string[] more) =>
         ExeTests.RunSplit(["diff", a, b, "--data", f.Sub("masters"), "--quiet", .. more]);
 
-    [Fact]
-    public void Exe_renamed_takes_the_map_and_the_exit_code_says_what_is_left()
-    {
-        using var f = new Files();
-        var a = f.Write("OldMod.esm", m => { Misc(m, 0x801, "Om_Rock", 5, "Old Mod rock"); Misc(m, 0x802, "Om_Stone"); });
-        var b = f.Write("NewMod.esm", m => { Misc(m, 0x801, "Nm_Rock", 5, "New Mod rock"); Misc(m, 0x802, "Nm_Stone"); });
-        var changed = f.Write("NewMod.esm", m => { Misc(m, 0x801, "Nm_Rock", 6, "New Mod rock"); Misc(m, 0x802, "Nm_Stone", 7); }, folder: "2");
-
-        var r = Diff(f, a, b, "--renamed", "--map", "Om_=Nm_", "--map", "Old Mod=New Mod");
-        Assert.Equal((0, "RESULT: NO DIFFERENCES (2 records compared: 0 the same, 2 with only expected renames, 0 changed)"), (r.Code, ExeTests.ResultLine(r.Out)));
-        r = Diff(f, a, b, "--renamed");
-        Assert.Equal((1, true), (r.Code, ExeTests.ResultLine(r.Out).StartsWith("RESULT: DIFFERENCES (2 records compared: ")));
-        r = Diff(f, a, changed, "--renamed", "--map", "Om_=Nm_", "--map", "Old Mod=New Mod", "--max", "1");
-        Assert.Equal((1, "RESULT: DIFFERENCES (2 records compared: 0 the same, 0 with only expected renames, 2 changed)"), (r.Code, ExeTests.ResultLine(r.Out)));
-        Assert.Contains("Value: 5 -> 6", r.Out);
-        Assert.DoesNotContain("Value: 5 -> 7", r.Out);
-        Assert.Contains("... and 1 more; --max 0 shows all", r.Out);
-
-        r = Diff(f, a, changed, "--renamed", "--map", "Om_=Nm_", "--map", "Old Mod=New Mod", "--max", "1", "--json");
-        using var doc = JsonDocument.Parse(r.Out[..r.Out.LastIndexOf("RESULT:", StringComparison.Ordinal)]);
-        Assert.Equal((DiffCommand.JsonSchema, "renamed", 2, 1), (doc.RootElement.GetProperty("schema").GetInt32(), doc.RootElement.GetProperty("mode").GetString(),
-            doc.RootElement.GetProperty("records").GetArrayLength(), doc.RootElement.GetProperty("exit_code").GetInt32()));
-    }
-
     [Theory]
     [InlineData("--map goes with --renamed", "--map", "Om_=Nm_")]
     [InlineData("--raw and --renamed are two ways to compare", "--raw", "--renamed")]

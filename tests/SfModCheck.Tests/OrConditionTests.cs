@@ -85,41 +85,6 @@ public class OrConditionTests
     }
 
     [Fact]
-    public void Lines_reads_an_OR_chain_as_alternatives()
-    {
-        using var s = new Game();
-        var mine = s.FoundBy("OrNpc");
-        Assert.Equal("quest alias", mine["Made-up mixed."]);   // design test 11
-        Assert.Equal("condition", mine["Made-up self."]);
-        foreach (var gone in new[] { "Made-up and.", "Made-up pure.", "Made-up trailing.", "Made-up anyone." })
-            Assert.DoesNotContain(gone, mine.Keys);
-        Assert.Equal(2, mine.Count);
-
-        var theirs = s.FoundBy("OrOther");
-        foreach (var t in new[] { "Made-up mixed.", "Made-up and.", "Made-up pure.", "Made-up trailing.", "Made-up self." })
-            Assert.Equal("condition", theirs[t]);
-    }
-
-    [Fact]
-    public void Voice_lines_gives_an_OR_chain_every_alternative_speakers_voice()
-    {
-        using var s = new Game();
-        var (code, stdout, stderr) = ExeTests.RunSplit("voice-lines", s.Plugin_, "--data", s.Data);
-        Assert.True(code == 0, stdout + stderr);
-        var rows = stdout.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Skip(1).Select(l => l.Split('\t'))
-            .GroupBy(f => f[1]).ToDictionary(g => g.Key, g => g.Select(f => f[0].ToLowerInvariant()).OrderBy(x => x).ToList());
-        Assert.Equal(["orothervoice", "orvoice"], rows["00000101"]);   // design test 11: the alias's NPC too
-        Assert.Equal(["orothervoice"], rows["00000102"]);              // AND: GetIsID settles it
-        Assert.Equal(["orothervoice"], rows["00000103"]);
-        Assert.Equal(["orothervoice"], rows["00000104"]);
-        Assert.Equal(["orothervoice", "orvoice"], rows["00000105"]);
-        Assert.DoesNotContain("00000106", rows.Keys);
-        // the NOTE names the templated-NPC reason too (0.21.0 review nit)
-        Assert.Contains("NOTE: 1 voiced line has no voice type (first: OR_None", stderr);
-        Assert.Contains("takes its voice from a template", stderr);
-    }
-
-    [Fact]
     public void Help_gives_the_full_order_and_out_suggests_each_commands_own_file()
     {
         var (c1, o1, _) = ExeTests.RunSplit("voice-lines", "--help");

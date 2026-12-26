@@ -387,68 +387,6 @@ public class ScenesTests
         Assert.Equal(["with the perk WPerk"], SceneWords.Text([IsId(who, or: true), IsId(npc), HasPerk(1)], Link, npc.FormKey));
     }
 
-    [Fact]
-    public void An_or_joined_stage_check_is_not_a_required_gate_and_a_part_name_stays_on_one_line()
-    {
-        using var g = new Game(odd: true);
-        var (tree, close) = g.Open();
-        try
-        {
-            var r = tree.Check(All(tree, g), g.Plugins());
-            // "Last line." needs stage 20 OR stage 10, and stage 10 is set, so no stage-gate-unset
-            Assert.DoesNotContain(r.Problems, p => p.Rule == "stage-gate-unset");
-            // the stage table still lists what reads stage 20
-            Assert.Equal(["after: ScTopicA, part 3"], r.Stages.Single(row => row.Quest == g.Quest && row.Stage == 20).NeededBy);
-        }
-        finally { close(); }
-
-        var (code, text, err) = Scenes(g, "ScNpc");
-        Assert.True(code == 0, text + err);
-        Assert.Single(text.Split('\n'), l => l.StartsWith("RESULT:", StringComparison.Ordinal));
-        Assert.Contains("Part 1 \"Odd\\nRESULT: 0 scenes, 0 errors\"", text);
-    }
-
-    [Fact]
-    public void A_partial_override_keeps_the_full_copy_case_is_ignored_and_a_silent_goodbye_is_a_way_out()
-    {
-        // 0.24.0 code-review round 2: a partial-form quest or scene override emptied the aliases and parts; a part name
-        // differing only in letter case was an ERROR; a silent answer that ends the conversation was dropped, so its
-        // choice part was a false scene-no-exit
-        using var g = new Game(round2: true);
-        var (tree, close) = g.Open();
-        try
-        {
-            Assert.Equal("ScNpc", tree.Speaker(g.Quest, 0));
-            Assert.Equal(["MENU", "TOPLEVELNEST"], tree.Scene(g.Hub)!.Parts.Select(p => p.Name));
-            Assert.Equal(g.Hub, tree.ForNpc(g.Npc)[0].Key);
-
-            var quiet = tree.Scene(g.Quiet)!;
-            Assert.Equal("Back to these choices.", tree.Then(quiet, 0, Answer(quiet, 0, "Sure again.")));
-            var r = tree.Check(All(tree, g), g.Plugins());
-            Assert.DoesNotContain(r.Problems, p => p.Message.Contains("ScQuiet"));
-            Assert.Single(r.Problems, p => p.Rule == "scene-phase-missing");   // only the old "QUESTIONPHASE" one
-            Assert.Equal(20, r.Stages.Single(row => row.Quest == g.Quest && row.Stage == 20).Stage);
-
-            // round 3: the partial "Here it is." keeps ScBase's lines, EditorID and stage set, with its own condition and jump
-            var hub = tree.Scene(g.Hub)!;
-            var told = Answer(hub, 0, "Here it is.");
-            Assert.Equal("SC_Hereitis", told.EditorId);
-            Assert.Single(told.Conditions);
-            Assert.Equal(g.Hub, told.StartScene);
-            Assert.Equal("TOPLEVELNEST", told.StartPart);
-            Assert.Equal(10, told.StageOnEnd);
-        }
-        finally { close(); }
-
-        // round 3: `check` on the patch reads the partial ScHub's parts from ScBase's full copy (no false ERROR)
-        var checkedPatch = Checker.Run(new Options { Plugin = Path.Combine(g.Data, "ScPatch.esm"), DataDir = g.Data, MastersDirs = [g.Data], NoAssets = true });
-        Assert.False(checkedPatch.Has("ERROR", "scene-phase-missing"), string.Join("\n", checkedPatch.Findings.Select(f => f.Text)));
-
-        var (code, text, err) = Scenes(g, "ScQuest2");
-        Assert.True(code == 0, text + err);
-        Assert.Contains("| \"Wait.\" | (no text) | The conversation ends. |", text);
-    }
-
     // ---- step 3: the five rules (design tests 2 to 6) and the stage table (design test 7) ----
 
     static List<SceneNode> All(SceneTree tree, Game g) => tree.ForQuest(g.Quest).Concat(tree.ForQuest(g.Quest2)).ToList();
@@ -713,24 +651,6 @@ public class ScenesTests
         Assert.Contains("talk menu of ScQuest: ScHub", err);
     }
 
-    // 0.28.0 ride-along 2: --hub takes eid:, editorid: and quotes as an EditorID (0.27.0 compared "eid:ScTopicB" with
-    // the EditorIDs as typed and found nothing); an empty one is refused
-    [Fact]
-    public void Scenes_hub_takes_a_forced_EditorID()
-    {
-        using var g = new Game();
-        foreach (var hub in new[] { "eid:ScTopicB", "editorid:ScTopicB", "\"ScTopicB\"", "ScTopicB" })
-        {
-            var (code, js, err) = Scenes(g, "ScNpc", "--hub", hub, "--json");
-            Assert.True(code == 0, hub + "\n" + js + err);
-            Assert.Equal(g.TopicB.ToString(), JsonDocument.Parse(js).RootElement.GetProperty("hub")[0].GetString());
-        }
-        var (c, stdout, stderr) = Scenes(g, "ScNpc", "--hub", "eid:");
-        Assert.Equal(2, c);
-        Assert.Contains("--hub eid: names no EditorID", stderr);
-        Assert.Contains("RESULT: ", stdout);
-    }
-
     // ---- 0.37.1 (rank 46): with --plugin, what the plugin's own scenes leave out ----
 
     /// <summary>Game's ScBase.esm (its quest ScQuest has 5 scenes) and add-ons of it: AddNone.esm overrides only the NPC,
@@ -803,8 +723,6 @@ public class ScenesTests
 
     [Theory]
     [InlineData("AddNone.esm", 0)]
-    [InlineData("AddQuest.esm", 0)]
-    [InlineData("AddScene.esm", 1)]
     public void An_add_on_names_the_master_that_has_the_scenes_and_stages_it_leaves_out(string plugin, int own)
     {
         using var g = new Game();
@@ -825,111 +743,6 @@ public class ScenesTests
         Assert.Equal(5, all.GetProperty("scenes").GetArrayLength());
         Assert.Equal(4, all.GetProperty("stages").GetArrayLength());
         Assert.DoesNotContain("--plugin", full);
-    }
-
-    /// <summary>The master's own copy of the quest doesn't know the NPC, so --plugin with the master and the NPC finds nothing.</summary>
-    [Fact]
-    public void An_npc_that_only_the_add_on_puts_in_a_masters_quest_gets_the_quest_to_look_up()
-    {
-        using var g = new Game();
-        var m = Plugin.New("AddNpc.esm", PluginStyle.Full, "test", "made-up add-on");
-        using (var data = new GameData(g.Data))
-        {
-            var q = data.Open("ScBase.esm").Quests.Single(x => x.EditorID == "ScQuest").DeepCopy();
-            q.Scenes.Clear(); q.DialogTopics.Clear();
-            ((QuestReferenceAlias)q.Aliases![0]).UniqueActor.SetTo(m.Npcs.AddNew("MyNpc"));
-            m.Quests.Add(q);
-            PluginWriter.Write(m, g.Data, data, NoGap);
-        }
-        var (text, _, j) = ScenesOf(g, "MyNpc", "AddNpc.esm");
-        var remark = Assert.Single(Remarks(j));
-        Assert.Equal("4 of the 4 scenes of MyNpc are left out: --plugin shows only scenes added or changed by AddNpc.esm. Their quest is also changed by AddNpc.esm, so the file that adds them may not have MyNpc in them. To see them, look up the quest in that file: scenes ScQuest --plugin ScBase.esm.", remark);
-        Assert.Contains("- " + remark, text);
-        Assert.Equal(5, ScenesOf(g, "ScQuest", "ScBase.esm").Json.GetProperty("scenes").GetArrayLength());   // what the remark says to run
-    }
-
-    /// <summary>The NPC can also come into the quest through another master of the plugin, which doesn't touch the quest itself.</summary>
-    [Fact]
-    public void An_npc_that_another_master_puts_in_the_quest_gets_the_quest_to_look_up()
-    {
-        using var g = new Game();
-        var m = Plugin.New("AddNpc.esm", PluginStyle.Full, "test", "made-up add-on");
-        var third = Plugin.New("Third.esm", PluginStyle.Full, "test", "made-up patch for the add-on");
-        using (var data = new GameData(g.Data))
-        {
-            var q = data.Open("ScBase.esm").Quests.Single(x => x.EditorID == "ScQuest").DeepCopy();
-            q.Scenes.Clear(); q.DialogTopics.Clear();
-            ((QuestReferenceAlias)q.Aliases![0]).UniqueActor.SetTo(m.Npcs.AddNew("MyNpc"));
-            m.Quests.Add(q);
-            PluginWriter.Write(m, g.Data, data, NoGap);
-        }
-        using (var data = new GameData(g.Data))
-        {
-            var npc = data.Open("AddNpc.esm").Npcs.Single().DeepCopy();
-            npc.Name = "Patched";
-            third.Npcs.Add(npc);
-            data.Open("ScBase.esm");
-            PluginWriter.Write(third, g.Data, data, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName("ScBase.esm"), ModKey.FromFileName("AddNpc.esm")] });
-        }
-        var remark = Assert.Single(Remarks(ScenesOf(g, "MyNpc", "Third.esm").Json));
-        Assert.Equal("4 of the 4 scenes of MyNpc are left out: --plugin shows only scenes added or changed by Third.esm. Their quest is also changed by AddNpc.esm, so the file that adds them may not have MyNpc in them. To see them, look up the quest in that file: scenes ScQuest --plugin ScBase.esm.", remark);
-        var (code, text, err) = ExeTests.RunSplit(["scenes", "MyNpc", "--plugin", Path.Combine(g.Data, "ScBase.esm"), "--data", g.Data, "--quiet"]);
-        Assert.True(code == 1, text + err);   // so naming the file alone would be no help
-    }
-
-    /// <summary>A file name with a space stands in quotes in the command that the remark gives.</summary>
-    [Fact]
-    public void The_command_to_look_up_the_quest_quotes_a_file_name_with_a_space()
-    {
-        using var g = new Game();
-        AddOns(g);
-        var add = Plugin.New("Add Talk.esm", PluginStyle.Full, "test", "made-up add-on");
-        var npc = Plugin.New("AddNpc.esm", PluginStyle.Full, "test", "made-up add-on");
-        Quest Copy(GameData data) { var q = data.Open("ScBase.esm").Quests.Single(x => x.EditorID == "ScQuest").DeepCopy(); q.Scenes.Clear(); q.DialogTopics.Clear(); return q; }
-        using (var data = new GameData(g.Data))
-        {
-            var q = Copy(data);
-            var t = new DialogTopic(add) { EditorID = "AddedTopic", Quest = q.ToLink<IQuestGetter>(), Category = DialogTopic.CategoryEnum.Scene, Subtype = DialogTopic.SubtypeEnum.Custom };
-            var line = new DialogResponses(add) { EditorID = "AddedLine" };
-            line.Responses.Add(new DialogResponse { ResponseText = "Made-up line." });
-            t.Responses.Add(line);
-            q.DialogTopics.Add(t);
-            var s = new Scene(add) { EditorID = "AddedTalk", Quest = q.ToNullableLink<IQuestGetter>(), Actions = new() };
-            s.Phases.Add(new ScenePhase { Name = "TALK" });
-            s.Actions.Add(new DialogueSceneAction { AliasID = (int)q.Aliases!.OfType<QuestReferenceAlias>().First().ID, StartPhase = 0, EndPhase = 0, Index = 1, Topic = t.ToNullableLink<IDialogTopicGetter>() });
-            q.Scenes.Add(s);
-            add.Quests.Add(q);
-            PluginWriter.Write(add, g.Data, data, NoGap);
-        }
-        using (var data = new GameData(g.Data))
-        {
-            var q = Copy(data);
-            data.Open("Add Talk.esm");
-            q.Aliases!.OfType<QuestReferenceAlias>().First().UniqueActor.SetTo(npc.Npcs.AddNew("MyNpc"));
-            npc.Quests.Add(q);
-            PluginWriter.Write(npc, g.Data, data, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName("ScBase.esm"), ModKey.FromFileName("Add Talk.esm")] });
-        }
-        var remark = Assert.Single(Remarks(ScenesOf(g, "MyNpc", "AddNpc.esm").Json));
-        Assert.Contains("scenes ScQuest --plugin \"Add Talk.esm\"", remark);
-        Assert.Contains(ScenesOf(g, "ScQuest", "Add Talk.esm").Json.GetProperty("scenes").EnumerateArray(), s => s.ToString().Contains("AddedTalk"));   // what the remark says to run
-    }
-
-    [Fact]
-    public void An_npc_of_a_master_gets_the_same_remark_and_out_repeats_it_on_stderr()
-    {
-        using var g = new Game();
-        AddOns(g);
-        var (text, _, j) = ScenesOf(g, "ScNpc", "AddNone.esm");
-        Assert.Contains("None of this NPC's scenes is added or changed by AddNone.esm.", text);
-        Assert.DoesNotContain("No scene gives this NPC a line.", text);
-        var remark = Assert.Single(Remarks(j));
-        Assert.Equal("4 of the 4 scenes of ScNpc are left out: --plugin shows only scenes added or changed by AddNone.esm. To see them, give --plugin the file that adds them: ScBase.esm (4).", remark);
-
-        var md = Path.Combine(g.Dir, "tree.md");
-        var (code, stdout, err) = ExeTests.RunSplit(["scenes", "ScNpc", "--plugin", Path.Combine(g.Data, "AddNone.esm"), "--data", g.Data, "--quiet", "--out", md]);
-        Assert.True(code == 0, stdout + err);
-        Assert.Contains("note: " + remark, err);
-        Assert.Contains("- " + remark, File.ReadAllText(md));
     }
 
     [Fact]

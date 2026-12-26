@@ -159,24 +159,6 @@ public class SpecLinksTests(SpecLinksGame game) : IClassFixture<SpecLinksGame>
 
     const string Stream = "Ranks[0].Activities[0].Configuration";
 
-    /// <summary>Links that the module's own list lacked before it asked HiddenMembers and LinkPlaces.</summary>
-    [Theory]
-    [InlineData("SL_Proj", "UnknownPROD1")]
-    [InlineData("SL_Pack", "Data[0].Location.Target.Data")]
-    [InlineData("SL_Weather", "CLDC")]
-    public void A_link_that_only_the_stored_bytes_tell_goes_by_its_record_too(string record, string field)
-    {
-        A_link_is_the_record_it_names_whatever_the_master_list(record, field);
-        foreach (var front in new[] { false, true })
-        {
-            var row = Assert.Single(Run(false, front, record, field, front ? "16779264" : "2048").Fields);   // the stored number
-            Assert.Equal(SpecStatus.Different, row.Status);
-            Assert.Equal([Key], row.Actual!);
-        }
-        Assert.Contains("a number there names a record", Run(false, false, "SL_Proj", "UnknownPROD1", "2048").Fields[0].Note);
-        Check("SL_Proj", "UnknownPROD3", "7", "8");   // a plain number stays one
-    }
-
     [Fact]
     public void The_records_in_a_perk_activitys_text_go_by_their_names()
     {

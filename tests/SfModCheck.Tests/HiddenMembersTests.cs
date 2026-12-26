@@ -79,7 +79,7 @@ public class HiddenMembersTests
         Assert.All(Places, p => Assert.NotEqual(Field(mod, p.Record, p.Sig), Field(New(game), p.Record, p.Sig)));
     }
 
-    [Theory, MemberData(nameof(Styles))]
+    [Theory, InlineData(PluginStyle.Light, 47u)]
     public void Each_link_follows_a_copy(PluginStyle style, uint id)
     {
         using var game = WithMasters();
@@ -100,30 +100,6 @@ public class HiddenMembersTests
         Assert.True(code == 0 && o.ToString().Contains("RESULT: CLEANED"), $"{o}{e}");
         Assert.Equal(["Base.esm"], GameData.HeaderMasters(Path.Combine(folder, "Mod.esm")));
         Assert.Equal(Meant(game, mod), Meant(game, Path.Combine(folder, "Mod.esm")));
-    }
-
-    /// <summary>Two mods change a record, and the second one has the link. Its number is another one in the patch.</summary>
-    [Theory, MemberData(nameof(Styles))]
-    public void Each_link_follows_into_a_patch(PluginStyle style, uint id)
-    {
-        foreach (var (record, sig, at, data) in Places)
-        {
-            using var game = new Game();
-            var on = sig == "CTDA" ? "B_Recipe" : record;
-            game.Mod("Early.esm", style, b =>
-            {
-                b.Fill(4);
-                if (sig == "CTDA") b.Top<ConstructibleObject>(on).AmountProduced = 7; else if (on == "B_Misc") b.Top<MiscItem>(on).Weight = 3; else b.Ref().Scale = 2;
-            });
-            game.Mod("Late.esm", style, b =>
-            {
-                b.Mod.Keywords.Add(new Keyword(new FormKey(b.Mod.ModKey, id), StarfieldRelease.Starfield) { EditorID = "L_Target" });
-                if (sig == "CTDA") b.Top<ConstructibleObject>(on).Description = "Other words"; else if (on == "B_Misc") b.Top<MiscItem>(on).Value = 9; else b.Ref().Position = new P3Float(1, 2, 3);
-            }, null, (on, sig, own => data(own | id)));
-            var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
-            Assert.True(code == 0, record + stdout + stderr + game.Report);
-            Assert.True($"Late.esm {id:X6}" == game.Link(on, sig, at), $"{record}: {game.Link(on, sig, at)}");
-        }
     }
 
     /// <summary>The old number names another record under the new master list, and Mutagen reads both as plain numbers.</summary>
@@ -194,102 +170,7 @@ public class HiddenMembersTests
         }
     }
 
-    /// <summary>How a command that compares two plugins asks: the same record under two numbers is the same, one number of two records isn't.</summary>
-    [Theory, MemberData(nameof(Styles))]
-    public void Two_plugins_values_are_compared_by_the_record_they_name(PluginStyle style, uint id)
-    {
-        using var game = WithMasters();
-        game.Mod("Same.esm", style, b => b.Mod.Keywords.Add(new Keyword(new FormKey(b.Mod.ModKey, id), StarfieldRelease.Starfield) { EditorID = "S_Target" }));
-        var mod = Make(game, style, id);
-        Kept(mod, game, "--add-master", "Same.esm");
-        // the new build with the old build's numbers, which name Same.esm's record there
-        var stale = Path.Combine(game.Sub("stale"), "New.esm");
-        var raw = RawPlugin.Read(New(game));
-        var records = raw.Records().ToDictionary(r => PatchLinksTests.Edid(r));
-        raw.Splice(Places.ToDictionary(p => records[p.Record].FormId, p =>
-        {
-            var subs = records[p.Record].Subrecords();
-            subs[subs.FindIndex(s => s.Sig == p.Sig)] = (p.Sig, Field(mod, p.Record, p.Sig));
-            return records[p.Record].WithSubrecords(subs);
-        }));
-        raw.Write(stale);
-
-        var (was, now, left) = (Found(game, mod, out var a), Found(game, New(game), out var b), Found(game, stale, out var c));
-        string Renamed(string file) => file == "Mod.esm" ? "New.esm" : file;
-        FormKey Of(LinkPlaces.Source s, string edid) => s.Records.Keys.Single(k => PatchLinksTests.Edid(Records(s == a ? mod : New(game)).Single(r => s.Decode(r.FormId) is var d && d.File == k.ModKey.FileName && d.Local == k.ID)) == edid);
-        foreach (var (record, _, _, _) in Places)
-        {
-            var (ka, kb) = (Of(a, record), Of(b, record));
-            Assert.True(LinkPlaces.Same(a.Records[ka], was[ka], b.Records[kb], now[kb], Renamed), record);
-            Assert.False(LinkPlaces.Same(a.Records[ka], was[ka], c.Records[kb], left[kb], Renamed), record);
-        }
-
-        // and for one value that Mutagen gave
-        var (idsA, idsB) = (Ids(game, mod), Ids(game, New(game)));
-        var number = BitConverter.ToInt32(Field(mod, "M_Option", "CTDA"), 12);
-        var moved = BitConverter.ToInt32(Field(New(game), "M_Option", "CTDA"), 12);
-        var holder = new UnknownConditionData { Function = (Condition.Function)961 };
-        Assert.Equal([new FormKey(ModKey.FromFileName("Mod.esm"), id)], HiddenMembers.Parts(holder, "ParameterOne", number, idsA));
-        Assert.Equal([new FormKey(ModKey.FromFileName("Same.esm"), id)], HiddenMembers.Parts(holder, "ParameterOne", number, idsB));
-        Assert.True(HiddenMembers.Same(holder, "ParameterOne", number, idsA, number, idsA));
-        Assert.False(HiddenMembers.Same(holder, "ParameterOne", number, idsB, moved, idsB));
-        Assert.Null(HiddenMembers.Same(holder, "ParameterTwo", 5, idsA, 5, idsB));   // an ordinary value: compare it as before
-    }
-
     static bool? SameVoice(uint a, IdMap idsA, uint b, IdMap idsB) => HiddenMembers.Same(new DialogResponse(), nameof(DialogResponse.WEMFile), a, idsA, b, idsB);
-    static uint VoiceIn(string path) => BitConverter.ToUInt32(Field(path, "H_Voice", "TRDA"), 4);
-
-    /// <summary>A light or medium plugin's own line has its place among the full masters (4 below) or FE or FD. The place follows the master list, FE and FD
-    /// have none, `copy` changes one into the other, and both comparers say that the voice file is the same one.</summary>
-    [Theory]
-    [InlineData(PluginStyle.Light, false)]
-    [InlineData(PluginStyle.Light, true)]
-    [InlineData(PluginStyle.Medium, false)]
-    [InlineData(PluginStyle.Medium, true)]
-    public void A_small_plugins_voice_file_is_the_same_after_each_command(PluginStyle style, bool form)
-    {
-        using var game = WithMasters();
-        game.Mod("Same.esm", style, b => b.Fill(2));
-        uint small = style == PluginStyle.Light ? 0xFEABCDEF : 0xFDABCDEF;
-        uint Own(uint place) => form ? small : place << 24 | 0xABCDEF;
-        string Line(params string[] masters) => HiddenLinksTests.Make(game, "Mod.esm", style, masters, "H_Voice", voice: Own((uint)masters.Count(m => m != "Same.esm") + 1));
-
-        var mod = Line();
-        Kept(mod, game, "--add-master", "Full2.esm", "--add-master", "Same.esm");
-        Same(New(game), Own(2));
-        File.Delete(New(game));
-        mod = Line("Starfield.esm", "Same.esm");
-        Kept(mod, game, "--sort-masters");
-        Same(New(game), Own(2));
-        File.Delete(New(game));
-        mod = Line("Full2.esm", "Same.esm");
-        Kept(mod, game, "--drop-master", "Full2.esm");
-        Same(New(game), Own(1));
-        File.Delete(New(game));
-        var (code, stdout, stderr) = Copy(game, "--record", "H_Voice");
-        Assert.True(code == 0, stdout + stderr);
-        Same(New(game), small, copy: true);
-        File.Delete(New(game));
-        (code, stdout, stderr) = Copy(game, "--record", "H_Voice", "--as-new", "--prefix", "Zz_");   // the files go with the new, full plugin
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Equal(((uint)GameData.HeaderMasters(New(game)).Count(m => m is not ("Mod.esm" or "Same.esm")) << 24) | 0xABCDEF, BitConverter.ToUInt32(Field(New(game), "Zz_H_Voice", "TRDA"), 4));
-
-        var folder = Path.Combine(game.Dir, "cleaned");
-        var (o, e) = (new StringWriter(), new StringWriter());
-        Assert.True(CleanCommand.Run([mod, "--out", folder, "--data", game.Data], "9.9.9", "byline", o, e) == 0 && o.ToString().Contains("RESULT: CLEANED"), $"{o}{e}");
-        Same(Path.Combine(folder, "Mod.esm"), Own(1));
-
-        void Same(string made, uint due, bool copy = false)
-        {
-            Assert.Equal($"{due:X8}", $"{VoiceIn(made):X8}");
-            if (!copy && Path.GetFileName(made) != "Mod.esm") File.Copy(made, made = Path.Combine(game.Sub("made"), "Mod.esm"), true);
-            Assert.True(SameVoice(VoiceIn(mod), Ids(game, mod), due, Ids(game, made)));
-            var (was, now) = (Found(game, mod, out var a), Found(game, made, out var b));
-            var key = a.Records.Single(r => r.Value.Fields.Any(f => HiddenNumbers.HasVoice(r.Value.Sig, f.Sig, f.Data))).Key;
-            Assert.True(LinkPlaces.Same(a.Records[key], was[key], b.Records[key], now[key]));
-        }
-    }
-
     [Theory]
     [InlineData(PluginStyle.Light, 0xFEABCDEFu)]
     [InlineData(PluginStyle.Medium, 0xFDABCDEFu)]

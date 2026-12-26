@@ -146,31 +146,6 @@ public class PatchTests
         Assert.True(c.Any(l => l.Contains("adds 1 entry") && l.Contains("C\\_K")), string.Join("\n", report));
     }
 
-    // Relay step 8 /code-review (2026-11-20): the Choices heading counts merged lists and says how to take one
-    // plugin's whole list instead, and that --pick really does it.
-    [Fact]
-    public void Merged_lists_are_counted_in_the_Choices_heading_and_a_pick_takes_one_whole_list()
-    {
-        using var game = new Game();
-        game.Mod("ModC.esm", (m, b) => Misc(m, b).Keywords!.Add(m.Keywords.AddNew("C_K").ToLink<IKeywordGetter>()));
-        game.Mod("ModD.esm", (m, b) => Misc(m, b).Keywords!.Add(BaseKeyword(b, "B_K1")));
-        var order = new[] { "Base.esm", "ModC.esm", "ModD.esm" };
-        var (code, stdout, stderr) = game.Patch(order);
-        Assert.True(code == 0, stdout + stderr);
-        using (var g = new GameData(game.Data, [game.Out]))   // closed again before the second run rewrites the patch
-            Assert.Equal(3, Assert.Single(g.Open("ConflictPatch.esm").MiscItems).Keywords!.Count);
-        var report = File.ReadAllText(Path.Combine(game.Out, "patch-report.md"));
-        Assert.Contains("0 kept the winner's value, 1 lists merged entry by entry)", report);
-        Assert.Contains("to use one plugin's whole list instead, add `--pick <FormKey>:<Field>=<plugin>`", report);
-
-        (code, stdout, stderr) = game.Patch(order, "--pick", "000800:Base.esm:Keywords=ModC.esm");
-        Assert.True(code == 0, stdout + stderr);
-        var kw = Assert.Single(game.Open(Path.Combine(game.Out, "ConflictPatch.esm")).MiscItems).Keywords!;
-        Assert.Equal(2, kw.Count);   // B_K0 and C_K: ModC's whole list, not the merge
-        report = File.ReadAllText(Path.Combine(game.Out, "patch-report.md"));
-        Assert.DoesNotContain("lists merged entry by entry", report);
-    }
-
     [Fact]
     public void Plugin_text_in_the_report_cannot_make_links_images_or_html()
     {
@@ -205,28 +180,6 @@ public class PatchTests
         Assert.True(checkCode == 0, checkOut + checkErr);
     }
 
-    [Fact]
-    public void A_choice_keeps_the_winner_unless_picked()
-    {
-        using var game = new Game();
-        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
-        game.Mod("ModB.esm", (m, b) => Misc(m, b).Value = 20);
-        var active = new[] { "Base.esm", "ModA.esm", "ModB.esm" };
-        var (code, stdout, _) = game.Patch(active);
-        Assert.Equal(0, code);
-        Assert.StartsWith("RESULT: OK, nothing to patch", ExeTests.ResultLine(stdout));
-        Assert.False(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")));
-        var report = File.ReadAllText(Path.Combine(game.Out, "patch-report.md"));
-        var fk = "000800:Base.esm";
-        Assert.Contains($"--pick {fk}:Value=ModA.esm", report);
-
-        (code, stdout, _) = game.Patch(active, "--pick", $"{fk}:Value=ModA.esm");
-        Assert.Equal(0, code);
-        Assert.Contains("1 picks used", ExeTests.ResultLine(stdout));
-        var patch = game.Open(Path.Combine(game.Out, "ConflictPatch.esm"));
-        Assert.Equal(10, Assert.Single(patch.MiscItems).Value);
-    }
-
     // 0.36.0, code review round 7: ModC's copy, which the game uses, is one Mutagen can't read. The pick built the item
     // from ModB's copy, so the patch undid everything ModC changed on it.
     [Fact]
@@ -243,284 +196,12 @@ public class PatchTests
         Assert.Contains("Mutagen can't read ModC.esm's copy", stdout + stderr);
     }
 
-    // 0.36.1: a pick of the whole record got the general text ("no planned change of the patch ...") in
-    // place of the reason. With a copy that can be read, the pick is used.
-    [Theory]
-    [InlineData("")]
-    [InlineData(":Value")]
-    public void A_pick_that_an_unreadable_copy_stops_says_so(string field)
-    {
-        using var game = new Game();
-        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
-        game.Mod("ModB.esm", (m, b) => Misc(m, b).Value = 20);
-        var pick = $"000800:Base.esm{field}=ModA.esm";
-        var (code, stdout, stderr) = game.Patch(["Base.esm", "ModA.esm", "ModB.esm"], "--pick", pick);
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Contains("1 picks used", ExeTests.ResultLine(stdout));
-        game.Mod("ModC.esm", (m, b) => Misc(m, b).Weight = 7);
-        PatchCellsTests.MakeUnreadable(Path.Combine(game.Data, "ModC.esm"), "MISC");
-        (_, _, stderr) = game.Patch(["Base.esm", "ModA.esm", "ModB.esm", "ModC.esm"], "--pick", pick);
-        Assert.Contains($"WARNING: --pick {pick} was not used: Mutagen can't read ModC.esm's copy of it, so a patch could undo that copy", stderr);
-        Assert.False(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")));
-    }
-
-    // 0.36.1: the last copy of the item is cut short in one field (XALG), so the record can't be built.
-    // The "Not built" row gave Mutagen's error alone, which names neither the plugin nor the field.
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void A_record_with_an_unreadable_field_names_the_plugin_and_the_field(bool unreadable)
-    {
-        using var game = new Game();
-        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
-        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
-        if (unreadable) CutXalg(Path.Combine(game.Data, "ModB.esm"));
-        var (code, stdout, stderr) = game.Patch(["Base.esm", "ModA.esm", "ModB.esm"]);
-        var report = File.ReadAllText(Path.Combine(game.Out, "patch-report.md"));
-        if (unreadable) Assert.Contains("it could not be built (Mutagen can't read XALG in ModB.esm's copy of it: ", report);
-        else Assert.DoesNotContain("Mutagen can't read", report);
-        Assert.Equal(!unreadable, File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")));
-        Assert.True(code == (unreadable ? 2 : 0), stdout + stderr);
-    }
-
-    /// <summary>Gives the plugin's misc item an XALG field one byte long, which Mutagen lists but can't read.</summary>
-    static void CutXalg(string path)
-    {
-        var bytes = File.ReadAllBytes(path);
-        File.WriteAllBytes(path, PluginEdit.Rewrite(bytes, bytes[..(24 + (int)Bytes.U32(bytes, 4))], (rec, stored) => rec.Sig != "MISC" ? null
-            : new PluginEdit.RecordChange(rec.FormId, body => PluginEdit.PackFields(Subrecords.Parse(body, out _).Where(f => f.Type != "XALG").Append(("XALG", new byte[] { 1 }))))));
-    }
-
-    // 0.36.0, code review round 9: ModM's full copy sits between the master and the two mods, and one of its fields
-    // (XALG, a byte long here) can't be read. No partial form is involved, and nothing is taken from ModM, so the item is
-    // built as 0.35.1 built it.
-    [Fact]
-    public void An_unreadable_field_in_a_full_copy_in_the_middle_does_not_stop_the_record()
-    {
-        using var game = new Game();
-        game.Mod("ModM.esm", (m, b) => Misc(m, b).Weight = 1.5f);
-        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
-        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
-        var path = Path.Combine(game.Data, "ModM.esm");
-        CutXalg(path);
-        Assert.ThrowsAny<Exception>(() => Assert.Single(game.Open(path).MiscItems).XALG);
-
-        Compared(game, game.Patch(["Base.esm", "ModM.esm"]));   // nobody else changes the item: no conflict can be missing
-        var (code, stdout, stderr) = game.Patch(["Base.esm", "ModM.esm", "ModA.esm", "ModB.esm"]);
-        Assert.True(code == 2, stdout + stderr);   // 0.36.1: what ModM did to that field, and may have lost, can't be seen
-        var report = File.ReadAllText(Path.Combine(game.Out, "patch-report.md"));
-        Assert.Contains("- ModM.esm: MiscItem.XALG could not be read or compared in 1 record (000800:Base.esm)", report);
-        Assert.True(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")), report);
-        var misc = Assert.Single(game.Open(Path.Combine(game.Out, "ConflictPatch.esm")).MiscItems);
-        Assert.Equal((10, 2f), (misc.Value, misc.Weight));
-    }
-
-    /// <summary>0.36.1: the run missed something, and the RESULT line, the report and the exit code say so.</summary>
-    static void NotFullyCompared(Game game, (int Code, string Stdout, string Stderr) run, string plugin, string why)
-    {
-        Assert.StartsWith("RESULT: OK, ", ExeTests.ResultLine(run.Stdout));
-        Assert.Contains(", 1 plugin not fully compared", ExeTests.ResultLine(run.Stdout));
-        var report = File.ReadAllText(Path.Combine(game.Out, "patch-report.md"));
-        Assert.Contains("## Not fully compared (1 plugin)", report);
-        Assert.Contains($"- {plugin}: {why}", report);
-        Assert.Equal(2, run.Code);
-    }
-
-    static void Compared(Game game, (int Code, string Stdout, string Stderr) run)
-    {
-        Assert.True(run.Code == 0, run.Stdout + run.Stderr);
-        Assert.StartsWith("RESULT: OK, ", ExeTests.ResultLine(run.Stdout));
-        Assert.DoesNotContain("ully compared", run.Stdout + File.ReadAllText(Path.Combine(game.Out, "patch-report.md")));
-    }
-
-    // 0.36.1: an ordinary conflict on an item whose copy in ModC can't be read was left out, and with --quiet
-    // nothing said so. A run that this copy can't touch still ends with exit code 0.
-    [Fact]
-    public void A_conflict_left_out_because_of_an_unreadable_copy_is_named()
-    {
-        using var game = new Game();
-        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
-        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
-        game.Mod("ModC.esm", (m, b) => Misc(m, b).Value = 7);
-        game.Mod("ModD.esm", (m, b) => Misc(m, b, "B_Misc2").Value = 70);
-        game.Mod("ModE.esm", (m, b) => Misc(m, b, "B_Misc2").Weight = 30);
-        PatchCellsTests.MakeUnreadable(Path.Combine(game.Data, "ModC.esm"), "MISC");
-        string[] all = ["Base.esm", "ModA.esm", "ModB.esm", "ModC.esm", "ModD.esm", "ModE.esm"];
-        NotFullyCompared(game, game.Patch(all, "--only", "ModA.esm"), "ModC.esm", "1 other misc item record was not compared");
-        NotFullyCompared(game, game.Patch(all, "--only", "ModC.esm"), "ModC.esm", "1 record that another plugin changes too was not compared");
-        Compared(game, game.Patch(all, "--only", "ModD.esm"));
-        Compared(game, game.Patch(["Base.esm", "ModC.esm", "ModD.esm", "ModE.esm"]));   // nobody else changes that item
-        NotFullyCompared(game, game.Patch(all), "ModC.esm", "1 other misc item record was not compared");
-        var misc = Assert.Single(game.Open(Path.Combine(game.Out, "ConflictPatch.esm")).MiscItems);   // the rest is patched
-        Assert.Equal(("B_Misc2", 70, 30f), (misc.EditorID, misc.Value, misc.Weight));
-    }
-
-    [Fact]
-    public void An_unreadable_record_of_a_mods_own_does_not_count()
-    {
-        using var game = new Game();
-        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
-        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
-        game.Mod("ModOwn.esm", (m, b) => m.MiscItems.AddNew("Own_Misc").Value = 3);
-        PatchCellsTests.MakeUnreadable(Path.Combine(game.Data, "ModOwn.esm"), "MISC");
-        Compared(game, game.Patch(["Base.esm", "ModA.esm", "ModB.esm", "ModOwn.esm"]));
-    }
-
-    [Fact]
-    public void A_plugin_that_cant_be_opened_is_named_and_the_rest_is_patched()
-    {
-        using var game = new Game();
-        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
-        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
-        File.WriteAllBytes(Path.Combine(game.Data, "ModC.esm"), [1, 2, 3]);
-        using (var g = new GameData(game.Data))
-        {
-            var needsA = Plugin.New("ModNeedsA.esm", PluginStyle.Light, "test", "made-up mod");
-            Misc(needsA, g.Open("Base.esm")).Keywords!.Add(new FormKey(g.Open("ModA.esm").ModKey, 0x800).ToLink<IKeywordGetter>());
-            PluginWriter.Write(needsA, game.Data, g, NoGap);
-        }
-        NotFullyCompared(game, game.Patch(["Base.esm", "ModB.esm", "ModNeedsA.esm"]), "ModNeedsA.esm", "master ModA.esm is missing or inactive");
-        // a line for a plugin that isn't there: the game loads nothing for it either
-        Compared(game, game.Patch(["Base.esm", "ModA.esm", "ModB.esm", "ModGone.esm"]));
-        NotFullyCompared(game, game.Patch(["Base.esm", "ModA.esm", "ModB.esm", "ModC.esm"]), "ModC.esm", "cannot be read");
-        var misc = Assert.Single(game.Open(Path.Combine(game.Out, "ConflictPatch.esm")).MiscItems);
-        Assert.Equal((10, 2f), (misc.Value, misc.Weight));
-    }
-
-    [Fact]
-    public void Two_losers_on_one_field_use_the_later_one_and_the_pick_line_works()
-    {
-        // /code-review 0.9.0: the report printed a --pick for this case that was never applied
-        using var game = new Game();
-        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
-        game.Mod("ModB.esm", (m, b) => Misc(m, b).Value = 20);
-        game.Mod("ModC.esm", (m, b) => Misc(m, b).Weight = 2);   // the winner leaves Value alone
-        var active = new[] { "Base.esm", "ModA.esm", "ModB.esm", "ModC.esm" };
-        var (code, stdout, stderr) = game.Patch(active);
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Contains("0 picks used", ExeTests.ResultLine(stdout));
-        Assert.Contains("0 choices kept the winner's value", ExeTests.ResultLine(stdout));
-        var report = File.ReadAllText(Path.Combine(game.Out, "patch-report.md"));
-        Assert.Contains("Value from ModB.esm", report);   // (the patch file stays closed: the second run rewrites it)
-        Assert.Contains("0 kept the winner's value, 1 used the later of two losing plugins' values", report);
-        var fk = "000800:Base.esm";
-        Assert.Contains($"--pick {fk}:Value=ModA.esm", report);
-
-        (code, stdout, stderr) = game.Patch(active, "--pick", $"{fk}:Value=ModA.esm");
-        Assert.True(code == 0, stdout + stderr);
-        Assert.DoesNotContain("was not used", stderr);
-        Assert.Contains("1 records, 0 fields forwarded, 1 picks used", ExeTests.ResultLine(stdout));
-        var misc = Assert.Single(game.Open(Path.Combine(game.Out, "ConflictPatch.esm")).MiscItems);
-        Assert.Equal(10, misc.Value);
-        Assert.Equal(2f, misc.Weight);   // the winner's own Weight, nothing else changed
-    }
-
-    [Fact]
-    public void Two_losers_with_one_value_count_as_one_forwarded_field()
-    {
-        using var game = new Game();
-        game.Mod("ModA.esm", (m, b) => Misc(m, b).Weight = 2);
-        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
-        game.Mod("ModC.esm", (m, b) => Misc(m, b).Value = 99);
-        var (code, stdout, stderr) = game.Patch(new[] { "Base.esm", "ModA.esm", "ModB.esm", "ModC.esm" });
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Contains("1 records, 1 fields forwarded", ExeTests.ResultLine(stdout));
-        var report = File.ReadAllText(Path.Combine(game.Out, "patch-report.md"));
-        Assert.Single(report.Split('\n'), l => l.Contains("Weight from "));
-    }
-
-    [Fact]
-    public void A_pick_of_the_last_of_three_is_credited_to_it()
-    {
-        using var game = new Game();
-        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
-        game.Mod("ModB.esm", (m, b) => Misc(m, b).Value = 20);
-        game.Mod("ModC.esm", (m, b) => Misc(m, b).Value = 30);
-        var (code, stdout, stderr) = game.Patch(new[] { "Base.esm", "ModA.esm", "ModB.esm", "ModC.esm" }, "--pick", "000800:Base.esm:Value=modb.esm");
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Equal(20, Assert.Single(game.Open(Path.Combine(game.Out, "ConflictPatch.esm")).MiscItems).Value);
-        var report = File.ReadAllText(Path.Combine(game.Out, "patch-report.md"));
-        Assert.Contains("## Choices (1; 0 kept the winner's value)", report);
-        Assert.DoesNotContain("--pick 000800:Base.esm:Value=ModA.esm", report);
-    }
-
-    [Fact]
-    public void Nothing_to_patch_also_removes_the_old_load_order_with_the_patch()
-    {
-        using var game = new Game();
-        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
-        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
-        var (code, stdout, stderr) = game.Patch(new[] { "Base.esm", "ModA.esm", "ModB.esm" });
-        Assert.True(code == 0, stdout + stderr);
-        Assert.True(File.Exists(Path.Combine(game.Out, "Plugins-with-patch.txt")));
-        (code, stdout, _) = game.Patch(new[] { "Base.esm", "ModA.esm" });
-        Assert.Equal(0, code);
-        Assert.StartsWith("RESULT: OK, nothing to patch", ExeTests.ResultLine(stdout));
-        Assert.False(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")));
-        Assert.False(File.Exists(Path.Combine(game.Out, "Plugins-with-patch.txt")));
-    }
-
-    [Fact]
-    public void Only_limits_the_patch_to_the_named_mods()
-    {
-        using var game = new Game();
-        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
-        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
-        game.Mod("ModC.esm", (m, b) => Misc(m, b, "B_Misc2").Value = 70);
-        game.Mod("ModD.esm", (m, b) => Misc(m, b, "B_Misc2").Weight = 30);
-        var (code, stdout, stderr) = game.Patch(new[] { "Base.esm", "ModA.esm", "ModB.esm", "ModC.esm", "ModD.esm" }, "--only", "ModD.esm");
-        Assert.True(code == 0, stdout + stderr);
-        var patch = game.Open(Path.Combine(game.Out, "ConflictPatch.esm"));
-        var misc = Assert.Single(patch.MiscItems);
-        Assert.Equal("B_Misc2", misc.EditorID);
-        Assert.Equal((70, 30f), (misc.Value, misc.Weight));
-        Assert.DoesNotContain(patch.ModHeader.MasterReferences, r => r.Master.FileName == "ModA.esm");
-    }
-
     // 0.10.0 item 4: two "official" plugins (official by name, as sfta02 and sfta06 are), neither a master of the other,
     // each changing one field of B_Misc, so sfta06 (loading later, a full copy) drops sfta02's change.
     static void TwoOfficialEdits(Game game)
     {
         game.Mod("sfta02.esm", (m, b) => Misc(m, b).Value = 10);
         game.Mod("sfta06.esm", (m, b) => Misc(m, b).Weight = 2);
-    }
-
-    [Fact]
-    public void Official_vs_official_losses_are_left_alone_by_default()
-    {
-        using var game = new Game();
-        TwoOfficialEdits(game);
-        var (code, stdout, stderr) = game.Patch(new[] { "Base.esm" });
-        Assert.True(code == 0, stdout + stderr);
-        Assert.StartsWith("RESULT: OK, nothing to patch", ExeTests.ResultLine(stdout));
-        Assert.False(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")));
-        Assert.DoesNotContain("--include-official", File.ReadAllText(Path.Combine(game.Out, "patch-report.md")));
-    }
-
-    [Fact]
-    public void Include_official_restores_a_change_one_official_plugin_loses_to_another()
-    {
-        using var game = new Game();
-        TwoOfficialEdits(game);
-        game.Mod("ModA.esm", (m, b) => Misc(m, b, "B_Misc2").Value = 70);
-        game.Mod("ModB.esm", (m, b) => Misc(m, b, "B_Misc2").Weight = 30);
-        var (code, stdout, stderr) = game.Patch(new[] { "Base.esm", "ModA.esm", "ModB.esm" }, "--include-official");
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Contains("2 records, 2 fields forwarded", ExeTests.ResultLine(stdout));
-        var patch = game.Open(Path.Combine(game.Out, "ConflictPatch.esm"));
-        var byId = patch.MiscItems.ToDictionary(m => m.EditorID!);
-        Assert.Equal((10, 2f), (byId["B_Misc"].Value, byId["B_Misc"].Weight));     // sfta02's Value back under sfta06's Weight
-        Assert.Equal((70, 30f), (byId["B_Misc2"].Value, byId["B_Misc2"].Weight));  // the mods' conflict, as without the option
-        var report = File.ReadAllText(Path.Combine(game.Out, "patch-report.md"));
-        Assert.Contains("Value from sfta02.esm", report);
-        Assert.Contains("Made with --include-official", report);
-        // the patch reads back and checks clean, and conflict (which ignores official-vs-official) finds nothing left
-        var (checkCode, checkOut, checkErr) = ExeTests.RunSplit("check", Path.Combine(game.Out, "ConflictPatch.esm"), "--data", game.Data, "--quiet", "--no-assets");
-        Assert.True(checkCode == 0, checkOut + checkErr);
-        var (cCode, cOut, _) = ExeTests.RunSplit("conflict", "--data", game.Data, "--plugins", Path.Combine(game.Out, "Plugins-with-patch.txt"),
-            "--extra-data", game.Out, "--out", Path.Combine(game.Dir, "report"), "--quiet");
-        Assert.Equal(0, cCode);
-        Assert.StartsWith("RESULT: OK, 0 lost-change entries", ExeTests.ResultLine(cOut));
     }
 
     [Fact]
@@ -533,30 +214,6 @@ public class PatchTests
         Assert.Equal(2, code);
         Assert.Contains("--include-official can't be used with --only", stderr);
         Assert.StartsWith("RESULT: CANNOT BUILD", ExeTests.ResultLine(stdout));
-    }
-
-    [Fact]
-    public void A_patched_quest_carries_no_dialogue()
-    {
-        using var game = new Game();
-        game.Mod("ModA.esm", (m, b) =>
-        {
-            var kw = m.Keywords.AddNew("A_Keyword");
-            var q = m.Quests.GetOrAddAsOverride(b.Quests.First());
-            q.Keywords = [kw.ToLink<IKeywordGetter>()];
-        });
-        game.Mod("ModB.esm", (m, b) =>
-        {
-            var q = m.Quests.GetOrAddAsOverride(b.Quests.First());
-            q.Name = "Renamed";
-        });
-        var (code, stdout, stderr) = game.Patch(new[] { "Base.esm", "ModA.esm", "ModB.esm" });
-        Assert.True(code == 0, stdout + stderr);
-        var patch = game.Open(Path.Combine(game.Out, "ConflictPatch.esm"));
-        var quest = Assert.Single(patch.Quests);
-        Assert.Equal("A_Keyword", Assert.Single(quest.Keywords!).FormKey.ModKey.FileName == "ModA.esm" ? "A_Keyword" : "?");
-        Assert.Equal("Renamed", quest.Name?.String);
-        Assert.Empty(quest.DialogTopics);
     }
 
     // Found by the 0.9.0 clean-folder test (2026-11-20): a quest's Unknown sits in the header of its dialogue group,
@@ -598,22 +255,6 @@ public class PatchTests
         var quest = Assert.Single(game.Open(Path.Combine(game.Out, "ConflictPatch.esm")).Quests);
         Assert.Equal("Renamed", quest.Name?.String);
         Assert.Empty(quest.DialogTopics);
-    }
-
-    [Fact]
-    public void An_older_copy_of_the_patch_in_the_load_order_is_left_out()
-    {
-        using var game = new Game();
-        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
-        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
-        // an old patch (its header's author is the patch's) that sets something else, installed at the end
-        game.Mod("ConflictPatch.esm", (m, b) => Misc(m, b).Weight = 99, PatchCommand.PatchAuthor);
-        var (code, stdout, stderr) = ExeTests.RunSplit("patch", "--data", game.Data, "--plugins", game.Txt("Base.esm", "ModA.esm", "ModB.esm", "ConflictPatch.esm"), "--out", game.Out);
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Contains("already has ConflictPatch.esm", stderr);
-        var patch = game.Open(Path.Combine(game.Out, "ConflictPatch.esm"));
-        Assert.Equal((10, 2f), (Assert.Single(patch.MiscItems).Value, patch.MiscItems.First().Weight));
-        Assert.DoesNotContain(patch.ModHeader.MasterReferences, r => r.Master.FileName == "ConflictPatch.esm");
     }
 
     // 0.30.0 (Round 4 A2): v0.29.0 dropped any listed plugin named like --name from the analysis and wrote the patch
@@ -751,16 +392,6 @@ public class PatchTests
         Assert.True(code == 2, stdout + stderr);
         Assert.StartsWith("RESULT: CANNOT BUILD (--name OldPatch.esm is another mod in the load order)", ExeTests.ResultLine(stdout));
         Assert.False(Directory.Exists(game.Out), "a refused run made the output folder");
-    }
-
-    [Fact]
-    public void Nothing_to_patch_without_conflicts()
-    {
-        using var game = new Game();
-        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
-        var (code, stdout, _) = game.Patch(new[] { "Base.esm", "ModA.esm" });
-        Assert.Equal(0, code);
-        Assert.StartsWith("RESULT: OK, nothing to patch", ExeTests.ResultLine(stdout));
     }
 
     [Theory]

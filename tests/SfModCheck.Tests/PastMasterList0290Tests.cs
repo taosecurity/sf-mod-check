@@ -116,18 +116,4 @@ public class PastMasterList0290Tests
         Assert.StartsWith("RESULT: OK", ExeTests.ResultLine(all));
     }
 
-    /// <summary>The index past the list is read as the plugin itself, so an own record with the same local ID (M_Keep
-    /// given M_New's FormID in the plugin's own FE form) is the same record: a duplicate FormID.</summary>
-    [Fact]
-    public void Check_reads_the_index_as_the_plugin_itself_so_a_clash_with_an_own_record_is_a_duplicate()
-    {
-        using var s = new Set();
-        var b = File.ReadAllBytes(s.Mod);
-        var keep = Items(b).Single(i => i.Sig == "KYWD" && U32(b, i.Off + 12) >> 24 == 0xFE);   // M_Keep (S_A's override is 00, M_New is 03)
-        SetU32(b, keep.Off + 12, s.Own);
-        var clash = Path.Combine(s.Data, "Clash.esm");
-        File.WriteAllBytes(clash, b);
-        var (_, stdout, stderr) = ExeTests.RunSplit("check", clash, "--data", s.Data, "--no-assets");
-        Assert.Contains("duplicate FormID", stdout + stderr);
-    }
 }

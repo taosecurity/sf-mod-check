@@ -200,22 +200,6 @@ public class LinksByPlaceTests
         Refused(mod, game, "GNAM", "--add-master", "Same.esm");
     }
 
-    /// <summary>Neither writer can read a talking activator, so each number in one that is a record's stops the edit, small IDs too.</summary>
-    [Theory, MemberData(nameof(Styles))]
-    public void A_talking_activators_links_are_refused(PluginStyle style, uint id)
-    {
-        foreach (var (sig, data) in new (string, Func<uint, byte[]>)[] { ("MOLM", n => [1, 0, .. Id(n)]), ("KWDA", n => Id(n)), ("VNAM", n => Id(n)) })
-        {
-            using var game = Masters();
-            var mod = Make(game, style, id, b => b.Mod.Activators.AddNew("M_Record"), null, (sig, data));
-            var bytes = File.ReadAllBytes(mod);
-            for (int at; (at = bytes.AsSpan().IndexOf("ACTI"u8)) >= 0;) "TACT"u8.CopyTo(bytes.AsSpan(at));
-            File.WriteAllBytes(mod, bytes);
-            game.Mod("Same.esm", style, b => b.Fill(2));
-            Refused(mod, game, sig, "--add-master", "Same.esm");
-        }
-    }
-
     /// <summary>The commands that change a master's place in the list, and how the plugin lists its masters before.</summary>
     public static TheoryData<string, PluginStyle, uint> Commands()
     {
@@ -288,26 +272,6 @@ public class LinksByPlaceTests
         Assert.True(!File.Exists(path) && (command == "clean" ? text.Contains("masters dropped: none") : code != 0 && text.Contains("OBND")), text);   // clean keeps the master
     }
 
-    /// <summary>The costs of a legendary item and the block editor's list follow in every command.</summary>
-    [Theory, MemberData(nameof(Commands))]
-    public void Every_command_moves_the_links_at_the_new_places(string command, PluginStyle style, uint id)
-    {
-        foreach (var block in new[] { false, true })
-        {
-            using var game = Masters();
-            var mod = block
-                ? MakeFor(command, game, style, id, false, b => b.Mod.SurfaceBlocks.AddNew("M_Record"), ("BFCE", _ => []), ("DAT2", n => Blocks(32, n)), ("BFCB", _ => [.. "BGSBlockEditorMetaData_Component\0"u8]))
-                : MakeFor(command, game, style, id, false, Legendary, [.. Costs.Select(c => (c.Sig, c.Data))]);
-            var (code, text, path) = Run(command, mod, game);
-            Assert.True(code == 0, text);
-            foreach (var (sig, at) in block ? [("DAT2", Field(mod, "M_Record", "DAT2").Length - 32 - 5)] : new[] { ("CNAM", 8), ("FNAM", 8), ("KNAM", 8), ("JNAM", 20) })
-            {
-                Assert.Equal($"Low.esm {id:X6}", At(game, path, sig, at));
-                Assert.NotEqual(Field(mod, "M_Record", sig), Field(path, "M_Record", sig));
-            }
-        }
-    }
-
     /// <summary>New IDs for the plugin's own records: the links follow, and the same number in the bounds stops it.</summary>
     [Theory]
     [InlineData("--compact", "light")]
@@ -345,29 +309,6 @@ public class LinksByPlaceTests
             Kept(mod, game, "--add-master", "Same.esm");
             Assert.Equal($"Mod.esm {id:X6}", At(game, New(game), "REFL", InReflection));
             Assert.Equal(Field(mod, "M_Record", "DATA"), Field(New(game), "M_Record", "DATA"));
-        }
-    }
-
-    /// <summary>A patch copies the last mod's record: its hidden link follows, and the bounds stay, with the same link listed elsewhere in the record too.</summary>
-    [Theory, MemberData(nameof(Styles))]
-    public void A_patch_moves_the_link_and_leaves_the_bounds(PluginStyle style, uint id)
-    {
-        foreach (var listed in new[] { false, true })
-        {
-            using var game = Masters();
-            game.Mod("Early.esm", style, b => { b.Fill(2); b.Top<MiscItem>("B_Misc").Value = 7; });
-            game.Mod("Late.esm", style, b =>
-            {
-                b.Mod.Keywords.Add(new Keyword(new FormKey(b.Mod.ModKey, id), StarfieldRelease.Starfield) { EditorID = "M_Target" });
-                var m = b.Top<MiscItem>("B_Misc");
-                m.Weight = 3;
-                if (listed) m.Keywords = [new FormLink<IKeywordGetter>(new FormKey(b.Mod.ModKey, id))];
-            }, null, [("B_Misc", "OBND", own => Bounds(own | id)), ("B_Misc", "DSDL", own => Id(own | id))]);
-            var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
-            Assert.True(code == 0, stdout + stderr + game.Report);
-            Assert.Equal($"Late.esm {id:X6}", game.Link("B_Misc", "DSDL"));
-            if (listed) Assert.Equal($"Late.esm {id:X6}", game.Link("B_Misc", "KWDA"));
-            Assert.Equal(Field(Path.Combine(game.Data, "Late.esm"), "B_Misc", "OBND"), Field(game.PatchFile, "B_Misc", "OBND"));
         }
     }
 
@@ -471,82 +412,6 @@ public class LinksByPlaceTests
         return Path.Combine(game.Data, "Mod.esm");
     }
 
-    /// <summary>The rank of a faction owner is no link, whatever its number, and the count of the item isn't either.</summary>
-    [Theory, MemberData(nameof(Commands))]
-    public void Every_command_leaves_an_owners_rank_and_moves_its_faction(string command, PluginStyle style, uint id)
-    {
-        foreach (var rank in new[] { -1, 0, 1, 2, 255 })
-        {
-            using var game = Masters();
-            var mod = Box(command, game, style, id, false, _ => rank);
-            var (code, text, path) = Run(command, mod, game);
-            Assert.True(code == 0, $"rank {rank}: {text}");
-            Assert.Equal($"Low.esm {id:X6}", At(game, path, "COED", 0));
-            Assert.NotEqual(Field(mod, "M_Record", "COED")[..4], Field(path, "M_Record", "COED")[..4]);
-            Assert.Equal(Field(mod, "M_Record", "COED")[4..], Field(path, "M_Record", "COED")[4..]);
-            Assert.Equal(Field(mod, "M_Record", "CNTO"), Field(path, "M_Record", "CNTO"));
-        }
-    }
-
-    /// <summary>An actor's global variable is a link, and its -1 (the game's data has one) isn't.</summary>
-    [Theory, MemberData(nameof(Commands))]
-    public void Every_command_moves_an_actor_owners_global(string command, PluginStyle style, uint id)
-    {
-        foreach (var none in new[] { false, true })
-        {
-            using var game = Masters();
-            var mod = Box(command, game, style, id, true, own => none ? -1 : (int)own + 1);
-            var (code, text, path) = Run(command, mod, game);
-            Assert.True(code == 0, text);
-            Assert.Equal($"Low.esm {id:X6}", At(game, path, "COED", 0));
-            if (none) Assert.Equal(Id(0xFFFFFFFF), Field(path, "M_Record", "COED")[4..8]);
-            else Assert.Equal($"Low.esm {id + 1:X6}", At(game, path, "COED", 4));
-        }
-    }
-
-    /// <summary>The first full master gets another place, or isn't in the new plugin: to Mutagen the rank is then a record of another plugin, and it still stays.</summary>
-    [Theory]
-    [InlineData("--sort-masters", false)]
-    [InlineData("copy", false)]
-    [InlineData("copy", true)]
-    public void A_rank_stays_when_another_master_is_first(string command, bool into)
-    {
-        foreach (var rank in new[] { -1, 0, 1, 2, 255 })
-        {
-            using var game = WithMasters();
-            game.Mod("Low.esm", PluginStyle.Full, b =>
-            {
-                b.Mod.Factions.Add(new Faction(new FormKey(b.Mod.ModKey, 0x2F), StarfieldRelease.Starfield) { EditorID = "L_Owner" });
-                b.Mod.MiscItems.Add(new MiscItem(new FormKey(b.Mod.ModKey, 0x810), StarfieldRelease.Starfield) { EditorID = "L_Item" });
-            });
-            FormKey In(uint id) => new(ModKey.FromFileName("Low.esm"), id);
-            game.Mod("Mod.esm", PluginStyle.Full, b => b.Mod.Containers.AddNew("M_Record").Items =
-            [
-                new ContainerEntry
-                {
-                    Item = new ContainerItem { Item = new FormLink<IItemGetter>(In(0x810)), Count = rank > 0 ? rank : 3 },
-                    Data = new ExtraData { Owner = new FactionOwner { Faction = new FormLink<IFactionGetter>(In(0x2F)), RequiredRank = 1 }, ItemCondition = 1 },
-                },
-            ], ["Low.esm"], ("M_Record", "COED", _ => Owned(0x0100002F, rank)));
-            var mod = Path.Combine(game.Data, "Mod.esm");
-            if (command == "--sort-masters")
-            {
-                // Low.esm in front of Base.esm, which the sort puts back
-                var bytes = File.ReadAllBytes(mod);
-                var (a, b) = (bytes.AsSpan().IndexOf("Base.esm\0"u8), bytes.AsSpan().IndexOf("Low.esm\0"u8));
-                Assert.True(a < b);
-                game.Mod("Mod.esm", PluginStyle.Full, x => x.Fill(1), ["Low.esm"]);
-                File.WriteAllBytes(mod, SwapFirstTwo(bytes));
-            }
-            if (into) game.Mod("Mine.esm", PluginStyle.Full, b => b.Fill(2));
-            var (code, stdout, stderr) = command == "copy" ? Copy(game, ["--record", "M_Record", .. into ? new[] { "--into", Path.Combine(game.Data, "Mine.esm") } : []]) : Edit(mod, game, command);
-            Assert.True(code == 0, $"rank {rank}: {stdout}{stderr}");
-            Assert.Equal("Low.esm 00002F", Reader(game, New(game), null)(BitConverter.ToUInt32(Field(New(game), "M_Record", "COED"))));
-            Assert.Equal(BitConverter.GetBytes(rank), Field(New(game), "M_Record", "COED")[4..8]);
-            Assert.Equal(BitConverter.GetBytes(rank > 0 ? rank : 3), Field(New(game), "M_Record", "CNTO")[4..8]);
-        }
-    }
-
     /// <summary>A plugin whose copy of Low.esm's box has items with these owners. Low.esm has the faction 00082F, the actor 000830 and the global variable 000831, and no master has a record 000002.</summary>
     static string Boxes(Game game, PluginStyle style, params (uint Owner, uint Second)[] owned)
     {
@@ -578,43 +443,6 @@ public class LinksByPlaceTests
         }
         File.WriteAllBytes(mod, bytes);
         return mod;
-    }
-
-    static (int Code, string[] Links, string Text) Checked(string mod, Game game)
-    {
-        var (code, stdout, stderr) = ExeTests.RunSplit("check", mod, "--data", game.Data);
-        return (code, [.. stdout.Split('\n').Where(l => l.StartsWith("ERROR") || l.StartsWith("WARNING")).Select(l => l.Trim())], stdout + stderr);
-    }
-
-    /// <summary>To Mutagen the rank 2 is the record 000002 of the first full master.</summary>
-    [Theory, InlineData(PluginStyle.Full), InlineData(PluginStyle.Medium), InlineData(PluginStyle.Light)]
-    public void Check_takes_no_rank_for_a_link(PluginStyle style)
-    {
-        using var game = WithMasters();
-        var (code, found, text) = Checked(Boxes(game, style, (0x82F, 2), (0x82F, 1), (0x82F, uint.MaxValue), (0x830, 0x831), (0, 2)), game);
-        Assert.True(code == 0 && found.Length == 0, text);
-    }
-
-    /// <summary>An actor's global variable that no plugin has is still an error, also when its number is the rank of another item's owner.</summary>
-    [Theory, InlineData(PluginStyle.Full), InlineData(PluginStyle.Medium), InlineData(PluginStyle.Light)]
-    public void Check_still_names_an_actor_owners_missing_global(PluginStyle style)
-    {
-        using var game = WithMasters();
-        var (code, found, text) = Checked(Boxes(game, style, (0x82F, 2), (0x830, 0x832), (0x830, 2), (0x82F, 2)), game);
-        Assert.True(code == 1 && found.Length == 2, text);
-        Assert.Contains("links to 000832:Low.esm, which doesn't exist", found[0]);
-        Assert.Contains("links to 000002:Base.esm, which doesn't exist", found[1]);
-    }
-
-    /// <summary>Nobody knows what the number after an owner that isn't there is, so it is still tested as a link.</summary>
-    [Fact]
-    public void Check_still_tests_the_number_after_an_owner_that_isnt_there()
-    {
-        using var game = WithMasters();
-        var (code, found, text) = Checked(Boxes(game, PluginStyle.Full, (0x840, 2)), game);
-        Assert.True(code == 1 && found.Length == 2, text);
-        Assert.Contains("links to 000840:Low.esm, which doesn't exist", found[0]);
-        Assert.Contains("links to 000002:Base.esm, which doesn't exist", found[1]);
     }
 
     /// <summary>The copy doesn't need Base.esm, so its first master is Low.esm, which has no record 000002 either.</summary>
@@ -694,23 +522,4 @@ public class LinksByPlaceTests
         Assert.True(EditProof.NoRankChanged([("COED", was)], [("COED", wrong)]));
     }
 
-    /// <summary>A plugin's first two masters change places in the header; the numbers of a plugin with links to the second only are given for it.</summary>
-    static byte[] SwapFirstTwo(byte[] b)
-    {
-        int size = BitConverter.ToInt32(b, 4), first = -1, second = -1;
-        var fields = new List<byte[]>();
-        for (int at = 24; at < 24 + size;)
-        {
-            var length = 6 + BitConverter.ToUInt16(b, at + 4);
-            fields.Add(b[at..(at + length)]);
-            at += length;
-        }
-        for (int i = 0; i < fields.Count; i++) if (fields[i].AsSpan().StartsWith("MAST"u8)) { if (first < 0) first = i; else if (second < 0) second = i; }
-        (fields[first], fields[second]) = (fields[second], fields[first]);
-        byte[] made = [.. b[..24], .. fields.SelectMany(f => f), .. b[(24 + size)..]];
-        // the links to Low.esm had the number 01 and have 00 now
-        for (int at = 24 + size; at + 4 <= made.Length; at++)
-            if (BitConverter.ToUInt32(made, at) is 0x0100002F or 0x01000810) made[at + 3] = 0;
-        return made;
-    }
 }

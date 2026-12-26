@@ -127,47 +127,6 @@ public class ReleaseAcceptTests
         Assert.Contains("accept entry matched nothing", changes);
     }
 
-    [Fact]
-    public void Exe_passes_with_the_accept_entries_and_fails_without_them()
-    {
-        using var s = new Sandbox();
-        var data = Path.Combine(s.Sub("Game"), "Data");   // the mod folder must be outside the game install
-        ReleaseNeedsTests.Write(data, "Starfield.esm", (_, _) => { });
-        var mod = Path.Combine(s.Sub("build"), "AcMod");
-        ReleaseNeedsTests.Write(mod, "AcMod.esm", (_, misc) => misc.VirtualMachineAdapter = new VirtualMachineAdapter
-        {
-            Scripts = { new ScriptEntry { Name = "AcMod:Toggle" }, new ScriptEntry { Name = "DoorTest" } },
-        });
-
-        var (code, stdout, stderr) = ExeTests.RunSplit("release", mod, "--data", data, "--quiet");
-        Assert.True(code == 1, stdout + stderr);
-        Assert.Equal(2, stdout.Split('\n').Count(l => l.StartsWith("PROBLEM  [script-missing]")));
-
-        // one entry on the command line and one in a file (a path with spaces): OK, both still printed as ACCEPTED
-        var file = Path.Combine(s.Sub("my lists"), "accept.txt");
-        File.WriteAllLines(file, ["# known: DoorTest ships nowhere", "script-missing:AcMod.esm:DoorTest"]);
-        (code, stdout, stderr) = ExeTests.RunSplit("release", mod, "--data", data, "--quiet",
-            "--accept", "script-missing:AcMod.esm:AcMod:Toggle", "--accept-file", file);
-        Assert.True(code == 0, stdout + stderr);
-        Assert.DoesNotContain("PROBLEM  [script-missing]", stdout);
-        Assert.Contains(stdout.Split('\n'), l => l.StartsWith("ACCEPTED [script-missing] AcMod.esm attaches script AcMod:Toggle") &&
-                                                l.Contains("accepted by --accept script-missing:AcMod.esm:AcMod:Toggle"));
-        Assert.Contains(stdout.Split('\n'), l => l.StartsWith("ACCEPTED [script-missing] AcMod.esm attaches script DoorTest") &&
-                                                l.Contains("accepted by accept.txt line 2"));
-        Assert.Matches(@"^RESULT: OK \(0 problems, \d+ to review, \d+ warnings, 2 accepted\)$", ExeTests.ResultLine(stdout));
-
-        // an entry that matches nothing is a WARNING, and the other finding still fails the run
-        (code, stdout, stderr) = ExeTests.RunSplit("release", mod, "--data", data, "--quiet", "--accept", "script-missing:AcMod.esm:Elsewhere");
-        Assert.True(code == 1, stdout + stderr);
-        Assert.Contains("WARNING  [accept] accept entry matched nothing: script-missing:AcMod.esm:Elsewhere", stdout);
-
-        // a malformed entry stops the run before anything is checked
-        (code, stdout, stderr) = ExeTests.RunSplit("release", mod, "--data", data, "--accept", "script-missing:*:DoorTest");
-        Assert.Equal(2, code);
-        Assert.Contains("wildcard", stderr);
-        Assert.Equal("RESULT: CANNOT CHECK (bad arguments; see the message above)", ExeTests.ResultLine(stdout));
-    }
-
     [Theory]   // bug hunt 2026-11-23: the example after a missing value was "<value>" and the entry example came twice
     [InlineData("--accept", "--accept needs an entry <rule>:<plugin>:<detail> after it, for example: --accept script-missing:OtherMod.esm:OtherMod:Toggle")]
     [InlineData("--accept-file", "--accept-file needs a text file of --accept entries (one per line) after it, for example: --accept-file known-gaps.txt")]

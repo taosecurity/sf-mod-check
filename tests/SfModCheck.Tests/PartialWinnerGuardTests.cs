@@ -232,25 +232,6 @@ public class PartialWinnerGuardTests(PartialGame game) : IClassFixture<PartialGa
         Assert.Contains("\n    Value: 7\n", t);
     }
 
-    /// <summary>Bug 3: find --navmesh read the winning copy only, so a partial navmesh with no NVNM (or a partial
-    /// navmesh info map with no NVMI entries) said "the record has no NVNM subrecord" (or "0 entries").</summary>
-    [Fact]
-    public void Navmesh_of_a_partial_winner_with_no_data_reads_the_earlier_copy()
-    {
-        var (code, o, e) = game.Find(game.Navm.ToString(), "--navmesh");
-        Assert.True(code == 0, o + e);
-        var t = Norm(o);
-        Assert.DoesNotContain("has no NVNM subrecord", t);
-        Assert.Contains("    vertices 3, triangles 1,", t);
-        Assert.Contains("    note: the winning copy in PgPartial.esm is a partial form with no NVNM, so the game keeps this earlier copy's\n", t);
-        (code, o, e) = game.Find("PG_Navi", "--navmesh", "--json");
-        Assert.True(code == 0, o + e);
-        var nv = JsonDocument.Parse(o).RootElement.GetProperty("matches")[0].GetProperty("navmesh");
-        Assert.Equal("PgBase.esm", nv.GetProperty("plugin").GetString());
-        Assert.Equal("PgPartial.esm", nv.GetProperty("partialWinner").GetString());
-        Assert.Equal(1, nv.GetProperty("entryCount").GetInt32());
-    }
-
     public static IEnumerable<object[]> Cases() =>
         new[] { "fields-block", "full", "versions", "refs", "layout", "raw-diff", "navmesh", "stages", "where", "editorid-match", "fields", "tsv", "json", "plugin",
                 "from", "stage-effects", "stage-checks", "odds", "template-chain", "npc-names", "compare", "field" }

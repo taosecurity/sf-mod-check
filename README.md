@@ -3452,7 +3452,7 @@ What it can't do:
 ### Example
 
 Two versions of a small made-up mod, MyMod 1.0 and 1.1, each a folder with `MyMod.esm`, a readme, a loose script and
-`MyMod - Main.ba2` (the tests build them: `DiffExampleTests`). In 1.1 a misc item gained a keyword, one item was
+`MyMod - Main.ba2`. In 1.1 a misc item gained a keyword, one item was
 replaced by another, the vault's leveled list changed, a placed object got another base object, one more object was
 placed, the script gained a function, and the archive gained a mesh. Run from the folder that holds both:
 
@@ -4228,7 +4228,7 @@ Needs the [.NET SDK](https://dotnet.microsoft.com/download) 10 (since 0.34.0; th
     dotnet build src -c Release
     dotnet test tests/SfModCheck.Tests -c Release
 
-The whole suite takes long in one process, up to an hour. With Python 3, this runs it in several at once and checks that
+The whole suite takes long in one process, up to half an hour. With Python 3, this runs it in several at once and checks that
 every test ran:
 
     python -I tests/fast-tests/fast_tests.py
@@ -4240,8 +4240,8 @@ Package versions are fixed by the lock files (`packages.public.lock.json`): Muta
     dotnet publish src -c Release -r win-x64 -p:SfModCheckStandalone=true -o out/exe
 
 The tests make every master and plugin they check in a temp folder, so they need no game files. A test also checks
-that every option in `src/Program.cs` is named in this README and in AGENTS.md. Five of them need
-the real Starfield.esm (engine-made records and the official scene list) and are skipped when it isn't found; set
+that every option in `src/Program.cs` is named in this README and in AGENTS.md. Another 24 tests
+need the real Starfield.esm (for example, for its engine-made records, scenes, and names) and are skipped when it isn't found; set
 `SFMODCHECK_TEST_DATA` to your Data folder to run them. The tests never touch your real caches.
 
 ### Data files built into the exe

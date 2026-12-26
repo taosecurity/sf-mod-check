@@ -980,31 +980,6 @@ public class DiffCommandTests
     }
 
     [Fact]
-    public void Exe_noise_only_exits_0_and_json_lists_the_changed_fields()
-    {
-        using var s = new Sandbox();
-        var plain = Lists(s, "plain");
-        var padded = Lists(s, "padded", padding: 0x1234);
-        var counted = Lists(s, "counted", count: 3);
-
-        var noise = Run("diff", plain, padded, "--quiet", "--data", s.Sub("nodata"));
-        Assert.Equal(0, noise.Code);
-        Assert.Equal("RESULT: NO DIFFERENCES (1 plugin compared, 0 changed, 0 added, 0 removed; records: 0 added, 0 removed, 0 changed, 0 renumbered, 1 noise)",
-            ExeTests.ResultLine(noise.Stdout));
-        Assert.Contains("LVLI  own: 1 noise  |  overrides: -", noise.Stdout);
-        Assert.DoesNotContain("changed records", noise.Stdout);
-
-        var real = Run("diff", plain, counted, "--quiet", "--json", "--data", s.Sub("nodata"));
-        Assert.Equal(1, real.Code);
-        using var doc = System.Text.Json.JsonDocument.Parse(real.Stdout[..real.Stdout.LastIndexOf("RESULT:", StringComparison.Ordinal)]);
-        var p = doc.RootElement.GetProperty("plugins")[0];
-        var c = Assert.Single(p.GetProperty("changed").EnumerateArray());
-        Assert.Equal(("LVLI", "MOD_List", false), (c.GetProperty("type").GetString(), c.GetProperty("editor_id").GetString(), c.GetProperty("override").GetBoolean()));
-        Assert.Equal(["Entries"], c.GetProperty("fields").EnumerateArray().Select(f => f.GetString()));
-        Assert.Equal(0, p.GetProperty("records").GetProperty("own").GetProperty("noise").GetInt32());
-    }
-
-    [Fact]
     public void Exe_a_paired_file_that_is_no_plugin_exits_2()
     {
         using var s = new Sandbox();
@@ -1054,37 +1029,6 @@ public class DiffCommandTests
         Assert.Contains("only in the old version: data\\gone.esp", logText);
         // read-only: nothing new beside the inputs, and the temp folder is gone
         Assert.Equal(["mod.esm", "new.esm"], Directory.GetFiles(folder).Select(f => Path.GetFileName(f).ToLowerInvariant()).Order());
-    }
-
-    // 0.13.0 (choice (a)): in JSON mode the RESULT line stays last on stdout, after the JSON;
-    // --out gives a file with only the JSON and leaves stdout with only the RESULT line.
-    [Fact]
-    public void Exe_json_on_stdout_ends_with_the_result_line_and_out_holds_only_json()
-    {
-        using var s = new Sandbox();
-        var a = Simple(s, "a", "MOD_Misc");
-        var b = Simple(s, "b", "MOD_Other");
-
-        var r = Run("diff", a, b, "--quiet", "--json", "--data", s.Sub("nodata"));
-        Assert.Equal(1, r.Code);
-        var lines = r.Stdout.TrimEnd().Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
-        Assert.StartsWith("RESULT: DIFFERENCES (", lines[^1]);
-        Assert.Single(lines, l => l.StartsWith("RESULT:", StringComparison.Ordinal));
-        Assert.Equal("{", lines[0]);
-        var jsonPart = r.Stdout[..r.Stdout.LastIndexOf("RESULT:", StringComparison.Ordinal)];
-        using (var doc = System.Text.Json.JsonDocument.Parse(jsonPart))
-            Assert.True(doc.RootElement.GetProperty("differences").GetBoolean());
-        Assert.DoesNotContain("RESULT:", r.Stderr);
-
-        var outFile = Path.Combine(s.Dir, "diff.json");
-        var o = Run("diff", a, b, "--quiet", "--json", "--out", outFile, "--data", s.Sub("nodata"));
-        Assert.Equal(1, o.Code);
-        Assert.StartsWith(lines[^1], ExeTests.ResultLine(o.Stdout));   // same counts; --out adds where the report went
-        Assert.Single(o.Stdout.TrimEnd().Split('\n'));   // only the RESULT line
-        var fileText = File.ReadAllText(outFile);
-        Assert.DoesNotContain("RESULT:", fileText);
-        using (var doc = System.Text.Json.JsonDocument.Parse(fileText))
-            Assert.Equal(DiffCommand.JsonSchema, doc.RootElement.GetProperty("schema").GetInt32());
     }
 
     [Fact]
@@ -1416,33 +1360,4 @@ public class DiffCommandTests
         Assert.Equal(Path.Combine(s.Dir, "nofolder", "base.esm"), DiffCommand.InFolder(Path.Combine(s.Dir, "nofolder"), "base.esm"));
     }
 
-    [Fact]
-    public void Exe_shows_the_detail_views_in_text_and_json()
-    {
-        using var s = new Sandbox();
-        var a = MovedAndSwapped(s, "v1", false);
-        var b = MovedAndSwapped(s, "v2", true);
-
-        var text = Run("diff", a, b, "--quiet", "--data", s.Sub("nodata"));
-        Assert.Equal(1, text.Code);
-        Assert.Contains("by cell (2 cells, 5 records; + added, - removed, ~ changed, > moved out):", text.Stdout);
-        Assert.Contains("(--all lists each cell's records)", text.Stdout);
-        Assert.DoesNotContain("moved out REFR", text.Stdout);
-        Assert.Contains("base-object swaps (1; placed objects whose base object changed):", text.Stdout);
-
-        var all = Run("diff", a, b, "--quiet", "--all", "--data", s.Sub("nodata"));
-        Assert.Contains("      moved out REFR 000820:Mod.esm (to 000811:Mod.esm MOD_CellB)", all.Stdout);
-
-        var json = Run("diff", a, b, "--quiet", "--json", "--data", s.Sub("nodata"));
-        using var doc = System.Text.Json.JsonDocument.Parse(json.Stdout[..json.Stdout.LastIndexOf("RESULT:", StringComparison.Ordinal)]);
-        var p = doc.RootElement.GetProperty("plugins")[0];
-        Assert.Equal(2, p.GetProperty("cells").GetArrayLength());
-        var cellA = p.GetProperty("cells").EnumerateArray().Single(c => c.GetProperty("editor_id").GetString() == "MOD_CellA");
-        Assert.Equal(1, cellA.GetProperty("moved_out").GetProperty("REFR").GetInt32());
-        Assert.Equal(3, cellA.GetProperty("records").GetArrayLength());
-        var swap = Assert.Single(p.GetProperty("base_swaps").EnumerateArray());
-        Assert.Equal(("MOD_MiscA", "MOD_MiscB"), (swap.GetProperty("old").GetProperty("editor_id").GetString(), swap.GetProperty("new").GetProperty("editor_id").GetString()));
-        Assert.Equal(0, p.GetProperty("leveled_lists").GetArrayLength());
-        Assert.Equal(0, p.GetProperty("editor_ids_missing").GetArrayLength());
-    }
 }

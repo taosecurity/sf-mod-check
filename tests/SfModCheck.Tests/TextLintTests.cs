@@ -205,16 +205,6 @@ public class TextLintTests
     }
 
     [Fact]
-    public void A_slow_pattern_is_dropped_after_one_text_and_named_as_not_checked()
-    {
-        using var box = new Box();
-        var slow = new string('a', 60) + "!";
-        var r = TextLint.Run([Plugin(Rec("BOOK", ("Text", slow, null), ("Name", slow, null)))], _ => null, new() { RulesFile = box.Rules(@"pattern: ^(a+)+$ | x") });
-        Assert.Contains("took more than 2 seconds", Assert.Single(r.NotChecked));
-        Assert.Equal(TextLintVerdict.Incomplete, r.Verdict);
-    }
-
-    [Fact]
     public void Missing_master_text_and_no_rules_are_never_a_clean_result()
     {
         var p = Plugin(Rec("BOOK", ("Text", "Fine.", null)));

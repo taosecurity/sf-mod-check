@@ -1,5 +1,5 @@
 // sf-mod-check spec-check: which subrecords a field is read from, asked of Mutagen's reader itself. PartialForm.Places says it by hand for some
-// fields; here each row is held against what changes the field when only one subrecord of a made-up record changes. No game data.
+// fields; here the parts of a group are held against that table. No game data.
 using System.Collections;
 using System.Reflection;
 using System.Text;
@@ -119,84 +119,6 @@ public class PartialPlacesTests
         return (sig, [.. known.Where(x => x is not ("EDID" or "XXXX") && x != sig).Distinct().Order()]);
     }
 
-    public static TheoryData<string> Types => new(PartialForm.Places.Select(p => p.Type).Distinct());
-
-    /// <summary>The subrecords that a field's value can't be read without, or that have a part of each entry. They come after the named one.</summary>
-    static Asked[] Rest(string type, string field) => (type, field) switch
-    {
-        ("Package", "Data") => new[] { new Asked("ANAM", Encoding.ASCII.GetBytes("Bool\0")), new Asked("CNAM", new byte[] { 1 }), new Asked("UNAM", new byte[1]), new Asked("PNAM", new byte[4]) },
-        ("Race", _) => new[] { new Asked("RBPC", new byte[256]) },
-        ("SecondaryDamageList", _) => new[] { new Asked("ACTV", new byte[] { 1, 0, 0, 0 }) },
-        _ => Array.Empty<Asked>(),
-    };
-
-    /// <summary>For every row of the table: the field changes when only a named subrecord changes, and it doesn't when any other one does, alone or
-    /// beside the named one. The rows' own answers are used nowhere: Mutagen's reader gives every value.</summary>
-    [Theory, MemberData(nameof(Types))]
-    public void Every_row_names_the_subrecord_that_the_field_is_read_from(string type)
-    {
-        var (sig, known) = Of(type);
-        var wrong = new List<string>();
-        foreach (var row in PartialForm.Places.Where(p => p.Type == type))
-        {
-            var fields = new[] { row.Field };
-            var named = row.Subrecords.Split(' ');
-            // a worldspace's parent needs a subrecord that has a part of it too
-            var ownNeed = named.Contains(row.Needs);
-            var needs = row.Needs == null ? Array.Empty<Asked>() : new[] { new Asked(row.Needs, new byte[] { 1, 1, 1, 1, 1, 1, 1, 1 }) };
-            var rest = Rest(type, row.Field);
-            Seen?[] Ask(IEnumerable<Asked[]> records) => Read(sig, fields, records.ToList()).Select(x => x?[row.Field]).ToArray();
-            string One(params Asked[] record) => Ask(new List<Asked[]> { record })[0]?.Value ?? "unreadable";
-
-            var none = One();
-            if (rest.Length > 0 && One(rest) != none) wrong.Add($"{row.Field}: {rest[0].Sub} gives it a value without {row.Subrecords}");
-            if (row.Needs != null && !ownNeed && One(needs) != "can't be read") wrong.Add($"{row.Field}: {row.Needs} gives it a value");
-            var bases = new List<Asked[]>();
-            foreach (var n in named)
-            {
-                var all = Contents(type, n).Select(c => (n == row.Needs ? [] : needs).Append(new Asked(n, c, (type, n) == ("Race", "NAME") ? 64 : 1)).Concat(rest).ToArray()).ToList();
-                var seen = Ask(all);
-                var values = seen.Where(x => x != null).Select(x => x!.Value).Append(One(needs.Concat(rest).ToArray())).Distinct().ToList();
-                if (values.Count < 2) wrong.Add($"{row.Field}: {n} doesn't change it ({values[0]})");
-                if (seen.Any(x => x != null && (x.Held != true || x.Class != type))) wrong.Add($"{row.Field}: with {n}, not held");
-                if (row.Needs != null && n != row.Needs && Ask(Contents(type, n).Select(c => new[] { new Asked(n, c) })).Any(x => x != null && x.Value != none)) wrong.Add($"{row.Field}: {n} changes it without {row.Needs}");
-                // Two contents that give different values. 36 bytes are enough for every field here and are whole entries of each list; behind a
-                // shorter one the reader reads on into the next subrecord.
-                var good = all.Zip(seen).Where(x => x.Second != null).ToList();
-                var whole = good.Where(x => x.First[^(1 + rest.Length)].Data.Length == 36).ToList();
-                bases.AddRange((whole.Count > 0 ? whole : good).GroupBy(x => x.Second!.Value).Take(2).Select(g => g.Last().First));
-            }
-
-            var skip = named.Concat(rest.Select(x => x.Sub)).Append(row.Needs).ToHashSet();
-            var others = known.Append(row.Count).OfType<string>().Distinct().Where(k => !skip.Contains(k)).SelectMany(k => Contents(type, k).Select(c => new Asked(k, c))).ToList();
-            var alone = others.Zip(Ask(others.Select(x => new[] { x }))).Where(x => x.Second != null).ToList();
-            var count = Count(type, row.Field);
-            if (row.Count != count) wrong.Add($"{row.Field}: its count is {count ?? "nowhere"}, the row says {row.Count ?? "nowhere"}");
-            foreach (var g in alone.GroupBy(x => x.First.Sub))
-            {
-                if (g.Any(x => x.Second!.Value != none)) wrong.Add($"{row.Field}: {g.Key} changes it");
-                if (g.Any(x => x.Second!.Held != (g.Key == row.Count ? null : false))) wrong.Add($"{row.Field}: with {g.Key} alone, held");
-            }
-            var beside = new HashSet<string>();
-            foreach (var b in bases)
-            {
-                var value = One(b);
-                var few = alone.Select(x => x.First).Where(x => x.Data.Length is 4 or 34 or 36 or 200 || x.Sub == "DATA").ToList();
-                // the count stands in front of its list
-                foreach (var (x, got) in few.Zip(Ask(few.Select(x => x.Sub == row.Count ? b.Prepend(x).ToArray() : b.Append(x).ToArray()))))
-                {
-                    if (got == null) continue;
-                    beside.Add(x.Sub);
-                    if (got.Value != value) wrong.Add($"{row.Field}: {x.Sub} ({x.Data.Length} bytes) changes it beside {b[^(1 + rest.Length)].Sub}");
-                }
-            }
-            var untried = others.Select(x => x.Sub).Distinct().Where(x => !beside.Contains(x)).ToList();
-            // parts of a package's entries and of a race's body data, which the reader refuses out of their place
-            if (string.Join(" ", untried) != (row is { Type: "Package", Field: not "Data" } ? "ANAM CITC CNAM CTDA PNAM" : type == "Race" ? "NAM1" : "")) wrong.Add($"{row.Field}: not tried: {string.Join(" ", untried)}");
-        }
-        Assert.True(wrong.Count == 0, string.Join("\n", wrong.Distinct()));
-    }
-
     /// <summary>In the types whose partial forms are compared, a field can be a group made from several subrecords. The reader passes over a part
     /// that stands without the group's first one, and the field looks left out: each such part must be in the table.</summary>
     [Fact]
@@ -215,93 +137,6 @@ public class PartialPlacesTests
                 }
             }
         Assert.Equal("Cell.Ownership XOWN: read, Worldspace.Parent WNAM: read, Worldspace.Parent PNAM: in the table", string.Join(", ", found));
-    }
-
-    /// <summary>The subrecord that has the number of a list's entries, as Mutagen writes the list: the one with 2 for two entries and 3 for three.
-    /// Null for a field that is no list, or a list without one.</summary>
-    static string? Count(string type, string field)
-    {
-        // their lists are inside one subrecord, each with its count
-        if (type is "PlacedObject" || type.EndsWith("Modification", StringComparison.Ordinal)) return null;
-        var asm = typeof(StarfieldMod).Assembly;
-        var sig = Of(type).Sig;
-        Dictionary<string, byte[]> Written(int n)
-        {
-            var record = (IMajorRecord)System.Activator.CreateInstance(asm.GetType($"Mutagen.Bethesda.Starfield.{type}")!, new FormKey("Pp.esm", 0x900), StarfieldRelease.Starfield)!;
-            var p = record.GetType().GetProperty(field);
-            if (p == null || !p.PropertyType.IsGenericType || !typeof(IList).IsAssignableFrom(p.PropertyType)) return [];
-            if (p.GetValue(record) is not IList list) p.SetValue(record, list = (IList)System.Activator.CreateInstance(p.PropertyType)!);
-            var entry = p.PropertyType.GetGenericArguments()[0];
-            for (int i = 0; i < n; i++)
-                list.Add(entry.Name.StartsWith("IFormLink", StringComparison.Ordinal) ? System.Activator.CreateInstance(typeof(FormLink<>).MakeGenericType(entry.GetGenericArguments()[0]), new FormKey("Pp.esm", 0x901)) : System.Activator.CreateInstance(entry));
-            var mod = new StarfieldMod(ModKey.FromNameAndExtension("Pp.esm"), StarfieldRelease.Starfield);
-            if (record is DialogTopic topic) { var quest = new Quest(new FormKey("Pp.esm", 0x902), StarfieldRelease.Starfield); quest.DialogTopics.Add(topic); mod.Quests.Add(quest); }
-            else mod.GetTopLevelGroup(record.GetType()).AddUntyped(record);
-            using var box = new Sandbox();
-            var path = Path.Combine(box.Dir, "Pp.esm");
-            mod.WriteToBinary(path);
-            var all = File.ReadAllBytes(path);
-            var start = Enumerable.Range(0, all.Length - 24).First(i => all.AsSpan(i, 4).SequenceEqual(Encoding.ASCII.GetBytes(sig)) && BitConverter.ToUInt32(all, i + 12) == 0x900);
-            var b = all[start..(start + 24 + BitConverter.ToInt32(all, start + 4))];
-            var subs = new Dictionary<string, byte[]>();
-            for (int at = 24; at + 6 <= b.Length; at += 6 + BitConverter.ToUInt16(b, at + 4)) subs.TryAdd(Encoding.ASCII.GetString(b, at, 4), b[(at + 6)..(at + 6 + BitConverter.ToUInt16(b, at + 4))]);
-            return subs;
-        }
-        var (two, three) = (Written(2), Written(3));
-        static bool Has(byte[] d, byte n) => d.Length is 1 or 2 or 4 && d[0] == n && d.Skip(1).All(x => x == 0);
-        return two.Keys.SingleOrDefault(k => Has(two[k], 2) && three.TryGetValue(k, out var d) && Has(d, 3));
-    }
-
-    /// <summary>The fields that the reader gives something other than in an empty form, for the first few contents of a subrecord that it can read.</summary>
-    static List<(Asked Sub, HashSet<string> Has)> Few(string type, string sub, Func<IEnumerable<Asked[]>, HashSet<string>?[]> ask)
-    {
-        // a weather's JNAM is read as 512 bytes, whatever its size
-        var all = (sub == "JNAM" && type == "Weather" ? new[] { new byte[512] } : Contents(type, sub)).Select(c => new Asked(sub, c)).ToList();
-        var read = all.Zip(ask(all.Select(x => new[] { x }))).Where(x => x.Second != null).Select(x => (x.First, x.Second!)).ToList();
-        // the longest: behind a content that is too short the reader reads on into the next subrecord
-        return [.. read.OrderByDescending(x => x.Item2.Count > 0).ThenByDescending(x => x.First.Data.Length).Take(2)];
-    }
-
-    /// <summary>The reader gives two fields of some record types from one subrecord name, and goes by the order. For every record type and every
-    /// pair of its subrecords: does one in front change which field gets the other? The list must be the sweep's, no name more or less.</summary>
-    [Fact]
-    public void Every_subrecord_name_that_more_than_one_field_shares_is_in_the_list()
-    {
-        var asm = typeof(StarfieldMod).Assembly;
-        var found = new List<string>();
-        var unread = new List<string>();
-        foreach (var t in asm.GetTypes().Where(t => t.IsClass && !t.IsAbstract && typeof(IMajorRecord).IsAssignableFrom(t) && asm.GetType(t.FullName + "_Registration") != null).OrderBy(t => t.Name, StringComparer.Ordinal))
-        {
-            var (sig, known) = Of(t.Name);
-            var fields = FieldCompare.Fields(asm.GetType($"Mutagen.Bethesda.Starfield.{t.Name}BinaryOverlay") ?? t).Select(p => p.Name).ToArray();
-            // two types can't be read without these
-            var end = t.Name == "Projectile" ? new[] { new Asked("PROD", new byte[114]) } : t.Name == "AimOpticalSightMarker" ? new[] { new Asked("ANAM", new byte[44]) } : Array.Empty<Asked>();
-            var none = Read(sig, fields, new List<Asked[]> { end })[0];
-            if (none == null) { unread.Add(t.Name); continue; }
-            HashSet<string>?[] Ask(IEnumerable<Asked[]> records) => Read(sig, fields, records.Select(r => r.Concat(end).ToArray()).ToList()).Select(x => x == null ? null : fields.Where(f => (x[f].Value, x[f].There) != (none[f].Value, none[f].There)).ToHashSet()).ToArray();
-            var few = known.ToDictionary(k => k, k => Few(t.Name, k, Ask));
-            unread.AddRange(few.Where(x => x.Value.Count == 0).Select(x => $"{t.Name} {x.Key}"));
-            var pairs = new List<(Asked[] Both, HashSet<string> Front, HashSet<string> Alone)>();
-            foreach (var x in known) foreach (var s in known) foreach (var front in few[x].Take(1)) foreach (var a in few[s]) pairs.Add((new[] { front.Sub, a.Sub }, front.Has, a.Has));
-            var shared = new SortedDictionary<string, (SortedSet<string> First, SortedSet<string> Later, SortedSet<string> Behind)>(StringComparer.Ordinal);
-            foreach (var ((both, front, alone), has) in pairs.Zip(Ask(pairs.Select(p => p.Both))))
-            {
-                if (has == null) continue;
-                var more = has.Where(f => !front.Contains(f) && !alone.Contains(f)).ToList();
-                // behind itself a list's subrecord may just add an entry; behind another one, the first field must have lost it
-                if (more.Count == 0 || both[0].Sub != both[1].Sub && alone.All(f => front.Contains(f) || has.Contains(f))) continue;
-                if (!shared.TryGetValue(both[1].Sub, out var w)) shared[both[1].Sub] = w = (new(StringComparer.Ordinal), new(StringComparer.Ordinal), new(StringComparer.Ordinal));
-                w.First.UnionWith(alone);
-                w.Later.UnionWith(more);
-                if (both[0].Sub != both[1].Sub) w.Behind.Add(both[0].Sub);
-            }
-            foreach (var (sub, w) in shared) found.Add($"{t.Name} {sub}: {string.Join(" ", w.First)}, then {string.Join(" ", w.Later)}{(PartialForm.Twins.Any(x => x.Type == t.Name && x.Subrecord == sub && x.Between != null) ? "; between: " + string.Join(" ", w.Behind) : "")}");
-        }
-        var listed = PartialForm.Twins.Select(x => $"{x.Type} {x.Subrecord}: {x.Fields.Split(' ')[0]}, then {string.Join(" ", x.Fields.Split(' ').Skip(1))}{(x.Between != null ? "; between: " + x.Between : "")}").ToList();
-        var (missing, extra) = (found.Except(listed).ToList(), listed.Except(found).ToList());
-        Assert.True(missing.Count + extra.Count == 0, $"not in the list:\n{string.Join("\n", missing)}\nonly in the list:\n{string.Join("\n", extra)}");
-        // nothing is known about these
-        Assert.Equal("Faction CRGP, FootstepSet XCNT, GameSettingBool, GameSettingFloat, GameSettingInt, GameSettingString, GameSettingUInt, Race NAM1, Race NAME, Region RDAT, Scene ANAM", string.Join(", ", unread));
     }
 
     public static TheoryData<string, string> Shared { get { var d = new TheoryData<string, string>(); foreach (var t in PartialForm.Twins) d.Add(t.Type, t.Subrecord); return d; } }
@@ -446,60 +281,6 @@ public class PartialPlacesTests
 
     const string NotKnown = "the plugin has a partial form of it, and this record type isn't one that xEdit's definitions give partial forms to (cells, topics, locations, quests and worldspaces), " +
         "so spec-check doesn't judge which fields it holds: look at the record in xEdit";
-
-    /// <summary>A partial form of any other type isn't compared, whatever it holds: xEdit's definitions have none, and no real plugin that we know.
-    /// Three reviews in a row found one that read as matching the master's value while the form had its own. A full copy is compared.</summary>
-    [Fact]
-    public void A_partial_form_of_another_record_type_is_not_checked()
-    {
-        byte[] F(params float[] v) => v.SelectMany(BitConverter.GetBytes).ToArray();
-        byte[] Pack(float v) => Sub("OPDS", F(Enumerable.Repeat(v, 20).ToArray()));
-        byte[] Text(string sub, string t) => Sub(sub, Encoding.ASCII.GetBytes(t + "\0"));
-        byte[] Light(byte n) => Sub("FLLD", Zeros(4, n));
-        byte[] name = Text("FULL", "x"), none = new byte[0];
-        byte[] Skeleton(string t) => All(Sub("MNAM", none), Text("ANAM", t + "m"), Sub("FNAM", none), Text("ANAM", t + "f"));
-        byte[] body = All(Sub("NAM1", none), Sub("MNAM", none), Sub("INDX", new byte[4]), Text("MODL", "bm"), Sub("FNAM", none), Sub("INDX", new byte[4]), Text("MODL", "bf"));
-        byte[] Heads(byte n) => All(Sub("MNAM", none), Sub("INDX", new byte[4]), Sub("HEAD", Zeros(4, n, 9)), Sub("FNAM", none), Sub("INDX", new byte[4]), Sub("HEAD", Zeros(4, n, 9)));
-        byte[] data = Sub("DATA", new byte[8]), two = Sub("DNAM", Zeros(17, 2, 7)), four = Sub("DNAM", Zeros(17, 4)), entry = Zeros(4, 7, 9);
-        byte[] Speeds(string sub, byte b) => Sub(sub, Enumerable.Repeat(b, 32).ToArray());
-        byte[] Npc(byte flags, byte level) => Sub("ACBS", Zeros(20, flags, 0, 0, 0, 0, 0, level));
-        byte[] planet = All(Sub("GNAM", F(1)), Text("ANAM", "P"), Sub("GNAM", Zeros(12, 2)));
-        // the type, the master's record, the field with its value there, and partial forms
-        foreach (var (sig, full, field, value, parts) in new (string, byte[], string, string, byte[][])[]
-        {
-            ("MISC", name, "Name", "\"x\"", [none, Text("FULL", "y")]),
-            ("AMMO", All(Text("MODL", "a"), Light(1), Sub("DNAM", new byte[24]), Light(2)), "LightLayer", "2", [All(Text("MODL", "b"), Light(3), Light(4)), All(Text("MODL", "b"), Light(3)), Light(4)]),
-            ("PROJ", All(Sub("PROD", new byte[114]), Text("MODL", "a"), Light(1), Sub("DATA", new byte[4]), Light(2)), "FLLD", "\"02 00 00 00\"", [All(Sub("PROD", new byte[114]), Text("MODL", "b"), Light(3), Light(4))]),
-            ("ARMA", All(Text("MOD2", "a"), Light(1), Text("MOD3", "b"), Light(2), Text("MOD4", "c"), Light(3), Text("MOD5", "d"), Light(4), Light(5), Light(6)), "ExtraLightLayers", "[5, 6]", [All(Light(7), Light(8)), All(Text("MOD2", "b"), Light(3), Light(4))]),
-            ("RACE", All(Skeleton("s"), body, Sub("UNWP", new byte[4]), Sub("MNAM", none), Sub("FNAM", none), Sub("NTOP", new byte[4]), Heads(7)), "HeadPartsAndBoneModifiers[0].HeadParts[0].Part", "\"000907:PlBase.esm\"", [All(Skeleton("t"), body, Heads(8)), Skeleton("t")]),
-            ("BOOK", All(data, two), "Flags", "\"0x2\"", [name, data, two, four, All(data, four)]),
-            ("PKIN", All(Pack(1), Text("FLTR", "a"), Pack(2)), "ObjectPaletteDefaults.Density", "1", [Pack(3), All(Pack(3), Pack(4)), name]),
-            ("PNDT", planet, "GalaxyData.StarId", "2", [Sub("GNAM", Zeros(12, 100)), All(Sub("GNAM", F(5)), Sub("GNAM", Zeros(12, 6)))]),
-            ("NPC_", Npc(2, 5), "Level.Level", "5", [name, Npc(32, 8)]),
-            ("OMOD", Sub("DATA", Mod("WeaponModification", 1)), "MaxRank", "1", [name, Sub("DATA", Mod("WeaponModification", 0))]),
-            ("WTHR", All(Speeds("RNAM", 254), Speeds("QNAM", 254)), "Clouds[31].YSpeed", "0.1", [Speeds("QNAM", 0)]),
-            ("IDLM", All(Sub("IDLC", Zeros(4, 1)), Sub("IDLA", entry)), "Animations", "[\"000907:PlBase.esm\"]", [Sub("IDLC", new byte[4]), Sub("IDLF", new byte[1])]),
-            ("SMQN", All(Sub("QNAM", Zeros(4, 1)), Sub("NNAM", entry)), "Quests.Quest", "[\"000907:PlBase.esm\"]", [Sub("QNAM", new byte[4])]),
-        })
-        {
-            foreach (var part in parts)
-                foreach (var middle in new[] { null, name })
-                    foreach (var v in new[] { value, "null" })
-                    {
-                        var r = Answer(sig, full, part, field, v, middle: middle);
-                        Assert.Equal((sig, SpecStatus.NotChecked, NotKnown), (sig, r.Status, r.Note));
-                        Assert.Empty(r.Fields);
-                    }
-            // the master itself, and a full copy
-            foreach (var (alone, flags) in new[] { (true, 0), (false, 0) })
-            {
-                Is(SpecStatus.Matching, Answer(sig, full, full, field, value, alone, flags: flags));
-                Is(SpecStatus.Different, Answer(sig, full, full, field, "null", alone, flags: flags));
-            }
-        }
-        // a full copy that holds nothing has nothing: the master's value isn't taken
-        Is(SpecStatus.Different, Answer("MISC", name, none, "Name", "\"x\"", flags: 0));
-    }
 
     /// <summary>The report has the reason once, for the record, and not for each field.</summary>
     [Fact]

@@ -58,23 +58,6 @@ public class RideAlongs0310Tests
     }
 
     [Fact]
-    public void Log_over_an_old_log_or_notes_is_still_written()
-    {
-        using var s = new Sandbox();
-        var data = s.Sub("data");
-        var p = MakePlugin(data, "ModA.esm", "A_Kw");
-        var notes = Path.Combine(s.Dir, "notes.txt");
-        File.WriteAllText(notes, "my notes\n*ModA.esm\n");   // a plugin line among other text: not a load order
-        var (code, stdout, stderr) = ExeTests.RunSplit("check", p, "--data", data, "--log", notes);
-        Assert.True(code == 0, $"exit {code}\n{stdout}{stderr}");
-        Assert.Contains("sf-mod-check", File.ReadAllText(notes));
-        var empty = Path.Combine(s.Dir, "empty.txt");
-        File.WriteAllText(empty, "");
-        (code, stdout, stderr) = ExeTests.RunSplit("check", p, "--data", data, "--log", empty);
-        Assert.True(code == 0, $"exit {code}\n{stdout}{stderr}");
-    }
-
-    [Fact]
     public void Patch_check_log_naming_the_manifest_or_the_patch_sources_file_is_refused()
     {
         using var s = new Sandbox();

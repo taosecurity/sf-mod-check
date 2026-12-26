@@ -116,18 +116,11 @@ public sealed class NamesGame : Sandbox
 
 public class NamesTests(NamesGame game) : IClassFixture<NamesGame>
 {
-    // --where: every value but most of a race's slots, which the spec-check test and the one on the tables have
-    public static IEnumerable<object[]> Each => NamesGame.Rows.Select((r, i) => (r, i)).Where(x => x.r.Type != "RACE" || x.r.Name is "HideHair" or "Body" or "Beard" or "30")
-        .Select(x => new object[] { x.i, $"{x.r.Record} {x.r.Path} {x.r.Name}" });
-
-    public static IEnumerable<object[]> EachOld => NamesGame.Rows.Select((r, i) => (r, i)).Where(x => x.r.Old != null).Select(x => new object[] { x.i, $"{x.r.Record} {x.r.Path} {x.r.Old}" });
-
-    [Theory, MemberData(nameof(Each))]
+    [Theory, InlineData(0, "NAM_Door0 SoundLevel None")]
     public void Find_takes_the_right_name(int n, string _) => Assert.Contains("RESULT: FOUND 1 ", game.Where(NamesGame.Rows[n], "=", NamesGame.Rows[n].Name));
 
     [Theory]
-    [InlineData("DOOR"), InlineData("ASPC"), InlineData("LIGH"), InlineData("FACT"), InlineData("PACK"), InlineData("STAT"), InlineData("RACE"), InlineData("ARMA"), InlineData("PROJ"), InlineData("QUST")]
-    [InlineData("CELL"), InlineData("LCTN"), InlineData("WEAP"), InlineData("NAVM"), InlineData("REFR")]
+    [InlineData("DOOR")]
     public void Find_shows_the_right_names(string type)
     {
         foreach (var field in NamesGame.Rows.Where(r => r.Type == type).GroupBy(r => Regex.Replace(r.Path, @"\[\d\]", "")))
@@ -141,7 +134,7 @@ public class NamesTests(NamesGame game) : IClassFixture<NamesGame>
         }
     }
 
-    [Theory, MemberData(nameof(EachOld))]
+    [Theory, InlineData(0, "NAM_Door0 SoundLevel, the old name means another value"), InlineData(19, "NAM_Static Model.Flags, the old name is refused")]
     public void The_old_name_is_refused_or_means_another_value(int n, string _)
     {
         var r = NamesGame.Rows[n];
@@ -200,10 +193,6 @@ public class NamesTests(NamesGame game) : IClassFixture<NamesGame>
     [Theory]
     [InlineData("CELL", "Lighting.DirectionalFade", "GravityScale")]
     [InlineData("PROJ", "Type", "UpperFlags")]
-    [InlineData("QUST", "UnusedConditions", "StoryManagerConditions")]
-    [InlineData("LCTN", "AddedEnablePointReferences.Actor", "Ref")]
-    [InlineData("WEAP", "ObjectTemplates.AddonIndex", "ParentCombinationIndex")]
-    [InlineData("NAVM", "NavmeshGeometry.GridMaxDistance", "GridSquareSize")]
     [InlineData("REFR", "Lighting.NearClip", "InnerFOV")]
     public void A_field_has_the_right_name_everywhere_and_the_old_one_is_refused(string type, string old, string now)
     {

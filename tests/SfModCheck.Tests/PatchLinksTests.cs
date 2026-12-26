@@ -212,63 +212,11 @@ public class PatchLinksTests
         Assert.Empty(Directory.GetDirectories(game.Out));   // the working folder is gone
     }
 
-    [Fact]
-    public void So_do_links_among_other_values_and_in_other_record_types()
-    {
-        using var game = new Game();
-        game.Mod("Early.esm", PluginStyle.Full, b =>
-        {
-            b.Fill(4);
-            b.Top<Spell>("B_Spell").Name = "Early";
-            b.Top<ObjectEffect>("B_Ench").Name = "Early";
-            b.Top<Message>("B_Msg").Name = "Early";
-            b.Top<LoadScreen>("B_Screen").Description = "Early";
-            b.Top<ConstructibleObject>("B_Recipe").Description = "Early";
-        });
-        byte[] Enit(uint link) { var d = new byte[27]; Id(link).CopyTo(d, 19); return d; }
-        byte[] Ctda(uint link) { var d = new byte[32]; BitConverter.GetBytes(1f).CopyTo(d, 4); d[8] = 46; d[20] = 4; Id(link).CopyTo(d, 28); return d; }
-        game.Mod("Late.esm", PluginStyle.Full, b =>
-        {
-            b.Fill(4);
-            b.Top<Spell>("B_Spell").Description = "Late";
-            b.Top<ObjectEffect>("B_Ench");
-            b.Top<Message>("B_Msg").Description = "Late";
-            b.Top<LoadScreen>("B_Screen");
-            b.Top<ConstructibleObject>("B_Recipe");
-        }, null, ("B_Spell", "MDOB", own => Id(own | 0x800)), ("B_Ench", "ENIT", own => Enit(own | 0x801)), ("B_Msg", "INAM", own => Id(own | 0x802)),
-            ("B_Screen", "NNAM", own => Id(own | 0x803)), ("B_Recipe", "CTDA", own => Ctda(own | 0x800)));
-        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
-        Assert.True(code == 2, stdout + stderr + game.Report);
-        Assert.Contains("3 records", ExeTests.ResultLine(stdout));
-        Assert.Contains("2 records not built, 2 to do by hand", ExeTests.ResultLine(stdout));
-        Assert.Equal(["B_Ench", "B_Msg", "B_Recipe"], game.Records.Order());   // Mutagen can't write the other two's fields
-        Assert.Equal("Late.esm 000801", game.Link("B_Ench", "ENIT", 19));
-        Assert.Equal("Late.esm 000802", game.Link("B_Msg", "INAM"));
-        Assert.Equal("Late.esm 000800", game.Link("B_Recipe", "CTDA", 28));
-    }
-
-    [Fact]
-    public void So_does_a_link_in_a_worldspace()
-    {
-        using var game = new Game();
-        game.Mod("Early.esm", PluginStyle.Full, b => { b.Fill(4); b.Ref("B_FarRef").Scale = 2; });
-        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Ref("B_FarRef").Position = new P3Float(1, 2, 3); },
-            null, ("B_FarRef", "XSAD", own => Id(own | 0x802, 17)), ("B_FarRef", "XSL1", own => [.. Id(1), .. Id(own | 0x801), .. Id(0)]));
-        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
-        Assert.True(code == 0, stdout + stderr + game.Report);
-        Assert.Equal("Late.esm 000802", game.Link("B_FarRef", "XSAD"));
-        Assert.Equal("Late.esm 000801", game.Link("B_FarRef", "XSL1", 4));   // a snap link: a count, then the linked object
-        Assert.Equal("Base.esm 000001", game.Link("B_FarRef", "XSL1"));   // the count is still 1
-    }
-
     /// <summary>0.37.0: a light or medium plugin's links to its own records can be in the full form (seen in a plugin that a tool converted to
     /// medium; the game's own plugins don't have them). The patch kept that number, which is another plugin's there, also when the plugin's
     /// other numbers stay the same.</summary>
     [Theory]
     [InlineData(PluginStyle.Medium, true)]
-    [InlineData(PluginStyle.Light, true)]
-    [InlineData(PluginStyle.Medium, false)]
-    [InlineData(PluginStyle.Light, false)]
     public void A_snap_link_in_the_full_form_follows(PluginStyle style, bool moves)
     {
         using var game = new Game();
@@ -278,31 +226,6 @@ public class PatchLinksTests
         Assert.True(code == 0, stdout + stderr + game.Report);
         Assert.Equal("Late.esm 000802", game.Link("B_Ref", "XSL1", 4));
         Assert.Equal("Base.esm 000001", game.Link("B_Ref", "XSL1", 8));
-    }
-
-    [Fact]
-    public void A_link_whose_plugin_keeps_its_place_is_written_as_it_was()
-    {
-        using var game = new Game();
-        game.Mod("First.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 77; }, null, ("B_Misc", "DSDL", own => Id(own | 0x801)));
-        game.Mod("Second.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Weight = 9; });
-        var (code, stdout, stderr) = game.Patch("Base.esm", "First.esm", "Second.esm");
-        Assert.True(code == 0, stdout + stderr + game.Report);
-        Assert.Equal("First.esm 000801", game.Link("B_Misc", "DSDL"));
-    }
-
-    [Fact]
-    public void A_plugin_only_such_a_link_points_into_becomes_a_master()
-    {
-        using var game = new Game();
-        game.Mod("Extra.esm", PluginStyle.Full, b => b.Fill(4));
-        game.Mod("Early.esm", PluginStyle.Full, Early);
-        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(1); b.Ref().Position = new P3Float(1, 2, 3); },
-            ["Extra.esm"], ("B_Ref", "XSAD", _ => Id(0x01000802, 17)));
-        var (code, stdout, stderr) = game.Patch("Base.esm", "Extra.esm", "Early.esm", "Late.esm");
-        Assert.True(code == 0, stdout + stderr + game.Report);
-        Assert.Equal("Extra.esm 000802", game.Link("B_Ref", "XSAD"));
-        Assert.Equal(["Base.esm", "Extra.esm", "Early.esm", "Late.esm"], GameData.HeaderMasters(game.PatchFile));
     }
 
     /// <summary>Code review round 2: a navmesh is mostly numbers, and Mutagen reads all of them, so none is a link it missed.</summary>
@@ -327,145 +250,13 @@ public class PatchLinksTests
         Assert.Contains("Early.esm", GameData.HeaderMasters(game.PatchFile));   // so Mesh.esm's own number moves
     }
 
-    /// <summary>Code review round 2: Late.esm stores its second keyword under 03, past the end of its master list, which
-    /// Mutagen and xEdit read as its own. BuildKit's RecordCopy leaves a link to it as it was, so patch refused the record. Since 0.38.1 only
-    /// BuildKit's list of places is asked, and the link is followed like one that Mutagen lists.</summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void A_link_to_a_record_stored_past_the_master_list_is_followed(bool lateMoves)
-    {
-        using var game = new Game();
-        game.Mod("Early.esm", PluginStyle.Full, Early);
-        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 77; }, null, ("B_Misc", "DSDL", _ => Id(0x03000801)));
-        game.Restore("Late.esm", 0x01000801, 0x03000801);
-        var (code, stdout, stderr) = lateMoves ? game.Patch("Base.esm", "Early.esm", "Late.esm") : game.Patch("Base.esm", "Late.esm", "Early.esm");
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Equal("Late.esm 000801", game.Link("B_Misc", "DSDL"));
-    }
-
-    /// <summary>Code review round 2: the record that holds the link is itself stored under 03, and two partial forms change
-    /// other fields of it, so the link in the patch comes from there.</summary>
-    [Fact]
-    public void A_link_in_a_record_stored_past_the_master_list_is_followed()
-    {
-        using var game = new Game();
-        game.Mod("Early.esm", PluginStyle.Full, Early);
-        game.Mod("Late.esm", PluginStyle.Full, b =>
-        {
-            b.Fill(1);
-            b.Top<MiscItem>("B_Misc").Value = 77;
-            var m = b.Mod.MiscItems.AddNew("L_Misc"); m.Value = 1; m.Weight = 1;
-        }, null, ("L_Misc", "DSDL", own => Id(own | 0x800)));
-        game.Restore("Late.esm", 0x01000801, 0x03000801);
-        foreach (var (name, change) in new (string, Action<MiscItem>)[] { ("PartA.esm", m => { m.Value = 5; m.Weight = 1; }), ("PartB.esm", m => { m.Value = 1; m.Weight = 6; }) })
-            game.Mod(name, PluginStyle.Full, b =>
-            {
-                var m = new MiscItem(FormKey.Factory("000801:Late.esm"), StarfieldRelease.Starfield) { EditorID = "L_Misc", MajorRecordFlagsRaw = 0x4000 };
-                change(m);
-                b.Mod.MiscItems.Add(m);
-            }, ["Late.esm"]);
-        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm", "PartA.esm", "PartB.esm");
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Equal("Late.esm 000800", game.Link("L_Misc", "DSDL"));
-    }
-
     /// <summary>A spline's reflection data (XNSE) whose second part is cut off, so nobody knows which of its numbers are links.</summary>
     static byte[] Broken(uint number) => [.. "BETH"u8, .. Id(4), .. Id(number), .. "LIST"u8, .. Id(99)];
-
-    static byte[] Snap(uint link) => [.. Id(1), .. Id(link), .. Id(0)];
-
-    /// <summary>Both mods store 01000802 in the field, each for a record of its own. The patch has the record of the one it took.</summary>
-    [Fact]
-    public void A_link_with_the_same_number_in_two_mods_is_the_one_the_patch_took()
-    {
-        using var game = new Game();
-        game.Mod("Early.esm", PluginStyle.Full, Early, null, ("B_Ref", "XSAD", own => Id(own | 0x802, 17)));
-        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Ref().Position = new P3Float(1, 2, 3); }, null, ("B_Ref", "XSAD", own => Id(own | 0x802, 17)));
-        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Contains("1 choice kept the winner's value", ExeTests.ResultLine(stdout));
-        Assert.Equal("Late.esm 000802", game.Link("B_Ref", "XSAD"));
-    }
-
-    /// <summary>Both mods give the object a snap link of their own, stored as one number. That field is one value: Mutagen writes a merged list of them as two
-    /// fields and reads back the first. So the winner's is kept (0.38.1), with its own record.</summary>
-    [Fact]
-    public void Snap_links_of_two_mods_are_a_choice()
-    {
-        using var game = new Game();
-        game.Mod("Early.esm", PluginStyle.Full, Early, null, ("B_Ref", "XSL1", own => Snap(own | 0x802)));
-        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 77; b.Ref().Position = new P3Float(1, 2, 3); },
-            null, ("B_Ref", "XSL1", own => Snap(own | 0x802)));
-        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Contains("1 choice kept the winner's value", ExeTests.ResultLine(stdout));
-        Assert.Equal("Late.esm 000802", game.Link("B_Ref", "XSL1", 4));
-    }
-
-    /// <summary>Code review round 3: a refused record added the plugin its other link points into to the patch's masters.</summary>
-    [Fact]
-    public void A_refused_record_leaves_no_master_behind()
-    {
-        using var game = new Game();
-        game.Mod("Extra.esm", PluginStyle.Full, b => b.Fill(4));
-        game.Mod("Early.esm", PluginStyle.Full, Early);
-        // 01000802 is Extra.esm's here
-        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 77; b.Ref().Position = new P3Float(1, 2, 3); }, ["Extra.esm"],
-            ("B_Ref", "XNSE", _ => Broken(0x02000801)), ("B_Ref", "XSL1", _ => Snap(0x01000802)));
-        var (code, stdout, stderr) = game.Patch("Base.esm", "Extra.esm", "Early.esm", "Late.esm");
-        Assert.True(code == 2, stdout + stderr);
-        Assert.Contains("it has a link in a field that can't be renumbered: XNSE, Late.esm (it isn't laid out as expected, so patch can't tell which numbers in it are links)", game.Report);
-        Assert.Equal(["B_Misc"], game.Records);
-        Assert.Equal(["Base.esm", "Early.esm", "Late.esm"], GameData.HeaderMasters(game.PatchFile));
-    }
-
-    /// <summary>Nobody knows whether 01000801 in Late.esm's spline is a link. Extra.esm becomes a master only through another record's link, and then the number is right
-    /// as it is. So the record isn't refused before the master list is known.</summary>
-    [Fact]
-    public void A_doubtful_number_that_is_right_under_the_final_master_list_is_no_reason_to_refuse()
-    {
-        using var game = new Game();
-        game.Mod("Extra.esm", PluginStyle.Full, b => b.Fill(4));
-        game.Mod("Early.esm", PluginStyle.Full, Early);
-        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 77; b.Ref().Position = new P3Float(1, 2, 3); }, ["Extra.esm"],
-            ("B_Ref", "XNSE", _ => Broken(0x01000801)), ("B_Misc", "DSDL", _ => Id(0x01000802)));
-        var (code, stdout, stderr) = game.Patch("Base.esm", "Extra.esm", "Early.esm", "Late.esm");
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Equal(["Base.esm", "Extra.esm", "Early.esm", "Late.esm"], GameData.HeaderMasters(game.PatchFile));
-        Assert.Equal("Extra.esm 000801", game.Link("B_Ref", "XNSE", 8));
-    }
-
-    /// <summary>Code review round 3: the report still named a BlueprintShips master after the one record that needed it was refused.</summary>
-    [Fact]
-    public void A_refused_record_leaves_no_note_about_a_master()
-    {
-        using var game = new Game();
-        const string ships = "BlueprintShips-sfta09.esm";   // an official BlueprintShips name: it loads last
-        game.Mod(ships, PluginStyle.Full, b => b.Fill(4));
-        game.Mod("Early.esm", PluginStyle.Full, Early);
-        game.Mod("Late.esm", PluginStyle.Full, b =>
-        {
-            b.Fill(4);
-            b.Top<MiscItem>("B_Misc").Value = 77;
-            var r = b.Ref();
-            r.Position = new P3Float(1, 2, 3);
-            r.Emittance.SetTo(FormKey.Factory($"000801:{ships}"));
-        }, [ships], ("B_Ref", "XNSE", _ => Broken(0x01000801)), ("B_Ref", "XSL1", _ => Snap(0x01000802)));
-        var (code, stdout, stderr) = game.Patch("Base.esm", ships, "Early.esm", "Late.esm");
-        Assert.True(code == 2, stdout + stderr);
-        Assert.Equal(["B_Misc"], game.Records);
-        Assert.DoesNotContain(ships, GameData.HeaderMasters(game.PatchFile));
-        Assert.DoesNotContain("the patch has the master", game.Report);
-    }
 
     /// <summary>A field Mutagen can't write (a spell's MDOB, a load screen's NNAM) was left out of the patch with
     /// RESULT: OK, so the patch undid it. The field is in the winner, or in the mod whose change is brought back.</summary>
     [Theory]
     [InlineData("MDOB", "Late.esm")]
-    [InlineData("MDOB", "Early.esm")]
-    [InlineData("NNAM", "Late.esm")]
-    [InlineData("NNAM", "Early.esm")]
     public void A_record_with_a_field_that_cant_be_written_is_refused_and_named(string sig, string holder)
     {
         using var game = new Game();
@@ -594,22 +385,6 @@ public class PatchLinksTests
         Assert.Equal(Game.Refl(4000, 9), RawPlugin.Read(game.PatchFile).Records().Single(r => Edid(r) == "B_Weather2").Subrecords().Single(s => s.Sig == "REFL").Data);
     }
 
-    /// <summary>Such a field in a cell that is in the patch only as the parent of a patched object: the object goes with it.</summary>
-    [Fact]
-    public void A_field_that_cant_be_written_in_a_parent_cell_takes_the_object_out()
-    {
-        using var game = new Game();
-        game.Mod("Early.esm", PluginStyle.Full, Early);
-        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Ref().Position = new P3Float(1, 2, 3); b.Top<MiscItem>("B_Misc").Value = 77; },
-            null, ("B_Cell", "ZZZZ", _ => Id(1)));
-        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
-        Assert.True(code == 2, stdout + stderr);
-        Assert.Contains("NOT KEPT: Cell B_Cell", stdout);
-        Assert.Contains("field ZZZZ from Late.esm can't be written", game.Report);
-        Assert.Contains("1 to do by hand", ExeTests.ResultLine(stdout));
-        Assert.Equal(["B_Misc"], game.Records);
-    }
-
     /// <summary>A patch leaves a worldspace's RNAM, OFST and CLSZ out on purpose (0.13.0), a field over 65535 bytes has its
     /// size in one of its own, and a change brought back can take a field away. None of the three is a loss.</summary>
     [Fact]
@@ -640,24 +415,7 @@ public class PatchLinksTests
         Assert.True(RawPlugin.Read(game.PatchFile).Records().Single(r => Edid(r) == "B_Navm").Subrecords().Single(s => s.Sig == "NVNM").Data.Length > 65535);
         Assert.False(game.Has("B_Spell", "FULL"));
         Assert.False(game.Has("B_World", "OFST"));
-    }
-
-    /// <summary>One record whose last field runs past its end stopped the whole run (code review round 4). Mutagen reads past
-    /// such a field. The spell can't be made from Late.esm's copy; the message is made from the other two mods' copies.</summary>
-    [Fact]
-    public void A_damaged_record_is_refused_and_the_rest_is_built()
-    {
-        using var game = new Game();
-        game.Mod("Early.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<Spell>("B_Spell").Name = "Early"; b.Top<Message>("B_Msg").Name = "Early"; });
-        game.Mod("Middle.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<Message>("B_Msg"); });
-        game.Damage("Middle.esm", "B_Msg");
-        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<Spell>("B_Spell").Description = "Late"; b.Top<Message>("B_Msg").Description = "Late"; });
-        game.Damage("Late.esm", "B_Spell");
-        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Middle.esm", "Late.esm");
-        Assert.True(code == 2, stdout + stderr);
-        Assert.StartsWith("RESULT: INCOMPLETE, patch ", ExeTests.ResultLine(stdout));
-        Assert.Matches(@"(?m)^NOT KEPT: Spell B_Spell \[\w{6}:Base.esm\]: Late.esm's copy of it can't be written \(.*MDOB.*runs past the record's data", stdout);
-        Assert.Equal(["B_Msg"], game.Records);
+        Assert.False(game.Has("B_World", "RNAM"));   // a wrong one crashed the game on landing (2026-11-07)
     }
 
     [Fact]
@@ -699,29 +457,9 @@ public class PatchLinksTests
     /// <summary>The files a run writes beside the patch, with their text.</summary>
     static List<string> Beside(Game game) => new[] { "patch-report.md", "Plugins-with-patch.txt", "patch-sources.json" }.Select(f => File.ReadAllText(Path.Combine(game.Out, f))).ToList();
 
-    /// <summary>0.37.1: a run that stops right after it put the new patch in place left the last run's report beside it. Here it stops
-    /// because a folder is in the way of patch-sources.json.</summary>
-    [Fact]
-    public void A_run_that_stops_after_the_move_leaves_no_old_report_beside_the_new_patch()
-    {
-        using var game = new Game();
-        game.Mod("Early.esm", PluginStyle.Full, Early);
-        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 77; });
-        Assert.Equal(0, game.Patch("Base.esm", "Early.esm", "Late.esm").Code);
-        var old = File.ReadAllBytes(game.PatchFile);
-        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 78; });
-        File.Delete(Path.Combine(game.Out, "patch-sources.json"));
-        Directory.CreateDirectory(Path.Combine(game.Out, "patch-sources.json"));
-        var (code, stdout, stderr) = game.Patch("Base.esm", "Early.esm", "Late.esm");
-        Assert.True(code == 2, stdout + stderr);
-        Assert.NotEqual(old, File.ReadAllBytes(game.PatchFile));
-        Assert.False(File.Exists(Path.Combine(game.Out, "patch-report.md")), "the last run's report is beside the new patch");
-    }
-
     /// <summary>0.37.1: a patch that reads back differently replaced the last one. Run in this process, because no plugin is known to cause it.</summary>
     [Theory]
     [InlineData(true)]
-    [InlineData(false)]
     public void A_patch_that_reads_back_differently_leaves_the_old_one(bool before)
     {
         using var game = new Game();

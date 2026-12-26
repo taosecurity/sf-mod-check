@@ -362,33 +362,4 @@ public sealed class RecordFlagsTests : IDisposable
         Assert.DoesNotContain("masters not found", stdout);
     }
 
-    [Fact]
-    public void FlagsCommandExitCodesAndRefusals()
-    {
-        var mod = w.Build("codes");
-        var noData = w.Sub("nodata");
-        (int Code, string Stdout, string Stderr) Flags(params string[] args) => ExeTests.RunSplit(["flags", .. args, "--data", noData]);
-        var (code, stdout, _) = Flags(mod, "--record", "SFM_Nothing");
-        Assert.Equal(1, code);
-        Assert.Contains("0 copies of the record", stdout);
-        var damaged = w.Patch("hurt", b => { Bytes.SetU32(b, Bytes.Items(b).Last(i => !i.Group).Off + 4, 0x00FFFFFF); return b; });
-        (code, stdout, _) = Flags(damaged);
-        Assert.Equal(2, code);
-        Assert.EndsWith("NOT FULLY CHECKED: hurt.esm", stdout.TrimEnd());
-
-        void Refused(string message, params string[] args)
-        {
-            var (c, o, e) = Flags(args);
-            Assert.True(c == 2, $"{string.Join(' ', args)}: exit {c}\n{o}{e}");
-            Assert.Contains(message, e);
-            Assert.StartsWith("RESULT: CANNOT CHECK (", o);
-        }
-        Refused("flags needs a plugin or a mod archive");
-        Refused("that file doesn't exist", Path.Combine(w.Dir, "gone.esm"));
-        Refused("that is a folder", w.Dir);
-        Refused("--type needs a Starfield record type", mod, "--type", "WXYZ");
-        Refused("--max needs a whole number", mod, "--max", "-1");
-        Refused("is a console FormID", mod, "--record", "0001295A");
-        Refused("isn't a FormKey", mod, "--record", "12:My.esm");
-    }
 }

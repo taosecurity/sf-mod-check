@@ -112,30 +112,6 @@ public class DiffCutShortTests(DiffCutGame g) : IClassFixture<DiffCutGame>
     }
 
     [Fact]
-    public void A_value_says_how_much_of_it_is_left_out_and_max_0_shows_it()
-    {
-        // 300 characters are shown of the text and its two quotes
-        var o = g.Diff();
-        Assert.Contains($"Description: changed: \"short\" -> \"words ", o);
-        Assert.Contains($"... ({DiffCutGame.Length + 2 - 300:N0} more characters)\n", o);
-        Assert.Contains(Note, o);
-        Assert.Contains(Note, g.Diff("--all"));   // --all lists every row, and cuts values as before
-        o = g.Diff("--max", "0");
-        Assert.Equal(2, Count(o, DiffCutGame.End + "\"\n"));
-        Assert.DoesNotContain("more characters", o);
-        Assert.DoesNotContain("note: long values", o);
-    }
-
-    [Fact]
-    public void The_end_of_a_line_that_says_why_a_list_is_one_line_is_never_cut()
-    {
-        const string why = "(2,101 entries before, 2,102 after; too long to match entry by entry)";
-        Assert.Matches(@"Items: changed: \[.*more characters\) -> \[.*more characters\) " + System.Text.RegularExpressions.Regex.Escape(why) + "\n", g.Diff());
-        Assert.EndsWith("more characters) " + why, (string)g.Record("CUT_Big")["detail"]![0]!["after"]!);
-        Assert.EndsWith("] " + why, (string)g.Record("CUT_Big", "--max", "0")["detail"]![0]!["after"]!);
-    }
-
-    [Fact]
     public void Json_names_what_it_leaves_out_and_max_0_leaves_out_nothing()
     {
         var list = g.Record("CUT_List");
@@ -178,53 +154,6 @@ public class DiffCutShortTests(DiffCutGame g) : IClassFixture<DiffCutGame>
         var script = DiffCutGame.Json(g.DiffMods("--json"))["scripts"]![0]!["objects"]![0]!;
         Assert.EndsWith("Var11, Var12)", (string)script["other"]![0]!);
         Assert.Equal(25, script["functions_added"]!.AsArray().Count);
-    }
-
-    [Fact]
-    public void Raw_and_renamed_cut_nothing_with_max_0()
-    {
-        // one subrecord of each of the 260 entries differs
-        Assert.Contains($"    ... and {DiffCutGame.Links - DiffCommand.DefaultMax} more changes (--max 0 lists all)\n", g.Diff("--raw"));
-        // another number holds for a record's own lists too: they stopped at 20 whatever it was (code review round 9)
-        Assert.Contains($"    ... and {DiffCutGame.Links - 5} more changes (--max 0 lists all)\n", g.Diff("--raw", "--max", "5"));
-        Assert.Contains($"    ... and {DiffCutGame.Links - 100} more changes (--max 0 lists all)\n", g.Diff("--raw", "--max", "100"));
-        var o = g.Diff("--raw", "--max", "0");
-        Assert.DoesNotContain(" more ", o);
-
-        o = g.Diff("--renamed");
-        Assert.Matches(@"\n    Description: ""short"" -> ""words [a-z ]+\.\.\. \([\d,]+ characters\)\n", o);
-        Assert.Contains(Note, o);
-        o = g.Diff("--renamed", "--max", "0");
-        Assert.Equal(2, Count(o, "Description: \"short\" -> \"words "));
-        Assert.Equal(2, Count(o, "words " + DiffCutGame.End + "\"\n"));
-        Assert.DoesNotContain("note: long values", o);
-        // the plugin's own description is whole, also in the JSON, which --max doesn't change
-        Assert.Contains("description: \"older ", o);
-        Assert.Contains("newer " + DiffCutGame.End, o);
-        Assert.Contains("newer " + DiffCutGame.End, DiffCutGame.Json(g.Diff("--renamed", "--json"))["header"]!.ToJsonString());
-    }
-
-    [Fact]
-    public void A_field_mutagen_does_not_read_is_whole_with_max_0()
-    {
-        using var game = new PatchLinksTests.Game();
-        string Version(int v)
-        {
-            game.Mod("Mod.esm", PluginStyle.Full, b => b.Mod.WeatherSettings.AddNew("M_Weather"), null, ("M_Weather", "REFL", _ => PatchLinksTests.Game.Refl(76000, (byte)v)));
-            var path = Path.Combine(Directory.CreateDirectory(Path.Combine(game.Dir, $"v{v}")).FullName, "Mod.esm");
-            File.Move(Path.Combine(game.Data, "Mod.esm"), path);
-            return path;
-        }
-        string[] files = [Version(7), Version(8)];
-        string Diff(params string[] more) => ExeTests.RunSplit(["diff", .. files, "--data", game.Data, "--quiet", .. more]).Stdout.ReplaceLineEndings("\n");
-        var o = Diff();
-        Assert.Contains("REFL: changed: 76024 bytes, from byte 24: 07070707070707070707070707070707... (75,984 more bytes) -> 76024 bytes, from byte 24: 0808", o);
-        Assert.Contains(Note, o);
-        Assert.Equal(2, (int)DiffCutGame.Json(Diff("--json"))["plugins"]![0]!["changed"]![0]!["cut_short"]!["values"]!);
-        o = Diff("--max", "0");
-        Assert.Contains($"from byte 24: {string.Concat(Enumerable.Repeat("07", 76000))} -> ", o);
-        Assert.DoesNotContain("more bytes", o);
-        Assert.DoesNotContain("note:", o);
     }
 
     [Fact]

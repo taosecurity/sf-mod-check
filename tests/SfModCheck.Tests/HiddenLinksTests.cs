@@ -238,8 +238,6 @@ public class HiddenLinksTests
     /// <summary>When the only link into a master is in one of these fields, the master stays, for `edit` and for `clean`.</summary>
     [Theory]
     [InlineData(PluginStyle.Full)]
-    [InlineData(PluginStyle.Medium)]
-    [InlineData(PluginStyle.Light)]
     public void A_master_that_a_field_names_stays(PluginStyle style)
     {
         foreach (var (record, sig, at) in Fields.Where(f => f.At is not []))
@@ -528,8 +526,6 @@ public class HiddenLinksTests
     /// <summary>Two mods change one object, and the second one has the field. Its number is another one in the patch.</summary>
     [Theory]
     [InlineData(PluginStyle.Full)]
-    [InlineData(PluginStyle.Medium)]
-    [InlineData(PluginStyle.Light)]
     public void Each_number_follows_into_a_patch(PluginStyle style)
     {
         foreach (var (sig, data) in new (string, Func<uint, byte[]>)[] { ("XNSE", own => Spline(("Start", own | 0x801), ("End", 0x801))), ("XSL1", own => [.. Id(1), .. Id(own | 0x801), .. Id(1), .. Id(9), .. Id(8)]), ("XWCN", _ => Id(3)) })

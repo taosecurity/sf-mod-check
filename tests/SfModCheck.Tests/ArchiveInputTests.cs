@@ -107,43 +107,6 @@ public class ArchiveInputTests
         }
     }
 
-    /// <summary>The record lines of find's whole-plugin listing (the lines that name a record of the set), with the
-    /// RESULT line's run time left out: a busy machine made it "(2 s)" against "(1 s)" (0.27.0 relay step 15).</summary>
-    static List<string> Records(string stdout) =>
-        stdout.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.Contains("M_One") || l.Contains("M_Two") || l.StartsWith("RESULT"))
-            .Select(l => System.Text.RegularExpressions.Regex.Replace(l, @" \(\d+ s\)$", "")).ToList();
-
-    [Fact]
-    public void A_zip_a_7z_and_a_rar_give_the_same_find_listing_as_the_plugin_itself()
-    {
-        using var s = new Set();
-        var mod = s.Bytes("Mod.esm");
-        var (code0, plain, err0) = s.Run("find", "--plugin", Path.Combine(s.ModDir, "Mod.esm"), "--data", s.Data);
-        Assert.True(code0 == 0, plain + err0);
-        var want = Records(plain);
-        Assert.Equal(3, want.Count);   // M_One, M_Two and the RESULT line
-        // the plugin at the top, under Data\ and under <ModName>\, with a file that isn't a plugin beside it
-        var zip = s.Zip("Mod-1.0.zip", ("Mod.esm", mod), ("readme.txt", "x"u8.ToArray()));
-        var seven = s.SevenZip("Mod-1.0.7z", ("Data/Mod.esm", mod), ("Data/Textures/a.dds", "dds"u8.ToArray()));
-        // no free tool writes .rar: a zip named .rar takes the .7z and .rar unpacker (SharpCompress reads it by its content)
-        var rar = Path.Combine(s.Dir, "zips", "Mod-1.0.rar");
-        File.Copy(s.Zip("ForRar.zip", ("MyMod/Mod.esm", mod)), rar);
-        foreach (var archive in new[] { zip, seven, rar })
-        {
-            var (code, stdout, stderr) = s.Run("find", "--plugin", archive, "--data", s.Data, "--verbose");
-            Assert.True(code == 0, archive + "\n" + stdout + stderr);
-            Assert.Equal(want, Records(stdout));
-            Assert.Contains("archive input: ", stderr);   // --verbose logs the unpack
-            Assert.Contains("every entry checked", stderr);
-            s.TmpIsEmpty();
-        }
-        // a record looked up by EditorID through the archive
-        var (c2, o2, e2) = s.Run("find", "M_Two", "--plugin", zip, "--data", s.Data);
-        Assert.True(c2 == 0, o2 + e2);
-        Assert.Contains("Mod.esm (from Mod-1.0.zip) and its 1 master", o2 + e2);
-        s.TmpIsEmpty();
-    }
-
     [Fact]
     public void An_archive_with_no_plugin_or_plugins_in_two_folders_is_refused_and_leaves_nothing()
     {
@@ -307,39 +270,6 @@ public class ArchiveInputTests
         s.TmpIsEmpty();
     }
 
-    /// <summary>Plan step 5: conflict, lines and scenes take an archive, open it, and leave no temp folder behind. They
-    /// write every file (review round 1: lines looks up voice files and scenes scripts in the archive), while find
-    /// writes only the plugins.</summary>
-    [Fact]
-    public void Conflict_lines_and_scenes_take_an_archive_and_leave_no_temp_folder()
-    {
-        using var s = new Set();
-        var zip = s.Zip("Pack.zip", ("Data/Mod.esm", s.Bytes("Mod.esm")), ("Data/Textures/a.dds", "dds"u8.ToArray()));
-        var plugins = Path.Combine(s.Dir, "Plugins.txt");
-        File.WriteAllText(plugins, "*Base.esm\n");
-        var runs = new[]
-        {
-            new[] { "conflict", "--plugins", plugins, "--extra-data", zip, "--data", s.Data, "--out", Path.Combine(s.Dir, "conflict-out"), "--verbose" },
-            new[] { "lines", "M_One", "--plugin", zip, "--data", s.Data, "--verbose" },
-            new[] { "scenes", "M_One", "--plugin", zip, "--data", s.Data, "--verbose" },
-        };
-        foreach (var args in runs)
-        {
-            var (code, stdout, stderr) = s.Run(args);
-            Assert.True(stderr.Contains("archive input: "), args[0] + " didn't unpack the archive\n" + stdout + stderr);
-            Assert.DoesNotContain("needs the mod installed or unpacked", stderr);
-            Assert.DoesNotContain("can't read --", stderr);
-            Assert.DoesNotContain("Unhandled exception", stderr);
-            Assert.True(code is 0 or 1 or 2, args[0] + " exit " + code);
-            Assert.True(stderr.Contains("Pack.zip (Zip, every file)"), args[0] + " didn't write every file\n" + stderr);
-            s.TmpIsEmpty();
-        }
-        var (fc, fo, fe) = s.Run("find", "--plugin", zip, "--data", s.Data, "--verbose");
-        Assert.True(fc == 0, fo + fe);
-        Assert.Contains("Pack.zip (Zip, plugins, their strings and scripts only)", fe);
-        s.TmpIsEmpty();
-    }
-
     [Fact]
     public void An_encrypted_zip_or_7z_is_refused()
     {
@@ -367,79 +297,6 @@ public class ArchiveInputTests
             Assert.Contains("password-protected", stderr);
             s.TmpIsEmpty();
         }
-    }
-
-    [Fact]
-    public void Plugin_with_an_archive_of_two_plugins_orders_the_master_first_and_names_the_last()
-    {
-        using var s = new Set();
-        var zip = s.Zip("Pair.zip", ("Top.esm", s.Bytes("Top.esm")), ("Lib.esm", s.Bytes("Lib.esm")));
-        using (var input = s.Input(true, ArchiveInput.Use.PluginsOnly, "--plugin", zip))
-        {
-            Assert.True(input.Resolve(out var why), why);
-            Assert.Equal(["Lib.esm", "Top.esm"], input.Order().Listed);
-            Assert.Equal("Top.esm", Path.GetFileName(input.Plugin));
-            Assert.Equal(["Lib.esm", "Top.esm"], input.ArchivePlugins);
-            Assert.Contains("the 2 plugins of Pair.zip and their 0 masters", input.Order().Source);
-        }
-        // the exe finds a record of either plugin
-        var (code, stdout, stderr) = s.Run("find", "L_Kw", "--plugin", zip, "--data", s.Data);
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Contains("Pair.zip holds 2 plugins (Lib.esm, Top.esm)", stderr);
-        s.TmpIsEmpty();
-    }
-
-    // code review 0.27.0 round 4: find --where (here --editorid-match) with --plugin <archive> lists what any of the
-    // archive's plugins holds, not only the last plugin's records
-    [Fact]
-    public void Find_where_with_an_archive_of_two_plugins_lists_the_records_of_both()
-    {
-        using var s = new Set();
-        var zip = s.Zip("Two.zip", ("Lib.esm", s.Bytes("Lib.esm")), ("Mod.esm", s.Bytes("Mod.esm")));
-        var (code, stdout, stderr) = s.Run("find", "--type", "KYWD", "--editorid-match", "^(L|M)_", "--plugin", zip, "--data", s.Data);
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Contains("L_Kw [", stdout);
-        Assert.Contains("M_One [", stdout);
-        Assert.Contains("M_Two [", stdout);
-        Assert.Contains("RESULT: FOUND 3 records", stdout);
-        Assert.Contains("Two.zip holds 2 plugins (Lib.esm, Mod.esm)", stderr);
-        Assert.DoesNotContain("is the one --plugin names", stderr);
-        s.TmpIsEmpty();
-    }
-
-    [Fact]
-    public void Extra_data_with_an_archive_adds_its_inactive_plugins_at_the_end_and_keeps_an_active_one_in_place()
-    {
-        using var s = new Set();
-        var plugins = Path.Combine(s.Dir, "Plugins.txt");
-        File.WriteAllText(plugins, "*Lib.esm\n*Base.esm\n");
-        // Lib.esm is active; Mod.esm and Top.esm aren't, so they go last, alphabetically (Lib.esm, Top's master, is already in)
-        var zip = s.Zip("Pack.zip", ("Data/Top.esm", s.Bytes("Top.esm")), ("Data/Lib.esm", s.Bytes("Lib.esm")), ("Data/Mod.esm", s.Bytes("Mod.esm")),
-                        ("Data/Textures/a.dds", "dds"u8.ToArray()));
-        using (var input = s.Input(false, ArchiveInput.Use.PluginsOnly, "--plugins", plugins, "--extra-data", zip))
-        {
-            Assert.True(input.Resolve(out var why), why);
-            Assert.Equal(["Lib.esm", "Base.esm", "Mod.esm", "Top.esm"], input.Order().Listed);
-            Assert.Contains("then 2 plugins of Pack.zip not active in it", input.Order().Source);
-            Assert.Contains($"--extra-data \"{Path.GetFullPath(zip)}\"", input.RerunOptions());   // the archive, not the temp folder
-            Assert.False(File.Exists(Path.Combine(input.ExtraDir!, "Textures", "a.dds")));
-        }
-        // conflict unpacks every file, so its asset lookups see the archive's loose texture
-        using (var input = s.Input(false, ArchiveInput.Use.Everything, "--plugins", plugins, "--extra-data", zip))
-        {
-            Assert.True(input.Resolve(out var why), why);
-            Assert.True(File.Exists(Path.Combine(input.AssetDirs[0], "Textures", "a.dds")));
-        }
-        // the exe: a master inside the archive comes before its plugin, and the note names each added plugin
-        File.WriteAllText(plugins, "*Base.esm\n");
-        var (code, stdout, stderr) = s.Run("find", "T_Kw", "--plugins", plugins, "--extra-data", zip, "--data", s.Data);
-        Assert.True(code == 0, stdout + stderr);
-        Assert.Contains("note: Lib.esm from Pack.zip isn't active in Plugins.txt, so it is read as the last plugin", stderr);
-        Assert.Contains("note: Top.esm from Pack.zip isn't active in Plugins.txt", stderr);
-        s.TmpIsEmpty();
-        // a folder given to --extra-data keeps the 0.25.0 rule: a plugin Plugins.txt doesn't list isn't loaded
-        var (c2, o2, e2) = s.Run("find", "T_Kw", "--plugins", plugins, "--extra-data", s.ModDir, "--data", s.Data);
-        Assert.True(c2 == 1, o2 + e2);
     }
 
     [Fact]

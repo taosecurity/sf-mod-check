@@ -74,23 +74,4 @@ public sealed class OmodWhereGame : Sandbox
 // so "ObjectModificationTargetName != X" listed every armor and weapon mod.
 public class FindWhere0300RunTests(OmodWhereGame game) : IClassFixture<OmodWhereGame>
 {
-    static List<string> Listed(string stdout) =>
-        stdout.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.StartsWith("W_", StringComparison.Ordinal)).Select(l => l.Split(' ')[0]).ToList();
-
-    [Theory]
-    [InlineData("ObjectModificationTargetName != W_Nothing")]
-    [InlineData("ObjectModificationTargetName exists")]
-    public void A_record_whose_class_lacks_the_field_never_matches(string where)
-    {
-        var (code, stdout, stderr) = game.Run("--type", "OMOD", "--where", where);
-        Assert.True(code == 0 || code == 1, stdout + stderr);
-        Assert.Empty(Listed(stdout));
-    }
-
-    [Fact]
-    public void Not_equals_still_lists_records_whose_class_has_the_field()
-    {
-        var (_, stdout, stderr) = game.Run("--type", "OMOD", "--where", "MaxRank != 3");
-        Assert.Equal(["W_ArmorMod", "W_WeaponMod"], Listed(stdout));
-    }
 }

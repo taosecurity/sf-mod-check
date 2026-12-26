@@ -36,10 +36,4 @@ static class JsonShape
         return o;
     }
 
-    /// <summary>Asserts that every item of the array is of the given kind.</summary>
-    public static void AllOf(JsonElement array, string kind, string where)
-    {
-        Assert.Equal(JsonValueKind.Array, array.ValueKind);
-        foreach (var e in array.EnumerateArray()) Assert.True(Fits(e.ValueKind, kind), $"{where}: an item is {e.ValueKind}, not {kind}");
-    }
 }

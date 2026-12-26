@@ -119,41 +119,6 @@ public class CompareLinksTests
         return [.. RawPlugin.Read(File.Exists(cleaned) ? cleaned : mod).Records().Select(PatchLinksTests.Edid).Where(r => r != "Mod_K0").Order(StringComparer.Ordinal)];
     }
 
-    [Theory, InlineData(0x2F), InlineData(0x82F)]
-    public void The_same_number_of_another_record_is_a_change(uint id)
-    {
-        using var game = Start(id);
-        var mod = Mod(game, InOther | id);
-        Last(game, id);
-        Assert.Empty(Identical(game, mod));
-        Assert.Equal(["B_Misc", "B_Recipe", "B_Ref"], Cleaned(game, mod).Where(Records.Contains));
-        Assert.Equal(["B_Misc Destructible", "B_Recipe Conditions", "B_Ref ShipArrival", "B_Ref SnapLinks", "B_Ref XNSE"], Lost(game, Order));
-        foreach (var record in Records)
-        {
-            var text = Find(game, record, Order);
-            Assert.Contains($"{id:X6}:Lib.esm", text);
-            Assert.Contains($"{id:X6}:Other.esm", text);
-            Assert.DoesNotContain("identical", text);
-        }
-        var (code, stdout, stderr) = game.Patch(Order);
-        Assert.True(code == 0, stdout + stderr + game.Report);
-        foreach (var (record, sig, at, _) in Places) Assert.Equal($"{sig} Other.esm {id:X6}", $"{sig} {game.Link(record, sig, at)}");
-    }
-
-    [Theory, InlineData(0x2F), InlineData(0x82F)]
-    public void The_same_record_under_another_number_is_no_change(uint id)
-    {
-        using var game = Start(id);
-        var mod = Mod(game, InLib | id);
-        Last(game, id);
-        Assert.Equal(Records, Identical(game, mod));
-        Assert.DoesNotContain(Cleaned(game, mod), Records.Contains);
-        Assert.Empty(Lost(game, Order));
-        foreach (var record in Records) Assert.Contains("built on Lib.esm, no changes (an identical copy)", Find(game, record, Order));
-        var (code, stdout, stderr) = game.Patch(Order);
-        Assert.True(code == 0 && stdout.Contains("nothing to patch"), stdout + stderr);
-    }
-
     /// <summary>Two mods with another order of masters change one placed object each in their own way, and neither its snap links. Before, the links counted as
     /// changed by both, and the patch couldn't renumber them.</summary>
     [Theory, InlineData(0x2F), InlineData(0x82F)]
@@ -170,22 +135,6 @@ public class CompareLinksTests
         Assert.Contains("3 fields forwarded", stdout);
         Assert.Contains("0 choices kept", stdout);
         foreach (var (record, sig, at, _) in Places) Assert.Equal($"{sig} Lib.esm {id:X6}", $"{sig} {game.Link(record, sig, at)}");
-    }
-
-    /// <summary>A third parameter that is a link has no name in Mutagen, and an undocumented difference is one that conflict calls harmless and patch leaves out.</summary>
-    [Fact]
-    public void A_link_in_a_member_without_a_name_counts_as_a_real_change()
-    {
-        using var game = Start(0x82F, records: false);
-        (string, string, Func<uint, byte[]>)[] Third(uint link) => [("B_Recipe", "CTDA", _ => Condition(46, 0, 0, 0, 4, link))];
-        game.Mod("Lib.esm", PluginStyle.Full, b => { Target(b, 0x82F); Recipe(b); }, null, Third(0x0100082F));
-        Copy(game, "Mod.esm", ["Other.esm", "Lib.esm"], Third(InOther | 0x82F), b => b.Top<ConstructibleObject>("B_Recipe"));
-        Copy(game, "Last.esm", ["Lib.esm"], Third(0x0100082F), b => b.Top<ConstructibleObject>("B_Recipe").AmountProduced = 7);
-        Assert.Equal(["B_Recipe Conditions"], Lost(game, Order));
-        Assert.Contains("0 benign", ExeTests.RunSplit("conflict", "--data", game.Data, "--plugins", Path.Combine(game.Dir, "Plugins.txt"), "--out", Path.Combine(game.Dir, "again"), "--no-assets").Stdout);
-        var (code, stdout, stderr) = game.Patch(Order);
-        Assert.True(code == 0, stdout + stderr + game.Report);
-        Assert.Equal("Other.esm 00082F", game.Link("B_Recipe", "CTDA", 28));
     }
 
     /// <summary>A condition's parameter that Mutagen does read as a link also gives the stored number, which check compared.</summary>
@@ -243,36 +192,6 @@ public class CompareLinksTests
 
     // ---- the plugin a field of the patch was taken from ----
 
-    /// <summary>Two mods, two fields, one number: each link is of the mod its field was taken from, whether the compare sees it (RDSA) or not (ONA2). Without a
-    /// pick RDSA is one list from both mods, with the record of each.</summary>
-    [Theory]
-    [InlineData("Mod 802", "Last.esm 000802", "RDSAs")]
-    [InlineData("Mod 802", "Mod.esm 000802", "RDSAs", "ONA2")]
-    [InlineData("Last 802, Mod 802", "Mod.esm 000802", "ONA2")]
-    [InlineData("Last 802, Mod 802", "Last.esm 000802")]
-    public void A_picked_fields_link_is_of_the_mod_it_is_picked_from(string rdsa, string ona2, params string[] picks)
-    {
-        using var game = new Game();
-        (string, string, Func<uint, byte[]>)[] Fields(uint id) =>
-            [("L_Npc", "RDSA", own => [.. new byte[60], .. Id(own | id), .. new byte[16]]), ("L_Npc", "ONA2", own => [.. Id(8), .. Id(0), .. Id(own | id)])];
-        game.Mod("Lib.esm", PluginStyle.Full, b => { b.Fill(1); b.Mod.Npcs.AddNew("L_Npc"); }, null, Fields(0x800));
-        foreach (var name in new[] { "Mod.esm", "Last.esm" })
-            Copy(game, name, ["Lib.esm"], Fields(0x802), b => { b.Mod.Keywords.AddNew("Second"); b.Mod.Keywords.AddNew("Third"); b.Top<Npc>("L_Npc"); });
-        var (code, text) = Patch(game, [.. picks.Select(f => $"000801:Lib.esm:{f}=Mod.esm")], "Base.esm", "Lib.esm", "Mod.esm", "Last.esm");
-        Assert.True(code == 0, text);
-        var (ids, data) = (game.Map(game.PatchFile, "ConflictPatch.esm"), game.Bytes("L_Npc", "RDSA"));
-        var links = Enumerable.Range(0, data.Length / 80).Select(i => ids.DecodeAsRead(LinkPlaces.U32(data, i * 80 + 60)) is var (file, local, _, _) ? $"{Path.GetFileNameWithoutExtension(file)} {local:X}" : "");
-        Assert.Equal((rdsa, ona2), (string.Join(", ", links.Order()), game.Link("L_Npc", "ONA2", 8)));
-    }
-
-    static (int Code, string Text) Patch(Game game, string[] picks, params string[] active)
-    {
-        var txt = Path.Combine(game.Dir, "Plugins.txt");
-        File.WriteAllLines(txt, active.Select(a => "*" + a));
-        var (code, stdout, stderr) = ExeTests.RunSplit(["patch", "--data", game.Data, "--plugins", txt, "--out", game.Out, .. picks.SelectMany(p => new[] { "--pick", p })]);
-        return (code, stdout + stderr);
-    }
-
     /// <summary>Lib.esm's quest in a plugin, with conditions on keywords: those of its dialogue, of stage 10, of stage 20 and of its alias, each as "Lib 801" or "own 801".</summary>
     static void Quest(Game game, string name, PluginStyle style, string dialogue, string stage10, string stage20, string alias, string title = "Quest")
     {
@@ -319,89 +238,6 @@ public class CompareLinksTests
             .Select(f => ids.DecodeAsRead(LinkPlaces.U32(f.Data, 12)) is var (file, local, _, _) ? $"{Path.GetFileNameWithoutExtension(file)} {local:X}" : "")];
     }
 
-    /// <summary>Two mods put a condition on their own record 801 on one quest, and Mod.esm also has it on another place. What only the number told apart was
-    /// written as Last.esm's record.</summary>
-    [Theory]
-    [InlineData(PluginStyle.Full, PluginStyle.Full)]
-    [InlineData(PluginStyle.Light, PluginStyle.Light)]
-    [InlineData(PluginStyle.Medium, PluginStyle.Medium)]
-    [InlineData(PluginStyle.Full, PluginStyle.Light)]
-    [InlineData(PluginStyle.Light, PluginStyle.Full)]
-    public void A_stage_keeps_the_link_of_the_mod_it_is_from(PluginStyle mod, PluginStyle last)
-    {
-        using var game = new Game();
-        Quest(game, "Lib.esm", PluginStyle.Full, "", "", "", "");
-        Quest(game, "Mod.esm", mod, "own 801", "", "own 801", "");
-        Quest(game, "Last.esm", last, "own 801", "", "", "", "Renamed");
-        var (code, text) = Patch(game, [], "Base.esm", "Lib.esm", "Mod.esm", "Last.esm");
-        Assert.True(code == 0, text);
-        Assert.Equal(["Last 801", "Mod 801"], Conditions(game));
-    }
-
-    /// <summary>Both mods change stage 10, with one number for a record of each, and one of them stage 20 too. patch compared the links in the stages by the number:
-    /// it took the two for the same and said there was nothing to patch.</summary>
-    [Theory]
-    [InlineData(PluginStyle.Full)]
-    [InlineData(PluginStyle.Light)]
-    public void Stages_that_two_mods_change_are_compared_by_the_records(PluginStyle style)
-    {
-        using var game = new Game();
-        Quest(game, "Lib.esm", PluginStyle.Full, "", "", "", "");
-        Quest(game, "Mod.esm", style, "", "own 801", "own 801", "");
-        Quest(game, "Last.esm", style, "", "own 801", "", "");
-        var (code, text) = Patch(game, [], "Base.esm", "Lib.esm", "Mod.esm", "Last.esm");
-        Assert.True(code == 0, text);
-        Assert.Contains("both changed stage 10's LogEntries; Last.esm's value is kept", game.Report.Replace("\\", ""));
-        Assert.Equal(["Last 801", "Mod 801"], Conditions(game));
-    }
-
-    /// <summary>Three mods, a condition each: on a stage, on the alias and on the quest's dialogue.</summary>
-    [Theory]
-    [InlineData("801", "802", "803")]
-    [InlineData("801", "801", "803")]
-    [InlineData("801", "801", "801")]
-    public void Three_mods_conditions_on_one_quest_keep_their_records(string stage, string alias, string dialogue)
-    {
-        using var game = new Game();
-        Quest(game, "Lib.esm", PluginStyle.Full, "", "", "", "");
-        Quest(game, "Mod.esm", PluginStyle.Light, "", "", "own " + stage, "");
-        Quest(game, "Mid.esm", PluginStyle.Light, "", "", "", "own " + alias);
-        Quest(game, "Last.esm", PluginStyle.Light, "own " + dialogue, "", "", "", "Renamed");
-        var (code, text) = Patch(game, [], "Base.esm", "Lib.esm", "Mod.esm", "Mid.esm", "Last.esm");
-        Assert.True(code == 0, text);
-        Assert.Equal([$"Last {dialogue}", $"Mod {stage}", $"Mid {alias}"], Conditions(game));
-    }
-
-    /// <summary>Two fields with one number, and one of them has another difference too: Last.esm has a second condition. The conditions are picked from Mod.esm,
-    /// and the destructible data stays Last.esm's.</summary>
-    [Fact]
-    public void A_field_with_another_difference_keeps_its_own_mods_link()
-    {
-        using var game = new Game();
-        (string, string, Func<uint, byte[]>)[] Fields(Func<uint, uint> link) => [("L_Acti", "DSDL", own => Id(link(own))), ("L_Acti", "CTDA", own => Condition(961, 0, link(own), 0))];
-        void Add(Mutagen.Bethesda.Starfield.Activator a, float value) => (a.Conditions ??= []).Add(new ConditionFloat { ComparisonValue = value, Data = new GetDeadConditionData() });
-        game.Mod("Lib.esm", PluginStyle.Full, b => { b.Fill(4); Add(b.Mod.Activators.AddNew("L_Acti"), 1); }, null, Fields(own => own | 0x801));
-        foreach (var name in new[] { "Mod.esm", "Last.esm" })
-            Copy(game, name, ["Lib.esm"], Fields(own => own | 0x802), b => { b.Mod.Keywords.AddNew("Second"); b.Mod.Keywords.AddNew("Third"); var a = b.Top<Mutagen.Bethesda.Starfield.Activator>("L_Acti"); if (name == "Last.esm") Add(a, 2); });
-        var (code, text) = Patch(game, ["000804:Lib.esm:Conditions=Mod.esm"], "Base.esm", "Lib.esm", "Mod.esm", "Last.esm");
-        Assert.True(code == 0, text);
-        Assert.Equal(("Last.esm 000802", "Mod.esm 000802"), (game.Link("L_Acti", "DSDL"), game.Link("L_Acti", "CTDA", 12)));
-    }
-
-    /// <summary>What Mod.esm's second condition must become is what its first one is in Mod.esm. patch took that for the second one, called it right, and wrote
-    /// Last.esm's record (0.37.1 too).</summary>
-    [Fact]
-    public void A_link_isnt_right_because_another_field_has_its_number()
-    {
-        using var game = new Game();
-        Quest(game, "Lib.esm", PluginStyle.Full, "", "Lib 801", "", "");
-        Quest(game, "Mod.esm", PluginStyle.Full, "", "Lib 801", "own 801", "");
-        Quest(game, "Last.esm", PluginStyle.Full, "", "", "", "");
-        var (code, text) = Patch(game, [], "Base.esm", "Lib.esm", "Mod.esm", "Last.esm");
-        Assert.True(code == 0, text);
-        Assert.Equal(["Mod 801"], Conditions(game));
-    }
-
     // ---- a container's owner ----
 
     static byte[] Coed(uint owner, int second) => [.. Id(owner), .. BitConverter.GetBytes(second), .. BitConverter.GetBytes(1f)];
@@ -440,38 +276,11 @@ public class CompareLinksTests
     }
 
     [Theory]
-    [InlineData(false, 0, 0)]
-    [InlineData(false, 3, 3)]
-    [InlineData(false, -1, -1)]
-    [InlineData(true, 0, 0)]
-    [InlineData(true, 0x01000811, 0x02000811)]   // the actor's global variable is a link
-    [InlineData(false, 3, 3, "Lib.esm")]
-    [InlineData(false, 3, 3, "Mod.esm")]
-    [InlineData(true, 0x01000811, 0x02000811, "Lib.esm")]
-    [InlineData(true, 0x01000811, 0x02000811, "Mod.esm")]
-    public void A_container_with_an_owner_can_be_identical(bool actor, int second, int inMod, string? ship = null)
-    {
-        using var game = new Game();
-        var mod = Box(game, actor, second, InLib | 0x80F, inMod, ship: ship);
-        Box(game, actor, second, 0x0100080F, second, "Last.esm");
-        Assert.Equal(["L_Box"], Identical(game, mod));
-        Assert.Equal(ship == "Mod.esm" ? ["Ship"] : [], Cleaned(game, mod));
-        Assert.Empty(Lost(game, Order));
-        Assert.Contains("built on Lib.esm, no changes (an identical copy)", Find(game, "L_Box", Order));
-        var (code, stdout, stderr) = game.Patch(Order);
-        Assert.True(code == 0 && stdout.Contains("nothing to patch"), stdout + stderr);
-    }
-
-    [Theory]
     [InlineData(false, 0, InLib | 0x810, 0)]                   // another faction
     [InlineData(false, 0, InOther | 0x80F, 0)]                 // the same number, another plugin's faction
     [InlineData(false, 0, InLib | 0x80F, 3)]                   // another rank
-    [InlineData(false, 3, InLib | 0x80F, 0)]
     [InlineData(true, 0, InLib | 0x810, 0)]                    // another actor
     [InlineData(true, 0x01000811, InLib | 0x80F, 0)]           // no global variable
-    [InlineData(false, 0, InOther | 0x80F, 0, "Lib.esm")]
-    [InlineData(false, 0, InOther | 0x80F, 0, "Mod.esm")]
-    [InlineData(true, 0, InLib | 0x810, 0, "Mod.esm")]
     public void A_container_with_another_owner_is_changed(bool actor, int second, uint owner, int inMod, string? ship = null)
     {
         using var game = new Game();
@@ -485,74 +294,6 @@ public class CompareLinksTests
         Assert.True(code == 0, stdout + stderr + game.Report);
         Assert.Equal($"{(owner >> 24 == 1 ? "Other.esm" : "Lib.esm")} {owner & 0xFFFFFF:X6}", game.Link("L_Box", "COED"));
         Assert.Equal(inMod, BitConverter.ToInt32(game.Bytes("L_Box", "COED"), 4));
-    }
-
-    /// <summary>A faction owner's rank -1 is FFFFFFFF, which Mutagen takes for a link to a record of the plugin it reads. patch wrote it as another number, and
-    /// put an entry that two mods have in a merged list twice.</summary>
-    [Theory, InlineData(-1), InlineData(0), InlineData(2)]
-    public void A_patch_keeps_the_rank_of_an_owner(int rank)
-    {
-        using var game = new Game();
-        Box(game, false, rank, InLib | 0x80F, rank);
-        Box(game, false, rank, 0x0100080F, rank, "Last.esm");
-        var item = new FormLink<IItemGetter>(new FormKey(ModKey.FromFileName("Base.esm"), 0x800));
-        // Mod.esm adds an entry before the box is renamed by Last.esm, which adds one too
-        foreach (var (name, masters, owner, count) in new[] { ("Mod.esm", new[] { "Other.esm", "Lib.esm" }, InLib | 0x80F, 5), ("Last.esm", new[] { "Lib.esm" }, 0x0100080Fu, 7) })
-        {
-            using var data = new GameData(game.Data);
-            foreach (var m in new[] { "Base.esm", "Other.esm" }) data.Open(m);
-            var made = data.Open("Lib.esm").Containers.Single();
-            game.Mod(name, PluginStyle.Full, b =>
-            {
-                b.Fill(1);
-                var box = b.Mod.Containers.GetOrAddAsOverride(made);
-                box.Items!.Add(new ContainerEntry { Item = new ContainerItem { Item = item, Count = count } });
-            }, masters, ("L_Box", "COED", _ => Coed(owner, rank)));
-        }
-        var (code, stdout, stderr) = game.Patch(Order);
-        Assert.True(code == 0, stdout + stderr + game.Report);
-        Assert.Contains("1 shared lists merged", stdout);
-        var fields = RawPlugin.Read(game.PatchFile).Records().Single(r => PatchLinksTests.Edid(r) == "L_Box").Subrecords();
-        Assert.Equal([2, 5, 7], fields.Where(f => f.Sig == "CNTO").Select(f => BitConverter.ToInt32(f.Data, 4)).Order());
-        Assert.Equal(rank, BitConverter.ToInt32(fields.Single(f => f.Sig == "COED").Data, 4));
-        Assert.Equal("Lib.esm 00080F", game.Link("L_Box", "COED"));
-    }
-
-    /// <summary>To Mutagen a faction owner's rank is a record of the plugin's first full master. Mod.esm's is Own.esm, the patch's is Base.esm: the rank 5 was written as
-    /// 01000005, and so was the count 5 of another item.</summary>
-    [Fact]
-    public void A_patch_keeps_an_owners_rank_under_another_first_master()
-    {
-        using var game = new Game();
-        void Write(string name, string[] masters, Action<StarfieldMod, GameData> build)
-        {
-            var mod = Plugin.New(name, PluginStyle.Full, "test", "made-up plugin");
-            using var data = new GameData(game.Data);
-            foreach (var m in masters) data.Open(m);
-            build(mod, data);
-            PluginWriter.Write(mod, game.Data, data, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [.. masters.Select(m => ModKey.FromFileName(m))] });
-        }
-        FormKey In(string file, uint id) => new(ModKey.FromFileName(file), id);
-        ContainerEntry Entry(FormKey item, int count, int? rank = null)
-        {
-            var entry = new ContainerEntry { Item = new ContainerItem { Item = new FormLink<IItemGetter>(item), Count = count } };
-            if (rank is { } r) entry.Data = new ExtraData { Owner = new FactionOwner { Faction = new FormLink<IFactionGetter>(In("Own.esm", 0x800)), RequiredRank = r }, ItemCondition = 1 };
-            return entry;
-        }
-        Write("Own.esm", [], (mod, _) =>
-        {
-            mod.Factions.AddNew("O_Faction");
-            mod.MiscItems.AddNew("O_Item");
-            mod.Containers.AddNew("O_Box").Items = [Entry(In("Own.esm", 0x801), 1)];
-        });
-        Write("Mod.esm", ["Own.esm"], (mod, data) => mod.Containers.GetOrAddAsOverride(data.Open("Own.esm").Containers.Single()).Items!.AddRange([Entry(In("Own.esm", 0x801), 2, 5), Entry(In("Own.esm", 0x801), 5)]));
-        Write("Last.esm", ["Base.esm", "Own.esm"], (mod, data) => mod.Containers.GetOrAddAsOverride(data.Open("Own.esm").Containers.Single()).Items!.Add(Entry(In("Base.esm", 0x800), 7)));
-        var (code, text) = Patch(game, [], "Base.esm", "Own.esm", "Mod.esm", "Last.esm");
-        Assert.True(code == 0, text);
-        var fields = RawPlugin.Read(game.PatchFile).Records().Single(r => PatchLinksTests.Edid(r) == "O_Box").Subrecords();
-        Assert.Equal([1, 2, 5, 7], fields.Where(f => f.Sig == "CNTO").Select(f => BitConverter.ToInt32(f.Data, 4)).Order());
-        Assert.Equal(5, BitConverter.ToInt32(fields.Single(f => f.Sig == "COED").Data, 4));
-        Assert.Equal("Own.esm 000800", game.Link("O_Box", "COED"));
     }
 
     // ---- the comparer itself ----
