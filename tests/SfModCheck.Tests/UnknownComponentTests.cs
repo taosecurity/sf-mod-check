@@ -72,13 +72,6 @@ public class UnknownComponentTests
                 : new WriteOptions { GapCheck = false, FixEffects = false, Masters = [.. masters.Select(x => ModKey.FromFileName(x))] });
             return Path.Combine(Data, name);
         }
-
-        public string PluginsTxt(params string[] names)
-        {
-            var txt = Path.Combine(Sub("profile"), "Plugins.txt");
-            File.WriteAllLines(txt, names.Select(n => "*" + n));
-            return txt;
-        }
     }
 
     /// <summary>Puts a component after the last one of every ship record of a plugin file.</summary>
@@ -254,48 +247,7 @@ public class UnknownComponentTests
         Assert.Contains("Made-up ship", ExeTests.RunSplit("text", g.Ships, "--data", g.Data).Stdout);
     }
 
-    static List<(string Type, string Data)> Ship(string path)
-    {
-        var bytes = File.ReadAllBytes(path);
-        return Subrecords.Parse(PluginEdit.Body(bytes, PluginEdit.Layout(bytes).Records.Single(r => r.Sig == "GBFM")), out _).Select(f => (f.Type, Convert.ToHexString(f.Data))).ToList();
-    }
-
     // ---- code review round 1 of 0.38.0
-
-    /// <summary>Data\Turned.esm, with its masters in the wrong order (Ships.esm, Starfield.esm) and a ship. Both masters have a keyword 000700.</summary>
-    /// <param name="listed">the ship's keyword component links to Starfield.esm's 000700; false: it has only a name</param>
-    static string Turned(Game g, bool listed)
-    {
-        using (var none = new GameData(g.Data))
-        {
-            var low = Plugin.New("Starfield.esm", PluginStyle.Full, "test", "made-up base game");
-            low.Keywords.AddNew("S_Low");
-            PluginWriter.Write(low, g.Data, none, NoGap);
-        }
-        Low(Path.Combine(g.Data, "Starfield.esm"), "KYWD", 0x700, _ => null);
-        Low(g.Ships, "KYWD", 0x01000700, _ => null);   // the old number names a keyword under the new list too, so check finds nothing wrong
-        var path = Path.Combine(g.Data, "Turned.esm");
-        using (var data = new GameData(g.Data))
-        {
-            var m = Plugin.New("Turned.esm", PluginStyle.Full, "test", "made-up mod with its masters in the wrong order");
-            var ship = m.GenericBaseForms.AddNew("T_Ship");
-            if (listed) ship.Components.Add(new KeywordFormComponent { Keywords = new ExtendedList<IFormLinkGetter<IKeywordGetter>> { new FormKey(ModKey.FromFileName("Starfield.esm"), 0x800).ToLink<IKeywordGetter>() } });
-            else ship.Components.Add(new FullNameComponent { Name = "Made-up ship" });
-            data.Open("Ships.esm");
-            PluginWriter.Write(m, g.Data, data, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName("Ships.esm"), ModKey.FromFileName("Starfield.esm")] });
-        }
-        // the writer takes no ID below 000800: the keyword and the ship's link to it get theirs here
-        Low(path, "GBFM", null, f => f.Type == "KWDA" ? BitConverter.GetBytes(0x01000700) : null);
-        return path;
-    }
-
-    /// <summary>Gives every record of a type in a plugin file this FormID (null: it keeps its own), and its fields the bytes that other returns.</summary>
-    static void Low(string file, string sig, uint? id, Func<(string Type, byte[] Data), byte[]?> other)
-    {
-        var bytes = File.ReadAllBytes(file);
-        File.WriteAllBytes(file, PluginEdit.Rewrite(bytes, bytes[..(24 + (int)Bytes.U32(bytes, 4))], (rec, _) => rec.Sig != sig ? null :
-            new PluginEdit.RecordChange(id ?? rec.FormId, body => PluginEdit.PackFields(Subrecords.Parse(body, out string? _).Select(f => (f.Type, other(f) ?? f.Data)).ToList()))));
-    }
 
     // clean lists who uses a record it restores, a marked ship of a master too
     [Fact]
@@ -327,8 +279,4 @@ public class UnknownComponentTests
         var e = Assert.ThrowsAny<Exception>(() => set.Open("Child.esm"));
         Assert.Contains("Ships.esm", e.Message);
     }
-
-    // ---- code review round 2 of 0.38.0
-
-    const string NotCompared = "which Mutagen doesn't know, was not compared";
 }

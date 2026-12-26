@@ -314,6 +314,36 @@ public partial class ConflictTests
         Assert.Contains(@"| Itm\_\[x\]\`.esm | 1 |", md);                          // the ITM table's plugin cell
     }
 
+    // The same for report.html: a name that holds an HTML character is shown as text.
+    [Fact]
+    public void Plugin_text_with_html_characters_is_escaped_in_report_html()
+    {
+        const string loser = "Mod&amp;A.esm", itm = "Itm&amp;.esm", gone = "Gone&lt;b.esm";   // "&" and ";" are allowed in a Windows file name
+        using var game = new Game();
+        game.Mod(itm, (m, open) => Misc(m, open("Base.esm")));
+        game.Mod(loser, (m, open) => Misc(m, open("Base.esm")).Value = 10);
+        game.Mod("ModB.esm", (m, open) =>
+        {
+            var misc = Misc(m, open("Base.esm"));
+            misc.Weight = 2;
+            misc.Name = "<img src=x>";
+            misc.EditorID = "<script>alert(1)</script>";
+        });
+        var (code, _, _) = game.Conflict(new[] { "Base.esm", itm, loser, "ModB.esm", gone });
+        Assert.Equal(0, code);
+        var html = File.ReadAllText(Path.Combine(game.Dir, "report", "report.html"));
+        Assert.DoesNotContain("<script>alert(1)", html);
+        Assert.DoesNotContain("<img src=x>", html);
+        Assert.Contains("&lt;img src=x&gt;", html);
+        Assert.Contains("Mod&amp;amp;A.esm", html);
+        Assert.DoesNotContain(loser, html);
+        Assert.Contains("&lt;script&gt;alert(1)&lt;/script&gt;", html);
+        Assert.Contains("Itm&amp;amp;.esm", html);
+        Assert.DoesNotContain("Itm&amp;.esm", html);
+        Assert.Contains("Gone&amp;lt;b.esm", html);
+        Assert.DoesNotContain("Gone&lt;b.esm", html);
+    }
+
     // The AI prompt block (kept as written, in its own fence) so the escaping test can leave it out.
     static string PromptPart(string md)
     {

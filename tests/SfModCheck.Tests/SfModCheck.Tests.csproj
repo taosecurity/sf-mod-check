@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- sfmodcheck tests. Every master and plugin they check is made by the tests in a temp folder (made-up names, no
-       game files), so they run anywhere, including GitHub. A few tests marked NeedsStarfield use the game's
+       game files), so they run anywhere, including GitHub. The tests marked NeedsStarfieldFact use the game's
        Starfield.esm and are skipped when it isn't there (SFMODCHECK_TEST_DATA = the Data folder to use).
        dotnet test tests\SfModCheck.Tests -->
   <PropertyGroup>

@@ -71,6 +71,7 @@
 0.2	SfModCheck.Tests.FindRawDiffTests
 6.4	SfModCheck.Tests.FindStagesTests
 8.5	SfModCheck.Tests.FindTests
+5.3	SfModCheck.Tests.FindWhere0300RunTests
 0.1	SfModCheck.Tests.FindWhere0300Tests
 5.4	SfModCheck.Tests.FindWhereTests
 0.6	SfModCheck.Tests.FollowUps091Tests

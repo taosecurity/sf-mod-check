@@ -72,13 +72,6 @@ public sealed class PartialQuestGame : Sandbox
             change(q);
         });
 
-    /// <summary>Makes a move conflict advises: the plugin loads right after the other one.</summary>
-    public void Move(string plugin, string after)
-    {
-        mods.Remove(plugin);
-        mods.Insert(mods.IndexOf(after) + 1, plugin);
-    }
-
     public string Write(string name, PluginStyle style, string builtOn, Action<StarfieldMod, IStarfieldModGetter> make)
     {
         var mod = Plugin.New(name, style, "test", "made-up mod");
@@ -111,13 +104,6 @@ public sealed class PartialQuestGame : Sandbox
         return o.Replace("\r", "").Split('\n').Where(l => l.Contains("[partial-quest-property]") && !l.StartsWith("HINT ", StringComparison.Ordinal)).ToArray();
     }
 
-    public string Summary(string plugin)
-    {
-        var (code, o, e) = ExeTests.RunSplit("summary", Path.Combine(Data, plugin), "--data", Data);
-        Assert.True(code == 0, o + e);
-        return o.Replace("\r", "");
-    }
-
     public string Conflict(out string report, out JsonElement json, params string[] more)
     {
         var dir = Path.Combine(Dir, "conflict");
@@ -145,15 +131,6 @@ public sealed class PartialQuestGame : Sandbox
         var q = Assert.Single(g.Open("ConflictPatch.esm").Quests);
         Assert.False(SfModCheck.Conflict.FieldCompare.IsPartial(q));
         return q.VirtualMachineAdapter?.DeepCopy();
-    }
-
-    /// <summary>Makes the script data of a plugin's one quest unreadable: a property type nobody knows.</summary>
-    public void Damage(string plugin)
-    {
-        var path = Path.Combine(Data, plugin);
-        var b = File.ReadAllBytes(path);
-        b[b.AsSpan().LastIndexOf("Count"u8) + 5] = 99;
-        File.WriteAllBytes(path, b);
     }
 }
 
@@ -296,9 +273,6 @@ public class PartialQuestTests
                         "in parentheses: what the game has without the patch: SFM:Main.Count = 2 (the game has 10 from ModB.esm; the patch has 5)\n", report);
     }
 
-    // ---- which copy a value or a change comes from ----
-
-    static void Key(Quest q, FormKey to) => ((ScriptObjectProperty)q.VirtualMachineAdapter!.Scripts[0].Properties.Single(p => p.Name == "Key")).Object.SetTo(to);
     // ---- the shared code ----
 
     [Fact]

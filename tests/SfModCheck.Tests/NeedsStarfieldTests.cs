@@ -1,5 +1,6 @@
-// The few cases that need the game's own Starfield.esm: the engine-made records (the list is keyed to that file name)
-// and the official scene list (learned only from official masters). Skipped when Starfield.esm isn't there.
+// Tests that need the game's own Starfield.esm: the engine-made records (the list is keyed to that file name) and the
+// official scene list (learned only from official masters). NamesGameTests, MisreadTests, and Mo2Tests have more.
+// All of them are skipped when Starfield.esm isn't there.
 // SFMODCHECK_TEST_DATA = the Data folder to use (default: the Steam one). No test checks a whole official master.
 using BuildKit;
 using Mutagen.Bethesda;
