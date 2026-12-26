@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.38.0 (2026-12-25)
+## 0.38.0 (2026-12-26)
 
 sf-mod-check reads a record that has a component Mutagen, the library it reads plugins with, doesn't know. Some ship records (GBFM) have such a component, the mark `BGSCustomShipForm`.
 
