@@ -393,20 +393,22 @@ public static class Checker
                 if (rec.FormKey.ModKey != selfKey) { overrides.Add(rec); targets.Add(K(rec.FormKey)); }
                 try
                 {
-                    var ls = rec.EnumerateFormLinks().Where(l => !l.IsNull).ToList();
+                    var ls = rec.EnumerateFormLinks().ToList();   // the empty ones go after the ranks
                     perRecord.Add((rec, ls));
                     byKey.TryAdd(rec.FormKey, ls);
                 }
                 catch (Exception e) when (Fatal.Recoverable(e)) { add("ERROR", "read", $"{Name(rec)}: Mutagen can't read this record ({e.GetType().Name}: {e.Message})"); }
             }
-            // 0.38.1: when another plugin has the faction that owns an item, Mutagen gives the faction and its rank as two links of any type. The rank isn't one.
+            // 0.38.1: when another plugin has the faction that owns an item, Mutagen gives the faction and its rank as two links of any type. The rank isn't one, and neither is a number behind no owner.
             var stored = new Lazy<LinkPlaces.Source>(() => new(self, o.Plugin,
                 SeparatedMasterPackage.Factory(GameRelease.Starfield, new ModPath(o.Plugin), game.ReadParams().MasterFlagsLookup), m => game.Locate(m)!));
             foreach (var (rec, ls) in perRecord)
                 if (owners.TryGetValue(K(rec.FormKey), out var items))
                     for (int i = ls.Count - 1; i > 0; i--)
-                        if (ls[i].Type == typeof(IStarfieldMajorRecordGetter) && ls[i - 1].Type == ls[i].Type
-                            && items.Any(x => x.Owner == K(ls[i - 1].FormKey) && x.Second == K(ls[i].FormKey) && stored.Value.OwnersSecondIsLink(x.Data) == false)) ls.RemoveAt(i);
+                        if (!ls[i].IsNull && ls[i].Type == typeof(IStarfieldMajorRecordGetter) && ls[i - 1].Type == ls[i].Type
+                            && items.Any(x => (ls[i - 1].IsNull ? LinkPlaces.U32(x.Data, 0) == 0 : x.Owner == K(ls[i - 1].FormKey))
+                                && x.Second == K(ls[i].FormKey) && stored.Value.OwnersSecondIsLink(x.Data) == false)) ls.RemoveAt(i);
+            foreach (var (_, ls) in perRecord) ls.RemoveAll(l => l.IsNull);
             foreach (var (rec, ls) in perRecord)
             {
                 var own = ls;

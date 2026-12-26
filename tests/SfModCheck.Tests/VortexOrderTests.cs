@@ -327,6 +327,53 @@ public class VortexOrderTests
         Assert.Equal(usual, VortexOrder.Read(new(v.Export, v.Data, null, v.Modlist, v.MyGames, UsualStaging: usual), out _)!.StagingDir);
     }
 
+    /// <summary>A mod can bring a deployment record, and Windows contacts the server of a path like these.</summary>
+    [Theory, InlineData(@"\\127.0.0.1\no such share", false), InlineData(@"\\?\", true), InlineData("//?/", true), InlineData(@"\??\", true)]
+    public void A_network_staging_folder_is_read_only_when_the_user_names_it(string start, bool local)
+    {
+        if (!OperatingSystem.IsWindows()) return;   // a plain folder name there
+        using var v = new Vortex();
+        v.Put("A-1", "ModA.esm", "a");
+        v.Entries(Vortex.Entry("ModA.esm", "A-1"));
+        v.Mods(Vortex.Mod("A-1"));
+        VortexRecord.Write(v.Data, start + (local ? v.Staging : ""), [("ModA.esm", "A-1")]);
+
+        Assert.Null(VortexOrder.Read(new(v.Export, v.Data, null, v.Modlist, v.MyGames, UsualStaging: v.Staging), out var error));
+        Assert.Contains("vortex.deployment.starfield-data-folder.json names a network folder", error);
+        Assert.Contains("give it with --vortex-staging", error);
+        Assert.Equal(["ModA.esm"], v.Read().Order.Listed);   // the user named the folder
+    }
+
+    /// <summary>\ud800 alone is half a character: valid JSON that .NET can't give as text.</summary>
+    [Fact]
+    public void A_broken_text_in_an_export_gets_the_message_of_its_file()
+    {
+        using var v = new Vortex();
+        v.Put("A-1", "ModA.esm", "a");
+        File.WriteAllText(v.Export, "[{\"name\": \"\\ud800\"}]");
+        Assert.Null(VortexOrder.Read(new(v.Export, v.Data, v.Staging, null, v.MyGames), out var error));
+        Assert.Contains("loadorder.json isn't a Vortex load order export", error);
+        File.WriteAllText(v.Export, "[{\"name\": \"ModA.esm\", \"\\ud800 a long name\": 1}]");
+        Assert.Null(VortexOrder.Read(new(v.Export, v.Data, v.Staging, null, v.MyGames), out error));
+        Assert.Contains("loadorder.json: the name of a value in it holds half a character", error);
+        v.Entries(Vortex.Entry("ModA.esm", "A-1"));
+        File.WriteAllText(v.Modlist, "[{\"vortexId\": \"\\ud800\"}]");
+        Assert.Null(VortexOrder.Read(new(v.Export, v.Data, v.Staging, v.Modlist, v.MyGames), out error));
+        Assert.Contains("modlist.json isn't a Modlist Backup modlist export", error);
+        // in a place that says nothing about the mods it is passed over
+        File.WriteAllText(v.Modlist, "[{\"vortexId\": \"A-1\", \"enabled\": true, \"name\": \"\\ud800\", \"fileOverrides\": [\"\\ud800\"]}]");
+        Assert.Equal(["ModA.esm"], v.Read().Order.Listed);
+    }
+
+    [Theory, InlineData("[{\"vortexId\": \"\\ud800\"}]"), InlineData("[{\"vortexId\": \"\\ud800\", \"name\": \"A.esm\"}]"),
+     InlineData("[{\"\\ud800 a long name\": 1, \"text\": \"x\"}]"), InlineData("{\"\\ud800 a long name\": 1}")]
+    public void A_file_with_a_broken_text_is_looked_at_without_an_error(string json)
+    {
+        using var v = new Vortex();
+        File.WriteAllText(v.Export, json);
+        Assert.Equal(json.Contains("A.esm"), VortexOrder.IsExport(v.Export));
+    }
+
     [Fact]
     public void A_circle_between_two_mods_leaves_the_others_right_and_the_recorded_winner_is_read()
     {

@@ -159,7 +159,13 @@ public sealed class VortexOrder
             error = $"there is no Vortex mods folder at {SafeText.OneLine(System.IO.Path.GetFullPath(s.StagingDir))}. Give the staging folder Vortex shows under Settings, Mods, Mod Staging Folder.";
             return null;
         }
-        var record = ReadRecord(s.DataDir, vo, out var recordStaging);
+        var record = ReadRecord(s.DataDir, vo, out var recordStaging, out var recordFile);
+        if (s.StagingDir == null && recordStaging != null && IsNetworkPath(recordStaging))
+        {
+            error = $"{SafeText.OneLine(recordFile!)} names a network folder ({SafeText.OneLine(recordStaging)}) as Vortex's staging folder, and a network folder is read only " +
+                    "when you name it yourself. If it is yours, give it with --vortex-staging.";
+            return null;
+        }
         var staging = s.StagingDir ?? (Directory.Exists(recordStaging) ? recordStaging : s.UsualStaging ?? DefaultStaging());
         if (!Directory.Exists(staging))
         {
@@ -204,22 +210,43 @@ public sealed class VortexOrder
         return vo;
     }
 
-    static string? Str(JsonElement o, string key) => o.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+    /// <summary>Two leading slashes of either kind (\\host\share, \\?\UNC\host\share) or \??\. A mod can put a deployment record in
+    /// Data, and Windows would contact the server that it names.</summary>
+    static bool IsNetworkPath(string path) =>
+        OperatingSystem.IsWindows() && path.Length > 1 && path[0] is '\\' or '/' && path[1] is '\\' or '/' or '?';
+
+    /// <summary>A text value, or null for one that holds half a character (\ud800 alone), which .NET can't give as text.</summary>
+    static string? Text(JsonElement v)
+    {
+        try { return v.GetString(); }
+        catch (InvalidOperationException) { return null; }
+    }
+
+    static string? Str(JsonElement o, string key) => o.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? Text(v) : null;
 
     /// <summary>A modId or vortexId: a string or a number, trimmed; blank or anything else is no mod.</summary>
     static string? Id(JsonElement o, string key)
     {
         if (!o.TryGetProperty(key, out var v)) return null;
-        var t = v.ValueKind == JsonValueKind.String ? v.GetString() : v.ValueKind == JsonValueKind.Number ? v.GetRawText() : null;
+        var t = v.ValueKind == JsonValueKind.String ? Text(v) : v.ValueKind == JsonValueKind.Number ? v.GetRawText() : null;
         return string.IsNullOrWhiteSpace(t) ? null : t.Trim();
+    }
+
+    /// <summary>Reads every property name once: a broken one (see Text) would stop any later look for a property.</summary>
+    static void Names(JsonElement e)
+    {
+        if (e.ValueKind == JsonValueKind.Object) foreach (var p in e.EnumerateObject()) { _ = p.Name; Names(p.Value); }
+        else if (e.ValueKind == JsonValueKind.Array) foreach (var x in e.EnumerateArray()) Names(x);
     }
 
     static JsonDocument? Json(string path, out string why)
     {
         why = "";
         if (!File.Exists(path)) { why = Directory.Exists(path) ? "it is a folder" : "there is no such file"; return null; }
-        try { return JsonDocument.Parse(File.ReadAllText(path)); }
+        JsonDocument? doc = null;
+        try { doc = JsonDocument.Parse(File.ReadAllText(path)); Names(doc.RootElement); return doc; }
         catch (JsonException) { why = "it isn't valid JSON"; }
+        catch (InvalidOperationException) { why = "the name of a value in it holds half a character"; doc?.Dispose(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { why = SafeText.OneLine(e.Message); }
         return null;
     }
@@ -301,9 +328,9 @@ public sealed class VortexOrder
     static bool Enabled(JsonElement m) => m.TryGetProperty("enabled", out var v) && v.ValueKind == JsonValueKind.True;
 
     /// <summary>Data-relative path to where it was deployed from, from Vortex's deployment record(s) in Data.</summary>
-    static Dictionary<string, Deploy> ReadRecord(string data, VortexOrder vo, out string? stagingPath)
+    static Dictionary<string, Deploy> ReadRecord(string data, VortexOrder vo, out string? stagingPath, out string? stagingFrom)
     {
-        stagingPath = null;
+        stagingPath = stagingFrom = null;
         var map = new Dictionary<string, Deploy>(Ci);
         static long? Time(JsonElement o, string key) =>
             o.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var d) && d is > 0 and < 1e15 ? (long)d : null;
@@ -317,7 +344,7 @@ public sealed class VortexOrder
                 vo.Notes.Add($"{SafeText.OneLine(path)} wasn't read ({(why.Length > 0 ? why : "no list of files")}), so it settles no conflict");
                 continue;
             }
-            stagingPath ??= Str(doc.RootElement, "stagingPath");
+            if (stagingPath == null && Str(doc.RootElement, "stagingPath") is { } named) (stagingPath, stagingFrom) = (named, path);
             var when = Time(doc.RootElement, "deploymentTime");
             foreach (var f in files.EnumerateArray())
                 if (f.ValueKind == JsonValueKind.Object && Str(f, "relPath") is { Length: > 0 } rel && Id(f, "source") is { } src)
@@ -414,7 +441,7 @@ public sealed class VortexOrder
         {
             var me = ModId(mod)!;
             if (mod.TryGetProperty("fileOverrides", out var fo) && fo.ValueKind == JsonValueKind.Array)
-                overrides[me] = new(fo.EnumerateArray().Where(f => f.ValueKind == JsonValueKind.String).SelectMany(f => InData(f.GetString()!)), Ci);
+                overrides[me] = new(fo.EnumerateArray().Where(f => f.ValueKind == JsonValueKind.String).Select(Text).OfType<string>().SelectMany(InData), Ci);
             if (!mod.TryGetProperty("rules", out var rules) || rules.ValueKind != JsonValueKind.Array) continue;
             foreach (var r in rules.EnumerateArray())
             {

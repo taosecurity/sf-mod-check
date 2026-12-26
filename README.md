@@ -528,7 +528,8 @@ checked too:
 - **The modlist** (`--vortex-modlist`, a `modlist` file of the Modlist Backup extension) says which mods are enabled and
   holds Vortex's conflict rules. Give the one that was exported with the load order.
 - **The staging folder** is `--vortex-staging`, else the one that Vortex's deployment record in Data names, else
-  Vortex's usual `%APPDATA%\Vortex\starfield\mods`. With none of them, the run stops (exit 2).
+  Vortex's usual `%APPDATA%\Vortex\starfield\mods`. With none of them, the run stops (exit 2). A network folder
+  (`\\server\share`) is read only when you name it with `--vortex-staging`; when the record names one, the run stops (exit 2).
 - **The files** (plugins, archives and loose files) are looked up, with the modlist, in `--extra-data` first, then
   the enabled staged mods, then `Documents\My Games\Starfield\Data` when it exists, then Data.
 - **Two enabled mods with the same file** (with the modlist): when the copies differ, a winner is named only when it is

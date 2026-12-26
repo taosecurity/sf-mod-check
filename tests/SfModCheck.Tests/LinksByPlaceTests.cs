@@ -573,7 +573,7 @@ public class LinksByPlaceTests
         foreach (var (owner, second) in owned)
         {
             at += bytes.AsSpan(at).IndexOf((byte[])[.. "COED"u8, 12, 0]) + 6;
-            byte[] data = [.. Id(number | owner), .. Id(second < 0x800 || second == uint.MaxValue ? second : number | second)];
+            byte[] data = [.. Id(owner == 0 ? 0 : number | owner), .. Id(second < 0x800 || second == uint.MaxValue ? second : number | second)];
             data.CopyTo(bytes, at);
         }
         File.WriteAllBytes(mod, bytes);
@@ -591,7 +591,7 @@ public class LinksByPlaceTests
     public void Check_takes_no_rank_for_a_link(PluginStyle style)
     {
         using var game = WithMasters();
-        var (code, found, text) = Checked(Boxes(game, style, (0x82F, 2), (0x82F, 1), (0x82F, uint.MaxValue), (0x830, 0x831)), game);
+        var (code, found, text) = Checked(Boxes(game, style, (0x82F, 2), (0x82F, 1), (0x82F, uint.MaxValue), (0x830, 0x831), (0, 2)), game);
         Assert.True(code == 0 && found.Length == 0, text);
     }
 
@@ -618,16 +618,16 @@ public class LinksByPlaceTests
     }
 
     /// <summary>The copy doesn't need Base.esm, so its first master is Low.esm, which has no record 000002 either.</summary>
-    [Theory, InlineData(false), InlineData(true)]
-    public void A_copied_box_keeps_the_rank_of_its_owner(bool asNew)
+    [Theory, InlineData(0x82F, false), InlineData(0x82F, true), InlineData(0, false), InlineData(0, true)]   // 0: the item has no owner
+    public void A_copied_box_keeps_the_rank_of_its_owner(uint owner, bool asNew)
     {
         using var game = WithMasters();
-        var mod = Boxes(game, PluginStyle.Full, (0x82F, 2));
+        var mod = Boxes(game, PluginStyle.Full, (owner, 2));
         var (code, stdout, stderr) = Copy(game, ["--record", "M_Record", .. asNew ? new[] { "--as-new", "--prefix", "New_" } : []]);
         Assert.True(code == 0 && stdout.Contains("RESULT: KEPT"), stdout + stderr);
         var now = Field(New(game), asNew ? "New_M_Record" : "M_Record", "COED");
         Assert.Equal(["Low.esm"], GameData.HeaderMasters(New(game)));
-        Assert.Equal([.. Id(0x0000082F), .. Field(mod, "M_Record", "COED")[4..]], now);
+        Assert.Equal([.. Id(owner), .. Field(mod, "M_Record", "COED")[4..]], now);
         Assert.Equal(Id(2), now[4..8]);
     }
 
