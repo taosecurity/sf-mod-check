@@ -2,7 +2,8 @@
 # SPDX-FileCopyrightText: 2026 Richard Bejtlich
 #
 # Builds and tests sf-mod-check (sfmodcheck until 0.8.0) on Windows and Linux, and checks that the dotnet tool package and the stand-alone
-# Windows exe build. On a version tag (v0.4.0), also makes a GitHub release with the tool package
+# Windows exe build. On a version tag (v0.4.0) the tests don't run again: when this workflow's run for the push of the same
+# commit to main was green, the tag's run makes a GitHub release with the tool package
 # (sf-mod-check.<version>.nupkg), the stand-alone exe zip (sf-mod-check-<version>-win-x64.zip, with the sfmodcheck.cmd
 # alias, and "Clean a mod.cmd" for dropping a plugin on `clean`) and their SHA-256 checksums.
 # The runners have no game files, so the five tests that need Starfield.esm are skipped there.
@@ -25,6 +26,7 @@ env:
 
 jobs:
   test:
+    if: github.ref_type != 'tag'   # a tag's commit was tested on main (the job tested-on-main checks that)
     strategy:
       fail-fast: false
       matrix:
@@ -38,10 +40,21 @@ jobs:
       - name: The pinned SDK is the one in use
         shell: bash
         run: v=$(dotnet --version); echo "dotnet $v"; [ "$v" = "$DOTNET_SDK_VERSION" ] || { echo "dotnet uses SDK $v, not $DOTNET_SDK_VERSION"; exit 1; }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0   # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: The test runner's own tests
+        run: python -I tests/fast-tests/test_fast_tests.py
       - name: Restore (lock files must match)
         run: dotnet restore tests/SfModCheck.Tests/SfModCheck.Tests.csproj --locked-mode
-      - name: Tests
-        run: dotnet test tests/SfModCheck.Tests/SfModCheck.Tests.csproj -c Release --no-restore
+      - name: Tests (four processes at once; fails unless every listed test ran once)
+        id: tests
+        timeout-minutes: 120   # a hanging test fails this step, so the logs below still print
+        run: python -I tests/fast-tests/fast_tests.py --groups 4 --build-arg=--no-restore
+      - name: Each test process's whole log
+        if: failure() && steps.tests.outcome == 'failure'
+        shell: bash
+        run: cat tests/SfModCheck.Tests/obj/fast-tests/*.log
       - name: Tool package builds
         run: dotnet pack src/sfmodcheck.csproj -c Release -o out -p:SfModCheckPack=true -p:RestoreLockedMode=true
       - name: Stand-alone exe builds
@@ -50,10 +63,26 @@ jobs:
         if: runner.os == 'Windows'
         run: out/exe/sf-mod-check.exe --version
 
+  tested-on-main:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read   # the list of this workflow's runs
+    steps:
+      - name: The tests passed on main for this commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          run=$(gh run list --workflow ci.yml --event push --branch main --commit "$GITHUB_SHA" --status success --limit 1 --json url -q '.[].url')
+          [ -n "$run" ] || { echo "::error::No release: commit $GITHUB_SHA has no green run of this workflow for a push to main. Push the commit to main, wait until its run is green, then choose 'Re-run failed jobs' on this run."; exit 1; }
+          echo "The tests passed on main for commit $GITHUB_SHA: $run"
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: test
-    # Windows, so the zip's exe is built where it runs (the test job builds and runs it there first).
+    needs: tested-on-main
+    # Windows, so the zip's exe is built where it runs (the test job built and ran it there first, on main).
     runs-on: windows-latest
     defaults:
       run:

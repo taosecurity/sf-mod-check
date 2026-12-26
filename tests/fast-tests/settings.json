@@ -1,0 +1,7 @@
+{
+  "project": "../SfModCheck.Tests/SfModCheck.Tests.csproj",
+  "configuration": "Release",
+  "build_args": ["-p:UseBuildKitPackage=true"],
+  "serial_classes": ["NeedsStarfieldTests", "MisreadTests", "Mo2Tests"],
+  "groups": 6
+}
