@@ -14,6 +14,8 @@ commands:
   it in xEdit or the Creation Kit. For a ship mod, it also lists each ship's modules and the systems it lacks.
 - [`conflict`](#conflicts-between-mods-sf-mod-check-conflict) reads your whole load order and reports which changes
   it throws away (official changes undone by mods, one mod's changes lost to another) and what to do about each.
+  Since 0.38.1 it can read a load order and a mod list that you exported from Vortex (`--vortex-loadorder`,
+  `--vortex-modlist`), so mods you haven't deployed yet are checked too.
 - [`patch`](#build-a-conflict-patch-sf-mod-check-patch) builds a local patch that brings back the changes `conflict`
   found lost, without xEdit or an AI assistant. [`patch check`](#is-the-patch-still-up-to-date-sf-mod-check-patch-check)
   then tells you when that patch is out of date because a mod was added, removed, moved or updated.
@@ -28,6 +30,8 @@ commands:
   rebuild it: its files, what it replaces in the game, its plugins, scripts and DLLs, in one offline report. It is
   triage, not a verdict: it shows a person where to start reading.
 - [`diff`](#compare-two-versions-of-a-mod-sf-mod-check-diff) compares two versions of a mod and lists what changed.
+  Since 0.38.1 [`--renamed`](#compare-two-builds-after-a-rename-diff---renamed-0381) compares two builds of a plugin after it or
+  its records were renamed.
 - [`find`](#look-up-a-record-sf-mod-check-find) looks up one record in your load order by EditorID, FormKey or
   console FormID, and says which plugin defines it, which wins it, and what its main fields hold. With `--plugin`
   it reads one plugin and its masters from any folder, and with no record given it lists every record in that plugin.
@@ -38,6 +42,8 @@ commands:
   Since 0.36.1 it also shows what a quest's skipped stages do (`--stage-effects`), which records check a stage
   (`--stage-checks`), what a leveled list can give (`--odds`), where an NPC's or a ship's name comes from
   (`--template-chain`, `--npc-names`), and many records in one run (`--from`).
+  Since 0.38.1 it also [compares two item lists](#compare-two-item-lists-find---compare-since-0381) entry by entry
+  (`--compare`).
 - [`lines`](#dialogue-lines-of-one-npc-sf-mod-check-lines) lists every dialogue line an NPC can speak, by type, and
   [`voice-lines`](#a-plugins-voiced-lines-as-a-list-sf-mod-check-voice-lines) writes a plugin's voiced lines as a list
   for voice tools.
@@ -52,6 +58,8 @@ commands:
 - [`text`](#the-text-a-plugin-adds-or-changes-sf-mod-check-text) (0.28.0) lists every string a player can see that a
   plugin adds or changes (item, book, message and terminal text, quest names, dialogue), each with its field path.
   Since 0.36.1 `--lint` reports typos and wording slips in it.
+- [`spec-check`](#compare-a-plugin-with-a-spec-sf-mod-check-spec-check-since-0381) (0.38.1) compares a built plugin with a
+  spec, a file that names records, fields and the values they should have.
 - [`cell`](#whats-in-a-cell-or-near-a-point-sf-mod-check-cell) (0.27.0) lists what is in a cell or near a point: each
   placed reference with its base, position, enable parent and who added and changed it, and the persistent anchors a
   quest alias or a MoveTo can use. Since 0.36.1 `--near-ref` and `--at` list what is near a reference or a point,
@@ -69,6 +77,8 @@ commands:
   them, textures included.
 - [`voice-format`](#voice-file-formats-sf-mod-check-voice-format) reports the codec, channels and sample rate of the
   voice files in a plugin, an archive or a folder, and whether each line has its lip file.
+- [`asset-use`](#find-missing-and-unused-files-sf-mod-check-asset-use-since-0381) (0.38.1) lists the model and voice files
+  that a plugin names, with where each one is, and the mod's own voice, mesh and geometry files that nothing found names.
 - [`edit`](#make-a-small-safe-change-to-a-plugin-sf-mod-check-edit) (0.25.0) makes narrow changes to a finished
   plugin (masters, FormIDs, names and texts, form lists, placed references, removing records) and writes a checked
   **new** copy.
@@ -549,7 +559,8 @@ checked too:
 - **Limits:** Vortex's own database isn't read, only the export, the staging folder and the deployment record in Data.
   The export is as old as the day you made it: export again after a change. When another profile is deployed, its files
   in Data still count as there; with the modlist, a load-order problem says so. Nothing is written to Vortex's
-  folders or to Data, and an `--out` inside the staging folder is refused.
+  folders or to Data. With `--vortex-modlist`, an `--out` inside the staging folder is refused. With the load order alone
+  it isn't, because the run doesn't look for that folder, so name another one yourself.
 
 **Time and memory:** on the author's PC, 148 plugins (about 2,650 records changed by mods, including city cells and
 navmeshes) took about 2 minutes and 8.4 to 8.8 GB at its peak; a small load order takes seconds. Large numbers of changed cells,
@@ -645,7 +656,7 @@ How it builds each record:
      only Choice fields.
 4. A record that would end up the same as today's is left out (no "identical to master" records).
 5. It writes the patch, then reads it back and compares every field with the plugin it was copied from. The links that
-   Mutagen doesn't know (below) are renumbered after that check.
+   Mutagen doesn't know (below) get their numbers before that, so the check covers them too.
 
 A record isn't built either when a partial form holds only part of a field that several subrecords make up (0.36.0): a
 model's light layer without its mesh, a map marker's flags without its name, a worldspace's parent without the parent
@@ -656,10 +667,13 @@ line says `1 records not built (1 because a partial form holds only part of a fi
 
 A few fields hold links that Mutagen, the library sf-mod-check writes with, doesn't know as links, such as a placed
 object's Ship Arrival target (XSAD). Since 0.36.1 `patch` renumbers those for the patch's own masters, with the list in
-BuildKit; before, they could point at another mod's record, so build an older patch again. A record is left out, and
-listed under "Not built" with `it has a link in a field that can't be renumbered: XSAD, MyMod.esm`, when the patch can't
-tell which record such a link means: two mods store the same number there for different records, for example, or the
-patch merged the field from several mods.
+BuildKit; before, they could point at another mod's record, so build an older patch again. Since 0.38.1 `patch` works out
+the record each link means from the plugin it comes from, so two mods may use the same number for different records. A
+record is left out, and listed under "Not built" with `it has a link in a field that can't be renumbered: Items, MyMod.esm
+(no active plugin has the owner of an item, so the number after it can be a faction's rank or a link)`, when a value the
+patch takes has a number that may be a link and nothing says whether it is one. The number behind an item's owner is such a
+case when no active plugin has that owner: behind a faction it is a rank, and behind an actor a link. The parentheses give
+the reason.
 
 Mutagen can't write some fields at all, such as a spell's MDOB or a load screen's NNAM, and it writes a reflection field
 (REFL) of more than 65,535 bytes empty. A patch without that data would undo the mod's value, so since 0.36.1 `patch`
@@ -698,7 +712,8 @@ unreadable copy of another plugin's cell, worldspace, topic or quest counts even
 A changed object or dialogue line isn't built when Mutagen can't read the copy of its cell, worldspace, topic or quest
 that the game uses (0.36.0). The patch would need that parent record too, and would undo the plugin's copy of it. The
 report lists the object or line under "Not built" and names the plugin. When only some fields of a copy can't be read
-(one is cut short, for example), the row names the plugin and the fields too (0.36.1), as Mutagen spells them. Copy the
+(one is cut short, for example), the row names the plugin and the fields too (0.36.1), as Mutagen spells them
+(with the corrected names). Copy the
 change by hand in xEdit. A `--pick` on any record with a copy Mutagen can't read isn't used either, and its WARNING
 names the plugin (0.36.1 for a pick of the whole record).
 
@@ -760,9 +775,10 @@ the same `--out` that gets as far as writing removes it (since 0.37.0). To check
     sf-mod-check conflict --plugins sf-mod-check-patch\Plugins-with-patch.txt --extra-data sf-mod-check-patch
     sf-mod-check check sf-mod-check-patch\ConflictPatch.esm
 
-This works when the mods are in Data. For a patch made with `--vortex-loadorder` or `--mo2` it doesn't, because these
-commands don't look in your mod manager's folders: install the patch, enable it at the end of the load order, and run
-`conflict` again with the same options (with Vortex, on a new export). `patch-report.md` gives that command.
+This works when the mods are in Data, also for a patch made with `--vortex-loadorder` alone. For a patch made with
+`--vortex-modlist` or `--mo2` it doesn't, because these commands don't look in your mod manager's folders: install the
+patch, enable it at the end of the load order, and run `conflict` again with the same options (with Vortex, on a new
+export). `patch-report.md` gives that command.
 
 That `conflict` run still lists the records the patch didn't build, any Choice that kept the winner's value, and
 lost changes that `conflict` already calls harmless ("probably has no visible effect": a change that only reorders a
@@ -1109,10 +1125,13 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
 
     sf-mod-check find <EditorID | FormKey | FormID> [--type <SIG>] [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]]
                       [--data <Data folder>] [--extra-data <folder or archive>] [--full] [--versions] [--refs [--max <n>]]
-                      [--layout] [--raw-diff] [--navmesh] [--stages] [--json] [--quiet] [--verbose] [--log <file>]
+                      [--layout] [--raw-diff] [--navmesh] [--stages]
+                      [--compare <record | plugin> [--field <list field>] [--max <n>]]
+                      [--json] [--quiet] [--verbose] [--log <file>]
     sf-mod-check find [<record>] --plugin <plugin file or archive> [--masters-dir <folder>]... [--max <n>] [--type <SIG>]
                       [--data <Data folder>] [--full] [--versions] [--refs] [--layout] [--raw-diff] [--navmesh]
-                      [--stages] [--json] [--quiet] [--verbose] [--log <file>]
+                      [--stages] [--compare <record | plugin> [--field <list field>]]
+                      [--json] [--quiet] [--verbose] [--log <file>]
 
 - The record: an exact **EditorID** (letter case doesn't matter; there is no partial or fuzzy search), a **FormKey**
   (`01295A:Starfield.esm`, the form `conflict` and `patch` print), or a **FormID** of 8 hex digits as the console
@@ -1602,6 +1621,85 @@ What it can't do:
 - A biome marker template ends the chain: the planet's biome picks the creature.
 - A partial copy of a ship isn't counted, and is named.
 - List entries' levels, chances and conditions aren't weighed (that is `--odds`).
+
+### Compare two item lists: `find --compare` (since 0.38.1)
+
+`find <record> --compare <record>` compares two item lists entry by entry. Both records must be form lists, containers,
+leveled lists or outfits, in any mix. It lists the entries only one of them has, and the entries both have with another
+count, level, chance or condition, all by name. It says which entries moved, or that only the order differs. Give each
+record as an EditorID, FormKey or console FormID. Only the lists are compared, not the records' other fields.
+
+    sf-mod-check find MyLootSmall --compare MyLootLarge
+
+From a made-up plugin:
+
+    MyLootSmall [000804:MyBase.esm] LVLI
+      defined in: MyBase.esm
+      winner: MyBase.esm
+      compare lists (first -> second):
+        first:  LVLI MyLootSmall [000804:MyBase.esm], Entries in MyBase.esm: 3 entries
+        second: LVLI MyLootLarge [000805:MyBase.esm], Entries in MyBase.esm: 3 entries
+        only in the first list (1):
+          entry 3: MISC MyMug [000802:MyBase.esm] "Mug", Level 1, Count 1
+        only in the second list (1):
+          entry 3: MISC MyKey [000803:MyBase.esm] "Old Key", Level 20, Count 1
+        in both with other values, first -> second (1):
+          entry 1: MISC MyCoin [000800:MyBase.esm] "Coin": Count 5 -> 50
+        the same in both: 1 entry (--json lists them)
+        notes (1):
+          only the lists are compared, not the records' other fields
+    RESULT: FOUND 1 record; LISTS DIFFERENT: 1 only in the first list, 1 only in the second, 1 in both with other values, 1 the same (2 s)
+
+You can try it on our own [Astrid Reloaded](https://github.com/taosecurity/AstridReloaded/releases) 1.0.0. One of its lists has
+large credit rewards where the game's own list for another mission type has small ones. These are the lines that differ:
+
+    sf-mod-check find COM_Crew_GiveItemList_Assassination --compare COM_Crew_GiveItemList_Theft --plugin AstridCrew.esm
+
+        only in the first list (1):
+          entry 1: LVLI LL_Credits_Large_And_Change [27926B:Starfield.esm], Level 1, Count 1
+        only in the second list (1):
+          entry 1: LVLI LL_Credits_Small_And_Change [279269:Starfield.esm], Level 1, Count 1
+
+- `--compare <plugin>`: give a plugin's file name, such as `MyPatch.esm`, to compare the list in that plugin's copy of the
+  record with the winning one. The plugin must be in the load order. To compare one that is switched off, read it with its
+  masters: `find <record> --plugin <path to MyPatch.esm> --compare MyBase.esm` shows MyBase.esm's list first and the
+  patch's second. If the plugin you name has the winning copy itself, the report says that the list was compared with itself.
+- `--field <list field>`: compare another list field, such as `Keywords`, entry by entry. The two records can then be of any
+  type, and it goes with a plugin's name too.
+- `--type` picks the record when an EditorID names several. The second record can still be of another type.
+- Every entry is printed. With `--max` each part stops after that many and says how many more there are.
+- `--json`: the lists are under `lists` in `compare`, the entries that are the same included.
+
+The RESULT line says `LISTS DIFFERENT`, `LISTS IN ANOTHER ORDER`, `LISTS THE SAME`, `LISTS NOT COMPARED` (a record is no
+such list and `--field` names none, the plugin has no copy, isn't in the load order or couldn't be read in full, or the
+record has no such list field; the line says which) or `LISTS NOT COMPARED IN FULL`. The exit code is 0 when the two
+were compared, the same or not; 1 when one of them isn't found; and 2 when something couldn't be compared, or an
+EditorID names several records. `--compare` doesn't go with the other views of a record.
+
+What it can't do:
+
+- A list inside a list isn't opened: the entry is compared as that one record. Another form list can add its entries to a
+  form list in the game (Add To List), and a script can add entries too. The report names such form lists, but doesn't count
+  their entries. Scripts aren't read for this.
+- A form list's conditional entries (the conditions on some of its entries) are a field of their own. A note names them, and
+  `--field ConditionalEntries` compares them. Each is shown under the record it belongs to, with that record's number in the
+  form list, and only its conditions are compared: an entry that only moved counts as the same.
+- List entries that name no record (conditions, texts) are matched by their whole value, so a changed one shows once on each
+  side. A link counts as the record it names, whatever masters its plugin has, also where the plugin stores it as a plain
+  number or in a text: a gameplay option of a condition, a line's voice file, the forms in a perk activity's text.
+- Two lists that repeat the same records too often (more than a million pairs to look at) are refused.
+- A text that isn't in a localized plugin's string files can't be compared. The report names such entries under "not checked",
+  and the exit code is 2.
+- A plugin that can't be read in full may change a list without the tool seeing it. The report names it under "not checked",
+  and the exit code is 2.
+- `--field Components` names a component that Mutagen doesn't know as not compared, and the exit code is 2. The one
+  exception is the ship builder's empty mark (`BGSCustomShipForm`) when both copies have it.
+- Other data that Mutagen gives as plain bytes (some of an item's Components, for example), and a number of a condition
+  function that the tool doesn't know, are compared as they are. If a FormID is in them, an unchanged entry can show as
+  different in a plugin with other masters, and two entries that name different records can show as the same. A note names
+  the cause in both cases.
+- A line's voice file number (`WEMFile`) doesn't always say which light or medium plugin's file it is. Two such numbers count
+  as the same when they can mean the same file, and a note names the entries where they can also mean two files.
 
 ### Look up many records in one run: `find --from` (since 0.36.1)
 
@@ -2223,6 +2321,12 @@ every misc item whose EditorID starts with your mod's prefix (0.27.0). It is a s
   field counts as not equal), `~` (contains the text), `has` (a flag is set, or a list has the entry) and `exists`
   (the field isn't empty; no value after it). Empty is what `find`'s fields block leaves out, so 0, false and a flags
   field with no flag set count as empty.
+- **All the flags at once:** after `=` and `!=`, the value of a flags field is all its flags, by name, in any order
+  (`Flags = Unique, Essential`), with the bits without a name as `find` prints them (`0x2000010`), or one plain number.
+  Since 0.38.1 a name that isn't one of the field's flags is refused (exit 2) with the list of names, as with `has`.
+- **Names:** field, flag and value names are the Mutagen library's, except the ones it has wrong: those have the names of
+  xEdit's definitions since 0.38.1. An old name is refused with the right one. A few old names now stand for another value;
+  the [changelog](CHANGELOG.md) lists them.
 - **An unknown field is refused** (exit 2) with that record type's field list. Since 0.30.0 the list holds every field
   `find` prints for the type: 0.29.0 refused a few that only some kinds of the type have, such as an OMOD's
   `DataName`, `MaxRank` and `LevelTierScaledOffset`. A record that lacks the field doesn't match, with any operator
@@ -2393,6 +2497,108 @@ full, a master whose quests, form lists or placed actors can't be read in full, 
 read in full when the plugin adds lines to that master's topics, so the list never misses lines or rows without
 saying so). `--plugin`, `--plugins`, `--mo2`, `--profile` and
 `--extra-data` aren't options of this command (the plugin is the argument) and stop with exit 2.
+
+## Find missing and unused files: `sf-mod-check asset-use` (since 0.38.1)
+
+Use it before a release, to see which files your plugin names and doesn't have, and which files you ship that nothing
+uses any more. It only reads.
+
+    sf-mod-check asset-use MyMod\MyMod.esm
+
+    sf-mod-check asset-use <plugin> [--data <Data folder>] [--masters-dir <folder>]... [--mod-folder <folder>]...
+                           [--ini <file>]... [--language <xx>] [--max <n>] [--json] [--quiet] [--verbose] [--log <file>]
+
+It lists the model files that the plugin's records name in a field of their own and the voice files of the lines it adds,
+with where each one is: loose, in a mod's archive, in the game's, or missing. Then it lists the mod's own voice, mesh and
+geometry files that nothing found names.
+
+**Example** (from a run on a made-up plugin; the "Looked in" line is shortened):
+
+    sf-mod-check 0.38.1 asset-use of MyMod.esm
+
+    Files the plugin names (3: 0 loose, 2 archive, 0 game, 1 missing)
+      MISSING meshes\mymod\lamp.nif; MyLamp [MISC:000806:MyMod.esm]
+      archive meshes\mymod\crate.nif [MyMod - Main.ba2]; MyCrate [MISC:000805:MyMod.esm]
+      archive sound\voice\mymod.esm\npcfguard\0000abcd.wem [MyMod - Main.ba2]; MyLine (000804:MyMod.esm)
+
+    Files of the mod with nothing found that names them (3 of 7 voice, mesh and geometry files; 2 named, 2 found by a game rule, 0 used by another plugin, 0 replace a file of the game or of another mod, 0 not judged)
+      meshes\mymod\crate_old.nif [MyMod - Main.ba2]: no record, mesh, material, data file or script of the mod names it
+      sound\voice\mymod.esm\npcfguard\00001234.wem [MyMod - Main.ba2]: no line of the plugin has this file number
+      geometries\mymod\crate_old.mesh [MyMod - Main.ba2]: only meshes\mymod\crate_old.nif names it, and nothing found names that mesh
+    Looked in: MyMod - Main.ba2, MyMod
+    note: "nothing found that names it" doesn't mean a file is safe to delete: a script can build a path, and a plugin or mod that wasn't asked can use it. No other plugin was asked. The game's own plugins aren't asked
+    RESULT: 3 named files (1 missing); 3 files of the mod with nothing found that names them
+
+A mod with nothing to clean up ends like our own [Astroneer Reloaded](https://github.com/taosecurity/Astroneer-Reloaded/releases)
+1.3.4, unpacked into a folder on a PC with the game (`asset-use AstroneerReloaded.esm`, exit code 0):
+
+    Files the plugin names (112: 0 loose, 98 archive, 14 game, 0 missing)
+    Files of the mod with nothing found that names them (0 of 196 voice, mesh and geometry files; 0 named, 196 found by a game rule, 0 used by another plugin, 0 replace a file of the game or of another mod, 0 not judged)
+    RESULT: 112 named files (0 missing); 0 files of the mod with nothing found that names them
+
+**Which files are the mod's:**
+
+- They are those in its `MyMod - *.ba2` archives and in its own folder. In the game's Data folder only the voice and face
+  folders named for the plugin count. Give the mod's own folder with `--mod-folder` to look at the rest.
+- An archive belongs to the plugin with the longest name that fits, so `MyMod - Addon - Main.ba2` is `MyMod - Addon.esm`'s
+  when that plugin is there. When it isn't, the archive is looked at as `MyMod`'s, a note says so, and files that nothing
+  found names are not judged.
+- `MyMod.esm` and `MyMod.esp` both have the `MyMod - *.ba2` archives. A run on either looks at them, asks the other, and
+  says so in a note.
+- The plugin's masters, with their archives and loose files, are found in the plugin's folder, then each `--masters-dir`,
+  then the Data folder.
+
+**Which other plugins are asked:** for a file that the plugin doesn't use, other plugins are asked by the same rules as the
+plugin itself.
+
+- Asked are its masters, the plugins in its folder and in the `--mod-folder` and `--masters-dir` folders, and the installed
+  plugins that have it as a master or have its name with another extension (in Data, only these). The first one that uses
+  the file is named, and an "Also asked" line says which were asked.
+- The game's own plugins aren't asked: a file that replaces one in a game archive, or in an archive that an INI lists, is
+  counted as such. A mod that has nothing to do with the plugin isn't asked either.
+- Loose files in Data don't say whose they are. So a file that only such a script, material or data file names, or a
+  geometry file that only such a mesh names, is not judged, unless a plugin that was asked uses that mesh or it replaces one
+  of the game's.
+
+**Reading the report:**
+
+- A `*` in a missing voice file stands for the voice type's folder, when the line's conditions don't name the speaker.
+  `(no .ffxanim)` after a voice file means that its lip file wasn't found.
+- "Found by a game rule" are files the game finds without a name in a record: voice files by their number, faces by the NPC's
+  FormID, `meshes\lod\` and `meshes\terrain\`, and `hat_facebones.nif` when `hat.nif` is used, or is the game's or a
+  master's.
+- A file of the mod is listed as "not judged", with the reason, when something that could name it couldn't be read or isn't
+  known, for example a voice folder named for a plugin that wasn't found.
+- When a file is both loose and in an archive, and no INI lets loose files win, a note says that the game may use the
+  archived copy. When a named file is loose only beside an installed copy of the plugin and not in the mod's own files, a
+  note says that it may be missing from this copy of the mod.
+
+**Options:**
+
+- `--ini <file>`: another INI whose `[Archive]` lists count, after `Starfield.ini` and `StarfieldCustom.ini`.
+- `--language <xx>`: the voice language whose archives load (default `en`). Other languages' voice archives are skipped when
+  a named file is looked for.
+- `--max <n>`: rows shown in each list (default 100; 0 shows them all). The counts stay complete.
+
+**Exit codes:** 0 = every file listed was found and every file of the mod is used; 1 = a file is missing, unused or not
+judged, or something couldn't be checked; 2 = it couldn't run. A plugin with silent lines on purpose ends with 1 when those
+lines have file numbers.
+
+What it can't do:
+
+- It never says that a file is safe to delete. A script can build a path, and a plugin or mod that wasn't asked can use the
+  file, such as a patch in a folder that isn't given.
+- Only voice, mesh and geometry files are judged. Textures, materials and other sounds aren't looked at.
+- A model named inside a longer block of data (an effect sequence, distance models, a furniture's markers, a script property)
+  isn't listed or looked for, so a missing one isn't reported. Such a name still counts as a use. A note counts those and
+  names up to five.
+- Voice files are listed only for the voiced lines that the plugin adds: not for a changed line of a master, a player line, or
+  a line that shares another's.
+- Unused files are searched for in the plugin's own archives beside it, not in a `--mod-folder`'s archives. Those are listed
+  as "not checked", unless the same archive is beside the plugin.
+- Scripts are read only when they are among the mod's files or a record attaches them.
+- When the condition's voice type list holds another list, files for the inner list's voices count as used, but a missing one
+  isn't listed: whether the game looks inside the inner list isn't known.
 
 ## List or extract the files in a BA2 archive: `sf-mod-check ba2`
 
@@ -2602,6 +2808,9 @@ Give at least one edit. A record is named by its EditorID, its FormKey (`000B23:
   - It is refused when anything uses the master, also in a condition, and when a number that may be a link would
     change. It is refused too when a number that may name a record sits in bytes that nobody reads. The message names
     the record and the field.
+  - One use isn't seen: a condition's link that the file stores as a plain number, such as a gameplay option, to a record
+    that the master doesn't have. The run then ends with `RESULT: NOT KEPT`. When the plugin has a record of its own with
+    that ID, the new file is kept, and the condition names that record.
   - A number that only looks like a FormID (a value, a weight, a text) is left alone, and the report counts it
     (`--verbose` logs each one).
 - `--add-master <plugin>` puts another plugin at the end of the master list. Repeat it for more. It is refused when the
@@ -3031,6 +3240,7 @@ Run it when a mod you use or build on has a new version, to see what changed bet
     sf-mod-check diff <old> <new> [--data <Data folder>] [--json] [--out <file>] [--all | --max 0] [--quiet] [--verbose] [--log <file>]
     sf-mod-check diff <old plugin> <new plugin> --raw [--type <SIG>] [--max <n>]
                       [--copies [--prefix <text>] [--pair <old>=<new>]... [--only-pairs]]
+    sf-mod-check diff <old plugin> <new plugin> --renamed [--map <old>=<new>]... [--max <n>]
 
 - `<old>` and `<new>`: two plugins (`.esm`, `.esp` or `.esl`), or two mods, each a `.zip`, `.7z` or `.rar` download
   or a mod folder (a zip and a folder can be compared). An archive is unpacked into a temp folder that is always
@@ -3049,7 +3259,7 @@ Run it when a mod you use or build on has a new version, to see what changed bet
   With it, each cell's records are listed too.
 - `--max 0` (0.37.1): lift every limit. It lists everything, as `--all` does, and also lifts the limits that `--all` and `--json`
   keep: 200 detail lines of a changed record, and 300 characters of a value (2,000 in the JSON). A big plugin can give a very
-  long report, so use `--out`. Any other number goes only with `--raw`. A value with parts of its own that is more than three
+  long report, so use `--out`. Any other number goes only with `--raw` or `--renamed`. A value with parts of its own that is more than three
   levels deep in another value, such as a condition of an added quest stage, shows only as its type's name in every run:
   `find --full` shows it.
   From two made-up versions of a plugin, `diff old\CutMod.esm new\CutMod.esm` leaves lines out and says so; with
@@ -3060,11 +3270,7 @@ Run it when a mod you use or build on has a new version, to see what changed bet
 - `--quiet`, `--verbose`, `--log <file>`: as for `check`. Like `--out`, the log never goes onto an input, a plugin,
   an archive or a script, or inside an input folder, and `--out` and `--log` must be different files.
 - `--raw` and the options that go with it: see "Compare two plugins byte by byte" below.
-- `--renamed` (0.38.1): compare two builds of a plugin after it or its records were renamed. Records are matched by FormID, and
-  each `--map <old>=<new>` names an expected rename (a plugin, an EditorID prefix that ends in `_`, a script namespace that ends
-  in `:`, or any other text), which is then no difference. An old name that is still there is one. The guesses it lists are never
-  used to compare anything. It says nothing about noise or about the order a topic's dialogue lines are stored in, records
-  without an EditorID that got new FormIDs show as changed, and a name inside a field Mutagen doesn't read isn't mapped.
+- `--renamed` and `--map`: see "Compare two builds after a rename" below.
 
 For each plugin the report counts the records added, removed, changed and renumbered per record type, split into the
 plugin's own records and its overrides of master records, lists the changed records with the fields that differ, and
@@ -3084,9 +3290,14 @@ named by its field type: a field it doesn't know (a spell's MDOB), a REFL of mor
 flags 1 and 2 (XTV2) and its light layer bits (XLLD). Version 0.36.1 and older count such a change as noise. The values are shown as hex; of a field of more than
 64 bytes the report gives the size and the first 16 bytes from the first one that differs (`--max 0` gives them all).
 
-A record with the same bytes in both versions counts as the same. When the header line says that the masters changed, run
-`diff --raw` too. It compares links by the record they name, so it finds a link that kept its number and now names another
-master's record (its limits are listed there).
+Links are compared by the record they name (0.38.1), also those that Mutagen gives as a plain number, as bytes or in a text: a line's
+voice file number, the navmesh map's links, snap links, a ship arrival's target, the numbers in a perk's activity and the other places
+that `edit` renumbers. When the masters or the plugin's type changed, a link that follows is no difference, and one that kept its
+number and now names another plugin's record is one, also in a record whose bytes are the same. For that, those records' links are
+looked up, which takes longer: 12 to 30 seconds for a big mod, measured on a busy PC. A line on stderr says when that starts
+(not with `--quiet`). When a number may be a link and nobody can tell, or a master isn't there, a `note:` says how many records were
+compared by plain number. A voice file number can say only "a light plugin" or "a medium plugin". When the master list has several of
+that type, a line that moved from one's file to another's with the same number isn't seen.
 
 **Field detail (0.22.0).** Under each changed record the text report names what changed field by field, as `triage`
 does and in the format of `find --versions`: `Path: kind: before -> after` (a value longer than
@@ -3172,7 +3383,8 @@ From made-up plugins, where `MyWidget` is a copy of `Widget` with another value 
 What it can't do:
 
 - It maps only links in fields Mutagen knows as links. A FormID inside data Mutagen keeps as plain bytes, such as part of a
-  navmesh or a ship arrival's target (XSAD), is compared as a number. If it kept its number while the masters changed places,
+  navmesh or a ship arrival's target (XSAD), is compared as a number. So a voice file number that only follows a new master order is a difference there. Plain
+  `diff` and `diff --renamed` compare these by the record they name. If it kept its number while the masters changed places,
   it counts as the same, although it names another record now. When a number that differs would be a renumbered
   FormID, the row says so. A subrecord whose links couldn't be placed is listed as "compared without mapping links".
 - Two builds pair by FormID first. When a rebuild shifted the FormIDs, use `--copies` without `--prefix`, which pairs by type
@@ -3180,6 +3392,62 @@ What it can't do:
 - A copy's own EditorID is never a difference. Nor is another form version, although the game may read the same bytes in
   another way.
 - It never prints a field's value. `diff` without `--raw` names the fields.
+
+### Compare two builds after a rename: `diff --renamed` (0.38.1)
+
+Records are matched by FormID, whatever the plugin is called now, and every changed EditorID is listed. Tell it the names you
+changed with `--map`, and those renames are no longer differences, also inside script properties and conditions. What is left
+is the real change, plus any old name you missed. Records with the same content under another FormID and name are suggested
+as pairs. Those are guesses, so check each one. It takes two plugins, not two mods.
+
+From two made-up builds (`diff old\OldMod.esm new\MyMod.esm --renamed --map Old_=My_`, the lines about the map and
+the header left out):
+
+    EditorIDs (2):
+      KYWD 000800:MyMod.esm Old_Keyword -> My_Keyword
+      MISC 000801:MyMod.esm Old_Widget -> My_Widget
+    records that differ (1):
+      MISC 000801:MyMod.esm My_Widget
+        Value: 77 -> 79
+    only in OldMod.esm (1):
+      MISC 000802:OldMod.esm Spare
+    only in MyMod.esm (1):
+      MISC 000805:MyMod.esm My_Extra
+    GUESSES: the same content under another FormID and name (1). Check each one:
+      MISC 000802:OldMod.esm Spare -> MISC 000805:MyMod.esm My_Extra  (1 set value agrees)
+    RESULT: DIFFERENCES (2 records compared: 0 the same, 1 with only expected renames, 1 changed; 1 only in the old build; 1 only in the new build)
+
+- `--map <old>=<new>`: an expected rename: a plugin (`Old.esm=New.esm`), an EditorID prefix (`Old_=New_`), a script
+  namespace (`Old:=New:`) or any other text. It can be given more than once. The two file names are mapped without it.
+  When a master was renamed, one of its two files is enough, beside either plugin or in the Data folder; the report then says
+  which file the master's type was read from.
+- `--max <n>`: rows of each list (default 20). 0 lifts every limit. `--json` always lists them all.
+
+Expected renames, and a new description or author, give exit code 0. When a record couldn't be read, the result is
+`RESULT: NOT COMPLETE (...)` with exit code 2.
+
+What it can't do:
+
+- It says nothing about what plain `diff` counts as noise: bytes that differ in a record whose fields are all equal.
+  `diff --raw` is for those. Texts are compared in the default language only.
+- Links are followed in the same places as in plain `diff`, which has the limit on voice files too.
+- Fields that Mutagen doesn't read are compared as they are stored, with links followed to the renamed plugin and to records
+  with a new FormID. A name inside such a field isn't mapped, so there a rename shows as a change. When a number there may be a
+  link and nobody can tell, or a master isn't there, the report names the record and the result is NOT COMPLETE.
+- A record without an EditorID is matched by its FormID only. When such records got new FormIDs (placed objects, for
+  example), they show as changed, or as only in one build.
+- A prefix can be swapped but not added to names that had none (`=New_` is refused). Such records still pair by FormID, and
+  their EditorIDs are listed as not expected.
+- Prefixes and script namespaces apply where a name starts and after an underscore (`Old_` also in `LL_Old_Sword`), but not
+  after a letter or digit. They match upper and lower case exactly and are left alone in texts a player reads. A `--map` of
+  plain text applies everywhere.
+- A guess needs content that is exactly equal apart from the EditorID. A record that was also edited isn't suggested, and a
+  guess is never used to compare anything.
+- Without `--map`, a FormID now used by another record of the same type looks like a rename, unless the old content is found
+  elsewhere.
+- The order in which a topic's dialogue lines are stored isn't compared, as in plain `diff`. The topic's own list of its lines
+  is, and so is the topic a line sits under.
+- It reads the plugins only, not the scripts, voice files or archives.
 
 ### Example
 
@@ -3292,6 +3560,106 @@ The same run with `--json --out diff.json` writes the whole report as JSON (its 
       "exit_code": 1
     }
 
+## Compare a plugin with a spec: `sf-mod-check spec-check` (since 0.38.1)
+
+Use it when a script or a person builds a plugin from a list of what should be in it. Give it a spec, a file that names
+records, fields and the values they should have. It says which records match, which differ and how, and which are missing,
+and it counts the plugin's records that the spec doesn't name. It only reads.
+
+    sf-mod-check spec-check MyMod\MyMod.esm myspec.json
+
+    sf-mod-check spec-check <plugin> <spec file> [--max <n>] [--data <Data folder>] [--masters-dir <folder>]...
+                            [--json] [--quiet] [--verbose] [--log <file>]
+
+A spec is JSON:
+
+    { "records": [
+      { "record": "MyMug", "fields": { "Name": "Tin Mug", "Value": 10, "Weight": 0.1, "Keywords": { "holds": ["MyKeyword"] } } },
+      { "record": "MyMenu", "fields": { "MenuButtons.Text": ["Confirm", "Back"] } },
+      { "record": "MyQuest", "fields": { "VirtualMachineAdapter.Scripts[Name=MyScript].Properties[Name=Cooldown].Data": 1.5 } },
+      { "record": "MyLamp", "type": "MISC" }
+    ] }
+
+**Example** (that spec against a made-up plugin, exit code 1):
+
+    MyMod.esm against myspec.json
+    MISSING: MyLamp: the plugin has no record with this EditorID
+    DIFFERENT: MISC MyMug [000801:MyMod.esm]
+      Value:
+        spec:   10
+        plugin: 12
+      3 other fields match
+    matching (2):
+      MESG MyMenu [000802:MyMod.esm]: 1 field
+      QUST MyQuest [000803:MyMod.esm]: 1 field
+    in the plugin, not in the spec, KYWD 1 (1):
+      KYWD MyKeyword [000800:MyMod.esm]
+    RESULT: 4 records in the spec: 2 matching, 1 different, 1 missing; 1 other record in the plugin
+
+**How to write a spec:**
+
+- **Records:** a record is an EditorID or a FormKey. `type` is needed only when several records share the EditorID. A record
+  that the plugin marks deleted is DIFFERENT, with that reason.
+- **Fields** have the names that `find --full` prints. `[...]` picks entries of a list: `MenuButtons[0].Text`, or
+  `VirtualMachineAdapter.Scripts[Name=MyScript].Properties[Name=Cooldown].Data`. When a name leads to several lists
+  (`Scripts.Properties` of a quest with two scripts), pick the entry that is meant: `Scripts[0].Properties`.
+- **Lists:** a list must be the same, in the same order. `{ "holds": [...] }` asks only that these entries are there. `null`
+  means that nothing is there, `[]` a list with no entries. One value and a list with one entry are different things: `"B"`
+  doesn't match a list that holds only B, and `["B"]`, `holds` and `[0]` don't match a field with the one value B. A script
+  property built as a text where the spec has a list is found this way.
+- **Flags** are names, in any order. They may be given as one text or as a list.
+- **Numbers:** a number or a word in a field that takes one name (such as a function type) must be that one value. A
+  percentage is a part of 1 (`0.3`) or `30%`. `find` rounds it to whole percents, and some fields store it in steps (0.25 as
+  0.24804688), so take the exact part from the report.
+- **Text** must be equal letter by letter. `{ "is": "...", "ignore": "whitespace" }` treats every run of white space as one
+  space; `"linebreaks"` does that for line breaks only. `"ignore"` beside `"records"` holds for the whole spec.
+- **Links:** a link is an EditorID, a FormKey, or both as `find` prints them (then both must be right). Links go by the
+  record they name, whatever the order of the masters. That includes the links that are stored as a number or inside a text,
+  such as a projectile's `UnknownPROD1` or a perk activity's `Configuration`: give the record there too, not the number.
+  `find` prints the bare number for some of these, and for a line's voice file (`WEMFile`). A spec with that number is
+  DIFFERENT, and the report shows what to write instead (`ABCDEF:MyMod.esm` for a voice file). A link to a record without an
+  EditorID, and one to a record that the engine makes at run time, needs the FormKey.
+- **Conditions:** a condition is one text, as `find` prints it; a record in it may stand with or without its EditorID. What
+  `find` leaves out (subject and target swapped, the alias or the linked keyword it runs on) stands behind it in `{ }`, and
+  the spec must have it too. The report shows the whole text to copy.
+- **A table** works too, separated by tabs: a first line with `record`, `field`, `expected` (and optionally `type`,
+  `compare`, `ignore`), then one value per line. Several lines for one field are the entries of its list; one line stands for
+  one value or for a list with one entry. A line break is written as the plugin stores it, `\n` or `\r\n` (the report shows
+  which), or give the line `ignore` `linebreaks`. It is UTF-8, or UTF-16 with its byte mark, as Excel saves "Unicode Text".
+  Quotes that Excel puts around a cell count as text.
+
+`--max <n>` sets how many matching records, and how many records outside the spec, are listed (default 20; 0 lists them
+all). Every record that doesn't match is always listed.
+
+**Exit codes:** 0 = every record of the spec matches; 1 = a record is different or missing; 2 = the spec has an error (a
+field or a FormKey that can't be), something couldn't be read or compared, or it couldn't run.
+
+What it can't do:
+
+- **It compares the plugin's own copy,** not the winner of a load order.
+- **A partial form** (an override with the flag 0x4000, which holds only the fields it changes) is compared only if it is a
+  cell, a topic, a location, a quest or a worldspace: what it leaves out comes from the nearest earlier copy that has it. One
+  of any other type is NOT CHECKED (exit 2), with one reason for the record. A full record of any type is compared.
+- **What a partial form sets** can differ from what `find`, `summary`, `conflict` and `patch` show. A 0, a false, an empty text
+  or an empty list that the partial form holds is its own value here, and those commands take the earlier copy's value for
+  most of them ([Known limits](#known-limits)).
+- **NOT CHECKED parts of a partial form:** a topic's `TopicInfoList` when the form has its count and no entries, a
+  worldspace's `Parent` when the form has the parent's flags without its worldspace, and a location's `Properties`,
+  `Properties2`, `RemovedUniqueBaseForms` and `RemovedUniqueNpcs` when the form has only one of two fields that the plugin
+  stores under the same name.
+- **A partial copy of a quest, a cell or a topic** gets a note when a compared value comes from it, because it isn't proven that
+  the game reads such a copy ([Traps](#traps-wrong-answers-with-no-error)). The answer and the exit code stay: they say what
+  the plugin stores.
+- **A value that may hold a link** and that `spec-check` can't place isn't compared. The report says `not compared as a link`
+  with the reason, and the exit code is 2. Leave such a field out of the spec, and look at it with `find --full`.
+- **A voice file number** doesn't always say which light or medium plugin's file it is. Then every plugin it can be is right,
+  and the report names them all.
+- **An entry that is a group of fields** (a faction with its rank) isn't compared as one value: name its parts, or pick the
+  entry (`Factions[Faction=X].Rank`). There is no "same entries, any order"; the report says when only the order differs.
+- **A cell's references and a quest's topics** are records of their own, not fields.
+- **Other data that Mutagen gives as plain bytes** is compared byte by byte, as hex.
+- **Two records can share an EditorID.** A link given by that name matches either; give the FormKey to be sure.
+
 ## A plugin's header and record flags: `sf-mod-check flags` (since 0.36.1)
 
 `flags` prints each plugin's header (type, flags, form version, masters in order, record count beside the real count,
@@ -3390,7 +3758,7 @@ What it can't do:
     sf-mod-check commands [--json]
 
 It reads no game file and changes nothing. Without `--json` it prints one line for each command, then
-`RESULT: LISTED 26 commands (...)`. With `--json` it prints one JSON object and nothing else: every command with its
+`RESULT: LISTED 28 commands (...)`. With `--json` it prints one JSON object and nothing else: every command with its
 arguments, options and exit codes, in the PMT command list v1 format
 ([what each field means](https://taosecurity.github.io/starfield-pmt-guide/appendix/command-list.html)), for a program
 that builds menus and forms. The same list is what each command reads its options from, so the list and the tool
@@ -3733,6 +4101,9 @@ What the run prints on stderr (unless `--quiet`), and writes to the log:
     partial quest (stages, objectives, aliases, name, flags, which scripts it adds, and the properties of its fragment
     script and its aliases' scripts); partial cells and topics, and every other partial form. There the partial copy's
     value counts, as before.
+  - **Partial cells and topics:** `conflict`, `patch`, `find`, `summary` and `spec-check` merge a partial cell or topic like any
+    other partial form. Whether the game reads such a copy isn't proven. If it doesn't, the game uses the earlier copy's
+    values. A merged patch writes the record in full, so it could then switch a change on that the game was ignoring.
 - **Mutagen's link-type lists are incomplete** for Starfield (0.54.4 and 0.55.0), so "wrong
   type" also accepts any type the official masters themselves use in the same field (`data\link-types-seen.txt`), their
   own odd values included: two official recipes make a placed reference, so a mod's recipe may too. A part that several
@@ -3804,7 +4175,6 @@ What the run prints on stderr (unless `--quiet`), and writes to the log:
 
 Things found and left alone, because they need an unusual file or setup and no wrong answer has been seen in normal use.
 
-- `edit --add-master`, `--drop-master` and `--sort-masters`, `copy`, and `clean` when it drops a master can leave a link that the file stores as a plain number (such as a condition's gameplay option or linked-reference keyword) at its old number when the record it names has an ID below 000800, and still say KEPT or CLEANED (0.37.0, 0.37.1 and 0.38.0). It is fixed in the next release: then run the same command again on the original plugin with it, or look at those conditions in xEdit now.
 - On Linux, a localized master that has a component Mutagen doesn't know, and whose file or Strings folder is spelled in other letter case, is read without its text.
 - **By design:** `ba2 find` marks the loose file as the winner, with a note when the INI files it read don't set `bInvalidateOlderFiles=1` and `sResourceDataDirsFinal=`. It will let the INI pick the winner only if an in-game test with those settings unset shows the archived copy winning.
 - A sound-bank manifest that lists two banks makes events of the second bank read as misses. Wwise writes one manifest per bank, so only a hand-made manifest does this.
@@ -3813,10 +4183,11 @@ Things found and left alone, because they need an unusual file or setup and no w
 - `ba2 extract --force` over an existing file deletes that file when the new entry fails to unpack, and two entry names that differ only in case go to one file. Archives written by the Creation Kit or Archive2 don't hold such pairs.
 - `ba2 extract` was checked on textures from PC archives. A console archive's textures (`_xbox.ba2`, `_ps.ba2`) may be stored in the console's own layout, which `extract` doesn't convert, so such a `.dds` can look scrambled.
 - `conflict`, `patch` and `find --versions` take a 0, a false or an empty list that a partial copy sets as left out, so `patch` keeps the earlier copy's value there. So do `find` (its fields, `--full`, `--where` and `--fields`) and `summary`, except for a 0 or false in an optional field, which they read as set. None of 172 real plugins checked on 2026-12-22 sets an optional field to 0 or false in a partial copy.
-- When a partial form holds only part of a field (a model's light layer without its mesh), `conflict`, `find --versions`, `find --where`, `find --fields` and `summary` read the missing parts as empty or 0. `patch` doesn't build such a record, and `find` names the parts. When the partial form holds a later part without the one that opens the field (a worldspace's parent flags without the parent), Mutagen doesn't read it, so every command takes the field as left out and nothing says so. A partial form that holds a list is read as holding the whole list, and each entry whole (a destruction stage without its model, for example). None of the 143 partial records in 172 plugins checked on 2026-12-22 holds part of a field.
+- When a partial form holds only part of a field (a model's light layer without its mesh), `conflict`, `find --versions`, `find --where`, `find --fields` and `summary` read the missing parts as empty or 0. `patch` doesn't build such a record, and `find` names the parts. When the partial form holds a later part without the one that opens the field (a worldspace's parent flags without the parent), Mutagen doesn't read it, so every command but `spec-check` takes the field as left out and nothing says so (`spec-check` says NOT CHECKED for a worldspace's parent; the parts of a quest's stages, objectives and aliases it passes over too). A partial form that holds a list is read as holding the whole list, and each entry whole (a destruction stage without its model, for example). None of the 143 partial records in 172 plugins checked on 2026-12-22 holds part of a field.
 - When Mutagen can't read an exterior cell, or a worldspace's persistent cell, sf-mod-check leaves that cell out and names it, as it does an interior one (0.36.1). `check` then gives a WARNING and checks the rest of the plugin; until 0.36.0 it ended with `RESULT: FAILED`. `patch` compares everything else and ends with exit code 2 (0.35.1 and 0.36.0 left out the worldspace, cell and placed-object conflicts that plugin may touch and said nothing, or stopped with `RESULT: CANNOT BUILD`). The cell can't be left out when its FormID is stored twice in the plugin: the plugin's worldspaces, cells and placed objects are then not compared, and `patch` lists that under "Not fully compared". `clean` still refuses a plugin with such a cell. None of 172 plugins checked on 2026-12-22 has one.
 - `patch` refuses a record when a field would be missing from the patch, such as a spell's MDOB or a load screen's NNAM, or would be empty there (a REFL of more than 65,535 bytes), and names the field (0.36.1). Mutagen doesn't read such a field either. When it is the only thing a mod changes in a record, `patch` and `conflict` don't see that change, so they don't list it when a later mod undoes it. Since 0.36.1 the record no longer counts as an ITM, and `clean` keeps it. All of this was seen with made-up plugins. `patch` finds the links Mutagen doesn't know as links with BuildKit's list, which comes from xEdit's definitions; a link that neither has keeps its old number.
 - Traversal flags 1 and 2 (XTV2) and the light layer bits (XLLD) of a placed object or cell are read by Mutagen as 0 and as 1. When one of them is the only thing a mod changes in a record, `patch` and `conflict` don't see that change, so they don't list it when a later mod undoes it. Since 0.37.0 `patch` writes both as the mod has them, such an override no longer counts as an ITM, and `clean` keeps it. `gap` calls a changed light layer a WARNING and not an ERROR, because the author may have meant it. All of this was seen with made-up plugins.
+- `conflict` and `patch` still compare some links as stored numbers: an NPC's ONA2, a dialogue line's TROI, an enchantment's ENIT, the first two links of a placed object's volume data (XVL2), the reflection data of a record (REFL, RDIF) and of a particle system, a message's INAM, a topic info's TPIC and a weather's CLDC. When a mod changes such a link to another plugin's record and the number stays the same, they don't see the change, so they don't list it when a later mod undoes it. Their output doesn't say that a place was compared by number. `find --versions` shows it, and `clean` keeps the record. Seen with ONA2, TROI, ENIT, REFL, INAM, TPIC and CLDC on made-up plugins; the others are read in the code.
 - `check` passes some links of an odd type. In a field that takes a group of types, every type in Mutagen's list for the group passes: a static as a recipe's component, or a static, an activator or a container as a container's item. A type the official masters themselves use in a field passes there: a resource as a recipe's required perk, a placed reference as what a recipe makes, an NPC as the actor value of a property, or a static, door, misc item or NPC as a legendary filter's object mod. `data\link-types-seen.txt` lists these types for every field.
 - `check` does not test the type of these links, because Mutagen reads them back as links to any record: the faction, NPC and global of an owner, and the damage type of a magic effect that changes or blocks damage of one type. They count as links "with no type to test".
 - `release` and `triage` read a quest's scripts from the first of a plugin's own archives that holds them. It matters only when two archives of one plugin hold different copies of a script.
@@ -3824,8 +4195,9 @@ Things found and left alone, because they need an unusual file or setup and no w
 - `script-property` can't tell every value's type. A property that asks for a script is judged only when the value's record can be read, so a placed object in a master is left out, and so is an actor that may get scripts from its template. `--verbose` lists each one. A property that only another script reads counts as not used.
 - `edit --drop-master` refuses a plugin when a number that may name a record sits in a field that nobody reads, such as a spell's MDOB, and would change with the master list. It also refuses when such a number names a record of the master, in reflection (REFL) data too. The refusal names the record and the field. Any other number in reflection data that isn't marked as a link stays as it is, and the report counts it.
 - `copy` can't copy from a localized plugin, so not from Starfield.esm. What `copy --as-new` and `--into`, and `edit --compact` and `--renumber`, leave out or refuse is in their sections above.
-- A record with a number that is only by chance the same as one of its links has both renumbered by the edits that renumber, and the proofs don't see it, because they use the same reader. A link that Mutagen doesn't list, to a record that doesn't exist, isn't found when it is the only number in doubt in its record.
+- A plain number that is only by chance the same as a link of its record, one that Mutagen knows as a link, stops the edits that renumber: the run is refused, and the message names the record and the field. Up to 0.38.0 both were renumbered, and the proofs didn't see it. Seen with made-up plugins. A link that Mutagen doesn't list, to a record that doesn't exist, isn't found when it is the only number in doubt in its record.
 - `patch` doesn't renumber the forms a perk's activity text names. Of the installed plugins that could be read only Starfield.esm has such text.
+- `patch` can leave a record out by name when a link in it loses its place in the copy that `patch` writes. The report lists it under "Not built" with the reason. Read in the code, not seen on a real plugin.
 - `patch` is slow where a plugin's numbers move: 23 records from SFBGS050.esm took 138 seconds, and a very large load order can take over half an hour.
 - The `edit` proofs compare messages as a set, so a faulty edit that duplicates an existing message would pass. No case is known.
 - A partial-form DIAL copy would replace the full topic in `lines`, `scenes` and `voice-lines`. None exists in the 152 real plugins checked on 2026-11-27.
@@ -3836,7 +4208,7 @@ Things found and left alone, because they need an unusual file or setup and no w
 - How the game merges the repeated fields of a partial form (flag 0x4000) is not proven. `triage` lays the n-th field of a type in the partial copy over the n-th of that type in the mod's base copy.
 - `patch --pick` on a quest's script data (`VirtualMachineAdapter`) takes the picked plugin's whole script data, as it does for any field. When a partial copy that loads after the picked plugin attaches a script to the quest, the patched quest doesn't have that script, and the report doesn't say so (0.37.1 and 0.38.0 write the same patch). To keep that script, leave the pick out. Seen with made-up plugins only.
 - When `patch` doesn't build a quest whose partial copies set script property values, its report still says to do the quest by hand in xEdit. Then don't copy a plugin's whole script data: it can undo another plugin's change, or make a value that counts as not used by the game a used one. Not seen on a real plugin.
-- Which fields of a partial form the game uses is hardly tested: Traps, ["Partial forms"](#traps-wrong-answers-with-no-error), says which one case was, and what sf-mod-check takes from it. For every other field it takes the partial copy's value, and that is not proven.
+- Which fields of a partial form the game uses is hardly tested: Traps, ["Partial forms"](#traps-wrong-answers-with-no-error), says which one case was, and what sf-mod-check takes from it. For every other field it takes the partial copy's value, and that is not proven. The same goes for a partial cell or topic as a whole: if the game doesn't read such a copy, a merged patch that writes the record in full could switch a change on that the game was ignoring.
 - The `.rar` test uses a zip with a `.rar` name; no real `.rar` file is tested.
 - `release --profile creations` reads the format of `.wem` files in a console archive only. `.bnk` sound banks there are logged, not checked, because which bank formats a console can't play isn't proven.
 - `edit --drop-master` tests a field's unread values together. When one of them sits in bytes Mutagen reads as a number, a second one in the same field that sits in bytes Mutagen skips isn't counted. No real plugin with such a field is known.
@@ -3855,6 +4227,11 @@ Needs the [.NET SDK](https://dotnet.microsoft.com/download) 10 (since 0.34.0; th
 
     dotnet build src -c Release
     dotnet test tests/SfModCheck.Tests -c Release
+
+The whole suite takes long in one process, up to an hour. With Python 3, this runs it in several at once and checks that
+every test ran:
+
+    python -I tests/fast-tests/fast_tests.py
 
 Package versions are fixed by the lock files (`packages.public.lock.json`): Mutagen comes through
 [BuildKit](https://github.com/taosecurity/BuildKit) 0.10.2 from nuget.org (Mutagen 0.55.0). The tool package and the stand-alone exe:

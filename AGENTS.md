@@ -395,8 +395,9 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
         sf-mod-check conflict --plugins sf-mod-check-patch\Plugins-with-patch.txt --extra-data sf-mod-check-patch
         sf-mod-check check sf-mod-check-patch\ConflictPatch.esm
 
-    The second and third commands need the mods in Data. After `patch --vortex-loadorder` or `patch --mo2`, have the user
-    install the patch first, then run `conflict` again with the same options (with Vortex, on a new export).
+    The second and third commands need the mods in Data (they work after `patch --vortex-loadorder` alone). After
+    `patch --vortex-modlist` or `patch --mo2`, have the user install the patch first, then run `conflict` again with the
+    same options (with Vortex, on a new export).
     Without `--only` it patches every conflict in the load order. Read `sf-mod-check-patch\patch-report.md` with the
     user. Since 0.22.0, when one plugin removed entries from a quest stage's log entries or an objective's targets and
     the other plugin changed the same list, the merge is the same as before (no Choice row) and the report adds one
@@ -458,7 +459,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     lines of a changed record, and 300 characters of a value (2,000 in the JSON). `--max 0` (0.37.1) lifts these too, in the text and in
     `--json`. A value with parts of its own that is more than three levels deep in another value (a condition of an added quest stage)
     shows only as its type's name in every run; `find --full` shows it. Without `--max 0` the text says `... and <n> more detail lines (--max 0 lists them all)` and `... (<n> more characters)`, and
-    a changed record in the JSON has `cut_short`. Another number needs `--raw` (exit 2):
+    a changed record in the JSON has `cut_short`. Another number needs `--raw` or `--renamed` (exit 2):
 
         sf-mod-check diff OldCopy\SomeMod.esm SomeMod.esm --all --out diff.txt
 
@@ -499,7 +500,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
         sf-mod-check patch check sf-mod-check-patch\ConflictPatch.esm --plugins sf-mod-check-patch\Plugins-with-patch.txt --extra-data sf-mod-check-patch --json check.json
 
     Use the second form before the patch is installed, and only when the mods are in Data (not for a patch made with
-    `--vortex-loadorder` or `--mo2`). Read the exit code and the last stdout line: exit 0 and
+    `--vortex-modlist` or `--mo2`). Read the exit code and the last stdout line: exit 0 and
     `RESULT: UP TO DATE` (`RESULT: NOT CHECKED (the patch isn't in the load order; nothing was checked)` with exit 2 when the patch isn't active; before 0.29.0 that was exit 0),
     exit 1 and `RESULT: REBUILD (n reasons)` (run the same `patch` command again, or follow the `[moved]` or
     `[duplicate]` advice), exit 2 and `RESULT: CANNOT CHECK (...)` (the message above it names the file and the fix;
@@ -893,12 +894,14 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
 
     `--where "<field> <op> [<value>]"` keeps the records of `--type` whose **winning copy** matches. Operators: `=`
     (equals; a link by EditorID, FormKey or console FormID), `!=` (an empty field counts as not equal), `~` (contains the
-    text), `has` (a flag is set, or a list has the entry) and `exists` (not empty as `find`'s fields block shows it: 0, false and no flag set are empty; no value). The field is a name from
+    text), `has` (a flag is set, or a list has the entry) and `exists` (not empty as `find`'s fields block shows it: 0, false and no flag set are empty; no value). On a flags field `=` and `!=` take all the flags by name in any order, or one plain number; an unknown name is refused (exit 2) with the names (0.38.1). The field is a name from
     `find`'s fields block; a dotted path goes one level down per part, and a list on the way matches when any entry does.
     Several `--where` must all match. A record whose winning copy is deleted is never listed. An unknown field is
     refused (exit 2) with that type's field list: use it to learn the names. Since 0.30.0 that list holds every
     field `find` prints for the type (0.29.0 refused an OMOD's `DataName`, `MaxRank` and `LevelTierScaledOffset`). **Flags with no name** (bits the library doesn't name) print in hex in the fields, for example
-    `Female, Unique, 0x2000010`. `--editorid-match <regex>` keeps records whose EditorID matches a .NET regular
+    `Female, Unique, 0x2000010`. Field, flag and value names are the Mutagen library's, except the ones it has wrong: those
+    have the names of xEdit's definitions since 0.38.1. An old name is refused with the right one. A few old names now stand
+    for another value; the changelog lists them. `--editorid-match <regex>` keeps records whose EditorID matches a .NET regular
     expression (letter case ignored); without `--type` it searches every type. There is no query language. With `--plugin`, only the
     records that plugin holds (new or overridden) are listed. `--max` (default 100; 0 = all). Exit 0 = found, 1 = none, 2 = couldn't run. `--json` has `tool`, `version`, `query` (null here), `type`, `where` (each filter's `field`, `op` and `value`), `editorIdMatch`, `loadOrder`, `matches` (each with `formKey`, `editorId`, `name`, `type`, `winner` and `fields`), `listed`, `total`, `unread` and `result`.
 
@@ -977,7 +980,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
         sf-mod-check commands
         sf-mod-check commands --json
 
-    The first prints one line for each command and `RESULT: LISTED 26 commands (...)`. `--json` prints only one JSON
+    The first prints one line for each command and `RESULT: LISTED 28 commands (...)`. `--json` prints only one JSON
     object in the PMT command list v1 format (`format` `pmt-command-list`, `formatVersion` 1, `tool`, `toolVersion`,
     `commands`, each with `name`, `summary`, `arguments`, `options`, `writes`, `returns` and `exitCodes`; the format:
     https://taosecurity.github.io/starfield-pmt-guide/appendix/command-list.html). Exit 0 listed, 2 bad arguments.
@@ -1099,6 +1102,59 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     matches refuses the whole table. Texts are stored as Windows-1252, or all as UTF-8 with a WARNING. A localized plugin
     is refused both ways. `--export --json` has `export`, `texts`, `records` and `notExported`.
 
+45. Compare two item lists entry by entry (0.38.1):
+
+        sf-mod-check find MyLootSmall --compare MyLootLarge --json
+        sf-mod-check find MyLootSmall --compare MyPatch.esm --json
+        sf-mod-check find MyNpc --compare MyOtherNpc --field Keywords --json
+
+    Both records must be form lists, containers, leveled lists or outfits, in any mix. `--compare <plugin file name>` compares
+    the list in that plugin's copy with the winning one; the plugin must be in the load order (one that is switched off:
+    `find <record> --plugin <path> --compare <the plugin that defines the record>`). `--field` compares any list field, of
+    records of any type; `--field ConditionalEntries` compares the conditions in a form list, each under the record it belongs
+    to. Only the lists are compared, not the records' other fields. It doesn't go with the other views. Exit
+    0 = compared (read `equal`, or RESULT), 1 = one of the two isn't found, 2 = something couldn't be compared (`complete` is
+    false) or an EditorID names several records. JSON: `compare` in the entry of `matches`: `compared`, `complete`, `equal`
+    (another order isn't equal) and `lists`: `problem`, `first` and `second` (`name`, `type`, `plugin`, `listFrom`, `source`,
+    `field`, `entries`, `repeats`), `orderOnly`, `onlyFirst`, `onlySecond`, `changed`, `moved`, `same`, `unsure`, `skipped`,
+    `gone`, `notes`, `notChecked`. RESULT: `LISTS DIFFERENT`, `LISTS IN ANOTHER ORDER`, `LISTS THE SAME`, `LISTS NOT COMPARED`
+    or `LISTS NOT COMPARED IN FULL` (the last two exit 2; `LISTS DIFFERENT` does too when `complete` is false). A list
+    compared with itself says so in RESULT. Every entry is printed unless `--max` is given; `--json` lists them all.
+
+46. Find missing and unused files of a mod (0.38.1), for example before a release. Read only:
+
+        sf-mod-check asset-use MyMod\MyMod.esm
+        sf-mod-check asset-use "<game's Data folder>\MyMod.esm" --mod-folder "C:\Mods\MyMod" --max 0 --json
+
+    It lists the model and voice files the plugin names, with where each one is (loose, in an archive, the game's, or
+    MISSING), then the mod's own voice, mesh and geometry files that nothing found names. Other plugins are asked for a file
+    the plugin doesn't use: its masters, the plugins in the given folders, and the installed plugins that have it as a master.
+    Exit 0 = every file was found and is used, 1 = a file is missing, unused or "not judged", or something couldn't be checked,
+    2 = couldn't run. **Never tell the user that an unused file is safe to delete:** a script can build a path, and a plugin that
+    wasn't asked can use the file. Textures, materials and other sounds aren't looked at. A model named inside a longer block
+    of data isn't listed, and a note counts those. JSON: `named` (`kind`, `path`, `place`, `where`,
+    `noLip`, `users`), `namedTotal`, `missing`, `unused` (`kind`, `path`, `where`, `why`), `unusedTotal`, `modFiles`, `usedByName`,
+    `usedByGameRule`, `usedByOthers`, `replacesFile`, `notJudged`, `alsoAsked`, `lookedIn`, `notChecked`, `notes` and `result`.
+    Last line `RESULT: 3 named files (1 missing); 3 files of the mod with nothing found that names them`.
+
+47. Compare a built plugin with the spec it was built from (0.38.1). Read only:
+
+        sf-mod-check spec-check MyMod\MyMod.esm myspec.json --json
+
+    The spec is JSON (`{ "records": [ { "record": "MyMug", "fields": { "Value": 10 } } ] }`) or a tab-separated table whose
+    first line is `record`, `field`, `expected`. A record is an EditorID or a FormKey, and a field has the name that
+    `find --full` prints. `List[0].Part` or `List[Part=value].Part` picks an entry. A list in the spec is the whole list in its
+    order, `{ "holds": [...] }` asks only for some entries, and `null` means empty. Flags are names in any order. Links are given by
+    EditorID or FormKey, also where the plugin stores a plain number. The README has the full rules. To write a spec, copy the
+    values from the report of a first run: it shows what the plugin holds. That makes the spec say what the plugin has, so check
+    each value against what the user asked for. Exit 0 = every record matches, 1 = a record is different or missing, 2 = an
+    error in the spec, something couldn't be read or compared (`NOT CHECKED`), or it couldn't run. It compares the plugin's own
+    copy, not the winner of a load order. A partial form is compared only for a cell, topic, location, quest or worldspace.
+    JSON: `records` (`record`, `status`, `note`, `formKey`, `editorId`, `type`, `fields` with `field`, `status`, `compare`,
+    `expected`, `actual`, `notInPlugin`, `notInSpec`, `note`), `others`, `matching`, `different`,
+    `missing`, `specErrors`, `recordsNotChecked`, `notChecked`, `notes` and `result`.
+    Last line `RESULT: 4 records in the spec: 2 matching, 1 different, 1 missing; 1 other record in the plugin`.
+
 ## 6. Inputs and outputs
 
 - **Input:** one plugin file per run, plus its masters, found in this order: `--masters-dir` folders (or the plugin's
@@ -1189,7 +1245,9 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   and the JSON. With `--json` and no `--out`, the RESULT line follows the JSON on stdout, so stdout is not pure JSON:
   use `--json --out diff.json` and load the file (stdout then gets only the RESULT line). `--raw --json` (0.37.1) has a shape of its
   own: `mode` (`builds` or `copies`), `complete`, `content_differs`, `problems`, `records` (each with its `changes`), `apart` (what isn't
-  content) and `exit_code`. Without `--raw`, the JSON shape (`schema` 1; a key that doesn't apply is null, not left out):
+  content) and `exit_code`. `--renamed --json` has `mode` `renamed`, `complete`,
+  `differs`, `renames` (each with the names it `matched`), `counts`, `editor_ids`, `records` (each with its `changes` and `old_names`),
+  `only_old`, `only_new`, `guesses`, `problems` and `exit_code`. Without either, the JSON shape (`schema` 1; a key that doesn't apply is null, not left out):
   - Top level: `schema`, `tool`, `old` and `new` (each `path`, `kind` plugin, folder, zip, 7z or rar, `files` (a
     count), `skipped` (a count)), `plugins`, `files`, `archives`, `scripts`, `differences` (true or false),
     `exit_code`.
@@ -1327,8 +1385,10 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   <s> s)` (0.36.0: `<n> records not built (<n> because a partial form holds only part of a field)` when that is why; the
   report's "Not built" row names the plugin and the missing parts, or the plugin whose copy of the record or its parent
   Mutagen can't read (0.36.1: with the fields when only some of that copy can't be read), or a link that can't be
-  renumbered for the patch (`it has a link in a field that can't be renumbered: <field>, <plugin>`; 0.36.1, and a patch
-  made before 0.36.1 can hold wrong links, so tell the user to build it again), or a field that can't be written
+  renumbered for the patch (`it has a link in a field that can't be renumbered: <field>, <plugin> (<reason>)`, or `it has links
+  that can't be renumbered: <plugin>'s copy, written with the patch's masters, doesn't read back with the same links`; until
+  0.38.0 without the parentheses, and also when two plugins had the same number there or the field was merged; a patch made
+  before 0.38.1 can hold wrong links, so tell the user to build it again), or a field that can't be written
   (`field <field> from <plugin> can't be written`; 0.36.1; since 0.37.1 also `field XTV2` for a traversal list with an
   entry that starts with 16 zero bytes, which Mutagen reads only in part), or a value that differs in two of the plugins where Mutagen
   sees no difference (`XTV2 traversal flags: <plugin> and <plugin> have different values, and patch can't tell which one to

@@ -1,10 +1,123 @@
 # Changelog
 
-## 0.38.1 (unreleased)
+## 0.38.1 (2026-12-26)
+
+Fixes for links that `edit`, `copy`, `clean`, `conflict` and `patch` got wrong, two new commands (`asset-use` and `spec-check`), a compare of two item lists and of two builds after a rename, and Vortex load orders.
+
+**Run `edit`, `copy` and `clean` again** when you changed the masters of a plugin with 0.37.0, 0.37.1 or 0.38.0 and the plugin names a record with an ID below 000800 (the first item under Fixed). Use the original plugin.
+
+**Rebuild your merged patches.** A patch made with 0.38.0 or older can miss a mod's change to a snap link or a condition (the third item under Fixed). `patch check` doesn't report this. Run `patch` again with 0.38.1.
+
+**Check the plugins you cleaned.** `clean` in 0.34.0 to 0.38.0 could remove an override that changed something (the fourth item under Fixed; 0.37.1 fixed only a part of this). Compare each cleaned plugin with its original.
+
+### Fixed
+
+- **`edit`, `copy` and `clean` left some links to records below 000800 behind.** When the masters changed, such a link kept its old number and then named another record or none, and the result still said KEPT or CLEANED. It happened with `edit --add-master`, `--drop-master` and `--sort-masters`, with `copy`, and with `clean` when it dropped a master. The links are those that Mutagen gives as plain numbers or bytes, for example the gameplay option of a condition (GetGamePlayOptionCurrentValue), the keyword of a condition that runs on a linked reference, and an object's effect sequence. Only plugins that name records below 000800 are affected, and most of these are light or medium. 0.37.0, 0.37.1 and 0.38.0 were run on made-up plugins, and all three have the fault. **If you used one of these on such a plugin, run it again on the original with 0.38.1.** `check` finds a link that names no record. It can't tell that a link names the wrong one.
+- **`edit`, `copy` and `clean` tell a link by its place, never by its number alone.** A link to an ID below 000800 stayed behind when the same four bytes stood elsewhere in the record. A plain number, such as an object's bounds, was changed when it was the same as a link's. Now the first follows, and the second is refused with the record's name. Links in the block editor's list of surface blocks and in a legendary item's costs follow a new master list too. The proofs of `edit` and `copy` now check a condition's hidden links themselves, so one left at its old number fails.
+- **`conflict` and `patch` missed a change to some links.** Mutagen gives some links as plain numbers, such as a placed object's snap links and a condition's gameplay option. What such a number means depends on the plugin's masters, so two plugins can hold the same number and name two different records. `conflict`, `patch` and `find --versions` called such a link unchanged. `conflict` didn't list the lost change, and `patch` kept the other mod's link and ended `RESULT: OK`. The output of `check`, `clean`, `summary`, `triage` and `release` changes for the same reason. They now compare the records in the places sf-mod-check knows, and `conflict` and `find --versions` name them. The README lists the places where `conflict` and `patch` still compare the number. `patch` finds them in a quest's stages too. This was seen on made-up plugins and on one test plugin made from a real mod's records. All 13 versions that were run have it: 0.15.0, 0.16.1, 0.19.0, 0.25.0, 0.29.0, 0.31.0, 0.33.0, 0.35.1, 0.36.0, 0.36.1, 0.37.0, 0.37.1, and 0.38.0.
+- **`clean` could remove an override that changed something.** The link was one Mutagen gives as a plain number, to a record with an ID below 000800 (light and medium plugins, and some full ones, have those), and the number was the same as the master's although it named another mod's record. `check` called such an override identical too. 0.34.0, 0.35.0, 0.35.1, 0.36.0, 0.36.1, 0.37.0, 0.37.1, and 0.38.0 were run on a made-up plugin, and all removed it. No real plugin with such an override is known.
+- **`patch` could write one mod's condition with another mod's record, or with a record that doesn't exist.** It happened when several mods changed the conditions of the same record and used the same stored numbers for records of their own. The run ended `RESULT: OK`. It also happened with a single link, when the link's plugin wasn't a master of the patch. `patch` now works out which record each link means from the plugin that has it, makes that record's plugin a master of the patch, and writes the number the link has there. The same goes for the pattern that the Creation Kit's notes on a surface block name. Seen on made-up plugins; 0.37.1 was run.
+- **`patch` keeps the rank of an owner.** A container item that belongs to a faction of another plugin and has the rank -1 got another rank in the patch, and an item that two mods both have was in the merged list twice. Other ranks went wrong when a mod's first master wasn't the patch's first, and so did an item count equal to the rank. The run ended `RESULT: OK`. The same happened to an item that belongs to an actor and has no global variable (-1): it got another number and was in the list twice, or the run ended with an error and no patch. A number that isn't a link now stays as the mod has it. Seen on made-up plugins; 0.37.1 was run.
+- **`copy` keeps the -1 beside the owner of a container's item.** It wrote another number there and kept the file. `edit --add-master` ended NOT KEPT for such a plugin and now keeps it. 0.38.0 was run on a made-up plugin.
+- **`check` no longer reports a faction owner's rank as a missing link.** The number behind the owner of an item, in a container or on an NPC, is a rank when the owner is a faction. `check` took it for a link when the faction was another plugin's. It did the same with a number behind an item that has no owner. 0.38.0 was run on made-up plugins.
+- **The same link under other masters is no change any more.** When two plugins had their masters in another order, `conflict` listed a lost change for a snap link or a condition that was the same in both, `patch` copied it, and `find --versions` called it changed. For the same reason `check` and `clean` missed identical overrides, and `summary` listed a link that only got another number.
+- **An identical container with an owner is found.** `check` and `clean` didn't see that a container was identical to its master's when one of its items belongs to a faction or an NPC of another plugin. `conflict` listed its items as lost changes, `patch` merged them, and `find --versions` called the copy changed. `clean` kept such a container and said it could be read only in part. 0.37.0, 0.37.1, and 0.38.0 were run.
+- **`check` gave a false ERROR for such a container in a plugin with a ship from the ship builder.** It said `ERROR [read]` with a `NullReferenceException`, and `conflict` counted a record that wasn't read in full. 0.38.0 was run on a made-up plugin.
+- **`diff` no longer lists a line or the navmesh map as changed because the plugin got another master.** A line's voice file number, the navmesh map's links and other links that Mutagen gives as a number or as bytes were compared by their digits. The digits follow the master list, so a plugin that only gained or lost a master had false changes. They are now compared by the record they name, and a changed one is shown as a link. 0.37.1 was run.
+- **`diff` finds a link that was left behind.** When the masters changed and a link kept its old number, it names another master's record. In a record whose bytes are the same in both versions, `diff` said nothing about it.
+- **`edit --redirect` leaves a plain number alone** that has the same bytes as the link it moves, or refuses the edit. **`edit --remove` sees more of the links to the record it would take out,** so it is refused when that record is still named.
+- **`find` shows an object mod's real `MaxRank`, `LevelTierScaledOffset` and `DataName`.** It printed numbers from inside the class name (84 and 69 for a weapon mod) and an unreadable name, and `--where` and `--fields` used them. On Starfield.esm, 0.38.0 found 2,671 object mods with `--where "MaxRank = 84"`, and there are none.
+- **`find --where "Flags = ..."` takes several flags in any order.** `Flags = Unique, Essential` found nothing, because `find` prints `Essential, Unique`. `Flags != Unique, Essential` is the other side of it: it listed the records that have exactly these two flags and leaves them out now.
+- **The names of a scene's flags, a line's subtitle priority and a lock's flags are corrected.** From 0x8 up, the scene flags had the names of Fallout 4's bits (0x10, which is Player Dialogue, was shown as `Interruptable`). Every subtitle priority was named one too low (a stored 3, Force, was shown as `High`, and 0, Low, as `0`). A lock's `LeveledLock` stood on 0x1 where it is 0x4. The names now follow xEdit's public definitions, and for two scene flags the Creation Kit wiki's labels: 0x2 is `StopQuestWhenSceneEnds` (the old `StopOnQuestEnd` read the other way round) and 0x4 is `TopLevelTopicsOnEnd` (was `ShowAllText`). New are `PlayerDialogue`, `Greeting`, `TopLevel` and `AllowOrDisableDialogueCamera` (0x400; xEdit's name doesn't say which of the two it does). Bits without a name show as a number.
+- **54 more values and fields have the right names.** sf-mod-check reads plugins with the Mutagen library, which has some names of Fallout 4 or on the wrong number. The numbers were always read, compared and written right. Only the names that the tool printed, and took in `--where` and `--fields`, were wrong. The new names follow xEdit's public definitions, and a race's slots the names that the races give them. They were checked by counting the records of Starfield.esm, except three light flags (0x10, 0x20 and 0x100), which follow from the flags around them. Where no name could be proven, the plain number shows.
+  - **Sound level** (doors, weapons, projectiles, magic effects, explosions, impacts, acoustic spaces): 0 is `None`, 1 `Silent`, 2 `Quiet`, 3 `Normal`, 4 `Loud`, 5 `VeryLoud`. They were `Loud`, `Normal`, `Silent`, `VeryLoud`, `Quiet` and a number. An acoustic space's `DisableFlags` is a number now, because it isn't a sound level.
+  - **A light's flags** from `OffByDefault` to `ExternallyControlled` were each one bit too high. `All` in a light's `Layer` is 15, as nearly every light has it.
+  - **A race's body slots** (`BipedObjects`, `ShieldBipedObject`, `BeardBipedObject`, `BodyBipedObject`) have Starfield's names, such as `Beard` for 17 and `Chronomark` for 22, in place of Fallout 4's. Slots 1, 2, 4 to 12, 21, 28, 30 and 31 show as a number, because the game's races don't agree on a name for them or have none.
+  - **First-person slots of armor:** bit 63 is `FaceLights` and bit 59 `SSMorphBeard`.
+  - **Other values:** a model's flag 0x2 is `SupportModelOnlySwap` (was `HasFirstPersonModel`). A package's flag 0x20000000 is `WeaponDrawnReady`. A faction's 0x30000 shows as `IgnorePiracy, IgnoreSmuggling`. The footprint size 5 is `None`. A location alias's flag 0x800000 shows as a number (was `IsCompanion`, which is right for reference aliases only).
+  - **Fields:** a cell's `Lighting` has `GravityScale` (was `DirectionalFade`). A placed light's `Lighting` has `InnerFOV` (was `NearClip`). A projectile has `UpperFlags`, a number (was `Type`, with names of types such as `Beam`). A quest has `StoryManagerConditions` (was `UnusedConditions`). A location's enable point references have `Ref` and `EnableParent` (were `Actor` and `Ref`). An object template of a weapon, armor or NPC has `ParentCombinationIndex` (was `AddonIndex`). A navmesh's geometry has `GridSquareSize` (was `GridMaxDistance`). A light's own `NearClip`, a lighting template's `DirectionalFade` and other records' `Type` and `AddonIndex` are right and stay.
+
+### Example
+
+Each block is part of the real output of a run. The options that say where the plugins are left out.
+
+`asset-use MyMod.esm`, on a made-up plugin:
+
+    MISSING meshes\mymod\lamp.nif; MyLamp [MISC:000806:MyMod.esm]
+    meshes\mymod\crate_old.nif [MyMod - Main.ba2]: no record, mesh, material, data file or script of the mod names it
+    RESULT: 3 named files (1 missing); 3 files of the mod with nothing found that names them
+
+The same command on our own Astroneer Reloaded 1.3.4:
+
+    RESULT: 112 named files (0 missing); 0 files of the mod with nothing found that names them
+
+`spec-check MyMod.esm myspec.json`, on a made-up plugin:
+
+    DIFFERENT: MISC MyMug [000801:MyMod.esm]
+      Value:
+        spec:   10
+        plugin: 12
+      3 other fields match
+    RESULT: 4 records in the spec: 2 matching, 1 different, 1 missing; 1 other record in the plugin
+
+`find COM_Crew_GiveItemList_Assassination --compare COM_Crew_GiveItemList_Theft --plugin AstridCrew.esm`, on our own Astrid Reloaded 1.0.0:
+
+    only in the first list (1):
+      entry 1: LVLI LL_Credits_Large_And_Change [27926B:Starfield.esm], Level 1, Count 1
+    only in the second list (1):
+      entry 1: LVLI LL_Credits_Small_And_Change [279269:Starfield.esm], Level 1, Count 1
+
+`diff OldMod.esm MyMod.esm --renamed --map Old_=My_`, on two made-up builds:
+
+    records that differ (1):
+      MISC 000801:MyMod.esm My_Widget
+        Value: 77 -> 79
+    RESULT: DIFFERENCES (2 records compared: 0 the same, 1 with only expected renames, 1 changed; 1 only in the old build; 1 only in the new build)
+
+`conflict --vortex-loadorder loadorder.json --vortex-modlist modlist.json --vortex-staging mods --data Data`, on a made-up set (the folder is shortened to `mods`):
+
+    plugins: 4 listed, 0 disabled; read from: staging 2, Data 1, not found 1
+    mod folders searched: 3 in mods; files two mods share: 1 differ, 0 are the same
+    not found or left out (1):
+      chairs.esm: it isn't in Data or in an enabled mod's folder (the export names mod Chairs-1)
+    conflicts not settled (1):
+      meshes\lamp.nif: Lamps-1, LampsRetexture-1 (nothing says which wins)
+
+`find 000840:Lib.esm --versions`, on made-up plugins, with a changed snap link that has the same number in both plugins:
+
+    2. First.esm: built on Lib.esm, 1 change
+         SnapLinks[0]: changed: 000841:Lib.esm (nodes 3 to 4) -> 000841:Other.esm (nodes 3 to 4)
 
 ### Added
 
+- **Find missing and unused files.** The new command `asset-use` lists the model files that a plugin's records name in a field of their own and the voice files of the lines it adds, with where each one is (loose, which archive, the game's, or missing). Then it lists the voice, mesh and geometry files of the mod that nothing found names. A model named inside a longer block of data, such as an effect sequence, isn't listed or looked for, and a note counts those.
+- **Compare a built plugin with a spec.** Give the new command `spec-check` a file that names records, fields and the values they should have. It says which records match, which differ and how, and which are missing, and it counts the plugin's records that the spec doesn't name. A spec is JSON or a tab-separated table.
+- **Compare two item lists entry by entry.** When both records are form lists, containers, leveled lists or outfits, `find <record> --compare <record>` lists the entries only one of them has, the entries both have with another count, level, chance or condition, and the entries that moved, all by name. Only the lists are compared, not the records' other fields. Give a plugin's file name instead of the second record to compare that plugin's copy of the list with the winning one. `--field Keywords` compares another list field, of records of any type.
 - **Compare two builds after a rename.** `diff` with `--renamed` matches the records by FormID, whatever the plugin is called now, and lists every changed EditorID. Tell it the names you changed with `--map` (a plugin, an EditorID prefix, a script namespace or any text), and those renames are no longer differences, also inside script properties and conditions. What is left is the real change, plus any old name you missed. Records with the same content under another FormID and name are suggested as pairs, as guesses to check.
+- **Read a Vortex load order before you deploy.** `--vortex-loadorder` reads a Vortex load order export in place of a Plugins.txt. With `--vortex-modlist`, the mod list of the same export, each plugin is read from its mod's staging folder, so mods you haven't deployed yet are checked too. `--vortex-staging` names that folder when it isn't found, and needs the modlist. `conflict`, `patch`, `find`, `cell`, `lines`, `scenes`, `overrides` and `ba2 find` take them.
+  - When two enabled mods hold different copies of a file and nothing says which wins, no winner is named. `ba2 find` marks the file "not settled". When the file is a plugin, `conflict`, `patch`, `find`, `cell`, `lines`, `scenes` and `overrides` stop with exit 2, because that plugin could hold the winner of any record. Set a rule for the two mods in Vortex, deploy and export again, or give the folder of the copy you want with `--extra-data`.
+
+### Changed
+
+- **`diff` takes longer when the masters or the plugin's type changed,** because it looks up each link: 12 to 30 seconds for a big mod, measured on a busy PC. A line on stderr says when that starts (not with `--quiet`).
+- **`check` reports more links that name no record.** It gives an ERROR for a condition's gameplay option, equip type or linked-reference keyword that doesn't exist, and the same for a few other links that Mutagen gives as numbers or bytes. So a plugin that was OK in 0.38.0 can now FAIL with exit code 1. `release` and `triage` run the rule too.
+- **`edit` can refuse a plugin that 0.38.0 kept.** It is refused when a number below 000800 may be a link and would have to change, and when a plain number is the same as a link's and would change with it. On the other hand many numbers in quests, weathers and buildings that only look like links no longer stop it.
+- **`edit` is faster on plugins whose cells have many traversals.** With `--add-master` on an official Creation of 11 MB it took about 40 seconds in place of 7 minutes or more.
+- **`patch` leaves out fewer records.** It no longer leaves out a record because two mods have the same number in a field, or because the field is merged from several mods. It writes such a record with the right links. It leaves a record out only when a value it takes has a number that may be a link and it can't tell, and the report then says so behind the plugin's name.
+- **The snap links of a placed object are one value for `patch`.** When two mods changed them, `patch` merged the two lists, and the run could end with an error and no patch. Now the last mod's links stay, the report lists the choice, and `--pick` takes the other mod's.
+- **`conflict` stops when it read none of your mods.** When none of the load order's mods was read, and at least one isn't in the folders searched, `conflict` now ends `RESULT: CANNOT CHECK (none of the load order's 2 mods was read)` with exit 2 and writes no report. Before, it said `RESULT: OK` with 0 mods and a count of load-order problems, exit 0. This applies to every way of giving a load order.
+- **`patch` and `patch check` do the same.** `patch` now ends `RESULT: CANNOT BUILD` with the same reason and exit 2. Before, it said `RESULT: OK, nothing to patch`, exit 0. `patch check` now ends `RESULT: CANNOT CHECK`, exit 2. Before, it said `RESULT: REBUILD`, exit 1, because it took every mod it didn't find for removed.
+- **`patch` counts load-order problems in its RESULT line,** such as a listed mod that wasn't found, and lists them in `patch-report.md`. Before, they were only counted on stderr and named in the log.
+- **`--plugins` refuses a Vortex export,** exit 2. Before, `conflict --plugins loadorder.json` read it as a load order with no active mods and said `RESULT: OK`.
+- **`find --where` refuses a flag name that the field doesn't have.** After `=` and `!=`, a name that isn't one of the field's flags, a number beside a name, and a comma with nothing before or behind it now end with exit 2, with the bad item in the message and the names to choose from. Before, `=` said NOT FOUND and `!=` listed everything. One plain number, and the rest that `find` prints as `0x...`, still work.
+- **Check your saved commands and scripts for old names.** An old name that isn't used any more is refused with exit 2, and the message gives the right one, for example for `StopOnQuestEnd`, `ShowAllText`, `DisableDialogueCamera` and `RepeatConditionsWhileTrue` of a scene. For the last one, sf-mod-check has no proven scene flag of that name. A program that reads the `--json` output or the reports sees the new names too, also as the names of fields. These old names are also the right name of another value, so they are still taken and now find other records:
+  - Sound level `Silent`, `Quiet`, `Normal`, `Loud` and `VeryLoud`. For the records you found before, write `Quiet` for `Silent`, `Loud` for `Quiet`, `Silent` for `Normal`, `None` for `Loud`, and `Normal` for `VeryLoud`.
+  - Subtitle priority `Low`, `Normal`, `High` and `Force`, the lock flag `LeveledLock`, and the scene flags `Interruptable`, `PreventPlayerExitDialogue` and `NoFollowerIdleChatter`.
+  - Light flags `OffByDefault`, `DisableSpecular`, `DisableDistanceAttenuation`, `IsDirectSpotlight`, `UsePbrValue`, `FocusSpotlightBeam` and `ExternallyControlled`, and the light layer `All`.
+  - Race slots `Eyes` (now 16, was 17) and `Beard` (now 17, was 18), first-person slots `FaceLights` and `SSMorphBeard`, and the footprint size `None`.
+  - `AddedEnablePointReferences.Ref` and `MasterEnablePointReferences.Ref` of a location. They are the reference itself now and were its enable parent, which is `EnableParent` now.
+  - `Aliases.Flags has IsCompanion`, which leaves out location aliases now.
+  - A `--pick` of `patch` with one of the seven old field names isn't used, and its WARNING gives the new name.
 
 ## 0.38.0 (2026-12-26)
 
