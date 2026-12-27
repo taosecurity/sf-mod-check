@@ -513,8 +513,8 @@ Plugins.txt doesn't list is read as the last plugin.
   game doesn't load it by itself. A file that is only in such an archive isn't listed as missing. `release` warns
   about such a name.
 - **Mods that weren't compared in full.** Another active mod that wasn't loaded, or was read only in part, is named in
-  the reports under "Mods not compared with it in full". The `RESULT` line then ends with a count, such as
-  `, 1 other active mod not compared with it in full (named in the report)`.
+  the reports under "Mods not compared with it in full". The `RESULT` line then has a count before the
+  report's path, such as `, 1 other active mod not compared with it in full (named in the report)`.
 - **When none is found.** A load order none of whose mods was found ends `CANNOT CHECK`, with `--candidate` too.
 - **In `conflicts.json`.** A `candidate` object holds the `name` of the archive or folder, its `plugins` and
   `notCompared` (each with `plugin` and `why`).
@@ -2938,8 +2938,8 @@ too.
 [`find --where`](#list-records-by-field-find---where). Then say what to change.
 
 - **Set a value.** `--set "Weight=2.5"` gives a field a new value. It can be a number, a text, or a link to a record
-  (`--set "Race=MyMod_Race"`). A dot names a part of a field (`Weight.Thin`). Spaces around the `=` are fine, so
-  `Name = Big cup` sets "Big cup".
+  (`--set "Race=MyMod_Race"`). A dot names a part of a field (`Weight.Thin`). You can put one
+  space on each side of the `=`: `Name = Big cup` sets "Big cup". Any other space after the `=` becomes part of a text.
 - **Change a list.** `--add-to "Keywords=MyMod_Keyword"` puts a record at the end of a list, and `--remove-from` takes
   one out. The lists are `Keywords`, `AttachParentSlots`, `ForcedLocations`, the `Items` of a form list or an outfit,
   an armor addon's `AdditionalRaces`, an NPC's `HeadParts` and `Packages`, and the `ActorEffect` of an NPC or race.

@@ -1187,8 +1187,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     count the whole load order. `conflict` counts an archive such as `MyMod - Sounds.ba2` as loaded, but the game
     doesn't load it by itself, so a file only in it isn't listed as missing. `conflicts.json` gets `candidate`
     (`name`, `plugins`, `notCompared` with `plugin` and `why`). Another active mod that wasn't loaded or was read only
-    in part is named under "Mods not compared with it in full", and the RESULT line ends with a count of them; tell the
-    user. A load order none of whose mods was found ends CANNOT CHECK. The exit codes are those of `conflict`.
+    in part is named under "Mods not compared with it in full", and the RESULT line has a count of them before
+    the report's path (none when there are none); tell the user. A load order none of whose mods was found ends CANNOT CHECK. The exit codes are those of `conflict`.
 
 50. Run a file of edit and copy commands (0.39.0), so the same plugins can be made again:
 
