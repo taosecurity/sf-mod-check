@@ -273,7 +273,7 @@ public class ExeTests
         var check = CheckCli.Spec.Options.Select(o => o.Name).ToHashSet();   // 0.36.0: from the option table
         Assert.Equal(new[] { "--data", "--editorid-exceptions", "--editorid-prefix", "--ini", "--language", "--log", "--masters-dir", "--max", "--no-assets", "--no-hints", "--quiet", "--verbose" }, check.Order());   // --editorid-*: 0.31.0
         var conflict = ConflictCommand.Spec.Options.Select(o => o.Name).ToHashSet();
-        Assert.Equal(new[] { "--data", "--extra-data", "--ini", "--language", "--log", "--max-memory", "--mo2", "--no-assets", "--no-priorities", "--out", "--plugins", "--profile", "--quiet", "--verbose", "--vortex-loadorder", "--vortex-modlist", "--vortex-staging" }, conflict.Order());
+        Assert.Equal(new[] { "--candidate", "--data", "--extra-data", "--ini", "--language", "--log", "--max-memory", "--mo2", "--no-assets", "--no-priorities", "--out", "--plugins", "--profile", "--quiet", "--verbose", "--vortex-loadorder", "--vortex-modlist", "--vortex-staging" }, conflict.Order());
         var (_, usage) = Run("check");
         var (_, conflictUsage) = Run("conflict", "--help");
         foreach (var file in new[] { "README.md", "AGENTS.md" })
