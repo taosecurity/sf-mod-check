@@ -3046,7 +3046,8 @@ The edit works on the raw bytes, so records it doesn't touch stay byte for byte 
 
 The new file has its own name. The game finds a plugin's archives (`MyMod - Main.ba2`) and other plugins find their
 masters by the plugin's file name, so before you test or ship the new file, keep a copy of the original and give the
-new file the original's name. Since 0.29.0 a `WARNING:` line says so when the plugin is localized or has
+new file the original's name. A plugin made with `--as-overrides` is a patch: keep its own name, and load it after the
+original. Since 0.29.0 a `WARNING:` line says so when the plugin is localized or has
 `MyMod - *.ba2` archives beside it. It doesn't change the exit code.
 
 Exit codes: 0 the new file was kept (or a preview was made), 1 a proof failed (nothing kept), 2 refused or couldn't
@@ -4008,13 +4009,13 @@ Each finding names its check in brackets.
     On a plugin with such a record, `check`, `release`, `triage`, `find`, `cell`, `lines`, `scenes`, `text`,
     `voice-lines`, `diff`, `gap`, `flags`, `summary`, `overrides`, `forbidden-text` and `conflict` run. `diff --raw`
     compares such a record without mapping its links, and says so. `edit --rename-editorids`, `--set-text`,
-    `--import-text`, `--fix-lists`, `--set-light`, `--persistent`, `--remove`, `--set`, `--add-to` and `--remove-from` write it with every component byte for
-    byte. `edit --redirect` does too, but it leaves a link in such a record at the old record, with a WARNING that names
+    `--import-text`, `--fix-lists`, `--set-light`, `--persistent`, `--remove`, and, without `--as-overrides`, `--set`,
+    `--add-to` and `--remove-from` write it with every component byte for byte. `edit --redirect` does too, but it leaves a link in such a record at the old record, with a WARNING that names
     it, and stops when no other link would change. `clean` cleans the rest, leaves such a record that is an ITM, keeps
     every master, and says so. When the master's version of a placed reference that the mod deleted has such a
     component, the diff proof fails and `clean` writes nothing for that plugin.
-    These still stop with nothing written: `copy` (of any record of such a plugin, or into it), `edit --restore-names`
-    and `--drop-master`, and `edit --renumber`, `--compact`, `--add-master` and `--sort-masters` when they would change
+    These still stop with nothing written: `copy` (of any record of such a plugin, or into it), `edit --as-overrides`
+    when it takes such a record (its `--preview` doesn't say so), `edit --restore-names` and `--drop-master`, and `edit --renumber`, `--compact`, `--add-master` and `--sort-masters` when they would change
     a link in such a record. `patch` doesn't build such a record when an override has the component
     (`fields BFCB, BFCE from <plugin> can't be written`).
 - **links**: every link points to a record that exists in the plugin or its masters, of a type that field can hold.
@@ -4402,7 +4403,7 @@ Things found and left alone, because they need an unusual file or setup and no w
 - `edit --drop-master` refuses a plugin when a number that may name a record sits in a field that nobody reads, such as a spell's MDOB, and would change with the master list. It also refuses when such a number names a record of the master, in reflection (REFL) data too. The refusal names the record and the field. Any other number in reflection data that isn't marked as a link stays as it is, and the report counts it.
 - `copy` and `edit --as-overrides` take only the English texts of a localized plugin, such as Starfield.esm. What `copy --as-new` and `--into`, and `edit --compact` and `--renumber`, leave out or refuse is in their sections above.
 - `edit --as-overrides` refuses 85 spacesuits and packs of Starfield.esm, because the English string tables don't have the name of their object template. Choose the other records with `--where`, for example `--where "EditorID ~ Clothes"`.
-- On Linux, `edit --as-overrides` and `copy` need the variable `LocalAppData` set to any folder when the source's string tables are in an archive, as Starfield.esm's are. Without it the run ends with `CANNOT EDIT` and names the variable.
+- On Linux, `edit --as-overrides` and `copy` need the variable `LocalAppData` set to any folder when the source's string tables are in an archive, as Starfield.esm's are. Without it the run ends with `CANNOT EDIT` (`copy`: `CANNOT COPY`) and names the variable.
 - `edit --set` can't set a few links and numbers. `SnapBehavior` is refused for furniture, containers and movable statics, `ReflectionParent` for image spaces, and a few numbers that are stored in another form, such as angles and some percentages. The refusal names the field.
 - No `--where` filter says that a list lacks an entry. `--add-to` leaves a record that has the entry as it is, and a new entry always goes to the end of the list.
 - A plain number that is only by chance the same as a link of its record, one that Mutagen knows as a link, stops the edits that renumber: the run is refused, and the message names the record and the field. Up to 0.38.0 both were renumbered, and the proofs didn't see it. Seen with made-up plugins. A link that Mutagen doesn't list, to a record that doesn't exist, isn't found when it is the only number in doubt in its record.

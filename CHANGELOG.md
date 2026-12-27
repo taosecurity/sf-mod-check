@@ -30,7 +30,7 @@ You can now change many records at once, check one mod against your load order b
 
 ### Fixed
 
-- **A lock's level and flags show right.** 9 locks of Starfield.esm showed a level such as 6225177, and a level of 25 now shows as `Novice25`. 28 locks of sfta02.esm showed flags 16385 and now show 1 (`0x1` in the list of `find --where`). This affects `find`, `diff`, `conflict` and `spec-check`.
+- **A lock's level and flags show right.** 9 placed locks of Starfield.esm, and locks in its terminal menus, showed a wrong level such as 6225177, and a level of 25 now shows as `Novice25`. 28 locks of sfta02.esm showed flags 16385 and now show 1 (`0x1` in the list of `find --where`). This affects `find`, `diff`, `conflict` and `spec-check`.
 - **`triage` reports console commands only for calls that run one.** It goes by the function's name, so a mod's own function named `ExecuteCommand` is reported too. Before, any function with "Console" in its name counted.
 
 ## 0.38.1 (2026-12-26)

@@ -781,7 +781,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     is localized (its `Strings\<name>_<language>.STRINGS` files) or has `<name> - *.ba2` archives beside it, because
     the game finds both by the plugin's name. A run takes seconds to about 20 seconds. Tell the user the
     original is unchanged and the new file is theirs to test, under the original's name (keep a copy of the original):
-    the game finds the plugin's archives, and other plugins find their masters, by file name. After `--set-light`, a
+    the game finds the plugin's archives, and other plugins find their masters, by file name. A plugin made with
+    `--as-overrides` is a patch: it keeps its own name and loads after the original. After `--set-light`, a
     plugin that has this one as a master must be re-saved against the light copy, since Starfield stores links to
     light masters differently.
 
@@ -838,13 +839,14 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     shows: a `not read:` line, in `--json` `componentsNotRead` [{`component`, `plugins`}]. `conflict` doesn't compare
     it: "Tool limits hit" names it when a later mod doesn't have it as an earlier mod does. `text --export` names the
     text fields in it (`notExported`), and `find --stage-checks` lists it as not checked. On such a plugin `copy`,
-    `edit --restore-names` and `--drop-master` stop with nothing written, as do `edit --renumber`, `--compact`,
+    `edit --restore-names` and `--drop-master` stop with nothing written, as do `edit --as-overrides` when it takes such
+    a record (its `--preview` doesn't say so), `edit --renumber`, `--compact`,
     `--add-master` and `--sort-masters` when they would change a link in such a record. `edit --redirect` leaves a
     link in such a record at the old record, with a WARNING that names it (read the warnings before you call a
     redirect complete), and stops when no other link would change. `diff --raw` compares such a record without
     mapping its links, and says so. `clean` keeps every master of such a plugin, and `patch` doesn't build such a
-    record when an override has the component. Don't work around it by removing the component. Since 0.39.0 `edit --set`, `--add-to` and `--remove-from` write such a
-    record with every component byte for byte.
+    record when an override has the component. Don't work around it by removing the component. Since 0.39.0 `edit --set`,
+    `--add-to` and `--remove-from`, without `--as-overrides`, write such a record with every component byte for byte.
 
 27. Give a downloaded mod to a command without unpacking it (0.26.0). `find`, `conflict`, `lines`, `scenes`,
     `overrides` and `summary` take a `.zip`, `.7z` or `.rar` in `--plugin` and `--extra-data`:
