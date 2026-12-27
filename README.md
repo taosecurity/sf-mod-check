@@ -4015,7 +4015,7 @@ Each finding names its check in brackets.
     every master, and says so. When the master's version of a placed reference that the mod deleted has such a
     component, the diff proof fails and `clean` writes nothing for that plugin.
     These still stop with nothing written: `copy` (of any record of such a plugin, or into it), `edit --as-overrides`
-    when it takes such a record (its `--preview` doesn't say so), `edit --restore-names` and `--drop-master`, and `edit --renumber`, `--compact`, `--add-master` and `--sort-masters` when they would change
+    (of any record of such a plugin; its `--preview` doesn't say so), `edit --restore-names` and `--drop-master`, and `edit --renumber`, `--compact`, `--add-master` and `--sort-masters` when they would change
     a link in such a record. `patch` doesn't build such a record when an override has the component
     (`fields BFCB, BFCE from <plugin> can't be written`).
 - **links**: every link points to a record that exists in the plugin or its masters, of a type that field can hold.
