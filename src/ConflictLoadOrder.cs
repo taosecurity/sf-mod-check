@@ -123,14 +123,21 @@ public class LoadOrderSetup
 
     // 0.36.0: records Mutagen can't read, or can't read in full, are no fault of the load order, so they are listed and
     // counted apart from it. One text per plugin; RecordsNotRead counts the records.
-    readonly List<string> notRead = new();
-    public IReadOnlyList<string> NotRead => notRead;
-    public int RecordsNotRead { get; private set; }
+    readonly List<(string Text, int Records)> notRead = new();
+    public IReadOnlyList<string> NotRead => notRead.Select(n => n.Text).ToList();
+    public int RecordsNotRead => notRead.Sum(n => n.Records);
 
     public void AddNotRead(string text, int records)
     {
-        notRead.Add(SafeText.OneLine(text));
-        RecordsNotRead += records;
+        notRead.Add((SafeText.OneLine(text), records));
+    }
+
+    /// <summary>conflict --candidate (0.39.0): leaves in the problems and unread records that are about these plugins, so
+    /// the reports and the RESULT line count the same ones.</summary>
+    public void KeepOnly(Func<string, bool> about)
+    {
+        problems.RemoveAll(p => !about(p));
+        notRead.RemoveAll(n => !about(n.Text));
     }
 
     /// <summary>The plugins the game may load that aren't in Plugins, because they (or a master) can't be read or a master
@@ -145,7 +152,7 @@ public class LoadOrderSetup
 
     /// <summary>Every problem and unread record as one line, each with what it is.</summary>
     public IEnumerable<string> ProblemLines =>
-        problems.Select(p => $"load-order problem: {p}").Concat(notRead.Select(p => $"records not read in full: {p}"));
+        problems.Select(p => $"load-order problem: {p}").Concat(NotRead.Select(p => $"records not read in full: {p}"));
 
     public void LogProblems() { foreach (var l in ProblemLines) Log.Write(l); }
 

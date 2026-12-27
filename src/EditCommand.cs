@@ -23,6 +23,10 @@ public sealed class EditOutcome
     public required EditResult Edit { get; init; }
     public List<ProofResult> Proof { get; } = [];
     public bool Kept { get; set; }
+    /// <summary>--preview: Edit says what would change, and nothing was written or proved.</summary>
+    public bool Preview { get; init; }
+    /// <summary>--as-overrides: how many records the new file holds, its masters, and from a localized plugin how many of that one's texts (null for any other plugin).</summary>
+    public (int Records, IReadOnlyList<string> Masters, int? Texts)? Overrides { get; init; }
     /// <summary>0.29.0: what the new file's name loses (the input's string tables or archives), one line each; empty
     /// when --out keeps the input's name or the plugin has neither.</summary>
     public List<string> Warnings { get; init; } = [];
@@ -94,15 +98,15 @@ public sealed class DiffAllowance
     /// <summary>What the messages call a change ("edit" or "fix"), as in "no edit touches it".</summary>
     public string Word { get; init; } = "edit";
 
-    /// <summary>edit's rules: --set-light, --drop-master, the --set-text targets, the new EditorIDs, the records of --remove, the new master list, the new IDs, the links of --redirect, the lists of --fix-lists and the references of --persistent.</summary>
+    /// <summary>edit's rules: --set-light, --drop-master, the --set-text targets, the new EditorIDs, the records of --remove, the new master list, the new IDs, the links of --redirect, the lists of --fix-lists, the references of --persistent and the records of --set, --add-to and --remove-from.</summary>
     public static DiffAllowance ForEdit(EditPlan plan, EditResult result, Func<string, Style?> masterStyle)
     {
         var a = new DiffAllowance { SetLight = plan.SetLight, Texts = result.Texts, HeaderCounts = result.Removal != null || result.Masters?.NewNextId != null || result.Persistent != null, NewIds = result.Masters?.NewIds, NextId = result.Masters?.NewNextId, InteriorsRemoved = result.Removal?.TakesInteriors == true,
-            NumbersMoved = result.Masters?.Moves == true, MasterOrder = result.Masters?.NewMasters, ReproveChanged = result.Redirect is { } redirect ? (_, file, _) => redirect.Problem(file, result.Texts) : result.Lists is { } lists ? (_, file, _) => lists.Problem(file, result.Texts, masterStyle) : result.Masters == null && result.Persistent == null ? null : (_, _, _) => null };   // Diff in EditProof.Run looks at those two again
+            NumbersMoved = result.Masters?.Moves == true, MasterOrder = result.Masters?.NewMasters, ReproveChanged = result.Redirect is { } redirect ? (_, file, _) => redirect.Problem(file, result.Texts) : result.Lists is { } lists ? (_, file, _) => lists.Problem(file, result.Texts, masterStyle) : result.Bulk is { } bulk ? (_, file, _) => bulk.Problem(file) : result.Masters == null && result.Persistent == null ? null : (_, _, _) => null };   // Diff in EditProof.Run looks at those two again
         foreach (var r in result.Removal?.Removed ?? []) a.Removed[result.Removal!.DiffKey(r.Rec)] = RecordRemoval.Option;
         if (plan.DropMaster != null) a.MastersRemoved.Add(plan.DropMaster);
         a.HiddenLinks.UnionWith(result.HiddenLinks);
-        return result.Masters?.Allow(a) ?? result.Redirect?.Allow(a) ?? result.Lists?.Allow(a) ?? result.Persistent?.Allow(a) ?? a;
+        return result.Masters?.Allow(a) ?? result.Redirect?.Allow(a) ?? result.Lists?.Allow(a) ?? result.Persistent?.Allow(a) ?? result.Bulk?.Allow(a) ?? a;
     }
 }
 
@@ -205,7 +209,8 @@ public static class EditProof
     public static EditOutcome Run(string input, string? outPath, EditPlan plan, string dataDir, IReadOnlyList<string> mastersDirs, bool dataIsOwnFolder = false)
     {
         var inFull = CheckInput(input);
-        var outFull = CheckOut(outPath, inFull);
+        var (preview, overrides) = (plan.Bulk?.Preview == true, plan.Bulk?.Overrides == true);
+        var outFull = preview && outPath == null ? "" : CheckOut(outPath, inFull);
         var name = Path.GetFileName(inFull);
         var outName = Path.GetFileName(outFull);
         // 0.33.0: an input in the Data folder is read from the mirror's copy, and masters come from the copy (the
@@ -213,7 +218,7 @@ public static class EditProof
         var pluginDir = dataIsOwnFolder ? dataDir : DataFolder.Plugins(dataDir);
         var readFrom = dataIsOwnFolder ? inFull : DataFolder.CopyPath(inFull, dataDir);
         DataFolder.RefuseOldCopy(readFrom, "edit");
-        CheckOutName(readFrom, outName, plan);
+        if (outFull != "" && !overrides) CheckOutName(readFrom, outName, plan);   // copy has its own check for a plugin of overrides
         var dirs = MasterDirs(readFrom, mastersDirs, pluginDir);
         var find = MasterFinder(dirs);
         var bytes = File.ReadAllBytes(readFrom);
@@ -223,7 +228,10 @@ public static class EditProof
         var found = plan.FixLists ? CheckRun(readFrom, dataDir, masterOnly, dataIsOwnFolder) : null;
         if (found?.CannotCheckLinks == true)
             throw new EditRefusedException($"{SafeText.OneLine(name)}'s links can't be checked, so its broken list entries aren't known: {found.Findings.Last(f => f.Severity == "ERROR").Text}.", "Give the folder that holds its masters with --masters-dir, or --data for the game's Data folder.");
-        var result = PluginEdit.Apply(bytes, name, StyleOf, plan, readFrom, find, dirs, found?.BrokenLinks);
+        // --set-light is for the new file: with --as-overrides that is the plugin of overrides
+        var result = PluginEdit.Apply(bytes, name, StyleOf, overrides ? new() { Bulk = plan.Bulk } : plan, readFrom, find, dirs, found?.BrokenLinks);
+        if (preview) return new() { Input = inFull, Out = outFull, Edit = result, Preview = true };
+        if (overrides) return AsOverrides(inFull, outFull, plan, result, dataDir, [.. mastersDirs, Path.GetDirectoryName(readFrom)!], dataIsOwnFolder);
 
         // the input's side of gap and check first: if they can't run, nothing is written
         GapCheck.Result gapIn;
@@ -261,8 +269,8 @@ public static class EditProof
                 try { return Diff(asInput); }
                 finally { PluginEdit.DeleteTemp(asInput); }
             }));
-            outcome.Proof.Add(Guard("gap", () => GapProof(gapIn, tmp, dirs, name, outName, result.Remap, result.Lists is { } lists ? w => lists.Intended(w, gapIn.Warnings) : null, newNames: result.NewNames, compareWith: result.Masters?.Masters)));
-            outcome.Proof.Add(Guard("check", () => CheckProof(checkIn, tmp, dataDir, dataIsOwnFolder, masterOnly, name, outName, result.Remap, newNames: result.NewNames)));
+            outcome.Proof.Add(Guard("gap", () => GapProof(() => gapIn, tmp, dirs, name, outName, result.Remap, result.Lists is { } lists ? w => lists.Intended(w, gapIn.Warnings) : result.Bulk is { } bulk ? w => bulk.Intended(w, gapIn.Warnings) : null, newNames: result.NewNames, compareWith: result.Masters?.Masters)));
+            outcome.Proof.Add(Guard("check", () => CheckProof(() => checkIn, tmp, dataDir, dataIsOwnFolder, masterOnly, name, outName, result.Remap, newNames: result.NewNames)));
             foreach (var p in outcome.Proof) Log.Write($"edit: proof {p.Name}: {(p.Passed ? "passed" : "FAILED")}: {p.Reason}");
             if (outcome.Failed == null)
             {
@@ -276,6 +284,34 @@ public static class EditProof
             PluginEdit.DeleteTemp(tmp);   // after a move only the empty folder is left
         }
         return outcome;
+    }
+
+    /// <summary>--as-overrides: copies the records that change into a plugin of their own, as `copy` does, and makes the edit in that one.</summary>
+    /// <param name="found">the edit as made in the whole plugin, which says what changes</param>
+    static EditOutcome AsOverrides(string inFull, string outFull, EditPlan plan, EditResult found, string dataDir, IReadOnlyList<string> mastersDirs, bool dataIsOwnFolder)
+    {
+        var keys = found.Bulk!.ChangedKeys.ToList();
+        var work = Directory.CreateTempSubdirectory("sf-mod-check-edit-").FullName;
+        try
+        {
+            var copy = Path.Combine(work, Path.GetFileName(outFull));
+            var needs = found.Bulk.Needs.DistinctBy(n => n.File, StringComparer.OrdinalIgnoreCase).ToDictionary(n => n.File, n => $"{n.Option} names a record of it", StringComparer.OrdinalIgnoreCase);
+            needs.TryAdd(Path.GetFileName(inFull), $"{BulkEdit.Overrides} changes its records");   // also when they are all overrides, so that the new plugin loads after it
+            var made = CopyRecords.Run(inFull, copy, keys.Select(k => k.ToString()).ToList(), false, null, null, dataDir, mastersDirs, dataIsOwnFolder, needs);
+            if (made.LeftOut.Count > 0 || !made.Kept)
+                throw new EditRefusedException(made.LeftOut.Count > 0 ? $"{made.LeftOut[0].Record.Shown} can't be copied into a plugin of overrides: {made.LeftOut[0].Why}."
+                    : $"The records can't be copied into a plugin of overrides: the {made.Failed?.Name} proof of the copy failed ({made.Failed?.Reason}).", $"Leave out {BulkEdit.Overrides} to change the records in a new copy of the whole plugin.");
+            var its = Run(copy, outFull, new EditPlan { SetLight = plan.SetLight, Bulk = new() { Type = plan.Bulk!.Type, Changes = found.Bulk.ByFormKey, Only = keys } }, dataDir, mastersDirs, dataIsOwnFolder);
+            // the first edit names the records and the values as the plugin has them
+            var outcome = new EditOutcome
+            {
+                Input = inFull, Out = outFull, Edit = its.Edit with { Changes = [.. its.Edit.Changes.Where(c => c.Bulk == null), .. found.Changes], Bulk = found.Bulk }, Kept = its.Kept, Warnings = its.Warnings,
+                Overrides = (made.Copied.Count, made.Masters.Select(m => m.Name).ToList(), made.Texts == null ? null : made.TextCount - found.Bulk.TextsReplaced),
+            };
+            outcome.Proof.AddRange(its.Proof);
+            return outcome;
+        }
+        finally { Directory.Delete(work, recursive: true); }
     }
 
     internal static ProofResult Guard(string name, Func<ProofResult> run)
@@ -729,14 +765,19 @@ public static class EditProof
     /// <summary>gap: no gap error or warning the input doesn't have. allowedWarning (clean, fix 2) names a new warning
     /// that is an intended loss, and alsoKnown (copy --into) the messages of a second input. compareWith (edit with a changed master list): the
     /// input's masters, so that both files are held against the same copies.</summary>
-    internal static ProofResult GapProof(GapCheck.Result before, string tmp, IReadOnlyList<string> dirs, string name, string outName, Func<uint, uint>? remap, Func<string, bool>? allowedWarning = null, Func<string, bool>? alsoKnown = null, Func<string, string>? newNames = null, IReadOnlyList<string>? compareWith = null)
+    /// <param name="before">the input's messages, asked for only when the new file has one (copy: the input can be Starfield.esm, which takes minutes)</param>
+    internal static ProofResult GapProof(Func<GapCheck.Result> before, string tmp, IReadOnlyList<string> dirs, string name, string outName, Func<uint, uint>? remap, Func<string, bool>? allowedWarning = null, Func<string, bool>? alsoKnown = null, Func<string, string>? newNames = null, IReadOnlyList<string>? compareWith = null)
     {
         var after = GapCheck.Check(tmp, dirs, compareWith);
-        var known = KnownIn(before.Errors.Select(e => "E " + e).Concat(before.Warnings.Select(w => "W " + w)).ToList(), name, outName, remap, newNames);
+        var known = new Lazy<Func<string, bool>>(() =>
+        {
+            var b = before();
+            return KnownIn(b.Errors.Select(e => "E " + e).Concat(b.Warnings.Select(w => "W " + w)).ToList(), name, outName, remap, newNames);
+        });
         int intended = 0;
         foreach (var (sev, m) in after.Errors.Select(e => ("E", e)).Concat(after.Warnings.Select(w => ("W", w))))
         {
-            if (known(sev + " " + m) || alsoKnown?.Invoke(sev + " " + m) == true) continue;
+            if (known.Value(sev + " " + m) || alsoKnown?.Invoke(sev + " " + m) == true) continue;
             if (sev == "W" && allowedWarning?.Invoke(m) == true) { intended++; continue; }
             return new("gap", false, $"a new gap {(sev == "E" ? "error" : "warning")}: {SafeText.OneLine(m)}");
         }
@@ -751,12 +792,12 @@ public static class EditProof
 
     static List<string> ErrorsOf(Result r) => r.Findings.Where(f => f.Severity == "ERROR").Select(f => f.Check + ": " + f.Text).ToList();
 
-    internal static ProofResult CheckProof(List<string> before, string tmp, string dataDir, bool own, List<string> mastersDirs, string name, string outName, Func<uint, uint>? remap, Func<string, bool>? alsoKnown = null, Func<string, string>? newNames = null)
+    internal static ProofResult CheckProof(Func<List<string>> before, string tmp, string dataDir, bool own, List<string> mastersDirs, string name, string outName, Func<uint, uint>? remap, Func<string, bool>? alsoKnown = null, Func<string, string>? newNames = null)
     {
         var after = CheckErrors(tmp, dataDir, mastersDirs, own);
-        var known = KnownIn(before, name, outName, remap, newNames);
+        var known = new Lazy<Func<string, bool>>(() => KnownIn(before(), name, outName, remap, newNames));
         foreach (var e in after)
-            if (!known(e) && alsoKnown?.Invoke(e) != true)
+            if (!known.Value(e) && alsoKnown?.Invoke(e) != true)
                 return new("check", false, $"a new check ERROR: {SafeText.OneLine(e)}");
         return new("check", true, $"no new ERROR ({after.Count} in all, each in the input too)");
     }

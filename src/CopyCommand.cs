@@ -22,7 +22,8 @@ static class CopyCommand
         "                         [--data <Data folder>] [--masters-dir <folder>]... [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "  Copies records from a plugin into a NEW plugin, as overrides: the new plugin changes the same records, and holds them\n" +
         "  as the plugin stores them. The plugin itself is never changed. Its masters are added where a copy needs them, and so\n" +
-        "  is the plugin itself when a copied record is its own or links to one of its records.\n" +
+        "  is the plugin itself when a copied record is its own or links to one of its records. From a localized plugin, such as\n" +
+        "  Starfield.esm, the copies hold their English texts themselves.\n" +
         "  The new file is kept only when three proofs pass on it: copies (each record equals the original, and nothing else is\n" +
         "  in the file), gap (no new loss) and check (no new ERROR). Otherwise it is deleted, and the proof that failed says why.\n" +
         "  A record that belongs to a cell, a worldspace, a quest or a topic brings that one along, as the plugin has it. A copy\n" +
@@ -58,6 +59,7 @@ static class CopyCommand
     public static readonly CommandSpec Spec = new("copy", "Copy records from a plugin into a new plugin.")
     {
         Help = "The copies are overrides of the same records (with --as-new, new records), stored as the plugin has them, and the masters they need are added. " +
+               "From a localized plugin, such as Starfield.esm, the copies hold their English texts themselves. " +
                "The new file is kept only when three proofs pass on it, and the plugin itself is never changed.",
         Arguments = [new("plugin", "The plugin to copy from. It is never changed.", Accepts.Plugin) { Required = true }],
         Options =
@@ -288,6 +290,8 @@ static class CopyCommand
                 }),
                 // one the --into plugin had already has no reason
                 ["masters"] = Array(o?.Masters, m => new JsonObject { ["name"] = m.Name, ["reason"] = m.Why == "" ? null : m.Why }),
+                // from a localized plugin: the texts the copies hold themselves
+                ["texts"] = o?.Texts != null ? OwnTexts.Json(o.TextCount) : null,
                 ["proof"] = proof,
                 ["warnings"] = Array(o?.Warnings, w => JsonValue.Create(w)),
                 ["kept"] = o?.Kept ?? false, ["result"] = result, ["exitCode"] = code,
@@ -324,6 +328,7 @@ static class CopyCommand
             List(sb, o.Held, r => $"stays as {into} has it: {r.Shown} (a record that belongs to it is copied)", r => r.Rec.Sig, (type, some) => $"{some.Count} {type} stay as {into} has them (records that belong to them are copied)");
             if (o.AsNew) sb.AppendLine("note: files aren't copied. The new records use the originals' scripts and models, and a new dialogue line has no voice file.");
             if (o.Into != null) sb.AppendLine($"from {into}: its {Count(o.Into.Records.Count)}{(o.Into.Renumbered ? ", with new numbers for its own ones, because a new master comes before them" : "")}");
+            if (o.Texts != null) sb.AppendLine(OwnTexts.Line(o.TextCount, Path.GetFileName(o.Input)));
             foreach (var m in o.Masters.Where(m => m.Why != "")) sb.AppendLine($"master {SafeText.OneLine(m.Name)}: {m.Why}");
             foreach (var p in o.Proof) sb.AppendLine($"proof {p.Name}: {(p.Passed ? "passed" : "FAILED")}: {SafeText.OneLine(p.Reason)}");
             if (o.Failed is { } f)

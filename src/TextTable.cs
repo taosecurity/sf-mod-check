@@ -34,7 +34,9 @@ static class TextPlaces
         ["UNAM"] = "REFR TMLM", ["VOVS"] = "GPOF", ["WABB"] = "WEAP", ["WNAM"] = "INNR",
     };
 
-    static bool HoldsText(string sig, string field) => Fields.TryGetValue(field, out var types) && (types == "" || types.Split(' ').Contains(sig));
+    internal static bool HoldsText(string sig, string field) => Fields.TryGetValue(field, out var types) && (types == "" || types.Split(' ').Contains(sig));
+    /// <summary>Whether the field holds a text in every record type, and never a number.</summary>
+    internal static bool AlwaysText(string field) => Fields.GetValueOrDefault(field) == "";
 
     static readonly UTF8Encoding Utf8 = new(false, throwOnInvalidBytes: true);
 

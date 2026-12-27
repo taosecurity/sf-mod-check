@@ -21,6 +21,16 @@ public static class Report
         md.AppendLine();
         md.AppendLine($"Generated {DateTime.Now:yyyy-MM-dd HH:mm}. Load order: {Md(lo.OrderSource)}.");
         md.AppendLine();
+        if (a.Candidate is { } only)
+        {
+            md.AppendLine(Md(only.Note)).AppendLine();
+            if (only.NotCompared.Count > 0)
+            {
+                md.AppendLine($"## {CandidateFilter.NotComparedHeading}").AppendLine();
+                foreach (var n in only.NotCompared) md.AppendLine($"- {Md(SafeText.OneLine(n.Plugin))}: {Md(n.Why)}");
+                md.AppendLine();
+            }
+        }
         md.AppendLine("## Summary");
         md.AppendLine();
         md.AppendLine("| | Count |");
@@ -244,13 +254,15 @@ public static class Report
         var options = new JsonSerializerOptions { WriteIndented = true };
         // --no-priorities writes exactly 0.9.1's file; with priorities on, each lost entry and field gets its priority
         // and a "benign" array (the same shape as "lost") holds the differences shown apart.
-        var root = a.PrioritiesOn || a.Unused.Count > 0 ? JsonSerializer.SerializeToNode(json, options)! : null;
+        var root = a.PrioritiesOn || a.Unused.Count > 0 || a.Candidate != null ? JsonSerializer.SerializeToNode(json, options)! : null;
         if (a.Unused.Count > 0)   // 0.38.0: only when there is one
             root!["unusedScriptProperties"] = JsonSerializer.SerializeToNode(a.Unused.Select(u => new
             {
                 u.Plugin, formKey = u.FormKey.ToString(), u.EditorID, script = u.Value.Script, property = u.Value.Property,
                 value = u.Value.Held, gameUses = u.Value.Used, gameUsesFrom = u.Value.Used is null ? null : u.Value.From,
             }), options);
+        if (a.Candidate is { } c)   // 0.39.0: only with --candidate
+            root!["candidate"] = JsonSerializer.SerializeToNode(new { name = c.Name, plugins = c.Plugins, notCompared = c.NotCompared.Select(n => new { plugin = n.Plugin, why = n.Why }) }, options);
         File.WriteAllText(Path.Combine(outDir, "conflicts.json"),
             a.PrioritiesOn ? WithPriorities(root!, a, options) : root?.ToJsonString(options) ?? JsonSerializer.Serialize(json, options));
     }

@@ -22,7 +22,7 @@ public static class PatchSources
     public sealed record Manifest(int Schema, string Tool, string Made, PatchFacts Patch, LoadOrderFacts LoadOrder, List<MasterFacts> Masters, List<Rec> Records);
     public sealed record LoadOrderFacts(List<string> Plugins);
 
-    static readonly JsonSerializerOptions Json = new()
+    internal static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -82,7 +82,7 @@ public static class PatchSources
         return Convert.ToHexString(SHA256.HashData(s)).ToLowerInvariant();
     }
 
-    static string Utc(DateTime t) => t.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+    internal static string Utc(DateTime t) => t.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 
     /// <summary>Builds the manifest for a written patch. records: (FormKey, type, EditorID, editors) of each patched
     /// record; masters: the patch's masters in load order.</summary>
@@ -157,7 +157,7 @@ public static class PatchSources
                     hashes.TryGetValue(e, out var h) && h.TryGetValue(r.FormKey, out var x) ? x : null)).ToList())).ToList());
     }
 
-    public static void Write(string path, Manifest m) => File.WriteAllText(path, JsonSerializer.Serialize(m, Json) + "\n");
+    public static void Write<T>(string path, T manifest) => File.WriteAllText(path, JsonSerializer.Serialize(manifest, Json) + "\n");
 
     /// <summary>Reads a manifest; null and the reason when the file isn't one.</summary>
     public static Manifest? Read(string path, out string? why)

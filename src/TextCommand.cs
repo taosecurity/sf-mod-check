@@ -655,8 +655,23 @@ public static class TextCommand
     internal static List<Str> Strings(IMajorRecordGetter rec, ref int seen, ref int nonEmpty, Action<string>? notRead = null)
     {
         var l = new List<Str>();
-        var t = rec.GetType();
         int s = 0, n = 0;
+        EachText(rec, (path, ts) =>
+        {
+            s++;
+            if (ts.String is not { Length: > 0 } text) return;
+            n++;
+            l.Add(new Str(path, text, null));
+        }, notRead);
+        seen += s;
+        nonEmpty += n;
+        return l;
+    }
+
+    /// <summary>Visits a record's translated strings by path, in field order, empty ones too. What it leaves out is in Strings' summary.</summary>
+    internal static void EachText(IMajorRecordGetter rec, Action<string, ITranslatedStringGetter> visit, Action<string>? notRead = null)
+    {
+        var t = rec.GetType();
         void Skip(string path, Type type, Exception e)
         {
             var what = $"[{rec.FormKey}] {path} can't be read ({e.GetType().Name})";
@@ -669,33 +684,23 @@ public static class TextCommand
             object? v;
             try { v = FieldCompare.Get(p, rec); }
             catch (Exception e) when (Fatal.Recoverable(e)) { Skip(p.Name, p.PropertyType, e); continue; }
-            Walk(p.Name, v, 0, l, ref s, ref n, Skip);
+            Walk(p.Name, v, 0, visit, Skip);
         }
-        seen += s;
-        nonEmpty += n;
-        return l;
     }
 
     /// <summary>Whether a field of this type holds no translated string: a number, a link, or a list of those.</summary>
     static bool HoldsNoText(Type t) => t.IsValueType || t == typeof(string) || typeof(IFormLinkGetter).IsAssignableFrom(t) || typeof(IAssetLinkGetter).IsAssignableFrom(t)
                                   || t.IsGenericType && t.GetGenericArguments().All(HoldsNoText);
 
-    static void Walk(string path, object? v, int depth, List<Str> into, ref int seen, ref int nonEmpty, Action<string, Type, Exception> skip)
+    static void Walk(string path, object? v, int depth, Action<string, ITranslatedStringGetter> visit, Action<string, Type, Exception> skip)
     {
         switch (v)
         {
             case null: return;
             case ITranslatedStringGetter ts:
-            {
-                seen++;
-                string? text;
-                try { text = ts.String; }
-                catch (Exception x) when (Fatal.Recoverable(x)) { skip(path, typeof(ITranslatedStringGetter), x); return; }
-                if (string.IsNullOrEmpty(text)) return;
-                nonEmpty++;
-                into.Add(new Str(path, text, null));
+                try { visit(path, ts); }
+                catch (Exception x) when (Fatal.Recoverable(x)) { skip(path, typeof(ITranslatedStringGetter), x); }
                 return;
-            }
             case string or IFormLinkGetter or IAssetLinkGetter or IMajorRecordGetter: return;
         }
         var t = v.GetType();
@@ -707,7 +712,7 @@ public static class TextCommand
             List<object?> items;
             try { items = e.Cast<object?>().ToList(); }
             catch (Exception x) when (Fatal.Recoverable(x)) { skip(path, t, x); return; }
-            for (int i = 0; i < items.Count; i++) Walk($"{path}[{i}]", items[i], depth + 1, into, ref seen, ref nonEmpty, skip);
+            for (int i = 0; i < items.Count; i++) Walk($"{path}[{i}]", items[i], depth + 1, visit, skip);
             return;
         }
         foreach (var p in FieldCompare.NestedProperties(t))
@@ -716,7 +721,7 @@ public static class TextCommand
             object? pv;
             try { pv = p.GetValue(v); }
             catch (Exception x) when (Fatal.Recoverable(x)) { skip($"{path}.{p.Name}", p.PropertyType, x); continue; }
-            Walk($"{path}.{p.Name}", pv, depth + 1, into, ref seen, ref nonEmpty, skip);
+            Walk($"{path}.{p.Name}", pv, depth + 1, visit, skip);
         }
     }
 

@@ -17,9 +17,12 @@ public static class ConflictCommand
         "usage: sf-mod-check conflict [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]] [--data <Data folder>]\n" +
         "                           [--extra-data <folder or archive>] [--out <folder>] [--max-memory <GB>] [--no-assets] [--no-priorities]\n" +
         "                           [--ini <file>]... [--language <code>] [--quiet] [--verbose] [--log <file>]\n" +
+        "                           [--candidate <mod archive or folder>]\n" +
         LoadOrderInput.VortexUsage +
         "  --extra-data  a folder, or a mod archive (.zip, .7z or .rar, unpacked to a temporary folder that is deleted afterwards);\n" +
-        "                its files win over the Data folder's, and a plugin in it that Plugins.txt doesn't list is read as the last plugin";
+        "                its files win over the Data folder's, and a plugin in it that Plugins.txt doesn't list is read as the last plugin\n" +
+        "  --candidate   a mod archive or folder you haven't installed: it is added the same way, and only what involves it is\n" +
+        "                reported: lost changes, missing masters and files, ITMs and type changes (not with --extra-data)";
 
     public static readonly CommandSpec Spec = new("conflict", "Report the changes a load order throws away.")
     {
@@ -28,6 +31,9 @@ public static class ConflictCommand
         Options =
         [
             ..LoadOrderInput.Options(archives: ArchiveInput.Use.Everything),
+            new("--candidate", "A mod archive or folder you are thinking of installing. It is added to the load order as --extra-data adds it, and only what involves its plugins is reported.",
+                    Accepts.Folder, Accepts.Archive)
+                { What = "a mod archive (.zip, .7z or .rar) or folder", Example = "SomeMod-1.2.zip", Excludes = ["--extra-data"] },
             new("--out", "The folder for the report. Without it, sf-mod-check-conflict in the current folder.", Accepts.Folder)
                 { What = "a folder", Example = "conflict-report", Output = true },
             CommonOptions.MaxMemory,
@@ -202,6 +208,8 @@ public static class ConflictCommand
             ? null   // under 1 KB rounds toward no limit; tiny values stop at once on purpose (tests use 0.000001)
             : new($"--max-memory needs a number of GB from 0.000001 to 1000000, not \"{m}\", for example: --max-memory 8"));
         reader.Value("--log", v => { logFile = v; });
+        reader.Value("--candidate", v => { input.Candidate = v; return null; },
+            before: () => input.Candidate != null ? new("--candidate was given twice: run it once for each mod.") : null);
         reader.Switch("--verbose", () => verbose = true);
         reader.Switch("--quiet", () => quiet = true);
         reader.Switch("--no-assets", () => noAssets = true);
@@ -258,7 +266,7 @@ public static class ConflictCommand
             lo.LogProblems();
             if (!quiet) Console.Error.WriteLine($"Loaded {lo.Plugins.Count} plugins ({lo.ProblemCounts}) in {sw.Elapsed.TotalSeconds:F0} s");
 
-            if (LoadOrderInput.NoneRead(lo, input.Order().Listed, LoadOrderInput.WhereToLook, out var none)) { cantWhy = none; return 2; }
+            if (LoadOrderInput.NoneRead(lo, input.Order().Listed, LoadOrderInput.WhereToLook, out var none, candidate: input.CandidatePlugins)) { cantWhy = none; return 2; }
 
             Analysis analysis;
             try { analysis = Analyzer.Run(lo.Plugins); }
@@ -306,6 +314,9 @@ public static class ConflictCommand
                 Console.Error.WriteLine($"WARNING: the {(noAssets ? "archive count" : "assets check")} stopped ({analysis.AssetsFailed}); the report notes it");
             }
             foreach (var w in Assets.ArchiveLimitWarnings(analysis)) Console.Error.WriteLine($"WARNING: {w}");
+            var candidate = input.CandidateName is { } named ? new CandidateFilter(named, input.CandidatePlugins) : null;
+            candidate?.Apply(lo, analysis, input.Order().Listed);
+            Recommend.Candidate = candidate == null ? null : (candidate.Plugins, Path.GetFullPath(input.Candidate!));
             Analyzer.Where = $"writing the report to {outDir}";
             Recommend.ReportDir = outDir;
             Recommend.DataDir = dataDir;
@@ -349,13 +360,16 @@ public static class ConflictCommand
             if (!quiet) Console.WriteLine($"sf-mod-check {version} conflict: {lo.Plugins.Count} plugins ({lo.Plugins.Count - mods} official, {mods} mods), {analysis.RecordsOverriddenByMods} records overridden by mods");
             foreach (var err in analysis.Errors.Take(5)) Console.Error.WriteLine($"note: {err}");
             if (analysis.Errors.Count > 5) Console.Error.WriteLine($"note: ... and {analysis.Errors.Count - 5} more (the report's \"Tool limits hit\" section)");
+            var onlyFor = candidate == null ? "" : $", counting only what involves {string.Join(", ", candidate.Plugins.Select(SafeText.OneLine))}" +
+                (candidate.NotLoaded(lo).ToList() is { Count: > 0 } skipped ? $" ({string.Join(", ", skipped.Select(SafeText.OneLine))} not loaded, so not compared)" : "") +
+                (candidate.NotCompared.Count is var nc and > 0 ? $", {nc} other active mod{(nc == 1 ? "" : "s")} not compared with it in full (named in the report)" : "");
             Console.WriteLine($"RESULT: OK, {analysis.Lost.Count} lost-change entries ({official} official, {analysis.Lost.Count - official} mod vs mod), " +
                               BenignPart(analysis) +
                               $"{analysis.Itms.Count} ITMs, {lo.ProblemCounts}" +
                               $"{(analysis.TypeChanges.Count is var tcn and > 0 ? $", {tcn} override{(tcn == 1 ? "" : "s")} that change{(tcn == 1 ? "s" : "")} a record's type" : "")}" +
                               (analysis.Unused.Count is var un and > 0 ? $", {un} script property value{(un == 1 ? "" : "s")} of partial quests that count{(un == 1 ? "s" : "")} as not used by the game" : "") +
                               MissingAssetsPart(analysis) + ArchiveLimitPart(analysis) +
-                              ErrorsPart(analysis) + " " +
+                              ErrorsPart(analysis) + onlyFor + " " +
                               $"(report: {Path.Combine(outDir, "report.html")}; {sw.Elapsed.TotalSeconds:F0} s)");
             Fatal.AfterResult(() => Log.Write($"result: {analysis.Lost.Count} lost-change entries, {analysis.Itms.Count} ITMs, {lo.ProblemCounts}, " +
                       $"{analysis.TypeChanges.Count} type-changing overrides, " +

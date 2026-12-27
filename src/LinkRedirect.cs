@@ -56,6 +56,7 @@ sealed class LinkRedirect
     sealed record Pair(Target Old, Target New, uint Number);
 
     readonly byte[] input;
+    readonly string option;   // what the messages about a name speak of
     readonly IdMap ids;
     readonly List<RawRecord> records;
     readonly Func<string, string?> masterPath;
@@ -69,8 +70,21 @@ sealed class LinkRedirect
     /// <summary>How many links change, and in how many records.</summary>
     public (int Links, int Records) Count => (moved.Values.Sum(m => m.Count), moved.Count);
 
-    LinkRedirect(byte[] input, IdMap ids, List<RawRecord> records, Func<string, string?> masterPath, Func<string, Style?> masterStyle) =>
-        (this.input, this.ids, this.records, this.masterPath, this.masterStyle) = (input, ids, records, masterPath, masterStyle);
+    LinkRedirect(byte[] input, IdMap ids, List<RawRecord> records, Func<string, string?> masterPath, Func<string, Style?> masterStyle, string option = Option) =>
+        (this.input, this.ids, this.records, this.masterPath, this.masterStyle, this.option) = (input, ids, records, masterPath, masterStyle, option);
+
+    /// <summary>The record a new link is to name (also for edit --set, --add-to and --remove-from), and its number as the plugin stores it.</summary>
+    /// <param name="option">the option that names it, for the messages</param>
+    internal static (FormKey Key, string Sig, string? EditorId, uint Number) NewTarget(byte[] input, List<RawRecord> records, IdMap ids, string name, string option, Func<string, string?> masterPath, Func<string, Style?> masterStyle)
+    {
+        var plan = new LinkRedirect(input, ids, records, masterPath, masterStyle, option);
+        var its = plan.Find(name, isNew: true);
+        return (its.Key, its.Sig, its.EditorId, plan.NumberOf(its.Key));
+    }
+
+    /// <summary>A record's number as the plugin stores it: a light plugin can write its own records in two ways.</summary>
+    uint NumberOf(FormKey key) => records.Where(r => PluginEdit.KeyFor(ids, r.FormId) == key).Select(r => (uint?)r.FormId).FirstOrDefault()
+        ?? PluginEdit.Encode(ids, key.ModKey.FileName, key.ID, PluginEdit.StyleOf(ids, key.ModKey.FileName))!.Value;
 
     string Self => SafeText.OneLine(ids.Self);
 
@@ -99,16 +113,13 @@ sealed class LinkRedirect
             if (pairs.Find(p => p.Old.Key == key.Key || p.New.Key == old.Key) is { } other)
                 throw new EditRefusedException($"{key.Shown} is in two {Option} options of one run ({other.Old.Shown} to {other.New.Shown} is the other), so it isn't clear where its links should go.",
                     "Run edit once for the first, then again on the new file for the second.");
-        // as the plugin stores it: a light plugin can write its own records in two ways
-        var number = records.Where(r => PluginEdit.KeyFor(ids, r.FormId) == now.Key).Select(r => (uint?)r.FormId).FirstOrDefault()
-            ?? PluginEdit.Encode(ids, now.Key.ModKey.FileName, now.Key.ID, PluginEdit.StyleOf(ids, now.Key.ModKey.FileName))!.Value;
-        pairs.Add(new(old, now, number));
+        pairs.Add(new(old, now, NumberOf(now.Key)));
     }
 
     /// <summary>The record a name means: one the plugin holds, or one of a master's.</summary>
     Target Find(string name, bool isNew)
     {
-        var hits = PluginEdit.Named(input, records, ids, ids.Self, name, Option, out var what);
+        var hits = PluginEdit.Named(input, records, ids, ids.Self, name, option, out var what);
         Target? found = null;
         if (hits.Count > 0)
         {
@@ -145,7 +156,7 @@ sealed class LinkRedirect
         if (new[] { Style.Full, Style.Medium, Style.Light }.Any(s => ids.List(s).Contains(file, StringComparer.OrdinalIgnoreCase))) return;
         var shown = SafeText.OneLine(file);
         throw new EditRefusedException($"{shown} isn't a master of {Self}, so {(isNew ? "nothing in it can link to" : "nothing in it links to")} {SafeText.OneLine(key.ToString())}.",
-            isNew ? $"Run edit with {MasterList.Add} {shown} first, then again on the new file with {Option}." : "Check the FormKey.");
+            isNew ? $"Run edit with {MasterList.Add} {shown} first, then again on the new file with {option}." : "Check the FormKey.");
     }
 
     string? EditorId(RawRecord r) => RecordIndex.EditorId(PluginEdit.Body(input, r)) is { Length: > 0 } name ? name : null;

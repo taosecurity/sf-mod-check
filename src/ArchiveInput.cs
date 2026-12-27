@@ -66,7 +66,16 @@ public static class ArchiveInput
             why = SafeText.OneLine(e.Message).TrimEnd('.', ' ');   // the caller adds the full stop
             return null;
         }
-        // the plugins at any depth (the top, Data\ or <ModName>\); the unpacker made every file, so there are no links
+        return PluginFolder(archive, dest, shown, out why);
+    }
+
+    /// <summary>The folder under dest that holds the mod's plugins (dest: an unpacked archive, or conflict --candidate's
+    /// folder). Null, with the reason in why, when it holds no plugin or its plugins sit in more than one folder.</summary>
+    public static Unpacked? PluginFolder(string mod, string dest, string shown, out string why)
+    {
+        why = "";
+        // the plugins at any depth (the top, Data\ or <ModName>\). The unpacker makes no links; a folder of the user's may
+        // hold some, and they are followed
         var plugins = Directory.EnumerateFiles(dest, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 })
             .Where(f => IsPluginName(Path.GetFileName(f))).ToList();
         if (plugins.Count == 0)
@@ -86,6 +95,6 @@ public static class ArchiveInput
         }
         var names = plugins.Select(p => Path.GetFileName(p)).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
         Log.Write($"archive input: {shown}: plugin folder {folders[0]}: {string.Join(", ", names.Select(SafeText.OneLine))}");
-        return new(archive, folders[0], names);
+        return new(mod, folders[0], names);
     }
 }

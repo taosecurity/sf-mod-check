@@ -6,7 +6,8 @@
 //   cascade in one post-order walk; one pass per level gives the same result (a ref, then its emptied cell's groups,
 //   then the cell itself when it is identical). A pass that would still remove something after the cap is reported as
 //   "more remain". The header is left as it is here: fix 4 rewrites HEDR and ONAM afterwards.
-// Fix 3 (DropUnusedMasters) drops the masters left unused through edit's --drop-master; fix 4 (FixHeader) sets HEDR's
+// Fix 3 (DropUnusedMasters, on top of Quick Auto Clean, which keeps them: xEdit's Clean Masters command drops them)
+// drops the masters left unused through edit's --drop-master; fix 4 (FixHeader) sets HEDR's
 // count and next ID and removes the ONAM and TNAM entries of records that left the plugin. Fix 2 (UndeleteRefs) undeletes and
 // disables deleted refs; the opt-in fixes 5 and 6 (RestoreDeleted) and 7 (RemoveNoise, near-ITMs) run before the ITM passes.
 using Mutagen.Bethesda;

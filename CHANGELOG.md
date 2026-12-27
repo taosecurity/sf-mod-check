@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.39.0 (2026-12-26)
+
+### What's new
+
+You can now change many records at once, check one mod against your load order before you install it, and keep your `edit` and `copy` commands in a file that runs them again. `edit` and `copy` now take records from Starfield.esm.
+
+### Example
+
+`edit AstroneerReloaded.esm --type MISC --where "Name ~ Salvage" --set Weight=0.5 --preview`, on our own Astroneer Reloaded 1.3.4:
+
+    would change MISC ResourceSalvageFighter [0008AE:AstroneerReloaded.esm]: Weight: 2 -> 0.5
+    would change MISC ResourceSalvageHauler [0008BB:AstroneerReloaded.esm]: Weight: 2 -> 0.5
+    ...
+    RESULT: PREVIEW (5 records would change; nothing was written; 5.1 s)
+
+### Added
+
+- **Change many records at once.** `edit` with `--type`, `--where` and `--set` changes a number, a text or a link in every record that matches. `--add-to` and `--remove-from` do the same for an entry of a list, such as a keyword. `--preview` shows each old and new value first, and `--as-overrides` puts the changed records in a new plugin of overrides.
+- **Patches of vanilla records.** `edit --as-overrides` and `copy` take records from Starfield.esm and other localized plugins. The new plugin holds their English texts itself. `copy` used to refuse such a plugin.
+- **Check a mod before you install it.** `conflict --candidate` takes a mod archive or folder and reports only what involves that mod.
+- **Recipes.** The new command `recipe` runs a text file of `edit` and `copy` commands into a new folder. `recipe --check` says whether what they were made from has changed.
+
+### Changed
+
+- **`copy` is much faster when it takes records from a large plugin.**
+- **`edit --out` isn't needed with `--preview`.**
+- **`clean` says that dropping unused masters is on top of Quick Auto Clean.** xEdit's Quick Auto Clean doesn't drop them. Its separate Clean Masters command does.
+
+### Fixed
+
+- **A lock's level and flags show right.** 9 locks of Starfield.esm showed a level such as 6225177, and a level of 25 now shows as `Novice25`. 28 locks of sfta02.esm showed flags 16385 and now show `0x1`. This affects `find`, `diff`, `conflict` and `spec-check`.
+- **`triage` reports console commands only for calls that run one.** It goes by the function's name, so a mod's own function named `ExecuteCommand` is reported too. Before, any function with "Console" in its name counted.
+
 ## 0.38.1 (2026-12-26)
 
 Fixes for links that `edit`, `copy`, `clean`, `conflict` and `patch` got wrong, two new commands (`asset-use` and `spec-check`), a compare of two item lists and of two builds after a rename, and Vortex load orders.

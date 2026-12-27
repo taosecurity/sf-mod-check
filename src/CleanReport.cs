@@ -196,7 +196,7 @@ public sealed class CleanReport
             "Three proofs check the new copy against the original (diff, gap, and check).",
             "The copy is written to the output folder only when all three proofs pass.",
         ]),
-        new ReportPara("The safe fixes are the ones Quick Auto Clean makes in xEdit (the tool modders use to check and clean plugins), and they run every time: ITMs are removed, deleted references are undeleted and disabled, unused masters are dropped, and the header's counts are set right. None of them changes the mod's own content. What you see in game changes only where the plugin was undoing another mod's change, as \"What cleaning gives back\" lists."),
+        new ReportPara("The safe fixes are the ones Quick Auto Clean makes in xEdit (the tool modders use to check and clean plugins), and they run every time: ITMs are removed, deleted references are undeleted and disabled, and the header's counts are set right. Unused masters are dropped too, which Quick Auto Clean doesn't do: in xEdit that is the separate Clean Masters command. None of them changes the mod's own content. What you see in game changes only where the plugin was undoing another mod's change, as \"What cleaning gives back\" lists."),
         new ReportPara("Three more fixes go beyond xEdit, and they run only when you ask for them: --restore-deleted brings back records the mod deleted that aren't placed references, --restore-navmesh brings back deleted navmeshes, and --remove-noise removes placed references nudged by less than 0.001. The report recommends each one only when it is safe for the plugin."),
     ]) { Hue = 265, Panel = true };
 

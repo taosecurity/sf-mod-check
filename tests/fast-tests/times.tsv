@@ -7,6 +7,7 @@
 6.8	SfModCheck.Tests.Ba2CommandTests
 4.8	SfModCheck.Tests.Ba2FindTests
 17.1	SfModCheck.Tests.BlueprintOrderTests
+2.1	SfModCheck.Tests.BulkEditTests
 0.6	SfModCheck.Tests.ByteDiffTests
 0.0	SfModCheck.Tests.CellGridTests
 1.9	SfModCheck.Tests.CellTests
@@ -30,6 +31,7 @@
 0.5	SfModCheck.Tests.CommandTableTests
 1.0	SfModCheck.Tests.CommandsCommandTests
 56.5	SfModCheck.Tests.CompareLinksTests
+11.9	SfModCheck.Tests.ConflictCandidateTests
 19.3	SfModCheck.Tests.ConflictTests
 0.3	SfModCheck.Tests.ConflictUnreadTests
 3.2	SfModCheck.Tests.ConsoleArchiveTests
@@ -108,6 +110,7 @@
 45.9	SfModCheck.Tests.NeedsStarfieldTests
 0.7	SfModCheck.Tests.OrConditionTests
 1.8	SfModCheck.Tests.OverridesTests
+12.1	SfModCheck.Tests.OwnTextsTests
 8.6	SfModCheck.Tests.PartOfFieldTests
 12.3	SfModCheck.Tests.PartialDefaultFieldTests
 0.7	SfModCheck.Tests.PartialFormTests
@@ -130,6 +133,7 @@
 0.5	SfModCheck.Tests.QuestStagesTests
 10.2	SfModCheck.Tests.ReadRepair0290Tests
 0.6	SfModCheck.Tests.ReadSkipTests
+7.7	SfModCheck.Tests.RecipeCommandTests
 1.6	SfModCheck.Tests.RecordFlagsTests
 0.2	SfModCheck.Tests.RelativeToolPathTests
 0.3	SfModCheck.Tests.ReleaseAcceptTests

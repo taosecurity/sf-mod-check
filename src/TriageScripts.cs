@@ -41,8 +41,21 @@ public static class TriageScripts
         "StartTimer", "StartTimerGameTime", "RegisterForUpdate", "RegisterForSingleUpdate", "RegisterForUpdateGameTime",
         "RegisterForSingleUpdateGameTime",
     };
+    /// <summary>The functions known to run a console command, by their whole name (0.39.0; up to 0.38.1 any name with
+    /// "Console" in it). RunsConsole also takes a few parts of a name. ExecuteConsole is the game's own Debug script's; ExecuteCommands is Cassiopeia Papyrus Extender's
+    /// ("executes Console Commands" in its source, version 12.5); ExecuteCommand and RunCommand were matched before and stay.</summary>
+    static readonly HashSet<string> ConsoleCalls = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ExecuteConsole", "ExecuteCommand", "ExecuteCommands", "RunCommand",
+    };
+    /// <summary>A name that begins with a word that only asks, as DoesConsoleCommandExist does.</summary>
+    static readonly Regex Asks = new(@"^(?i:get|is|has|does)(?![a-z])", RegexOptions.CultureInvariant);
+    /// <summary>By name alone, whichever script has the function: a mod's own script can't vouch for what it calls.</summary>
+    static bool RunsConsole(string name) => ConsoleCalls.Contains(name) ||
+        name.Contains("ExecuteConsole", StringComparison.OrdinalIgnoreCase) || name.Contains("RunConsole", StringComparison.OrdinalIgnoreCase) ||
+        name.Contains("ConsoleCommand", StringComparison.OrdinalIgnoreCase) && !Asks.IsMatch(name);
     /// <summary>Debug functions that work like console commands or end the game (the native functions of the game's
-    /// own Debug script, by name; Debug.ExecuteConsole is caught by the console rule).</summary>
+    /// own Debug script, by name; Debug.ExecuteConsole is one of ConsoleCalls).</summary>
     static readonly HashSet<string> DebugToggles = new(StringComparer.OrdinalIgnoreCase)
     {
         "QuitGame", "SetGodMode", "EnableAI", "EnableCollisions", "EnableDetection", "EnableMenus", "CenterOnCell",
@@ -210,7 +223,7 @@ public static class TriageScripts
                     at, call, plugin ?? "plugin name from a variable"));
                 continue;
             }
-            if (c.Name.Contains("Console", StringComparison.OrdinalIgnoreCase) || Is(c.Name, "ExecuteCommand") || Is(c.Name, "RunCommand"))
+            if (RunsConsole(c.Name))
             {
                 var cmd = StrArg(c, 0);
                 hits.Add(new(TriageLevel.Look, file, "console:" + call.ToLowerInvariant(), $"runs console commands with {call}",

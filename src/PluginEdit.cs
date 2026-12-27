@@ -57,6 +57,8 @@ public sealed class EditPlan
     public List<PersistentEdit> Persistent = new();
     /// <summary>`--import-text <table>` (0.37.0; TextImport.cs), or null.</summary>
     public string? ImportText;
+    /// <summary>`--set`, `--add-to` and `--remove-from` (BulkEdit.cs), or null.</summary>
+    public BulkPlan? Bulk;
 }
 
 /// <summary>What one edit changed, for the report: the edit ("set-light", "set-text"), the record it touched (a
@@ -79,6 +81,9 @@ public sealed record EditChange(string Edit, string? Record, string What)
     public (string Type, string? EditorId, bool Persistent, string OldCell, string NewCell)? Placed { get; init; }
     /// <summary>--import-text: the record's type and name, the field, which of them (from 1), and its two texts.</summary>
     public (string Type, string? EditorId, string Field, int Number, string Old, string New)? Translated { get; init; }
+    /// <summary>--set, --add-to and --remove-from: the record's type and name, the field, and its two values. An entry of a list is New when it is added and Old
+    /// when it is taken out, and the other one is null.</summary>
+    public (string Type, string? EditorId, string Field, string? Old, string? New)? Bulk { get; init; }
 }
 
 /// <summary>One --set-text or new EditorID as made, for the proof: the record's stored FormID in the output, its type, the
@@ -119,6 +124,8 @@ public sealed record EditResult(byte[] Output, List<EditChange> Changes)
     internal PersistentFlag? Persistent { get; init; }
     /// <summary>--import-text: the texts that change, or null.</summary>
     internal TextImport? Import { get; init; }
+    /// <summary>--set, --add-to and --remove-from: the records that change, or null.</summary>
+    internal BulkEdit? Bulk { get; init; }
     /// <summary>--drop-master: the records with a new number in a link that Mutagen doesn't list. The diff proof compares them in the files.</summary>
     public IReadOnlySet<RecKey> HiddenLinks { get; init; } = new HashSet<RecKey>();
 }
@@ -155,8 +162,8 @@ public static class PluginEdit
     public static EditResult Apply(byte[] input, string selfName, Func<string, Style?> masterStyle, EditPlan plan,
         string? inputPath = null, Func<string, string?>? masterPath = null, IReadOnlyList<string>? folders = null, IReadOnlyList<BrokenLink>? broken = null)
     {
-        if (!plan.SetLight && plan.Texts.Count == 0 && plan.DropMaster == null && plan.Rename == null && plan.Remove.Count == 0 && plan.AddMasters.Count == 0 && !plan.SortMasters && plan.Compact == null && plan.RenumberFrom == null && plan.Redirects.Count == 0 && !plan.FixLists && !plan.RestoreNames && plan.Persistent.Count == 0 && plan.ImportText == null)
-            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --add-master, --sort-masters, --compact, --renumber, --set-light, --set-text, --import-text, --rename-editorids, --restore-names, --fix-lists, --persistent, --redirect or --remove.");
+        if (!plan.SetLight && plan.Texts.Count == 0 && plan.DropMaster == null && plan.Rename == null && plan.Remove.Count == 0 && plan.AddMasters.Count == 0 && !plan.SortMasters && plan.Compact == null && plan.RenumberFrom == null && plan.Redirects.Count == 0 && !plan.FixLists && !plan.RestoreNames && plan.Persistent.Count == 0 && plan.ImportText == null && plan.Bulk == null)
+            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --add-master, --sort-masters, --compact, --renumber, --set-light, --set-text, --import-text, --rename-editorids, --restore-names, --fix-lists, --persistent, --redirect, --set, --add-to, --remove-from or --remove.");
         var h = ReadHeader(input);
         var ids = new IdMap(selfName, h.Style, h.Masters.Select(m => (m, masterStyle(m) ?? Style.Full)));
         var records = Index(input, h.Size);
@@ -187,6 +194,9 @@ public static class PluginEdit
         if (lists != null) changes.AddRange(lists.Changes);
         var persistent = plan.Persistent.Count == 0 ? null : PersistentFlag.Plan(input, records, ids, plan.Persistent, h.Masters, inputPath!, masterPath!, masterStyle, folders!);
         if (persistent != null) changes.AddRange(persistent.Changes);
+        var bulk = plan.Bulk == null ? null : BulkEdit.Plan(input, 24 + (int)h.Size, h.Masters, records, ids, plan.Bulk,
+            () => RefuseLocalized(h, selfName, $"Use {BulkEdit.Overrides}, which puts the changed records in a new plugin with their English texts, or change the texts"), inputPath!, masterPath!, masterStyle, folders!);
+        if (bulk != null) changes.AddRange(bulk.Changes);
         Func<uint, uint>? remap = drop != null ? drop.Remap : remastered != null ? remastered.Move : null;
         uint Remapped(uint number) => remap?.Invoke(number) ?? number;
 
@@ -312,7 +322,7 @@ public static class PluginEdit
             ? (rec, _) =>
             {
                 RecordChange? edit = recordEdits.TryGetValue(rec.Offset, out var c) ? c : null;
-                if ((remastered?.Change(rec) ?? redirect?.Change(rec) ?? lists?.Change(rec) ?? persistent?.Change(rec)) is not { } moved) return edit;
+                if ((remastered?.Change(rec) ?? redirect?.Change(rec) ?? lists?.Change(rec) ?? persistent?.Change(rec) ?? bulk?.Change(rec)) is not { } moved) return edit;
                 if (edit?.Body is not { } text) return moved;
                 return moved with { Body = b => text(moved.Body?.Invoke(b) ?? b) };   // the links' places are those of the old body
             }
@@ -330,7 +340,8 @@ public static class PluginEdit
             if (n != label) drop.Labels++;
             return n;
         };
-        var output = Rewrite(input, outHeader, onRecord, onLabel);
+        // a preview and --as-overrides need only the plan, and Starfield.esm is 1.4 GB
+        var output = plan.Bulk is { Preview: true } or { Overrides: true } ? [] : Rewrite(input, outHeader, onRecord, onLabel);
         if (newIds) output = remastered!.PlaceCells(output, outHeader.Length);
         if (removal != null || newIds) RecordRemoval.SetCount(output);
         if (persistent != null) output = persistent.Move(output);
@@ -346,7 +357,7 @@ public static class PluginEdit
         if (remastered != null) changes.InsertRange(0, newIds ? FormIdChange.Changes(remastered, plan.Compact, plan.SetLight) : MasterList.Changes(remastered, plan.SortMasters));
         var newNames = EditorIdRenamer.InMessages(renamed);
         if (newIds) newNames = FormIdChange.InMessages(remastered!) is var withIds && newNames is { } renames ? m => renames(withIds(m)) : withIds;
-        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], Removal = removal, Masters = remastered, Redirect = redirect, Lists = lists, Names = names, Persistent = persistent, Import = import, StoredWarning = import?.Warning ?? (asUtf8 > 0 ? TextImport.SomeAsUtf8(asUtf8) : null), HiddenLinks = drop?.Hidden ?? [] };
+        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], Removal = removal, Masters = remastered, Redirect = redirect, Lists = lists, Names = names, Persistent = persistent, Import = import, Bulk = bulk, StoredWarning = import?.Warning ?? ((asUtf8 += bulk?.AsUtf8 ?? 0) > 0 ? TextImport.SomeAsUtf8(asUtf8) : null), HiddenLinks = drop?.Hidden ?? [] };
     }
 
     /// <summary>Refuses an edit of text in a localized plugin.</summary>

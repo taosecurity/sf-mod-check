@@ -33,6 +33,8 @@ static class LinkPlaces
         public ushort FormVersion => raw.FormVersion;
         public List<(string Sig, byte[] Data)> Fields => fields ??= raw.Subrecords().Where(s => s.Sig != "EDID" && without?.Contains(s.Sig) != true).ToList();
         public Stored Without(IReadOnlySet<string> sigs) => new(raw, sigs);
+        /// <summary>The record with other fields, the EDID among them.</summary>
+        public Stored With(Func<List<(string Sig, byte[] Data)>, List<(string Sig, byte[] Data)>> change) => new(raw.WithSubrecords(change(raw.Subrecords())), without);
         /// <summary>0.38.0: the fields of the components Mutagen doesn't know, with the marks around them, and all the others.</summary>
         public ILookup<bool, (string Sig, byte[] Data)> InUnknown => inUnknown ??= Split().ToLookup(f => f.Unknown, f => f.Field);
         ILookup<bool, (string Sig, byte[] Data)>? inUnknown;

@@ -142,7 +142,7 @@ sealed class NameRestore
         {
             if ((RawHeader.Read(path)!.Flags & Flags.Localized) == 0) return;
             var folder = DataFolder.AssetDirOf(path);
-            tables = StringsFolderLookupOverlay.TypicalFactory(GameRelease.Starfield, ModKey.FromFileName(master), folder, DataFolder.ReadParams(path).StringsParam);
+            tables = OwnTexts.Tables(path);
             if (!tables.AvailableLanguages(StringsSource.Normal).Contains(Language.English))
                 throw new EditRefusedException($"{SafeText.OneLine(master)} is localized, and its English texts (Strings\\{SafeText.OneLine(Path.GetFileNameWithoutExtension(master))}_en.STRINGS) aren't in {SafeText.OneLine(folder)} or an archive there, so its names can't be read.",
                     "Give the folder that holds the master and its archives with --masters-dir, or --data for the game's Data folder.");

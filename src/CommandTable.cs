@@ -82,7 +82,7 @@ public static class CommandTable
         SummaryCommand.Spec, FlagsCommand.Spec, TextCommand.Spec, OverridesCommand.Spec, VoiceLinesCommand.Spec, VoiceFormatCommand.Spec,
         AssetUseCommand.Spec, SpecCheckCommand.Spec,
         ConflictCommand.Spec, PatchCommand.Spec, PatchCheck.Spec, GapCheck.Spec,
-        ReleaseCommand.Spec, ForbiddenTextCommand.Spec, TriageCommand.Spec, DiffCommand.Spec, CleanCommand.Spec, EditCommand.Spec, CopyCommand.Spec,
+        ReleaseCommand.Spec, ForbiddenTextCommand.Spec, TriageCommand.Spec, DiffCommand.Spec, CleanCommand.Spec, EditCommand.Spec, CopyCommand.Spec, RecipeCommand.Spec,
         Ba2Command.ListSpec, Ba2Command.ExtractSpec, Ba2Find.Spec, CommandsCommand.Spec];
 }
 

@@ -97,17 +97,6 @@ public class CopyCommandTests
     }
 
     [Fact]
-    public void A_localized_plugin_is_refused()
-    {
-        using var game = Made();
-        var path = Path.Combine(game.Data, "Mod.esm");
-        var bytes = File.ReadAllBytes(path);
-        bytes[8] |= 0x80;
-        File.WriteAllBytes(path, bytes);
-        Refused(game, "Mod.esm is localized: its text is in string files", Copy(game, "--record", "B_Spell"));
-    }
-
-    [Fact]
     public void A_missing_master_is_refused()
     {
         using var game = Made();

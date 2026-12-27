@@ -1,4 +1,5 @@
 // The proofs of `sf-mod-check copy` (0.37.0): the new plugin is kept only when all pass.
+//   (from a localized plugin each copy equals the original with the texts in place of their numbers, and Mutagen reads the same texts in both)
 //   copies - it holds the chosen records, their parents and nothing else, each in the groups it has in the donor; each equals
 //            the donor's but for the numbers of its links, which a second reader (IdRecode, and Mutagen's view of both files)
 //            reads as the same records, and but for the fields a worldspace is copied without; a new record (--as-new) has
@@ -35,7 +36,7 @@ static class CopyProof
             var own = CopyTarget.First(form, ids.List(form).Count);
             return (ids, new(donor.Ids, ids, StyleOf), new(donor.Ids, ids, StyleOf, made.ToDictionary(c => (c.Key.ModKey.FileName.String.ToLowerInvariant(), c.Key.ID), c => own | c.NewId)));
         });
-        outcome.Proof.Add(EditProof.Guard("copies", () => Copies(outcome.Copied, outcome.Into, donorPath, tmp, donor, folders, recodes.Value.Ids, recodes.Value.Plain, recodes.Value.ToCopies)));
+        outcome.Proof.Add(EditProof.Guard("copies", () => Copies(outcome.Copied, outcome.Texts, outcome.Into, donorPath, tmp, donor, folders, recodes.Value.Ids, recodes.Value.Plain, recodes.Value.ToCopies)));
         var target = outcome.Into;
         if (target != null) outcome.Proof.Add(EditProof.Guard("diff", () => Diff(target, outcome, tmp, find, StyleOf, NewId)));
         // the donor's messages name records by its own numbers, and a new record's original by its old name
@@ -49,12 +50,16 @@ static class CopyProof
             }
             return message;
         }
-        outcome.Proof.Add(EditProof.Guard("gap", () => EditProof.GapProof(GapCheck.Check(donorPath, folders), tmp, folders, name, outName, Remap,
+        outcome.Proof.Add(EditProof.Guard("gap", () => EditProof.GapProof(() => GapCheck.Check(donorPath, folders), tmp, folders, name, outName, Remap,
             alsoKnown: target == null ? null : InTarget(GapCheck.Check(target.FilePath, folders) is var g ? [.. g.Errors.Select(e => "E " + e), .. g.Warnings.Select(w => "W " + w)] : []))));
         outcome.Proof.Add(EditProof.Guard("check", () =>
         {
-            var before = EditProof.CheckErrors(donorPath, dataDir, masterDirs, dataIsOwnFolder);
-            return EditProof.CheckProof([.. before, .. before.Select(Renamed).Except(before)], tmp, dataDir, dataIsOwnFolder, masterDirs, name, outName, Remap,
+            List<string> Before()
+            {
+                var before = EditProof.CheckErrors(donorPath, dataDir, masterDirs, dataIsOwnFolder);
+                return [.. before, .. before.Select(Renamed).Except(before)];
+            }
+            return EditProof.CheckProof(Before, tmp, dataDir, dataIsOwnFolder, masterDirs, name, outName, Remap,
                 target == null ? null : InTarget(EditProof.CheckErrors(target.FilePath, dataDir, masterDirs, dataIsOwnFolder)));
         }));
         uint NewId(CopiedRecord c) => (c.AsNew ? recodes.Value.ToCopies : recodes.Value.Plain).Recode(c.Rec.FormId)!.Value;
@@ -159,7 +164,7 @@ static class CopyProof
 
     static FormKey NewKey(CopiedRecord c, string outName) => c.AsNew ? new(ModKey.FromFileName(outName), c.NewId) : c.Key;
 
-    static ProofResult Copies(List<CopiedRecord> copied, CopyTarget? target, string donorPath, string tmp, LinkPlaces.Source donor, List<string> folders, IdMap ids, IdRecode plain, IdRecode toCopies)
+    static ProofResult Copies(List<CopiedRecord> copied, OwnTexts? texts, CopyTarget? target, string donorPath, string tmp, LinkPlaces.Source donor, List<string> folders, IdMap ids, IdRecode plain, IdRecode toCopies)
     {
         static ProofResult Bad(string why) => new("copies", false, why);
         var (was, now) = (File.ReadAllBytes(donorPath), File.ReadAllBytes(tmp));
@@ -191,6 +196,7 @@ static class CopyProof
             if (from.Count != to.Count || !from.Zip(to).All(g => g.First.Type == g.Second.Type && Label(g.First) == g.Second.Label))
                 return Bad($"{c.Shown} isn't in the same groups as in the original");
             var (a, b) = (Subrecords.Parse(PluginEdit.Body(was, c.Rec), out _), Subrecords.Parse(PluginEdit.Body(now, r), out var why));
+            if (texts != null) a = texts.In(c.Key, a);
             if (CopyRecords.LeftOutOf(r.Sig) is { } without) a.RemoveAll(f => without.Contains(f.Type));
             if (c.NewTopic) a = OwnLines(a, n => originals.Contains(donor.Decode(n)));
             if (why != null || a.Count != b.Count) return Bad($"{c.Shown} has {b.Count} fields, the original {a.Count}");
@@ -212,11 +218,17 @@ static class CopyProof
         (string, uint) ToCopy((string File, uint Local) p) => toNew.TryGetValue(new FormKey(ModKey.FromFileName(p.File), p.Local), out var to) ? (to.ModKey.FileName, to.ID) : p;
         using var game = new BuildKit.GameData(folders[^1], folders.SkipLast(1));
         foreach (var m in donor.Masters.Concat(copy.Masters)) game.Open(m);
-        using var donorMod = game.OpenPlugin(donorPath);
+        using var donorMod = DataFolder.Open(donorPath, game.ReadParams());   // a localized one with its string tables
         game.Open(donor.Name);
         using var copyMod = game.OpenPlugin(tmp);
         static Dictionary<FormKey, IMajorRecordGetter> Read(IModGetter mod, HashSet<FormKey> keys) => mod.EnumerateMajorRecords().Where(r => keys.Contains(r.FormKey)).ToDictionary(r => r.FormKey);
         var (old, made) = (Read(donorMod, copied.Select(c => c.Key).ToHashSet()), Read(copyMod, copied.Select(New).ToHashSet()));
+        var by = texts == null ? null : DeepCompare.DiffOfTexts;
+        static List<TextCommand.Str> TextsOf(IMajorRecordGetter r)
+        {
+            int seen = 0, nonEmpty = 0;
+            return TextCommand.Strings(r, ref seen, ref nonEmpty);
+        }
         foreach (var c in copied)
         {
             if (!old.TryGetValue(c.Key, out var a) || !made.TryGetValue(New(c), out var b)) return Bad($"Mutagen doesn't find {c.Shown} in {(old.ContainsKey(c.Key) ? "the new file" : "the original")}");
@@ -232,8 +244,10 @@ static class CopyProof
             var (ranks, newRanks) = (donor.Ranks(donor.Records[c.Key]), copy.Ranks(copy.Records[New(c)]));   // the same for the ranks of item owners
             List<FormKey> Real(List<FormKey> links, IdMap of, HashSet<FormKey> its) => links.Where(k => !its.Contains(k) && !(counts.Contains(k.ID) && k.ModKey.FileName == First(of))).ToList();
             if (!Real(Links(a), donor.Ids, ranks).Select(k => c.AsNew ? toNew.GetValueOrDefault(k, k) : k).SequenceEqual(Real(Links(b), ids, newRanks))) return Bad($"{c.Shown} links to other records in the new file");
+            // some records aren't compared below, so the texts are read here
+            if (texts != null && !TextsOf(a).SequenceEqual(TextsOf(b))) return Bad($"{c.Shown} has other texts in the new file");
             // a link Mutagen doesn't know is a number or bytes to it, which rightly differ
-            if (!c.Unlisted && counts.Count == 0 && ranks.SetEquals(newRanks) && (c.AsNew ? DiffFields.Differ(AsCopied(a, c, toNew), PatchCommand.CopyOf(b)).Where(f => f != "TitleString").ToList() : DiffFields.Differ(a, b)) is { Count: > 0 } fields) return Bad($"{c.Shown} reads otherwise in {string.Join(", ", fields.Select(f => Misread.NameOf(a.GetType(), f)))}");
+            if (!c.Unlisted && counts.Count == 0 && ranks.SetEquals(newRanks) && (c.AsNew ? DiffFields.Differ(AsCopied(a, c, toNew), PatchCommand.CopyOf(b), by).Where(f => f != "TitleString").ToList() : DiffFields.Differ(a, b, by)) is { Count: > 0 } fields) return Bad($"{c.Shown} reads otherwise in {string.Join(", ", fields.Select(f => Misread.NameOf(a.GetType(), f)))}");
             foreach (var p in c.Links.Where(p => p.Text == 0 && !p.Voice))   // text and voice file numbers were compared whole above
             {
                 var (sig, data) = copy.Records[New(c)].Fields[p.Field];
@@ -242,7 +256,7 @@ static class CopyProof
             // a new topic's list was compared whole above; when it is empty Mutagen doesn't write it, so it would seem to be a field Mutagen doesn't know
             if (ItmFields.Between(a, donor, b, copy, onePlugin: false, c.AsNew ? ToCopy : null, small: true).Where(s => !(c.NewTopic && s.Sig == RecordRemoval.LineList)).ToList() is { Count: > 0 } stored) return Bad($"{c.Shown} differs in {string.Join(", ", stored.Select(s => SafeText.OneLine(s.Sig)))}");
         }
-        return new("copies", true, $"the new file holds the {copied.Count} record{(copied.Count == 1 ? "" : "s")} and nothing else{(target != null ? $" but {SafeText.OneLine(target.Name)}'s" : "")}, each equal to the original but for {(toNew.Count > 0 ? "the new IDs and EditorIDs and " : "")}the numbers of its links ({copied.Sum(c => c.Renumbered + c.Followed)})");
+        return new("copies", true, $"the new file holds the {copied.Count} record{(copied.Count == 1 ? "" : "s")} and nothing else{(target != null ? $" but {SafeText.OneLine(target.Name)}'s" : "")}, each equal to the original but for {(toNew.Count > 0 ? "the new IDs and EditorIDs and " : "")}the numbers of its links ({copied.Sum(c => c.Renumbered + c.Followed)}){(texts == null ? "" : $", with its texts in place of their numbers ({copied.Sum(c => texts.Count(c.Key))})")}");
     }
 
     /// <summary>A topic's fields as its new record must have them, before the renumbering: its list of lines without those that aren't copied as new.</summary>

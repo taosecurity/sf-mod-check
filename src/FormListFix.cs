@@ -18,7 +18,7 @@ public sealed record BrokenLink(FormKey From, FormKey To);
 sealed class FormListFix
 {
     public const string Option = "--fix-lists";
-    const string List = "FLST", Entry = "LNAM", Place = "INAM";
+    internal const string List = "FLST", Entry = "LNAM", Place = "INAM";
     static readonly HashSet<string> OfPlace = ["CITC", "CTDA", "CIS1", "CIS2"];
 
     readonly byte[] input;
@@ -65,7 +65,7 @@ sealed class FormListFix
     }
 
     /// <summary>A list's fields without these entries and their conditions. The conditions that stay name the new places.</summary>
-    static List<(string Type, byte[] Data)> Without(List<(string Type, byte[] Data)> fields, HashSet<int> gone)
+    internal static List<(string Type, byte[] Data)> Without(List<(string Type, byte[] Data)> fields, HashSet<int> gone)
     {
         var kept = new List<(string Type, byte[] Data)>();
         int entry = -1;
@@ -104,12 +104,20 @@ sealed class FormListFix
 
     /// <summary>Whether a gap warning only says that a list this edit changes has fewer entries than its master's.</summary>
     /// <param name="before">the input's warnings: what a list lacked already is named in the new warning again</param>
-    public bool Intended(string warning, IEnumerable<string> before)
+    public bool Intended(string warning, IEnumerable<string> before) =>
+        OnlyLacks(warning, before, where => lists.Values.Any(l => where.StartsWith($"{List} {l.Rec.FormId:X8} (", StringComparison.Ordinal)) ? OfEntry : []);
+
+    /// <summary>The fields of a list's entries.</summary>
+    internal static readonly HashSet<string> OfEntry = [Entry, Place, .. OfPlace];
+
+    /// <summary>Whether a gap warning only says that a record has fewer of some fields than its master's (also for edit's --remove-from).</summary>
+    /// <param name="fewer">the fields a record may have fewer of, by how the warning names it; none for a record the edit doesn't change</param>
+    internal static bool OnlyLacks(string warning, IEnumerable<string> before, Func<string, IReadOnlySet<string>> fewer)
     {
         static (string Where, string[] Fields) Parts(string w) => w.Split(": fields the master has but this plugin lacks: ") is [var where, var fields] ? (where, fields.Split(", ")) : (w, []);
         var (list, lacks) = Parts(warning);
-        return lacks.Length > 0 && lists.Values.Any(l => list.StartsWith($"{List} {l.Rec.FormId:X8} (", StringComparison.Ordinal))
-            && lacks.Except(before.Select(Parts).Where(b => b.Where == list).SelectMany(b => b.Fields)).All(f => f.Split(' ')[0] is Entry or Place or "CITC" or "CTDA" or "CIS1" or "CIS2");
+        return lacks.Length > 0 && fewer(list) is { Count: > 0 } those
+            && lacks.Except(before.Select(Parts).Where(b => b.Where == list).SelectMany(b => b.Fields)).All(f => those.Contains(f.Split(' ')[0]));
     }
 
     /// <summary>What is wrong with the new file's lists, or null.</summary>

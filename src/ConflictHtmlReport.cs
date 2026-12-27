@@ -104,6 +104,8 @@ public static class HtmlReport
             </style><div class="layout"><nav class="side" aria-label="Report sections">{{nav}}</nav><main>
             <h1 id="summary">Starfield conflict report</h1>
             <div class="muted">Generated {{DateTime.Now:yyyy-MM-dd HH:mm}} · Load order: {{HtmlEncode(lo.OrderSource)}}</div>
+            {{(a.Candidate is { } only ? $"<p><strong>{HtmlEncode(only.Note)}</strong></p>" + (only.NotCompared.Count == 0 ? "" :
+                $"<h2>{CandidateFilter.NotComparedHeading}</h2><ul class=\"problems\">{string.Concat(only.NotCompared.Select(n => $"<li>{HtmlEncode(n.Plugin)}: {HtmlEncode(n.Why)}</li>"))}</ul>") : "")}}
             <div class="cards">
             """);
         Card(h, lo.Plugins.Count.ToString(), $"plugins loaded ({lo.Plugins.Count(p => p.Official)} official, {lo.Plugins.Count(p => !p.Official)} mods)");

@@ -64,6 +64,8 @@ public record NotCompared(string Plugin, string Why);
 
 public class Analysis
 {
+    /// <summary>conflict --candidate (0.39.0): the mod the lists were narrowed to (CandidateFilter); null without it.</summary>
+    public CandidateFilter? Candidate;
     public int RecordsOverriddenByMods;
     public List<LostChange> Lost { get; } = new();
     // patch (0.13.0): the record type (getter) of each record Run's wantTypes named that a mod overrides.

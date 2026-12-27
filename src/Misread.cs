@@ -221,6 +221,11 @@ internal static class Misread
         {
             case int area when field == nameof(IEffectDataGetter.Area) && holder is IEffectDataGetter:
                 return BitConverter.Int32BitsToSingle(area);
+            // one byte; the three after it hold leftover bytes in some of the game's own locks (0.39.0)
+            case LockLevel level when holder is ILockDataGetter:
+                return (LockLevel)((int)level & 0xFF);
+            case LockData.Flag flags when holder is ILockDataGetter:   // one byte too, as xEdit has it
+                return (LockFlag)((int)flags & 0xFF);
             // a float in most packages and a whole number in some, and nothing says which: as a float, a number this
             // small would be next to nothing, so it is the whole number
             case uint radius when field == nameof(ILocationTargetRadiusGetter.Radius) && holder is ILocationTargetRadiusGetter:

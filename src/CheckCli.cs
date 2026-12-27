@@ -21,7 +21,7 @@ public static class CheckCli
         "                                 [--editorid-prefix <prefix> [--editorid-exceptions <file>]]\n" +
         "       sf-mod-check conflict [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]] [--data <Data folder>] [--extra-data <folder or archive>]\n" +
         "                           [--out <folder>] [--max-memory <GB>] [--no-assets] [--no-priorities] [--ini <file>]... [--language <code>]\n" +
-        "                           [--quiet] [--verbose] [--log <file>]\n" +
+        "                           [--quiet] [--verbose] [--log <file>] [--candidate <mod archive or folder>]\n" +
         LoadOrderInput.VortexUsage +
         "       sf-mod-check release <zip>... [--profile basic|house|creations] [--dmmdeps <exe>] [...]   (sf-mod-check release --help)\n" +
         "       sf-mod-check forbidden-text <zip | folder | plugin | file> --words <file> [--allow <file>] [--whole-word] [--match-case] [--json] [...]   (sf-mod-check forbidden-text --help)\n" +
@@ -48,6 +48,7 @@ public static class CheckCli
         "       sf-mod-check voice-format <plugin | archive.ba2 | folder>... [--quiet] [--verbose] [--log <file>]   (sf-mod-check voice-format --help)\n" +
         "       sf-mod-check edit <plugin> --out <new plugin> [--drop-master <master>] [--set-light] [--set-text <record> --text \"<text>\"]... [--rename-editorids <old>=<new>] [--json] [...]   (sf-mod-check edit --help)\n" +
         "       sf-mod-check copy <plugin> --record <record>... --out <new plugin> [--records-from <file>] [...]   (sf-mod-check copy --help)\n" +
+        "       sf-mod-check recipe <recipe file> --out <new folder> | --check <folder>   (sf-mod-check recipe --help)\n" +
         "       sf-mod-check commands [--json]   (sf-mod-check commands --help)\n" +
         "       sf-mod-check --version";
 

@@ -140,6 +140,70 @@ public class MisreadTests
         Assert.Contains("RESULT: NOT FOUND", g.Find("--type", type, "--where", noMatch));
     }
 
+    // A lock's level is one byte. The three after it are not part of it: Starfield.esm's 1,958 uncompressed XLOC subrecords
+    // of 16 bytes have 00 00 00 there in 1,933 and leftover bytes in 25 (fd 5e 00 in 9 of them, "ee 1b c2" and the like in
+    // the rest), and the first byte is 0, 25, 50, 75, 100 or 251 to 255. 089F63 holds "ff fd 5e 00": level 255, which
+    // Mutagen reads as 6225407. Read from the file on 2026-12-26 (sf-mod-check 0.39.0).
+    static StarfieldMod Locked(string name, uint level, Cell? over = null)
+    {
+        var mod = Plugin.New(name, PluginStyle.Full, "test", "made-up plugin");
+        Cell cell;
+        if (over == null)
+        {
+            var door = mod.Statics.AddNew("MIS_DoorBase");
+            cell = new Cell(mod) { EditorID = "MIS_Cell", Flags = Cell.Flag.IsInteriorCell };
+            cell.Temporary.Add(new PlacedObject(mod) { EditorID = "MIS_Door", Base = door.ToLink<IPlaceableObjectGetter>(), Lock = new LockData() });
+        }
+        else cell = over.DeepCopy();
+        ((PlacedObject)cell.Temporary[0]).Lock!.Level = (LockLevel)level;
+        ((PlacedObject)cell.Temporary[0]).Lock!.Flags = (LockData.Flag)0x4001;   // the flags are one byte too: sfta02.esm's locks hold "01 40 00 00"
+        mod.Cells.Add(new CellBlock { SubBlocks = new ExtendedList<CellSubBlock> { new CellSubBlock { Cells = new ExtendedList<Cell> { cell } } } });
+        return mod;
+    }
+
+    [Fact]
+    public void A_locks_level_is_its_first_byte_in_find_diff_conflict_and_spec_check()
+    {
+        using var s = new Sandbox();
+        var (data, old, now) = (s.Sub("Data"), s.Sub("old"), s.Sub("new"));
+        var write = new WriteOptions { GapCheck = false, FixEffects = false };
+        void Write(string dir, StarfieldMod mod) { using var g = new GameData(dir); PluginWriter.Write(mod, dir, g, write); }
+        var first = Locked("LockBase.esm", 0x005EFD19);   // 25, then the leftover bytes of the game's own locks
+        Write(data, first);
+        var cell = first.Cells.First().SubBlocks[0].Cells[0];
+        foreach (var (name, level) in new[] { ("LockA.esm", 0x005EFDFFu), ("LockB.esm", 0x005EFDFEu) })
+        {
+            using var g = new GameData(data);
+            g.Open("LockBase.esm");
+            PluginWriter.Write(Locked(name, level, cell), data, g, write);
+        }
+        Write(old, Locked("LockBuild.esm", 0x005EFD19));
+        Write(now, Locked("LockBuild.esm", 0x005EFDFF));
+        var built = Path.Combine(now, "LockBuild.esm");
+        Assert.Equal([0xFF, 0xFD, 0x5E, 0x00], Raw(built, "XLOC")[..4]);
+        string Run(params string[] args) { var (_, o, e) = ExeTests.RunSplit(args); return (o + e).Replace("\r\n", "\n"); }
+        string[] one = ["--plugin", built, "--data", data];
+
+        Assert.Matches(@"(?m)^ *Level: RequiresKey$", Run(["find", "MIS_Door", "--full", .. one]));
+        Assert.Contains("RESULT: FOUND 1 ", Run(["find", "--type", "REFR", "--where", "Lock.Level = 255", .. one]));
+        Assert.Matches(@"(?m)^ *Flags: 1$", Run(["find", "MIS_Door", "--full", .. one]));
+        Assert.Contains("RESULT: FOUND 1 ", Run(["find", "--type", "REFR", "--where", "Lock.Flags = 1", .. one]));
+        Assert.Matches(@"Lock\.Level: .*\bNovice25 -> RequiresKey\b", Run("diff", Path.Combine(old, "LockBuild.esm"), built, "--data", data));
+
+        var spec = Path.Combine(s.Dir, "spec.json");
+        File.WriteAllText(spec, """{ "records": [ { "record": "MIS_Door", "fields": { "Lock.Level": 255 } } ] }""");
+        Assert.Contains("1 matching, 0 different", Run("spec-check", built, spec, "--data", data));
+
+        var list = Path.Combine(s.Dir, "Plugins.txt");
+        File.WriteAllLines(list, ["*LockBase.esm", "*LockA.esm", "*LockB.esm"]);
+        var report = Path.Combine(s.Dir, "report");
+        Run("conflict", "--plugins", list, "--data", data, "--out", report);
+        var json = File.ReadAllText(Path.Combine(report, "conflicts.json"));
+        Assert.Contains("RequiresKey", json);
+        Assert.Contains("Inaccessible", json);
+        Assert.DoesNotContain("622", json);
+    }
+
     static readonly (string Path, string Old, string New)[] Changes =
     [
         ("Area", "30", "4.5"), ("RunOnType", "MyKiller", "CommandTarget"), ("Radius", "60", "6.5"), ("Radius", "1000", "500"),

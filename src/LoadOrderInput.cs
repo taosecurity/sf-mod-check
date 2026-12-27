@@ -24,7 +24,15 @@ public sealed class LoadOrderInput : IDisposable
     /// <summary>0.18.0: the --data and --extra-data the user gave, as text to add to a rerun command line (empty when neither was given).</summary>
     public string RerunOptions() => (vortexStaging != null ? $" --vortex-staging {QuotedPath(Path.GetFullPath(vortexStaging))}" : "") +
         (dataOption != null ? $" --data {QuotedPath(DataDir)}" : "") +
-        (extraArchive != null ? $" --extra-data {QuotedPath(Path.GetFullPath(extraArchive.Archive))}" : ExtraDir != null ? $" --extra-data {QuotedPath(Path.GetFullPath(ExtraDir))}" : "");
+        (Candidate != null ? $" --candidate {QuotedPath(Path.GetFullPath(Candidate))}"
+            : (extraArchive?.Archive ?? ExtraDir) is { } extra ? $" --extra-data {QuotedPath(Path.GetFullPath(extra))}" : "");
+    /// <summary>0.39.0 (conflict --candidate): a mod archive or folder, read as --extra-data reads an archive: its files
+    /// win over the Data folder's, and each of its plugins that isn't active is added at the end.</summary>
+    public string? Candidate { get; set; }
+    /// <summary>The candidate's plugins (file names, sorted), after Resolve; empty without --candidate.</summary>
+    public IReadOnlyList<string> CandidatePlugins => Candidate != null ? extraArchive?.Plugins ?? [] : [];
+    /// <summary>The candidate archive's or folder's file name, after Resolve; null without --candidate.</summary>
+    public string? CandidateName => Candidate != null && extraArchive != null ? Path.GetFileName(extraArchive.Archive) : null;
     /// <summary>0.26.0: with --plugin &lt;archive&gt;, the archive's plugins (file names, sorted); empty otherwise.</summary>
     public IReadOnlyList<string> ArchivePlugins => pluginArchive?.Plugins ?? [];
     /// <summary>0.26.0: the archive --plugin named (its full path), or null.</summary>
@@ -304,6 +312,10 @@ public sealed class LoadOrderInput : IDisposable
             if (Mo2 is null)
                 return Stop(out cantWhy, "the MO2 profile can't be used", $"can't use the MO2 profile: {error}", $"MO2: {error}");
         }
+        if (Candidate != null && ExtraDir != null)
+            return Stop(out cantWhy, "--candidate with --extra-data: give one",
+                "--candidate and --extra-data both add files to the load order: give one of them. --candidate reports only what involves that mod.",
+                "--candidate with --extra-data");
         // 0.26.0: a mod archive
         foreach (var (option, value) in new[] { ("--plugin", Plugin), ("--extra-data", ExtraDir) })
             if (value != null && archives == ArchiveInput.Use.Refuse && ArchiveInput.IsArchive(value))
@@ -383,13 +395,10 @@ public sealed class LoadOrderInput : IDisposable
                     "(a modlist export goes with --vortex-modlist).", $"--plugins {PluginsTxt} is a Vortex export");
             Log.Write($"load order: {PluginsTxt}: {pluginsWhy}");
         }
+        if (Candidate != null) return OpenCandidate(out cantWhy);
         if (ExtraDir != null && ArchiveInput.IsArchive(ExtraDir))
         {
-            if (OpenArchive("--extra-data", ExtraDir, out cantWhy) is not { } u) return false;
-            extraArchive = u;
-            ExtraDir = u.Folder;
-            Log.Write($"extra plugin folder (its files win over Data's{(Mo2 != null ? " and MO2's" : "")}): {ExtraDir}, from {Path.GetFullPath(u.Archive)}");
-            return ReadVortex(out cantWhy) && AppendInactive(u, out cantWhy);
+            return OpenArchive("--extra-data", ExtraDir, out cantWhy) is { } u && AddUnpacked(u, out cantWhy);
         }
         if (ExtraDir != null)
         {
@@ -401,6 +410,42 @@ public sealed class LoadOrderInput : IDisposable
             Log.Write($"extra plugin folder (its files win over Data's{(Mo2 != null ? " and MO2's" : "")}): {ExtraDir}");
         }
         return ReadVortex(out cantWhy);
+    }
+
+    /// <summary>--candidate: unpacks the archive, or finds the plugins of the folder, and adds them as --extra-data
+    /// &lt;archive&gt; does.</summary>
+    bool OpenCandidate(out string cantWhy)
+    {
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Candidate!));
+        var shown = SafeText.OneLine(Path.GetFileName(full));
+        ArchiveInput.Unpacked? u;
+        if (ArchiveInput.IsArchive(full))
+        {
+            if ((u = OpenArchive("--candidate", full, out cantWhy)) == null) return false;
+        }
+        else if (!Directory.Exists(full))
+            return Stop(out cantWhy, "--candidate needs a mod archive or folder",
+                $"can't use --candidate {SafeText.OneLine(full)}: give a mod archive (.zip, .7z or .rar) or the folder that holds the mod's plugin, and check the path (a path with spaces needs quotes).",
+                $"--candidate {full}: not an archive or folder");
+        else
+        {
+            string why;
+            try { u = ArchiveInput.PluginFolder(full, full, shown, out why); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { (u, why) = (null, SafeText.OneLine(e.Message).TrimEnd('.', ' ')); }
+            if (u == null)
+                return Stop(out cantWhy, $"--candidate {shown} can't be read", $"can't read --candidate {shown}: {why}.", $"--candidate {full}: {why}");
+        }
+        Log.Write($"candidate {full}: {string.Join(", ", u.Plugins.Select(SafeText.OneLine))}");
+        return AddUnpacked(u, out cantWhy);
+    }
+
+    /// <summary>Adds an unpacked --extra-data archive, or the --candidate, to the load order.</summary>
+    bool AddUnpacked(ArchiveInput.Unpacked u, out string cantWhy)
+    {
+        extraArchive = u;
+        ExtraDir = u.Folder;
+        Log.Write($"extra plugin folder (its files win over Data's{(Mo2 != null ? " and MO2's" : "")}): {ExtraDir}, from {Path.GetFullPath(u.Archive)}");
+        return ReadVortex(out cantWhy) && AppendInactive(u, out cantWhy);
     }
 
     /// <summary>--vortex-loadorder: reads the export, once the Data folder and --extra-data are known, and prints what it
@@ -466,10 +511,13 @@ public sealed class LoadOrderInput : IDisposable
     /// load-order problems.)</summary>
     /// <param name="listed">the active plugins of the load order that was read</param>
     /// <param name="patch">patch check: the patch itself, which isn't one of the mods it was made for</param>
-    public static bool NoneRead(LoadOrderSetup lo, IEnumerable<string> listed, string advice, out string cantWhy, string? patch = null)
+    /// <param name="candidate">conflict --candidate: its plugins, which aren't the load order's mods</param>
+    public static bool NoneRead(LoadOrderSetup lo, IEnumerable<string> listed, string advice, out string cantWhy, string? patch = null,
+        IReadOnlyList<string>? candidate = null)
     {
         cantWhy = "";
-        bool Mod(string n) => !LoadOrderSetup.IsOfficial(n) && !n.Equals(patch, StringComparison.OrdinalIgnoreCase);
+        bool Mod(string n) => !LoadOrderSetup.IsOfficial(n) && !n.Equals(patch, StringComparison.OrdinalIgnoreCase) &&
+            candidate?.Contains(n, StringComparer.OrdinalIgnoreCase) != true;
         var mods = listed.Where(Mod).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (lo.Plugins.Any(p => !p.Official && Mod(p.FileName)) ||
             mods.All(n => lo.NotLoaded.Any(p => p.Plugin.Equals(n, StringComparison.OrdinalIgnoreCase)))) return false;

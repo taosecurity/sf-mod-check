@@ -500,7 +500,7 @@ public static class CleanProof
         try
         {
             outcome.Proof.Add(EditProof.Guard("diff", () => EditProof.DiffProof(inFull, tmp, claims.Diff, find)));
-            outcome.Proof.Add(EditProof.Guard("gap", () => EditProof.GapProof(gapIn, tmp, dirs, name, name, claims.Remap, claims.IntendedGap)));
+            outcome.Proof.Add(EditProof.Guard("gap", () => EditProof.GapProof(() => gapIn, tmp, dirs, name, name, claims.Remap, claims.IntendedGap)));
             outcome.Proof.Add(EditProof.Guard("check", () => CheckProof(checkIn, tmp, dataDir, dataIsOwnFolder, masterOnly, name, claims)));
             foreach (var p in outcome.Proof) Log.Write($"clean: proof {p.Name}: {(p.Passed ? "passed" : "FAILED")}: {p.Reason}");
             if (outcome.Failed == null && keepAt != null)

@@ -47,6 +47,9 @@ internal static class FindWhere
         /// <summary>Set by Check: the path is a list or goes through one, so it may reach several values (--fields'
         /// JSON gives it as an array).</summary>
         public bool Many;
+        /// <summary>Set by Check: the field's declared type, and whether the path goes through a list to get to it (edit --set).</summary>
+        public Type? Declared;
+        public bool ThroughList;
         /// <summary>Set by Check: the names of the path as every command shows them (Misread.NameOf); Path has Mutagen's then.</summary>
         public string[]? Names;
         public string Field => string.Join(".", Names ?? Path);
@@ -74,7 +77,7 @@ internal static class FindWhere
 
     internal const string Grammar = "--where needs \"<field> <op> <value>\", where <op> is =, !=, ~, has or exists, for example --where \"Flags has Unique\"";
 
-    static readonly Regex FieldWord = new(@"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*\z", RegexOptions.CultureInvariant);
+    internal static readonly Regex FieldWord = new(@"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*\z", RegexOptions.CultureInvariant);
 
     /// <summary>Parses one --where value: the field (letters, digits, _ and dots), the operator, then the rest as the
     /// value (trimmed, one pair of surrounding double quotes removed). exists takes no value; the others need one.</summary>
@@ -174,7 +177,7 @@ internal static class FindWhere
     static Type Unwrap(Type t) => Nullable.GetUnderlyingType(t) ?? t;
 
     /// <summary>A declared type that is a list (not text, a link, an asset path or bytes), and its entry type.</summary>
-    static bool ListType(Type t, out Type entry)
+    internal static bool ListType(Type t, out Type entry)
     {
         entry = t;
         if (t == typeof(string) || typeof(ITranslatedStringGetter).IsAssignableFrom(t) || typeof(IFormLinkGetter).IsAssignableFrom(t)
@@ -201,7 +204,7 @@ internal static class FindWhere
         : value.Split(',', StringSplitOptions.TrimEntries).FirstOrDefault(x => !Enum.GetNames(flags).Contains(x, StringComparer.OrdinalIgnoreCase) && !Regex.IsMatch(x, @"^0[xX][0-9A-Fa-f]+\z"));
 
     /// <summary>What a declared type is, with its article: "a link", "text", "a number".</summary>
-    static string Kind(Type t)
+    internal static string Kind(Type t)
     {
         t = Unwrap(t);
         if (ListType(t, out _)) return "a list";
@@ -252,6 +255,7 @@ internal static class FindWhere
             }
             f.Names = names;
             f.Many = viaList || ListType(declared, out _);
+            (f.Declared, f.ThroughList) = (declared, viaList);
             declared = Misread.Names(last);
             if (Misread.NoSuchName(last, f.Value) is { } gone) return gone;
             string NoFlag(string name) => $"{f.Field} has no flag \"{SafeText.OneLine(name)}\". Its flags: {string.Join(", ", Enum.GetNames(declared))}";
@@ -286,7 +290,7 @@ internal static class FindWhere
         public CutShort Cut { get; init; } = new();
     }
 
-    sealed class Hit
+    internal sealed class Hit
     {
         public required FormKey Key;
         public required List<(PluginInfo Plugin, IMajorRecordGetter Rec)> Copies;
@@ -297,10 +301,21 @@ internal static class FindWhere
         public List<(Filter F, List<string>? Texts)> Exported = new();
     }
 
+    /// <summary>What a search found, in the order it is listed. LinkEid gives a link's EditorID, Link the link as find prints it.</summary>
+    internal sealed record Found(List<Hit> Hits, int Tested, Func<IFormLinkGetter, string?> LinkEid, Func<IFormLinkGetter, string> Link, List<string> Unread);
+
     /// <summary>The scan and the output. cantWhy is set when the run stops with exit 2.</summary>
     internal static int Run(LoadOrderSetup lo, Query q, string version, Stopwatch sw, out bool resultPrinted, out string cantWhy)
     {
         resultPrinted = false;
+        if (Search(lo, q, Console.Error, out cantWhy) is not { } found) return 2;
+        resultPrinted = true;
+        return Print(lo, q, version, sw, found);
+    }
+
+    /// <summary>The records that match (also edit's, which changes them). Null, with cantWhy, when the search stopped.</summary>
+    internal static Found? Search(LoadOrderSetup lo, Query q, TextWriter stderr, out string cantWhy)
+    {
         cantWhy = "";
         foreach (var f in q.Filters) Log.Write($"where: {f.Field} {f.OpText}{(f.Value != null ? $" \"{SafeText.OneLine(f.Value)}\"" : "")}");
         if (q.EditorIdText != null) Log.Write($"editorid-match: {SafeText.OneLine(q.EditorIdText)}");
@@ -457,13 +472,13 @@ internal static class FindWhere
         }
         catch (RegexMatchTimeoutException)
         {
-            foreach (var u in unread) Console.Error.WriteLine($"note: {u}");
-            Console.Error.WriteLine($"--editorid-match {SafeText.OneLine(q.EditorIdText ?? "")} took longer than 2 seconds on one EditorID; give a simpler regular expression.");
+            foreach (var u in unread) stderr.WriteLine($"note: {u}");
+            stderr.WriteLine($"--editorid-match {SafeText.OneLine(q.EditorIdText ?? "")} took longer than 2 seconds on one EditorID; give a simpler regular expression.");
             cantWhy = "the --editorid-match regular expression took too long";
             Log.Write("stopped: the --editorid-match regex timed out");
-            return 2;
+            return null;
         }
-        foreach (var u in unread) Console.Error.WriteLine($"note: {u}");
+        foreach (var u in unread) stderr.WriteLine($"note: {u}");
         if (q.PluginNames is { } onlyList)
         {
             // --plugin: the records the plugin holds, as find's --plugin listing, not its masters' (code review 0.27.0 round 3)
@@ -473,6 +488,12 @@ internal static class FindWhere
             Log.Write($"where: --plugin: {all - hits.Count} match(es) that only its masters hold were left out");
         }
         hits = hits.OrderBy(h => h.Winner.Plugin.Index).ThenBy(h => h.Key.ToString(), StringComparer.Ordinal).ToList();
+        return new(hits, tested, LinkEid, Link, unread);
+    }
+
+    static int Print(LoadOrderSetup lo, Query q, string version, Stopwatch sw, Found found)
+    {
+        var (hits, tested, LinkEid, Link, unread) = found;
         var listed = q.Max == 0 ? hits : hits.Take(q.Max).ToList();
         // 0.31.0, --fields and --tsv: every value of each column, uncut, with each link's EditorID (a link to any record
         // type reads the load order's EditorIDs once, on the first such link)
@@ -496,7 +517,6 @@ internal static class FindWhere
             ? $"RESULT: NOT FOUND (no {q.Type ?? "record"}{whatSp} in {lo.Plugins.Count} plugins)"
             : $"RESULT: FOUND {hits.Count} record{(hits.Count == 1 ? "" : "s")}{(listed.Count < hits.Count ? $", {listed.Count} listed" : "")} ({sw.Elapsed.TotalSeconds:F0} s)";
         var moreLine = $"... and {hits.Count - listed.Count} more (--max 0 lists them all)";
-        resultPrinted = true;
         if (q.Json)
         {
             Console.WriteLine(Json(version, q, lo, listed, hits.Count, unread));
@@ -622,7 +642,7 @@ internal static class FindWhere
 
     /// <summary>The values the filter's path reaches on the winning copy: the top-level field (a partial form's absent
     /// field from the earlier copy), then one member per part, fanning out over every list on the way.</summary>
-    static List<object?>? Values(Filter f, List<(PluginInfo Plugin, IMajorRecordGetter Rec)> copies)
+    internal static List<object?>? Values(Filter f, List<(PluginInfo Plugin, IMajorRecordGetter Rec)> copies)
     {
         // null: the winning copy's class has no such field (an armor mod and a weapon mod's MaxRank, 0.30.0 code review
         // round 4), so the record lacks it and matches no operator, != included

@@ -64,8 +64,9 @@ public static class CleanCommand
         "                          [--data <Data folder>] [--masters-dir <folder>]... [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "       sf-mod-check clean --plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>] --all [...]\n" +
         "  Cleans a plugin the way xEdit's Quick Auto Clean does, into a NEW folder: overrides identical to their master\n" +
-        "  (ITMs) are removed, deleted references are undeleted and disabled, unused masters are dropped and the header's\n" +
-        "  counts are set right. The plugin itself is never changed, and nothing is ever written in the game's Data folder.\n" +
+        "  (ITMs) are removed, deleted references are undeleted and disabled, and the header's counts are set right. On top\n" +
+        "  of that, unused masters are dropped, which xEdit does with its separate Clean Masters command. The plugin itself\n" +
+        "  is never changed, and nothing is ever written in the game's Data folder.\n" +
         "  Each cleaned plugin is kept only when its proofs pass (diff, gap and check).\n" +
         "  <plugin>       an .esm, .esp or .esl file, or a bare plugin name found in the Data folder\n" +
         "  <mod archive>  a .zip, .7z or .rar: the output copies its layout, with the cleaned plugins in place\n" +
@@ -96,8 +97,8 @@ public static class CleanCommand
 
     public static readonly CommandSpec Spec = new("clean", "Clean a plugin the way xEdit's Quick Auto Clean does, into a new folder.")
     {
-        Help = "Removes overrides identical to their master, undeletes and disables deleted references, drops unused masters and sets the " +
-               "header's counts right. Each cleaned plugin is kept only when its proofs pass. The input is never changed, and nothing is written in the game's Data folder.",
+        Help = "Removes overrides identical to their master, undeletes and disables deleted references and sets the header's counts right. " +
+               "On top of what Quick Auto Clean does, it drops unused masters (xEdit's separate Clean Masters command). Each cleaned plugin is kept only when its proofs pass. The input is never changed, and nothing is written in the game's Data folder.",
         Arguments =
         [
             new("input", "The plugin to clean, a mod archive, or a folder whose plugins are cleaned (not its subfolders). A plugin's bare file name is looked for in the Data folder.",

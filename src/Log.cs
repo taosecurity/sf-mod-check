@@ -119,8 +119,21 @@ public static class Log
         catch (Exception e) { return $"{path} ({e.GetType().Name}: {e.Message})"; }
     }
 
+    static bool held;
+
+    /// <summary>recipe runs other commands inside its own run (0.39.0): until <see cref="Release"/>, their
+    /// <see cref="Close"/> leaves its log open.</summary>
+    public static void Hold() => held = true;
+
+    public static void Release()
+    {
+        held = false;
+        Close();
+    }
+
     public static void Close()
     {
+        if (held) return;
         try { file?.Dispose(); } catch (Exception) { /* closing a broken log must not change the exit code */ }
         file = null;
     }

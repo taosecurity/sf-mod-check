@@ -122,6 +122,9 @@ public sealed class DeepCompare
     /// gives it (SameOwner). diff has neither this nor rule 12.</summary>
     public bool OwnersByMeaning { get; init; }
 
+    /// <summary>Rule 14 (copy, from a localized plugin). A text that is missing equals an empty one: a localized plugin has the number 0 for it.</summary>
+    public bool NoTextIsEmpty { get; init; }
+
     /// <summary>Whether a member's list is matched by name (rule 8); holder: the type that holds the member.</summary>
     internal static bool NamedList(Type holder, string member) => member is "Scripts" or "Properties"
         || (member == "Members" && typeof(IScriptEntryStructsGetter).IsAssignableFrom(holder));
@@ -202,7 +205,7 @@ public sealed class DeepCompare
         // names and texts: the text itself (default language), whether it's stored in the plugin or in .strings files.
         // Walking a translated string's properties loads every language's strings files (1-2 s per record).
         if (a is ITranslatedStringGetter ta && b is ITranslatedStringGetter tb)
-            return string.Equals(ta.String, tb.String, StringComparison.Ordinal);
+            return string.Equals(ta.String ?? (NoTextIsEmpty ? "" : null), tb.String ?? (NoTextIsEmpty ? "" : null), StringComparison.Ordinal);
         if (a is string || b is string) return a is string sa && b is string sb && string.Equals(sa, sb, StringComparison.Ordinal);
         if (OwnersByMeaning && a is IOwnerTargetGetter oa && b is IOwnerTargetGetter ob && (a.GetType() != b.GetType() || a is IUntypedOwnerGetter)) return SameOwner(oa, ob);
         if (a.GetType() != b.GetType()) return false;
@@ -359,10 +362,15 @@ public sealed class DeepCompare
     /// <summary>diff's noise test: conflict's rules, leaving out Mutagen's padding members (rule 7) and comparing
     /// scripts and script properties by name, not by position (rule 8). Undocumented "Unknown*" members stay
     /// compared: they may hold real data.</summary>
-    public static readonly DeepCompare DiffIgnoringPadding = new()
+    public static readonly DeepCompare DiffIgnoringPadding = Diff(noTextIsEmpty: false);
+
+    /// <summary>The same with rule 14.</summary>
+    public static readonly DeepCompare DiffOfTexts = Diff(noTextIsEmpty: true);
+
+    static DeepCompare Diff(bool noTextIsEmpty) => new()
     {
         EqualsFirst = true, WalkValueTypeLists = true, TypesByEquals = false, EmptyByEquals = false, IgnorePadding = true, ScriptsByName = true,
-        SelectProperties = SfModCheck.Conflict.FieldCompare.NestedProperties,
+        NoTextIsEmpty = noTextIsEmpty, SelectProperties = SfModCheck.Conflict.FieldCompare.NestedProperties,
     };
 
     /// <summary>The same for a record and its master version, which are in two plugins (clean's proofs).</summary>

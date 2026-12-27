@@ -91,7 +91,7 @@ sealed class TextImport
 
     static readonly Encoding Windows = CodePagesEncodingProvider.Instance.GetEncoding(1252, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback)!;
 
-    static bool Fits(string text)
+    internal static bool Fits(string text)
     {
         try { Windows.GetByteCount(text); return true; }
         catch (EncoderFallbackException) { return false; }

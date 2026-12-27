@@ -117,6 +117,46 @@ public class TriageScriptsTests
                  PIns.CallStatic("MyMod:Quiet", "Helper", "::NoneVar")])])]),
     ]);
 
+    // 0.39.0: up to 0.38.1 any function with "Console" in its name "ran console commands". Seen on two real mods: one calls
+    // its own functions EnsureHomeConsole and PreviewConsole, the other cassiopeiapapyrusextender.GetConsoleRef, which only
+    // returns the reference selected in the console.
+    [Fact]
+    public void Only_a_call_that_runs_a_command_is_reported_as_running_console_commands()
+    {
+        using var m = new Mod();
+        m.Put("Scripts/MyMod/Home.pex", PexBytes.Build(
+        [
+            new PObj("MyMod:Home", "Quest", States:
+                [("", [
+                    new PFn("OnInit", Locals: [("::temp0", "ObjectReference"), ("::NoneVar", "None")], Code:
+                    [
+                        PIns.CallMethod("EnsureHomeConsole", "self", "::NoneVar"),
+                        PIns.CallStatic("MyMod:Api", "PreviewConsole", "::NoneVar"),
+                        PIns.CallStatic("MyMod:Api", "ExecuteCommand", "::NoneVar", PV.Str("open")),
+                        PIns.CallStatic("cassiopeiapapyrusextender", "GetConsoleRef", "::temp0"),
+                        PIns.CallStatic("cassiopeiapapyrusextender", "ExecuteCommands", "::NoneVar", PV.Str("tgm")),
+                        PIns.CallStatic("Debug", "ExecuteConsole", "::NoneVar", PV.Str("tcl")),
+                        PIns.CallStatic("MyMod:Native", "ExecuteCommand", "::NoneVar", PV.Str("tfc")),
+                        PIns.CallStatic("cassiopeiapapyrusextender", "DoesConsoleCommandExist", "::temp0", PV.Str("tgm")),
+                        PIns.CallStatic("ExtenderPlugin", "XP_ExecuteConsoleCommand", "::NoneVar", PV.Str("kill")),
+                    ]),
+                    new PFn("EnsureHomeConsole"),
+                ])]),
+        ]));
+        m.Put("Scripts/MyMod/Api.pex", PexBytes.Build(
+            [new PObj("MyMod:Api", "Quest", States: [("", [new PFn("PreviewConsole", Flags: 1), new PFn("ExecuteCommand", Flags: 1)])])]));
+        // a native function of the mod's own SFSE plugin: its code can't be read, so the name is all there is
+        m.Put("Scripts/MyMod/Native.pex", PexBytes.Build(
+            [new PObj("MyMod:Native", States: [("", [new PFn("ExecuteCommand", Flags: 3)])])]));
+        // a decoy: a script of the mod's that is named like the game's own and holds an empty ExecuteConsole
+        m.Put("Scripts/x/Decoy.pex", PexBytes.Build(
+            [new PObj("Debug", States: [("", [new PFn("ExecuteConsole", Flags: 1)])])]));
+        var runs = TriageScripts.Run(m.Context()).Where(f => f.Text.StartsWith("runs console commands", StringComparison.Ordinal))
+            .Select(f => f.Text.Split(' ')[4]).Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(["Debug.ExecuteConsole", "ExtenderPlugin.XP_ExecuteConsoleCommand", "MyMod:Api.ExecuteCommand", "MyMod:Native.ExecuteCommand",
+            "cassiopeiapapyrusextender.ExecuteCommands"], runs);
+    }
+
     static string Dump(IEnumerable<TriageFinding> f) => string.Join("\n", f.Select(x => $"{x.Level} {x.File}: {x.Text}"));
 
     [Fact]
