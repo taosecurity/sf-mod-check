@@ -35,7 +35,7 @@ public record LostChange(
     public bool? Injected { get; init; }
 
     /// <summary>0.38.0: a quest with a partial copy that sets script property values (PartialQuest). No copy's script data can be
-    /// taken whole for it, so patch builds the record, and the advice names neither xEdit nor the AI prompt.</summary>
+    /// taken whole for it, so patch builds the record, and the advice names neither a hand edit nor the AI prompt.</summary>
     public bool OnlyPatch { get; init; }
 }
 
@@ -113,6 +113,8 @@ public class Analysis
     // when the run stopped before them.
     public bool ArchivesCounted;
     public int GnrlArchives, Dx10Archives;
+    // BA2 Limit Fix (0.40.0): looked for only when a count is over the game's 256 slots; else null
+    public Ba2LimitFix? LimitFix;
     // Field priorities (0.10.0, conflict only; FieldPriorities.cs): PrioritiesOn is false with --no-priorities and in
     // patch and triage. When on, Lost keeps the normal and critical fields (entries with a critical field first),
     // Benign holds the ignore and benign fields as entries of their own, and CriticalFields marks the critical ones.

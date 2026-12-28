@@ -91,7 +91,7 @@ static class HiddenMembers
             _ => false,
         };
 
-    /// <summary>The names Mutagen has none for, from xEdit's table of the functions.</summary>
+    /// <summary>The names Mutagen has none for, from a public table of the functions.</summary>
     static string FunctionName(Condition.Function f) => (int)f switch { 961 => "GetGamePlayOptionCurrentValue", 967 => "IsLevelGreaterThanGameplayOption", _ => f.ToString() };
 
     /// <summary>The members of a holder that can hold a hidden link.</summary>

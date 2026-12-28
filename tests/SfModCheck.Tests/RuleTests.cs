@@ -123,6 +123,8 @@ public class RuleTests
         // 0.29.0 (PMTW6 row 19): one WARNING (read as the plugin's own, as xEdit and Mutagen do), not an ERROR per record
         var r = w.Check(p);
         Expect.Finding(r, "WARNING", "ids", "1 record has a FormID whose master index is past the end of the plugin's master list (KYWD 05000800)");
+        Assert.Contains("of this plugin, as Mutagen reads it;", IdMap.PastEndText(1, ["KYWD 05000800"]));
+        Assert.Contains("of this plugin, as Mutagen reads them;", IdMap.PastEndText(2, ["KYWD 05000800", "KYWD 05000801"]));
         Assert.DoesNotContain(r.Findings, f => f.Severity == "ERROR" && f.Text.Contains("past the end"));
     }
 

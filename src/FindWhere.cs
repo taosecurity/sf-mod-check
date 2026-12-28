@@ -43,6 +43,8 @@ internal static class FindWhere
         public required string OpText;
         public string? Value;
         public Enum? Flag;
+        /// <summary>Set by Check: Flag was given as a number (0.40.0), so its bits count, whatever a quest's other kind of alias calls them.</summary>
+        public bool FlagIsNumber;
         public FormKey? ConsoleKey;
         /// <summary>Set by Check: the path is a list or goes through one, so it may reach several values (--fields'
         /// JSON gives it as an array).</summary>
@@ -196,7 +198,8 @@ internal static class FindWhere
         || typeof(IAssetLinkGetter).IsAssignableFrom(t) || typeof(IConditionGetter).IsAssignableFrom(t)
         || t.Namespace?.StartsWith("Mutagen") != true;
 
-    static bool IsFlags(Type t) => t.IsEnum && t.IsDefined(typeof(FlagsAttribute), false);
+    /// <summary>Whether a type is a set of flags. Mutagen marks two lists of values as one, where Power and Disease together would be LesserPower (0.40.0).</summary>
+    internal static bool IsFlags(Type t) => t.IsEnum && t.IsDefined(typeof(FlagsAttribute), false) && t != typeof(Spell.SpellType) && t != typeof(LegendaryItem.StarSlot);
 
     /// <summary>The first of the flags after = or != that is no name of the type and no 0x number, as find prints the bits without a name; null when
     /// there is none. One plain number is right too.</summary>
@@ -227,6 +230,12 @@ internal static class FindWhere
         if (!Types.Value.TryGetValue(sig, out var tt)) return $"{opt} can't read the fields of {sig} records (Mutagen has no record class for it); --editorid-match still works on them";
         foreach (var f in filters)
         {
+            if (opt == "--where" && f.Path is [var only] && only.Equals(nameof(FormKey), StringComparison.OrdinalIgnoreCase))   // 0.40.0: names one record
+            {
+                if (f.Op is not (Op.Eq or Op.Ne) || !FormKey.TryFactory(f.Value, out _)) return $"FormKey needs = or != and a FormKey, for example {opt} \"FormKey = 000800:MyMod.esm\"";
+                (f.Path, f.Names, f.Declared) = ([nameof(FormKey)], [nameof(FormKey)], typeof(FormKey));
+                continue;
+            }
             var props = SigFields(sig, tt.Class);
             PropertyInfo last = null!;
             Type declared = typeof(object);
@@ -248,26 +257,36 @@ internal static class FindWhere
                 declared = Unwrap(p.PropertyType);
                 if (i == f.Path.Length - 1) break;
                 var below = declared;
-                if (ListType(declared, out var entry)) { viaList = true; below = Unwrap(entry); }
+                if (ListType(declared, out var entry))
+                {
+                    viaList = true;
+                    if (opt is BulkEdit.Set or BulkEdit.AddTo or BulkEdit.RemoveFrom) break;   // 0.40.0: they change nothing inside a list, and find shows parts there that only some entries' classes have
+                    below = Unwrap(entry);
+                }
                 if (LeafType(below))
                     return $"{string.Join(".", names[..(i + 1)])} is {Kind(below)} and has no parts: leave out \".{string.Join(".", names[(i + 1)..])}\"";
                 props = Members(below);
             }
             f.Names = names;
             f.Many = viaList || ListType(declared, out _);
-            (f.Declared, f.ThroughList) = (declared, viaList);
             declared = Misread.Names(last);
+            (f.Declared, f.ThroughList) = (declared, viaList);
             if (Misread.NoSuchName(last, f.Value) is { } gone) return gone;
             string NoFlag(string name) => $"{f.Field} has no flag \"{SafeText.OneLine(name)}\". Its flags: {string.Join(", ", Enum.GetNames(declared))}";
             if (f.Op is Op.Eq or Op.Ne && IsFlags(declared) && BadFlag(declared, f.Value!) is { } item)
                 return item.Length > 0 ? NoFlag(item) : $"{f.Field} {f.OpText} \"{SafeText.OneLine(f.Value!)}\" has a comma with no flag before or behind it";
+            // the two lists of values that Mutagen marks as flags (IsFlags)
+            if (f.Op is Op.Eq or Op.Ne && declared.IsDefined(typeof(FlagsAttribute), false) && !IsFlags(declared) && EnumOf(f.Value!, declared) == null)
+                return $"{f.Field} has no value \"{SafeText.OneLine(f.Value!)}\". Its values: {string.Join(", ", Enum.GetNames(declared))}";
             if (f.Op != Op.Has) continue;
             if (ListType(declared, out _)) continue;
             if (IsFlags(declared))
             {
                 var name = Enum.GetNames(declared).FirstOrDefault(n => n.Equals(f.Value, StringComparison.OrdinalIgnoreCase));
-                if (name == null) return NoFlag(f.Value ?? "");
-                f.Flag = (Enum)Enum.Parse(declared, name);
+                // 0.40.0: also the number of a bit without a name, as find prints it
+                f.Flag = name != null ? (Enum)Enum.Parse(declared, name) : Regex.IsMatch(f.Value!, @"^(0[xX][0-9A-Fa-f]+|[0-9]+)\z") ? EnumOf(f.Value!, declared) : null;
+                f.FlagIsNumber = name == null;
+                if (f.Flag == null) return NoFlag(f.Value ?? "");
                 continue;
             }
             return $"has works on flags and lists; {f.Field} is {Kind(declared)}{(viaList ? " (in a list, where any entry may match)" : "")}, use = or ~";
@@ -646,6 +665,7 @@ internal static class FindWhere
     {
         // null: the winning copy's class has no such field (an armor mod and a weapon mod's MaxRank, 0.30.0 code review
         // round 4), so the record lacks it and matches no operator, != included
+        if (copies.Count > 0 && f.Declared == typeof(FormKey)) return [copies[^1].Rec.FormKey];
         if (copies.Count == 0 || Prop(copies[^1].Rec.GetType(), f.Path[0], true) == null) return null;
         object? top = null;
         var quest = f.Path[0] == PartialQuest.Field ? PartialQuest.Of(copies, PartialQuest.Say) : null;   // 0.38.0
@@ -714,7 +734,7 @@ internal static class FindWhere
         Op.Ne => !Flat(values).Any(v => Equal(f, v, eid)),
         Op.Contains => Flat(values).Any(v => Contains(v, f.Value!, eid)),
         Op.Has => f.Flag != null
-            ? values.Any(v => v is Enum e && Misread.SameFlag(f.Flag, e) is { } flag && HasFlag(e, flag))
+            ? values.Any(v => v is Enum e && (f.FlagIsNumber ? f.Flag : Misread.SameFlag(f.Flag, e)) is { } flag && HasFlag(e, flag))
             : Flat(values).Any(v => Equal(f, v, eid)),
         _ => false,
     };
@@ -726,12 +746,15 @@ internal static class FindWhere
         return want == 0 ? have == 0 : (have & want) == want;
     }
 
-    /// <summary>An enum's bits (a negative signed value keeps its bit pattern).</summary>
+    /// <summary>An enum's bits. A negative signed value has the bits of its own size (0.40.0: 0x80000000 showed as 0xFFFFFFFF80000000).</summary>
     internal static ulong Bits(Enum e) => Type.GetTypeCode(Enum.GetUnderlyingType(e.GetType())) switch
     {
-        TypeCode.SByte or TypeCode.Int16 or TypeCode.Int32 or TypeCode.Int64 => unchecked((ulong)Convert.ToInt64(e, CultureInfo.InvariantCulture)),
+        TypeCode.SByte or TypeCode.Int16 or TypeCode.Int32 or TypeCode.Int64 => unchecked((ulong)Convert.ToInt64(e, CultureInfo.InvariantCulture)) & AllBits(e.GetType()),
         _ => Convert.ToUInt64(e, CultureInfo.InvariantCulture),
     };
+
+    /// <summary>Every bit that a value of this type can have.</summary>
+    internal static ulong AllBits(Type names) => ulong.MaxValue >> (64 - 8 * System.Runtime.InteropServices.Marshal.SizeOf(Enum.GetUnderlyingType(names)));
 
     /// <summary>An enum as text: .NET's names, or for a flags value with bits that have no name (which .NET prints as
     /// a bare number), the named flags that are set and the rest in hex: "Female, Unique, 0x2000010".</summary>
@@ -753,7 +776,14 @@ internal static class FindWhere
         return names.Count == 0 ? s : string.Join(", ", names);
     }
 
-    static HashSet<string> Names(string flags) => new(flags.Split(',', StringSplitOptions.TrimEntries), StringComparer.OrdinalIgnoreCase);
+    /// <summary>The value that a name or a number stands for (0x too), and for a set of flags several of them in any order with commas between them
+    /// (0.40.0, also edit's). Null when it is neither (only spaces or commas too), or a number the type can't hold.</summary>
+    internal static Enum? EnumOf(string text, Type names)
+    {
+        if (text.All(c => c == ',' || char.IsWhiteSpace(c)) || text.Contains(',') && !IsFlags(names) || SpecCheck.BitsOf(text, names) is not { } bits) return null;
+        var value = (Enum)Enum.ToObject(names, bits);
+        return Bits(value) == bits ? value : null;
+    }
 
     static readonly Regex Bracketed = new(@"\[([0-9A-Fa-f]{6}:[^\]]+)\]\s*\z", RegexOptions.CultureInvariant);
 
@@ -773,12 +803,10 @@ internal static class FindWhere
             case ITranslatedStringGetter ts: return string.Equals(ts.String ?? "", want, StringComparison.OrdinalIgnoreCase);
             case string s: return string.Equals(s, want, StringComparison.OrdinalIgnoreCase);
             case IAssetLinkGetter al: return string.Equals((al.GivenPath ?? "").Replace('/', '\\'), want.Replace('/', '\\'), StringComparison.OrdinalIgnoreCase);
+            case FormKey own: return FormKey.TryFactory(want, out var named) && named == own;
             case bool b: return string.Equals(b ? "true" : "false", want, StringComparison.OrdinalIgnoreCase);
             case Enum e:
-                if (string.Equals(EnumText(e), want, StringComparison.OrdinalIgnoreCase) || string.Equals(e.ToString(), want, StringComparison.OrdinalIgnoreCase)) return true;
-                // several flags in any order
-                if (IsFlags(e.GetType()) && want.Contains(',') && Names(EnumText(e)).SetEquals(Names(want))) return true;
-                return ulong.TryParse(want, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ev) && Bits(e) == ev;
+                return string.Equals(e.ToString(), want, StringComparison.OrdinalIgnoreCase) || e.Equals(EnumOf(want, e.GetType()));
         }
         if (IsNumber(v) && double.TryParse(want, NumberStyles.Float, CultureInfo.InvariantCulture, out var d))
             return v switch
@@ -876,9 +904,9 @@ internal static class FindWhere
     /// <summary>The first five --tsv columns, in order.</summary>
     static readonly string[] TsvFixed = ["FormKey", "EditorID", "Name", "Type", "Winner"];
 
-    /// <summary>The --fields names whose values the fixed columns already hold (EditorID, and Name as the fixed column
-    /// reads it); the other fixed headings (FormKey, the record type, the winning plugin) aren't record fields.</summary>
-    static readonly string[] TsvSameAsFixed = ["EditorID", "Name"];
+    /// <summary>The names whose values the fixed columns already hold (FormKey, in --where only; EditorID; and Name as the
+    /// fixed column reads it); the other fixed headings (the record type, the winning plugin) aren't record fields.</summary>
+    static readonly string[] TsvSameAsFixed = ["FormKey", "EditorID", "Name"];
 
     /// <summary>A --fields column's heading: the field's name, or "&lt;name&gt; (field)" when a fixed column has that
     /// heading (a keyword's own Type beside the record type), so no two headings are the same.</summary>
@@ -941,6 +969,6 @@ internal static class FindWhere
         // 0.31.0, --fields only, so the --where object keeps its keys: the field names asked for
         if (q.Cut.Values > 0) root["cutShort"] = new JsonObject { ["values"] = q.Cut.Values, ["seeAll"] = $"{q.Cut.Shows} everything" };   // 0.37.1
         if (q.Fields.Count > 0) root["exportFields"] = new JsonArray(q.Fields.Select(f => (JsonNode)f.Field).ToArray());
-        return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        return FindCommand.Fitting(() => root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 }

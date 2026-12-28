@@ -107,7 +107,7 @@ sealed class NameRestore
                 }
                 var bytes = (text ??= new(master, path)).Of(name.Value.Data);
                 if (bytes == null) plan.Left.Add(new(mine.Rec.Sig, mine.Shown, $"the text of its name isn't in {SafeText.OneLine(master)}'s English string table"));
-                else if (mine.Full is not { } old) plan.Left.Add(new(mine.Rec.Sig, mine.Shown, $"it has no name, and the copy in {SafeText.OneLine(master)} is called \"{Text(bytes)}\"; add the name in the Creation Kit or xEdit if it is missing"));
+                else if (mine.Full is not { } old) plan.Left.Add(new(mine.Rec.Sig, mine.Shown, $"it has no name, and the copy in {SafeText.OneLine(master)} is called \"{Text(bytes)}\"; add the name in the Creation Kit if it is missing"));
                 else if (!old.Data.AsSpan().SequenceEqual(bytes)) plan.Add(mine, old, bytes, master, text.Localized);
             });
         }

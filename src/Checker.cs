@@ -6,6 +6,8 @@
 //   links      every link points to an existing record of a type the field allows (medium/light aware), not to a
 //              deleted record; every override overrides a record that exists, with the same type
 //   trees      (0.10.0) overrides of official Story Manager and Planet Content Manager nodes (TreeNodes.cs)
+//   perk-tab-count, scene-stops-quest, leveled-list-loop   (0.40.0) a perk effect the game skips (PerkTabs.cs), a scene that
+//              stops its quest while the quest has other scenes (Rules.cs), a leveled list that contains itself (ListLoops.cs)
 //   ships      (0.10.0) a listing of each ship's modules by system, class, weapon slots and missing systems (Ships.cs);
 //              log plus a count line, and a WARNING for each added ship with a cockpit that lacks a required system
 using System.Diagnostics;
@@ -89,7 +91,7 @@ public sealed class Result
 
 public static class Checker
 {
-    /// <summary>Records the engine makes at run time (data\engine-forms.txt, from xEdit's hardcoded list): they count
+    /// <summary>Records the engine makes at run time (data\engine-forms.txt, see NOTICE): they count
     /// as Starfield.esm records, so links to them are found and type-checked. EditorId is "" when the list has none.</summary>
     internal static readonly Lazy<Dictionary<(string, uint), (string Sig, string EditorId)>> EngineForms = new(() =>
     {
@@ -273,8 +275,8 @@ public static class Checker
         var pastEnd = new List<string>();
         foreach (var rec in recs)
         {
-            // 0.29.0 (PMTW6 row 19): an index past the end of its master list is read as the plugin itself, as xEdit and
-            // Mutagen read it (one WARNING below says the game's handling is not proven); it used to be an ERROR per record
+            // 0.29.0 (PMTW6 row 19): an index past the end of its master list is read as the plugin itself, as
+            // Mutagen reads it (one WARNING below says the game's handling is not proven); it used to be an ERROR per record
             var (file, local, written, past) = ids.DecodeAsRead(rec.FormId);
             var what = $"{rec.Sig} {rec.FormId:X8}";
             if (past) pastEnd.Add(what);
@@ -300,7 +302,7 @@ public static class Checker
         // Deleted records: one WARNING per record type. Calibration 2026-11-08: Bethesda's own masters delete records
         // routinely (SFBGS050 5,721 placed references, sfta01 169 navmeshes, SFBGS003 129 navmeshes), so it isn't an
         // error by itself; the risk is another mod still using the deleted record (the game can crash on a deleted
-        // placed reference or navmesh). xEdit's "Undelete and Disable" is the safe way for placed references.
+        // placed reference or navmesh). Undeleting and disabling is the safe way for placed references.
         foreach (var (sig, list) in deleted)
             Add("WARNING", "records", $"{list.Count} deleted {sig} record(s), e.g. {string.Join(", ", list.Take(3))}"
                 + (sig is "REFR" or "ACHR" ? "; a mod that still uses one can crash the game (prefer Undelete and Disable)"
@@ -520,6 +522,21 @@ public static class Checker
             // (the name is built without the EditorID here: on a damaged record reading it is what throws)
             catch (Exception e) when (Fatal.Recoverable(e)) { add("ERROR", "read", $"[{SigOf(rec) ?? rec.GetType().Name}:{rec.FormKey}]: Mutagen can't read this record's conditions, scene data or EditorID ({e.GetType().Name}: {e.Message})"); }
         }
+        // 0.40.0: a perk effect the game skips, a scene that stops its quest too early, a leveled list that contains itself. For an
+        // official plugin they go to the log only.
+        void Content(string rule, Action<Action<string, string, string>> check)
+        {
+            try { check((sev, c, text) => { if (selfOfficial) Log.Write($"{c}: {text} (official plugin: log only)"); else add(sev, c, text); }); }
+            catch (Exception e) when (Fatal.Recoverable(e)) { add("WARNING", "read", $"the {rule} check stopped ({e.GetType().Name}: {SafeText.OneLine(e.Message)}), so it is not done or only partly done"); Log.Write($"{rule}: stopped ({e})"); }
+        }
+        var content = perRecord.Select(p => p.Rec).ToList();
+        Content("perk-tab-count", say => PerkTabs.Check(content, game.LoadOrder.Where(m => IsOfficial(m.ModKey.FileName.String)), Name, say));
+        Content("scene-stops-quest", say =>
+        {
+            foreach (var q in content.OfType<IQuestGetter>().Where(q => !q.IsDeleted))
+                Rules.CheckSceneStops(q, game.LinkCache.ResolveAll<IQuestGetter>(q.FormKey).Reverse(), Name, say);
+        });
+        Content("leveled-list-loop", say => ListLoops.Check(content, game.LinkCache, Name, say));
         if (notChecked.Count > 0)
         {
             r.ScenesNotChecked = notChecked.Values.Sum();
@@ -909,7 +926,7 @@ public static class Checker
     static readonly Lazy<HashSet<Type>> LinkGroups = new(() =>
         LinkInterfaceMapping.Instance.InterfaceToObjectTypes(GameCategory.Starfield).Keys.ToHashSet());
 
-    // Mutagen's base objects, and the ones only xEdit's Starfield definitions list (sigBaseObjects). A released Creation
+    // Mutagen's base objects, and the other base object types (see NOTICE). A released Creation
     // places a talking activator (TACT).
     static readonly Lazy<HashSet<string>> BaseObjects = new(() =>
         [.. AllowedSigs(typeof(IBaseObjectGetter))!, "BMMP", "CMPO", "INGR", "LVLB", "LVSP", "NOTE", "SCRL", "TACT", "TREE"]);

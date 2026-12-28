@@ -197,7 +197,7 @@ public static class ReadRepair
     {
         if (bytes.Length >= 12 && (System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(8)) & Flags.Localized) != 0)
         {
-            var temp = Path.Combine(Path.GetTempPath(), "sf-mod-check-read-" + Guid.NewGuid().ToString("N"));
+            var temp = Path.Combine(Path.GetTempPath(), WorkFolders.Front("read") + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(temp);
             IStarfieldModDisposableGetter mod;
             try
@@ -353,7 +353,7 @@ public static class ReadRepair
         var named = string.Join("; ", list.Take(10).Select(u => SafeText.OneLine($"{u.Sig} {u.StoredId:X8}{(string.IsNullOrEmpty(u.EditorId) ? "" : " " + u.EditorId)} ({u.Why})")));
         return $"Mutagen can't read {(list.Count == 1 ? "1 record" : $"{list.Count} records")} of this plugin ({types}), so sf-mod-check left {(list.Count == 1 ? "it" : "them")} out " +
                $"and didn't check {(list.Count == 1 ? "its" : "their")} contents or changes: {named}{(list.Count > 10 ? $"; and {list.Count - 10} more (the log lists every one)" : "")}. " +
-               $"xEdit and the Creation Kit may read {(list.Count == 1 ? "it" : "them")}; the game's handling is not proven";
+               $"The Creation Kit may read {(list.Count == 1 ? "it" : "them")}; the game's handling is not proven";
     }
 
     /// <summary>Finds the layouts. Null when the file isn't laid out as groups the scan can follow (the normal read

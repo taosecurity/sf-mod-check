@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.40.0 (2026-12-28)
+
+### What's new
+
+`conflict` knows about BA2 Limit Fix. With more than 256 archives of one kind, it says whether the fix is there and whether its log shows it working.
+
+`check` has three new rules. It finds perk effects that the game skips, scenes that stop their quest too early, and leveled lists that contain themselves.
+
+`edit` now changes named values, true/false values, file paths, and flags. A new command, `kept-files`, lists what sf-mod-check keeps on your disk and removes it.
+
+### Example
+
+`sf-mod-check conflict` on a test load order with 288 general archives, with the fix's log in place. We wrote that log from lines a user reported.
+
+    note: 288 general (GNRL) archives load, over the game's 256 slots, and BA2 Limit Fix raises that limit: its log (C:\Users\You\Documents\My Games\Starfield\SFSE\Logs\BA2LimitSF.log) shows it working on Starfield 1.16.244.0; on its last start the game registered GNRL=347 (91 overflow), DX10=207 (0 overflow). Counted here: general 288, texture 52
+
+`sf-mod-check check AstroneerReloaded.esm`, on our own Astroneer Reloaded 1.3.3:
+
+    WARNING [perk-tab-count] ResearchCargoBuff [PERK:0008CF:AstroneerReloaded.esm]: rank 1, effect 1 (entry point 170, ModShipCargoMax) stores a condition tab count of 0, where the game has 2 for this entry point (12 official effects), so the game skips the effect
+
+`edit` on a copy of Starfield.esm, setting two flags of the game's ammo list `LL_Ammo_Kore`:
+
+    changed LVLI LL_Ammo_Kore [0ED7D4:Starfield.esm]: Flags: CalculateFromAllLevelsLessThanOrEqualPlayer added, now CalculateFromAllLevelsLessThanOrEqualPlayer, CalculateForEachItemInCount
+    changed LVLI LL_Ammo_Kore [0ED7D4:Starfield.esm]: Flags: CalculateForEachItemInCount added, now CalculateFromAllLevelsLessThanOrEqualPlayer, CalculateForEachItemInCount
+
+### Added
+
+- **`edit` changes more kinds of field.** `--set` takes a named value, true or false, a file's path, or a whole set of flags. `--add-to` and `--remove-from` set and clear one flag. A name is taken only when it is proven for Starfield. For any other name, the message gives the number to use.
+- **One record by FormKey.** `--where "FormKey = 000800:MyMod.esm"` works in `find` and `edit`.
+- **A flag by its number.** `--where "Flags has 0x40000000"` finds a flag that has no name. The number works in both kinds of quest alias.
+- **`kept-files`.** It lists the plugin copies, caches, and leftover temporary folders that sf-mod-check keeps. `--remove` previews, and `--remove` with `--yes` deletes. A cache or a temporary folder is removed whole, with anything else saved in it, and a copy goes with a plugin you saved in it. Deleting was tested on made-up folders only.
+- **Perk effects that the game skips.** `check` warns with `perk-tab-count` when a perk effect stores another number of condition tabs than the game has for its entry point (read in the game's program, not tested in the game). Astroneer Reloaded 1.3.3 gets 20 of these warnings and 1.3.4 gets none.
+- **Scenes that stop their quest.** `check` warns with `scene-stops-quest` when a scene has "Stop quest on end" and its quest has other scenes.
+- **Leveled lists that contain themselves.** `check` warns with `leveled-list-loop` for all five kinds of leveled list. One released mod has such a list. We found none in one Data folder of 176 plugins, which held the game's own files and mods. What the game does with such a list hasn't been tested.
+
+### Changed
+
+- **Messages name sf-mod-check's own commands first.** A HINT line or a refusal names the command that does the fix. Where there is none yet, it says that sf-mod-check can't do it, names the Creation Kit step, or says what to change in the mod.
+- **`find` shows nameless flags as 0x numbers.** This holds in plain, `--full`, and `--json` output, and with `--fields` when the field is named by itself. `--fields` on a whole group or list still shows one bare number.
+- **`has` is refused on a spell's `Type` and a legendary item's slot.** Both are lists of values. A misspelled value after `=` or `!=` is refused with the values that exist.
+- **The archive-limit warning knows about BA2 Limit Fix.** The warning goes away when the fix's log, newer than its DLL, shows it working on the installed game version. It comes back above the fix's limit of 65535 archives of one kind. A log from another game version keeps the warning High and says to look for an update of the fix. conflicts.json has a new key, `archiveLimitFix`.
+- **The detection wasn't tried with a real run of the fix.** It was checked with log lines that a user reported and with the fix's published source, version 1.0.0.
+
+### Fixed
+
+- **`--where` with `=` and a 0x number found nothing on a flags field.** It finds the records now.
+- **Linux showed no names or texts for a translated plugin when an archive was in its folder.** Every command reads them now. It was tried on Debian under WSL, not on a PC that runs the game with Proton.
+- **`summary` listed fields as changed that a mod didn't touch.** This happened where a master held the record as a partial form.
+- **`summary` showed an added list entry as if the list had been empty.** This happened with long lists that start the same. The row now shows both lists from their first difference on.
+- **`text` listed names as changed that a mod didn't change.** This happened where a master held the record as a partial form.
+- **`copy` failed its own check on records of real mods.** A climate or aim model whose stored values end early, a number in an effect sequence that looked like a link, a component that Mutagen doesn't know, and a light plugin's own numbering no longer stop it. A record with damaged script data is left out and named.
+- **`copy` refused a whole plugin that holds the game's navmesh map.** It leaves that record out, names it, and copies the rest.
+- **`find --json` ended with a raw error on a very large result.** It now says that the result is too large and what to do.
+- **`copy` and `edit` said the output was the input when a folder above the input couldn't be read.** They name that folder now.
+
 ## 0.39.0 (2026-12-26)
 
 ### What's new

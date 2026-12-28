@@ -22,7 +22,7 @@ internal sealed class IdRecode(IdMap from, IdMap to, Func<string, Style> fileSty
 
     /// <summary>The file and local ID a value names in the master, or null when its local ID doesn't fit the file's
     /// style (a light file's IDs have 12 bits, a medium file's 16), so it can't be one of that file's FormIDs. An index
-    /// past the end of the master's list names the master itself, as xEdit and Mutagen read it (IdMap.DecodeAsRead;
+    /// past the end of the master's list names the master itself, as Mutagen reads it (IdMap.DecodeAsRead;
     /// code review round 1 of 0.35.0: fix 12's real plugin writes its own records that way).</summary>
     public (string File, uint Local)? Names(uint v)
     {

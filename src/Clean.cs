@@ -2,11 +2,11 @@
 // (unreleased): clean (2026-12-14)" > "### Design" (f). This part holds fix 1, the ITM passes:
 //   1. read the current bytes with Mutagen; 2. Overrides.FindItms against the masters (a parent with children in the
 //   plugin is kept, as check keeps it); 3. drop those records with the raw writer (groups they empty go too);
-//   4. repeat on the new bytes until a pass removes nothing, at most Cap passes. xEdit's Quick Auto Clean does the
+//   4. repeat on the new bytes until a pass removes nothing, at most Cap passes. The usual quick clean does the
 //   cascade in one post-order walk; one pass per level gives the same result (a ref, then its emptied cell's groups,
 //   then the cell itself when it is identical). A pass that would still remove something after the cap is reported as
 //   "more remain". The header is left as it is here: fix 4 rewrites HEDR and ONAM afterwards.
-// Fix 3 (DropUnusedMasters, on top of Quick Auto Clean, which keeps them: xEdit's Clean Masters command drops them)
+// Fix 3 (DropUnusedMasters, on top of the usual quick clean, which keeps them)
 // drops the masters left unused through edit's --drop-master; fix 4 (FixHeader) sets HEDR's
 // count and next ID and removes the ONAM and TNAM entries of records that left the plugin. Fix 2 (UndeleteRefs) undeletes and
 // disables deleted refs; the opt-in fixes 5 and 6 (RestoreDeleted) and 7 (RemoveNoise, near-ITMs) run before the ITM passes.
@@ -61,7 +61,7 @@ public sealed class BytesView : IDisposable
             if (owners) WithOwners(Mod, bytes, key);
             return;
         }
-        tempDir = Path.Combine(Path.GetTempPath(), "sf-mod-check-view-" + Guid.NewGuid().ToString("N"));
+        tempDir = Path.Combine(Path.GetTempPath(), WorkFolders.Front("view") + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
         try
         {
@@ -147,7 +147,7 @@ public sealed record CleanUndelete(string Sig, string FormKey, string? EditorId,
 
 /// <summary>What fix 2 did: the new bytes, the refs undeleted and disabled, the deleted refs and navmeshes left as they
 /// were (with why), the ONAM entries added (as FormKey text) and the refs whose deleted copy named another base than
-/// the master version (the master's is used, as xEdit does).</summary>
+/// the master version (the master's is used).</summary>
 public sealed class UdrFix
 {
     public required byte[] Output { get; set; }
@@ -417,7 +417,7 @@ public static class Clean
                 if (fk is null && findCells && CellThatStops(bytes, selfName, read, rawOf, result.Masked, e) is { } cell) (fk, eid, field, message) = cell;
                 var why = $"{(field != null ? field + ": " : "")}{SafeText.OneLine(message)}";
                 var at = fk is { } k ? $"{(string.IsNullOrEmpty(eid) ? "" : SafeText.OneLine(eid) + " ")}[{k}]" : "a record";
-                const string Fix = "Open the plugin in the Creation Kit or xEdit and save it again, or ask its author; a plugin that can't be read isn't cleaned.";
+                const string Fix = "sf-mod-check can't repair a record it can't read yet: ask the plugin's author, or make the record again in the Creation Kit. A plugin that can't be read isn't cleaned.";
                 var hits = fk is { } key ? rawOf(key) : null;
                 if (hits is not { Count: 1 })
                     throw new EditRefusedException($"Mutagen can't read {at} ({e.GetType().Name}: {why}), and {(fk == null ? "it doesn't say which record that is" : hits == null ? "that record isn't found in the file" : $"that FormID is stored {hits.Count} times")}.", Fix);
@@ -484,7 +484,7 @@ public static class Clean
     /// <summary>Fix 3: drops every master the plugin no longer uses, one at a time, through `edit --drop-master`'s
     /// checks and renumbering (PluginEdit.Apply with EditPlan.DropMaster). A master is used when a record of the plugin
     /// is one of its records (an override; found raw, without reading the master), or when the drop-master use check
-    /// refuses to drop it. As xEdit does for Starfield (EnforceAllMasters), every master of a used master (and theirs)
+    /// refuses to drop it. For Starfield every master of a used master (and theirs)
     /// is kept too. The use check runs on the input as it is; the drops then run on the new bytes in turn, each checked
     /// again (the first one finds the input's bytes, so it takes the use check's result). The first use check stops at the
     /// first raw use when Mutagen finds none (EditPlan.StopAtFirstUse): the master is kept either way, and the drops still run the full check. selfName is the plugin's file name; masters
@@ -530,7 +530,7 @@ public static class Clean
         Style? MasterStyle(string m) => masters.Locate(m) is { } p && RawHeader.Read(p) is { } h ? h.Style : null;
         var unused = new List<string>();
         (string Master, EditResult Result)? first = null;   // the first drop is the same edit of the same bytes again, and on a large mod it takes minutes
-        var dir = Path.Combine(Path.GetTempPath(), "sf-mod-check-clean-" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(6)).ToLowerInvariant());
+        var dir = Path.Combine(Path.GetTempPath(), WorkFolders.Front("clean") + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(6)).ToLowerInvariant());
         try
         {
             string WriteIn(byte[] bytes)
@@ -769,16 +769,16 @@ public static class Clean
         return result;
     }
 
-    /// <summary>Starfield's placed-reference record types (NOTES "(a)"): xEdit's Quick Auto Clean undeletes all ten.</summary>
+    /// <summary>Starfield's placed-reference record types (NOTES "(a)"): undelete covers all ten.</summary>
     public static readonly HashSet<string> RefSigs = new(StringComparer.Ordinal) { "REFR", "ACHR", "PGRE", "PMIS", "PARW", "PBAR", "PBEA", "PCON", "PFLA", "PHZD" };
     public const uint PersistentFlag = 0x400, DisabledFlag = 0x800;
-    /// <summary>The Z xEdit gives an undeleted temporary ref (wbInterface.pas: UDRSetZValue).</summary>
+    /// <summary>The Z an undeleted temporary ref is given.</summary>
     public const float HiddenZ = -30000f;
-    /// <summary>The player's FormID in Starfield.esm, XESP's parent after fix 2 (xEdit writes 00000014).</summary>
+    /// <summary>The player's FormID in Starfield.esm, XESP's parent after fix 2 (stored as 00000014).</summary>
     public const uint PlayerLocal = 0x14;
     const string GameMaster = "Starfield.esm";
 
-    // The fields that come after XESP in each layout (xEdit wbDefinitionsSF1.pas: REFR about line 9065, ACHR 8558, the
+    // The fields that come after XESP in each layout (the field orders: REFR, ACHR, the
     // eight projectile types' ReferenceRecord 7141): a new XESP goes before the first of them.
     static readonly HashSet<string> AfterXespRefr = new(StringComparer.Ordinal) { "XTV2", "XNDP", "XATP", "XSCL", "ONAM", "XLTW", "DATA", "MNAM" };
     static readonly HashSet<string> AfterXespAchr = new(StringComparer.Ordinal) { "XATP", "XSCL", "DATA", "MNAM" };
@@ -817,7 +817,7 @@ public static class Clean
             var own = d.File == selfName;
             var local = IdMap.Mask(d.Local, own ? style : StyleOf(d.File));
             var fk = $"{local:X6}:{d.File}";
-            if (r.Sig == "NAVM") Skip(r.Sig, fk, "a navmesh (xEdit leaves deleted navmeshes too)");
+            if (r.Sig == "NAVM") Skip(r.Sig, fk, "a navmesh (undelete leaves deleted navmeshes)");
             else if (own) Skip(r.Sig, fk, "the plugin's own record: no master holds a version to rebuild it from");
             else if (!todo.TryAdd((d.File.ToLowerInvariant(), local), (r, fk))) Skip(r.Sig, fk, "it is stored twice in the plugin");
         }
@@ -988,7 +988,7 @@ public static class Clean
             changes[rec.Offset] = new PluginEdit.RecordChange(rec.FormId, null) { Replace = body, Flags = (rec.Flags & ~Flags.Deleted) | DisabledFlag };
             result.Undeleted.Add(new(rec.Sig, fk, editorId, src.Master, rec.FormId, persistent));
             // a temporary ref the plugin keeps in another grid cell of the world than its master version's goes into the
-            // master version's cell (xEdit parity: its undelete places the ref by its restored position)
+            // master version's cell (undelete places the ref by its restored position)
             if (!persistent && src.Cell is { } mc && places.Records.TryGetValue(rec.Offset, out var at) && at is { GroupType: 9, Cell: { } cur, World: { } world }
                 && places.Cells.TryGetValue(cur, out var curInfo) && curInfo.Exterior && KeyOfStored(cur) != mc)
             {
@@ -1201,7 +1201,7 @@ public static class Clean
         }
     }
 
-    /// <summary>Fixes 5 and 6 (opt-in, beyond xEdit): a deleted override of a record that isn't a placed ref (fix 5,
+    /// <summary>Fixes 5 and 6 (opt-in): a deleted override of a record that isn't a placed ref (fix 5,
     /// restoreRecords: DIAL, INFO, QUST, SCEN, COBJ, RFGP and the rest) or of a navmesh (fix 6, restoreNavmesh) is
     /// removed from the plugin, so the master's version comes back in game. Only when the winning version among the
     /// masters (the last master in header order that holds it) isn't deleted and is the same type; a record deleted in
@@ -1592,8 +1592,8 @@ public static class Clean
         return true;
     }
 
-    /// <summary>A master version's body as fix 2 writes it (xEdit's UndeleteAndDisable): XTEL removed; XESP set to the
-    /// player with flags 1 ("opposite of parent"; a Pop In bit is lost, as in xEdit), or added before the first field
+    /// <summary>A master version's body as fix 2 writes it (undelete and disable): XTEL removed; XESP set to the
+    /// player with flags 1 ("opposite of parent"; a Pop In bit is lost), or added before the first field
     /// that follows it; a temporary ref's position Z set to -30000. Null (with why) when its fields can't be read or it
     /// has no base.</summary>
     /// <summary>Code review round 4: when a master was cleaned before, its version of a deleted ref is already undeleted

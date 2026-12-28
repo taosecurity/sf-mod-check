@@ -388,11 +388,11 @@ public static class DiffCommand
                     // code-review round 7: the system's access message only repeats the path; an I/O error keeps its text
                     catch (UnauthorizedAccessException)
                     {
-                        return Fail(PathProblem.NoAccess, $"{next} on the way can't be read (access denied), so diff can't tell whether it is a link");
+                        return Fail(PathProblem.NoAccess, $"{next} on the way can't be read (access denied), so sf-mod-check can't tell whether it is a link");
                     }
                     catch (IOException e)
                     {
-                        return Fail(PathProblem.LinkError, $"{next} on the way can't be read ({e.Message}), so diff can't tell whether it is a link");
+                        return Fail(PathProblem.LinkError, $"{next} on the way can't be read ({e.Message}), so sf-mod-check can't tell whether it is a link");
                     }
                     bool isLink = (int)attrs != -1 && attrs.HasFlag(FileAttributes.ReparsePoint);
                     // LinkTarget by hand, not ResolveLinkTarget: Windows refuses to follow a junction that way ("untrusted
@@ -676,7 +676,7 @@ public static class DiffCommand
         SfModCheck.Log.Write($"Data folder: {System.IO.Path.GetFullPath(o.DataDir)} ({(o.DataGiven ? "from --data" : "Steam's usual folder")}; Starfield.esm {(hasGame ? "found" : "NOT found")})");
         var pluginData = DataFolder.Plugins(o.DataDir);   // 0.33.0: masters (and a plugin given there) from the mirror's copy when on
 
-        var work = Directory.CreateTempSubdirectory("sf-mod-check-diff-").FullName;
+        var work = WorkFolders.New("diff");
         SfModCheck.Log.Write($"work folder: {work}");
         try
         {

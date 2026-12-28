@@ -267,7 +267,7 @@ public class CleanReportTests
         Bytes.SetU32(outside, Bytes.Items(outside).First(i => !i.Group && i.Sig == "KYWD").Off + 12, 0x01000700);
         c = CleanReports.JudgeLight(outside, "GbTest.esm", WorldStyles);
         Assert.Equal(("compact", 1, "KYWD 000700"), (c.Verdict, c.Outside, c.FirstOutside));
-        Assert.Contains("Do that in xEdit", c.Text);
+        Assert.Contains("sf-mod-check can't compact this plugin yet", c.Text);
         Assert.DoesNotContain("--compact light", c.Text);
 
         var many = Plugin.New("GbMany.esm", PluginStyle.Full, "test", "more own records than a light plugin holds");
@@ -276,6 +276,24 @@ public class CleanReportTests
         using (var g = new GameData(dir)) PluginWriter.Write(many, dir, g, NoGap);
         var t = CleanReports.JudgeLight(File.ReadAllBytes(Path.Combine(dir, "GbMany.esm")), "GbTest.esm", WorldStyles);
         Assert.Equal(("too many", LightSlot.Capacity + 1), (t.Verdict, t.OwnRecords));
+    }
+
+    // the paragraph on what was left deleted names --restore-navmesh only where the report recommends it
+    [Theory]
+    [InlineData("NAVM", true, "The mod's author can bring back a navmesh that a master has with --restore-navmesh (see the opt-in fixes below), and the list below")]
+    [InlineData("NAVM", false, "Whether to bring a navmesh back is covered by the opt-in fixes below, and the list below")]
+    [InlineData("NAVM REFR", false, "Whether to bring a navmesh back is covered by the opt-in fixes below; sf-mod-check can't undelete the others yet,")]
+    [InlineData("NAVM", null, "you don't need to do anything. sf-mod-check can't undelete them yet,")]
+    [InlineData("REFR", true, "you don't need to do anything. sf-mod-check can't undelete them yet,")]
+    public void LeftDeleted_NamesRestoreNavmeshOnlyWhereRecommended(string sig, bool? recommended, string expected)
+    {
+        var run = new CleanCommand.PluginRun { Name = "GbClean.esm", Result = "preview", Udr = new UdrFix { Output = [] } };
+        foreach (var (s, i) in sig.Split(' ').Select((s, i) => (s, i))) run.Udr.Skipped.Add(new(s, $"00080{i + 1}:" + Base, "made-up reason"));
+        if (recommended is { } yes) run.Recommended.Add(new("--restore-navmesh", 1, yes, "made-up why"));
+        var report = new CleanReport { Version = "0.0.0", Input = new CleanInput(CleanInputKind.Plugin, "GbClean.esm", false), OutDir = "out", Preview = true, Exit = 0, Runs = [run] };
+        var text = report.Markdown(report.Document()).Replace("\\", "");
+        Assert.Contains(expected, text);
+        if (!expected.Contains("--restore-navmesh (see")) Assert.DoesNotContain("can bring back a navmesh", text);
     }
 
     // the recommendations: --remove-noise when near-ITMs were found; --restore-navmesh only for navmeshes without the

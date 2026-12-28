@@ -173,7 +173,7 @@ public static class VoiceLinesCommand
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
             cantWhy = $"the plugin or a master can't be read: {e.GetType().Name}";
-            Console.Error.WriteLine($"can't read the plugin or its masters: {e.Message} Check that this account can read them, close any program that has the plugin open (xEdit, the Creation Kit), and try again.");
+            Console.Error.WriteLine($"can't read the plugin or its masters: {e.Message} Check that this account can read them, close any program that has the plugin open (such as the Creation Kit), and try again.");
             Log.Write($"stopped: reading the load order: {e}");
             return 2;
         }
@@ -196,7 +196,7 @@ public static class VoiceLinesCommand
             if (index.UnreadPlugins.Contains(target.FileName))
             {
                 // a part list would make the voice tool skip lines without saying so (code-review round 1)
-                Console.Error.WriteLine($"can't read all of {target.FileName}'s dialogue, so the list would miss lines. Check the plugin in xEdit or the Creation Kit, save it again, and retry.");
+                Console.Error.WriteLine($"can't read all of {target.FileName}'s dialogue, so the list would miss lines. Run `sf-mod-check check` on the plugin to see what can't be read, fix that, and retry.");
                 cantWhy = $"{target.FileName}'s dialogue can't be read in full";
                 return 2;
             }
@@ -205,7 +205,7 @@ public static class VoiceLinesCommand
                 // a master's quests, aliases, form lists or placed actors cut short take voice types from lines
                 // without saying so, so this is an error too (code-review round 3)
                 var which = string.Join(", ", index.UnreadPlugins.Concat(index.UnreadActorPlugins).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase));
-                Console.Error.WriteLine($"can't read all the quests, form lists or placed actors of {which}, which {target.FileName}'s lines may use for their voice types, so the list could miss rows. Check the plugin in xEdit and retry.");
+                Console.Error.WriteLine($"can't read all the quests, form lists or placed actors of {which}, which {target.FileName}'s lines may use for their voice types, so the list could miss rows. Run `sf-mod-check check` on the plugin to see what can't be read, fix that, and retry.");
                 cantWhy = $"{which} can't be read in full";
                 return 2;
             }
@@ -213,7 +213,7 @@ public static class VoiceLinesCommand
             {
                 // the unread scenes may make some of the plugin's lines player lines (code-review round 2)
                 var which = string.Join(", ", index.UnreadScenePlugins.Order(StringComparer.OrdinalIgnoreCase));
-                Console.Error.WriteLine($"can't read all the scenes of {which}, which may use {target.FileName}'s lines, so the list could be wrong. Check the plugin in xEdit and retry.");
+                Console.Error.WriteLine($"can't read all the scenes of {which}, which may use {target.FileName}'s lines, so the list could be wrong. Run `sf-mod-check check` on the plugin to see what can't be read, fix that, and retry.");
                 cantWhy = $"the scenes of {which} can't be read in full";
                 return 2;
             }

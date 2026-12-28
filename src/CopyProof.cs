@@ -218,9 +218,10 @@ static class CopyProof
         (string, uint) ToCopy((string File, uint Local) p) => toNew.TryGetValue(new FormKey(ModKey.FromFileName(p.File), p.Local), out var to) ? (to.ModKey.FileName, to.ID) : p;
         using var game = new BuildKit.GameData(folders[^1], folders.SkipLast(1));
         foreach (var m in donor.Masters.Concat(copy.Masters)) game.Open(m);
-        using var donorMod = DataFolder.Open(donorPath, game.ReadParams());   // a localized one with its string tables
+        // a localized one with its string tables. The game's own files have no component Mutagen doesn't know, and are too big to scan for one; ItmFields.Between compares those
+        using var donorMod = Checker.IsOfficial(donor.Name) ? DataFolder.Open(donorPath, game.ReadParams()) : ReadRepair.OpenPastUnknown(donorPath, game.ReadParams());
         game.Open(donor.Name);
-        using var copyMod = game.OpenPlugin(tmp);
+        using var copyMod = ReadRepair.OpenPastUnknown(tmp, game.ReadParams());
         static Dictionary<FormKey, IMajorRecordGetter> Read(IModGetter mod, HashSet<FormKey> keys) => mod.EnumerateMajorRecords().Where(r => keys.Contains(r.FormKey)).ToDictionary(r => r.FormKey);
         var (old, made) = (Read(donorMod, copied.Select(c => c.Key).ToHashSet()), Read(copyMod, copied.Select(New).ToHashSet()));
         var by = texts == null ? null : DeepCompare.DiffOfTexts;
@@ -247,16 +248,56 @@ static class CopyProof
             // some records aren't compared below, so the texts are read here
             if (texts != null && !TextsOf(a).SequenceEqual(TextsOf(b))) return Bad($"{c.Shown} has other texts in the new file");
             // a link Mutagen doesn't know is a number or bytes to it, which rightly differ
-            if (!c.Unlisted && counts.Count == 0 && ranks.SetEquals(newRanks) && (c.AsNew ? DiffFields.Differ(AsCopied(a, c, toNew), PatchCommand.CopyOf(b), by).Where(f => f != "TitleString").ToList() : DiffFields.Differ(a, b, by)) is { Count: > 0 } fields) return Bad($"{c.Shown} reads otherwise in {string.Join(", ", fields.Select(f => Misread.NameOf(a.GetType(), f)))}");
+            if (!c.Unlisted && counts.Count == 0 && ranks.SetEquals(newRanks) && Differing(a, b, c, toNew, by) is { Count: > 0 } fields) return Bad($"{c.Shown} reads otherwise in {string.Join(", ", fields.Select(f => Misread.NameOf(a.GetType(), f)))}");
             foreach (var p in c.Links.Where(p => p.Text == 0 && !p.Voice))   // text and voice file numbers were compared whole above
             {
                 var (sig, data) = copy.Records[New(c)].Fields[p.Field];
                 if ((c.AsNew ? toCopies : plain).Recode(p.Number) != BitConverter.ToUInt32(data, p.At)) return Bad($"{c.Shown}'s {SafeText.OneLine(sig)} field links to another record in the new file");
             }
             // a new topic's list was compared whole above; when it is empty Mutagen doesn't write it, so it would seem to be a field Mutagen doesn't know
-            if (ItmFields.Between(a, donor, b, copy, onePlugin: false, c.AsNew ? ToCopy : null, small: true).Where(s => !(c.NewTopic && s.Sig == RecordRemoval.LineList)).ToList() is { Count: > 0 } stored) return Bad($"{c.Shown} differs in {string.Join(", ", stored.Select(s => SafeText.OneLine(s.Sig)))}");
+            if (ItmFields.Between(a, donor, b, copy, onePlugin: false, c.AsNew ? ToCopy : null, small: true).Where(s => !(c.NewTopic && s.Sig == RecordRemoval.LineList) && !LinksKnown(c.Rec.Sig, donor.Records[c.Key].Fields, s.Sig)).ToList() is { Count: > 0 } stored) return Bad($"{c.Shown} differs in {string.Join(", ", stored.Select(s => SafeText.OneLine(s.Sig)))}");
         }
         return new("copies", true, $"the new file holds the {copied.Count} record{(copied.Count == 1 ? "" : "s")} and nothing else{(target != null ? $" but {SafeText.OneLine(target.Name)}'s" : "")}, each equal to the original but for {(toNew.Count > 0 ? "the new IDs and EditorIDs and " : "")}the numbers of its links ({copied.Sum(c => c.Renumbered + c.Followed)}){(texts == null ? "" : $", with its texts in place of their numbers ({copied.Sum(c => texts.Count(c.Key))})")}");
+    }
+
+    /// <summary>Whether a record has fields of this name and all their links are known (Copies looks at each). Any other number in them is none, even
+    /// one that is some record's by chance. A difference with a name no field has (ItmFields.TraversalFlags) is never one of those.</summary>
+    internal static bool LinksKnown(string record, IEnumerable<(string Sig, byte[] Data)> fields, string sig)
+    {
+        var its = fields.Where(f => f.Sig == sig).ToList();
+        return its.Count > 0 && its.TrueForAll(f => HiddenNumbers.LinksKnown(record, f.Sig, f.Data));
+    }
+
+    /// <summary>The fields in which a copy reads otherwise than the original, without a value that can be read in neither.</summary>
+    static List<string> Differing(IMajorRecordGetter original, IMajorRecordGetter copy, CopiedRecord c, Dictionary<FormKey, FormKey> toNew, DeepCompare? by)
+    {
+        if (!c.AsNew) return DiffFields.Differ(original, copy, by).Where(f => !UnreadInBoth(original, copy, f)).ToList();
+        // a new record's links lead to the copies, so the original gets them in memory first; a value that can't be read can't go there
+        var unread = DiffFields.Differ(original, copy, by).Where(f => UnreadInBoth(original, copy, f)).Select(f => f[..^DiffFields.Unreadable.Length]).ToList();
+        return DiffFields.Differ(AsCopied(original, c, toNew, unread), InMemory(copy, unread), by).Where(f => f != "TitleString").ToList();
+    }
+
+    /// <summary>A copy of a record in memory, without the fields named.</summary>
+    static IMajorRecord InMemory(IMajorRecordGetter r, List<string> without)
+    {
+        if (without.Count == 0) return PatchCommand.CopyOf(r);
+        var type = r.Registration.ClassType.GetNestedType("TranslationMask")!;
+        var mask = (MajorRecord.TranslationMask)System.Activator.CreateInstance(type, true, true)!;
+        foreach (var name in without) type.GetField(name)!.SetValue(mask, false);
+        return r.DeepCopy(mask);
+    }
+
+    /// <summary>Whether Mutagen can read a value (as Differ names it) in neither of the two, for the same reason: a record can end before it, and the
+    /// stored bytes were compared above. Only for a plain value, which can't hold a link.</summary>
+    static bool UnreadInBoth(IMajorRecordGetter a, IMajorRecordGetter b, string field)
+    {
+        if (!field.EndsWith(DiffFields.Unreadable, StringComparison.Ordinal) || a.GetType().GetProperty(field[..^DiffFields.Unreadable.Length]) is not { PropertyType.IsValueType: true } p) return false;
+        string? Fault(IMajorRecordGetter r)
+        {
+            try { p.GetValue(r); return null; }
+            catch (System.Reflection.TargetInvocationException e) { return $"{e.InnerException?.GetType()} {e.InnerException?.Message}"; }
+        }
+        return Fault(a) is { } why && why == Fault(b);
     }
 
     /// <summary>A topic's fields as its new record must have them, before the renumbering: its list of lines without those that aren't copied as new.</summary>
@@ -268,9 +309,10 @@ static class CopyProof
 
     /// <summary>The original as its new record must read: with the new EditorID, and with links to the copies. (Its TitleString is made from
     /// the EditorID and the FormKey, which rightly differs.)</summary>
-    static IMajorRecord AsCopied(IMajorRecordGetter original, CopiedRecord c, Dictionary<FormKey, FormKey> copies)
+    /// <param name="without">the fields to leave out (InMemory)</param>
+    static IMajorRecord AsCopied(IMajorRecordGetter original, CopiedRecord c, Dictionary<FormKey, FormKey> copies, List<string> without)
     {
-        var r = PatchCommand.CopyOf(original);
+        var r = InMemory(original, without);
         r.RemapLinks(copies);
         if (r is ArmorAddon { BoneDataModifiers: { } bones })   // RemapLinks skips these
             foreach (var list in new[] { bones.Male, bones.Female }.OfType<ExtendedList<IFormLinkGetter<IBoneModifierGetter>>>())

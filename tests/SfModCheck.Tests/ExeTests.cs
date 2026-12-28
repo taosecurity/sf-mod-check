@@ -17,7 +17,10 @@ public class ExeTests
         return (code, stdout + stderr);
     }
 
-    internal static (int Code, string Stdout, string Stderr) RunSplit(params string[] args)
+    internal static (int Code, string Stdout, string Stderr) RunSplit(params string[] args) => RunSplit(_ => { }, args);
+
+    /// <param name="change">changes the environment the exe gets</param>
+    internal static (int Code, string Stdout, string Stderr) RunSplit(Action<IDictionary<string, string?>> change, string[] args)
     {
         var dir = AppContext.BaseDirectory;
         var exe = Path.Combine(dir, OperatingSystem.IsWindows() ? "sf-mod-check.exe" : "sf-mod-check");
@@ -25,6 +28,8 @@ public class ExeTests
         foreach (var a in args) psi.ArgumentList.Add(a);
         psi.Environment["SFMODCHECK_CACHE_DIR"] = Path.Combine(TestSetup.RunDir, "exe-cache");   // never the user's real caches
         psi.Environment.Remove("SFMODCHECK_MIRROR");   // 0.33.0: never the house Data-folder copy
+        if (!OperatingSystem.IsWindows()) psi.Environment.Remove("LocalAppData");   // as on a player's Linux PC, where nobody sets it
+        change(psi.Environment);
         psi.RedirectStandardOutput = psi.RedirectStandardError = true;
         psi.UseShellExecute = false;
         using var p = Process.Start(psi)!;
@@ -107,6 +112,29 @@ public class ExeTests
         Assert.Equal(2, code);
         Assert.Contains("unknown option --bogus", output);
         Assert.Contains("usage: sf-mod-check check <plugin>", output);
+    }
+
+    /// <summary>0.40.0: with an archive beside the plugin, Mutagen asks where Plugins.txt is, and on Linux it threw there
+    /// (TextsOnLinux): each name and text of a translated plugin was gone, and the run still said FOUND.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_translated_plugin_beside_an_archive_has_its_texts(bool inArchive)
+    {
+        using var s = new Sandbox();
+        var data = s.Sub("data");
+        var mod = Plugin.New("Texts.esm", PluginStyle.Full, "test", "a translated plugin", localized: true);
+        mod.MiscItems.AddNew("TX_Rock").Name = Localized.Text("Lucky Rock");
+        using (var g = new GameData(data)) PluginWriter.Write(mod, data, g, new WriteOptions { GapCheck = false });
+        var strings = Path.Combine(data, "Strings");
+        var tables = Directory.GetFiles(strings).Select(f => ("strings/" + Path.GetFileName(f).ToLowerInvariant(), File.ReadAllBytes(f), false)).ToArray();
+        Assert.NotEmpty(tables);
+        if (inArchive) Directory.Delete(strings, recursive: true);
+        File.WriteAllBytes(Path.Combine(data, "Texts - Main.ba2"), TriageScriptsTests.Ba2(inArchive ? tables : [("scripts/a.pex", [1], false)]));
+        var (code, stdout, stderr) = RunSplit("find", "TX_Rock", "--plugin", Path.Combine(data, "Texts.esm"), "--data", data, "--full");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("Lucky Rock", stdout);
+        Assert.DoesNotContain("InvalidOperationException", stdout + stderr);
     }
 
     // ---- 0.4.0 step 6: the troubleshooting log (--verbose, --log) and errors that name the fix ----
@@ -349,13 +377,20 @@ public class ExeTests
         var re = new System.Text.RegularExpressions.Regex(@"\b[Aa]dd\((?:""(?:ERROR|WARNING)""|sev), ""([a-z-]+)""");
         var used = Directory.GetFiles(Path.Combine(dir!.FullName, "src"), "*.cs")
             .SelectMany(f => re.Matches(File.ReadAllText(f)).Select(m => m.Groups[1].Value)).ToHashSet();
-        Assert.Equal(28, used.Count);   // structure, header, ids, records, read, links, navi, conditions, dialogue, scenes, editorids, itm, assets, trees, ships (0.10.0), quest-stage-unset, quest-stage-missing (0.19.0), scene-phase-missing, scene-no-exit, stage-gate-unset, stage-set-unchecked, scene-topic-unused (0.24.0), editorid-prefix (0.31.0), quest-fragment-cast, topic-info-list, topic-group-shared (0.36.0), script-property (0.37.0), partial-quest-property (0.38.0)
+        Assert.Equal(31, used.Count);   // structure, header, ids, records, read, links, navi, conditions, dialogue, scenes, editorids, itm, assets, trees, ships (0.10.0), quest-stage-unset, quest-stage-missing (0.19.0), scene-phase-missing, scene-no-exit, stage-gate-unset, stage-set-unchecked, scene-topic-unused (0.24.0), editorid-prefix (0.31.0), quest-fragment-cast, topic-info-list, topic-group-shared (0.36.0), script-property (0.37.0), partial-quest-property (0.38.0), perk-tab-count, scene-stops-quest, leveled-list-loop (0.40.0)
         Assert.Equal(used.OrderBy(x => x), Hints.ByCheck.Keys.OrderBy(x => x));
         Assert.All(Hints.ByCheck.Values, h => Assert.True(h.Length > 40 && !h.Contains('\n'), "hint too short or not one line: " + h));
         // README's "For Creation Kit and xEdit authors" section repeats each hint word for word.
         var readme = File.ReadAllText(Path.Combine(dir.FullName, "README.md"));
         Assert.All(Hints.ByCheck, kv => Assert.True(readme.Contains($"- **{kv.Key}**: {kv.Value}\n") || readme.Contains($"- **{kv.Key}**: {kv.Value}\r\n"),
             $"README.md doesn't have the hint for {kv.Key} word for word"));
+    }
+
+    // 0.40.0: --redirect needs a record that exists, so the hint offers it for a deleted one only, and it leaves some links
+    [Fact]
+    public void The_links_hint_offers_redirect_for_a_deleted_record()
+    {
+        Assert.Contains("For a link to a deleted record: `--redirect <old>=<new>` points the links to it at another record of the same type and reports the ones it leaves; it refuses a deleted navmesh or dialogue line. Other broken links can't be repaired by sf-mod-check yet.", Hints.ByCheck["links"]);
     }
 
     // ---- 0.4.1 (review fixes, 2026-11-16) ----

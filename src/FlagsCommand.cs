@@ -169,7 +169,7 @@ public static class FlagsCommand
             if (!File.Exists(full))
                 return Refuse($"{SafeText.OneLine(Path.GetFileName(full))} doesn't exist", $"can't read {shown}: that file doesn't exist. Check the path (a path with spaces needs quotes).", out cantWhy);
             if (!ArchiveInput.IsArchive(full)) { plugins.Add(DataFolder.CopyPath(full, data)); continue; }
-            tempDir ??= Directory.CreateTempSubdirectory("sf-mod-check-flags-").FullName;
+            tempDir ??= WorkFolders.New("flags");
             if (ArchiveInput.Open(full, Path.Combine(tempDir, plugins.Count.ToString(CultureInfo.InvariantCulture)), ArchiveInput.Use.PluginsOnly, out var why) is not { } u)
                 return Refuse($"{SafeText.OneLine(Path.GetFileName(full))} can't be read", $"can't read {shown}: {why}.", out cantWhy);
             plugins.AddRange(u.Plugins.Select(p => Path.Combine(u.Folder, p)));

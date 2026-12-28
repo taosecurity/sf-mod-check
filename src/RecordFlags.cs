@@ -10,7 +10,7 @@ using Mutagen.Bethesda.Plugins;
 namespace SfModCheck;
 
 /// <summary>What the header flags of a Starfield record mean, by record type. A name is here only when Mutagen 0.55.0's
-/// MajorFlag enums and xEdit's wbDefinitionsSF1.pas (commit b0e67b16) give the same meaning to the same bit of the same
+/// MajorFlag enums and public definitions (see NOTICE) give the same meaning to the same bit of the same
 /// type, or when a survey of the official plugins backs it (marked "survey"). Where the two disagree (KYWD and AACT
 /// Restricted, for example) the bit has no name here. RecordFlagsTests lists every such difference.</summary>
 public static class RecordFlagNames
@@ -37,14 +37,14 @@ public static class RecordFlagNames
         ["DIAL"] = "4000 Partial Form",
         ["DOOR"] = "10 Non Occluder; 8000 Has Distant LOD; 10000 Random Anim Start; 800000 Is Marker",
         ["FURN"] = Usable + "; 80 Is Template",
-        ["GBFM"] = "4 Unique",   // xEdit and a survey: 49 of Starfield.esm's 3,141 set it, story ships among them
+        ["GBFM"] = "4 Unique",   // public definitions and a survey: 49 of Starfield.esm's 3,141 set it, story ships among them
         ["GLOB"] = "40 Constant",
         ["HDPT"] = "4 Non-Playable",
         ["IDLM"] = "20000000 Child Can Use",
         ["INFO"] = "40 Info Group; 80 Exclude From Export; 2000 Actor Changed",
         ["KEYM"] = "800 Calc Value From Components; 2000 Pack-In Use Only",
         ["LAYR"] = "8000000 Starts Frozen",
-        ["LCTN"] = "800 Interior Cells Use Ref Location For World Map Player Marker; 4000 Partial Form; 20000 Off Limits; 80000 Can't Wait; 100000 Public Area",   // 4000: xEdit and a survey
+        ["LCTN"] = "800 Interior Cells Use Ref Location For World Map Player Marker; 4000 Partial Form; 20000 Off Limits; 80000 Can't Wait; 100000 Public Area",   // 4000: public definitions and a survey
         ["LIGH"] = "4 Non-Playable; 200 Hidden From Local Map; 8000 Adaptive Lighting; 10000 Random Anim Start; 80000 Has Currents; 2000000 Obstacle; 10000000 Portal-Strict",
         ["LSCR"] = "400 Displays In Main Menu; 8000 No Rotation",
         ["LVLB"] = "8000 Calculate All",
@@ -68,12 +68,12 @@ public static class RecordFlagNames
                    "8000 Has Distant LOD; 80000 Has Currents; 800000 Is Marker; 2000000 Obstacle; 4000000 Navmesh Filter; 8000000 Navmesh Bounding Box; 40000000 Navmesh Ground",
         ["TERM"] = "8000 Has Distant LOD; 10000 Random Anim Start",
         ["WEAP"] = "4 Non-Playable",
-        ["WRLD"] = "4000 Partial Form; 80000 Can't Wait",   // 4000: xEdit and a survey
+        ["WRLD"] = "4000 Partial Form; 80000 Can't Wait",   // 4000: public definitions and a survey
         ["PARW"] = Projectile, ["PBAR"] = Projectile, ["PBEA"] = Projectile, ["PCON"] = Projectile,
         ["PFLA"] = Projectile, ["PGRE"] = Projectile, ["PHZD"] = Projectile, ["PMIS"] = Projectile,
     }.ToDictionary(t => t.Key, t => Parse(t.Value), StringComparer.Ordinal);
 
-    // Overlay (Mutagen) and Update (xEdit) are both given for 0x200, so it has no name; 0x800 marks a BlueprintShips file
+    // Overlay (Mutagen) and Update (public definitions) are both given for 0x200, so it has no name; 0x800 marks a BlueprintShips file
     static readonly Dictionary<uint, string> Plugin = new()
     {
         [Flags.Master] = "Master", [Flags.Localized] = "Localized", [Flags.Light] = "Light", [Flags.Medium] = "Medium", [0x800] = "Blueprint",

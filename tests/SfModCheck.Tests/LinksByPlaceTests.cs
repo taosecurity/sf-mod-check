@@ -159,7 +159,7 @@ public class LinksByPlaceTests
         "Late.esm\0"u8.CopyTo(bytes.AsSpan(a)); "Base.esm\0"u8.CopyTo(bytes.AsSpan(b));
         File.WriteAllBytes(mod, bytes);
         game.Mod("Third.esm", PluginStyle.Full, b => b.Fill(2));
-        var found = LinkPlaces.Find(mod, [game.Data], [new FormKey(ModKey.FromFileName("Mod.esm"), Record(mod, "M_Record").FormId & 0xFFFFFF)], "test").Values.Single();
+        var found = LinkPlaces.Find(mod, [game.Data], [new FormKey(ModKey.FromFileName("Mod.esm"), Record(mod, "M_Record").FormId & 0xFFFFFF)], "edit").Values.Single();
         Assert.Equal([(0x0200082Fu, 8), (0x0000000Fu, 8)], found.Links.OrderByDescending(p => p.Number).Select(p => (p.Number, p.At)));
         Assert.Empty(found.Unplaced);
     }

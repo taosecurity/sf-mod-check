@@ -175,7 +175,7 @@ public class NamesTests(NamesGame game) : IClassFixture<NamesGame>
     }
 
     [Theory]
-    [InlineData("FACT", "Flags", "ReportCrimesByMembersAgainstMembers", "xEdit's definitions have the name on 0x40000")]
+    [InlineData("FACT", "Flags", "ReportCrimesByMembersAgainstMembers", "The name belongs to 0x40000")]
     [InlineData("PACK", "Flags", "WearSleepOutfit", "0x20000000, is WeaponDrawnReady")]
     [InlineData("STAT", "Model.Flags", "HasFirstPersonModel", "0x2, which is SupportModelOnlySwap")]
     [InlineData("RACE", "BodyBipedObject", "Pipboy", "for the value 30, which is shown as that number")]

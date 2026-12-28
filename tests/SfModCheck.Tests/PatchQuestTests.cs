@@ -245,8 +245,8 @@ public class PatchQuestTests
     {
         Assert.Null(PatchCommand.WhyNotBuilt(typeof(IDialogTopicGetter)));
         Assert.Null(PatchCommand.WhyNotBuilt(typeof(IDialogResponsesGetter)));
-        Assert.Equal("scenes and dialogue branches are not built by this version; copy the fields in xEdit", PatchCommand.WhyNotBuilt(typeof(ISceneGetter)));
-        Assert.Equal("scenes and dialogue branches are not built by this version; copy the fields in xEdit", PatchCommand.WhyNotBuilt(typeof(IDialogBranchGetter)));
+        Assert.Equal("scenes and dialogue branches are not built by this version: sf-mod-check can't merge their fields yet, so make that change in the Creation Kit", PatchCommand.WhyNotBuilt(typeof(ISceneGetter)));
+        Assert.Equal("scenes and dialogue branches are not built by this version: sf-mod-check can't merge their fields yet, so make that change in the Creation Kit", PatchCommand.WhyNotBuilt(typeof(IDialogBranchGetter)));
     }
 
     [Fact]

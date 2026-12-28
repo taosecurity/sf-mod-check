@@ -1,6 +1,6 @@
 // sf-mod-check find --navmesh (0.31.0, next step 10 part 2; design in NOTES.md, 0.31.0 "Plan step 7"): what a
 // navmesh's geometry (NAVM NVNM) and a navmesh info map (NAVI: NVER, NVPP and its NVMI entries) hold, read from the
-// plugin's raw bytes. The layouts are xEdit 4.1.5s's Starfield definitions. Mutagen 0.54.4 agrees with them for NVNM up
+// plugin's raw bytes. The layouts are from public definitions (see NOTICE). Mutagen 0.54.4 agrees with them for NVNM up
 // to the grid bounds (it doesn't parse the grid cells or the end bytes), for NVMI's typed head and for NVPP; the NVMI
 // layout parsed every entry of Starfield.esm with no byte left over (an earlier raw survey). A
 // subrecord's values are shown only when it parses under that layout to its last byte; otherwise it "doesn't fit the
@@ -90,7 +90,7 @@ public static class Navmeshes
 {
     /// <summary>NVMI entries JSON lists per record at most, unless --max 0 is given (0.37.1).</summary>
     public const int MaxJsonEntries = 5000;
-    /// <summary>The largest grid divisor both layouts allow (xEdit's counter, Mutagen's max).</summary>
+    /// <summary>The largest grid divisor both layouts allow (the public layout's counter, Mutagen's max).</summary>
     public const uint MaxDivisor = 12;
 
     /// <summary>Reads stored FormIDs as FormKeys through the plugin's own master list.</summary>
@@ -227,7 +227,7 @@ public static class Navmeshes
             }
             r.GridTriangleSlots = slots;
             Part("grid", at, ref c); at = c.O;
-            // the grid cells and the 4 end bytes follow xEdit only: Mutagen 0.54.4 reads everything after the grid bounds
+            // the grid cells and the 4 end bytes follow the public layout only: Mutagen 0.54.4 reads everything after the grid bounds
             // as plain 16-bit values with no counts, so it says nothing about them (the real-data survey checks them)
             if (!c.Skip("the end bytes", 4)) return false;
             Part("end", at, ref c);

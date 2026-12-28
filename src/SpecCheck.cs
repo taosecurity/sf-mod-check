@@ -319,7 +319,7 @@ public static class SpecCheck
                 f.Match = MatchOf(typed[0]);
                 if (typed[0].IsDeleted) (f.Status, f.Note) = (SpecStatus.Different, "the plugin has it marked deleted");
                 else if (FieldCompare.IsPartial(typed[0]) && !PartialForm.IsKnown(typed[0]))
-                    (f.Status, f.Note) = (SpecStatus.NotChecked, "the plugin has a partial form of it, and this record type isn't one that xEdit's definitions give partial forms to (cells, topics, locations, quests and worldspaces), so spec-check doesn't judge which fields it holds: look at the record in xEdit");
+                    (f.Status, f.Note) = (SpecStatus.NotChecked, "the plugin has a partial form of it, and this record type isn't one of those known to have partial forms (cells, topics, locations, quests and worldspaces), so spec-check doesn't judge which fields it holds: look at the record in the Creation Kit");
                 else if (FieldCompare.IsPartial(typed[0]) && CantRead(f.Match.Key) is { } master)
                     (f.Status, f.Note) = (SpecStatus.NotChecked, $"the plugin has a partial form of it, and the copy in {master}, which has the rest, can't be read");
             }
@@ -684,7 +684,7 @@ public static class SpecCheck
                 // a set of flags is one value and a list of names at once, so the spec may give either
                 if (f.Values.All(string.IsNullOrWhiteSpace)) return Blank(e) ? Row(SpecStatus.Matching, null) : Row(SpecStatus.Different, "the spec has it empty", [Shown(e)]);
                 ulong want = 0;
-                foreach (var w in f.Values) { if (BitsOf(w, e) is not { } b) return Row(SpecStatus.Different, Misread.NoSuchName(e.GetType(), w) ?? $"\"{SafeText.OneLine(w)}\" isn't one of its flags ({string.Join(", ", Enum.GetNames(e.GetType()))})", [Shown(e)]); want |= b; }
+                foreach (var w in f.Values) { if (BitsOf(w, e.GetType()) is not { } b) return Row(SpecStatus.Different, Misread.NoSuchName(e.GetType(), w) ?? $"\"{SafeText.OneLine(w)}\" isn't one of its flags ({string.Join(", ", Enum.GetNames(e.GetType()))})", [Shown(e)]); want |= b; }
                 return (f.Holds && want != 0 ? (Bits(e) & want) == want : Bits(e) == want) ? Row(SpecStatus.Matching, null) : Row(SpecStatus.Different, null, [Shown(e)]);
             }
             // one line of a table stands for one value and for a list with one entry
@@ -733,15 +733,15 @@ public static class SpecCheck
 
     /// <summary>The bits a text names: names, numbers and 0x numbers separated by commas; null when one of them is
     /// neither. An empty text is 0.</summary>
-    static ulong? BitsOf(string want, Enum like)
+    internal static ulong? BitsOf(string want, Type names)
     {
         ulong bits = 0;
         foreach (var w in want.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
-            if (Enum.GetNames(like.GetType()).FirstOrDefault(n => n.Equals(w, StringComparison.OrdinalIgnoreCase)) is { } name) bits |= Bits((Enum)Enum.Parse(like.GetType(), name));
+            if (Enum.GetNames(names).FirstOrDefault(n => n.Equals(w, StringComparison.OrdinalIgnoreCase)) is { } name) bits |= Bits((Enum)Enum.Parse(names, name));
             else if (w.StartsWith("0x", StringComparison.OrdinalIgnoreCase) && ulong.TryParse(w[2..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var hex)) bits |= hex;
             else if (ulong.TryParse(w, NumberStyles.None, CultureInfo.InvariantCulture, out var n)) bits |= n;
-            else if (long.TryParse(w, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var below)) bits |= unchecked((ulong)below);
+            else if (long.TryParse(w, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var below)) bits |= unchecked((ulong)below) & FindWhere.AllBits(names);
             else return null;
         }
         return bits;
@@ -780,7 +780,7 @@ public static class SpecCheck
             case SpecParts p: return p.Is(ignore == SpecIgnore.Nothing ? want : Plain(want, ignore, escaped), (piece, k) => SameLink(piece, k, nameOf), PlainPart);
             case SpecCondition c: return c.Is(want.Trim(), nameOf);
             case bool b: return string.Equals(want.Trim(), b ? "true" : "false", StringComparison.OrdinalIgnoreCase);
-            case Enum e: return (IsFlags(e) || want.Trim().Length > 0 && !want.Contains(',')) && BitsOf(want, e) == Bits(e);   // one name, or a set of flags
+            case Enum e: return (IsFlags(e) || want.Trim().Length > 0 && !want.Contains(',')) && BitsOf(want, e.GetType()) == Bits(e);   // one name, or a set of flags
             case float x: return float.TryParse(want, Number, inv, out var fl) && fl.Equals(x);
             case double x: return double.TryParse(want, Number, inv, out var d) && d.Equals(x);
             case Noggog.Percent p when want.TrimEnd().EndsWith('%'):   // find prints whole percents

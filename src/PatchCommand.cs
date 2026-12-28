@@ -1,4 +1,4 @@
-// sf-mod-check patch (0.9.0): builds a local conflict patch for a load order, with no AI and no xEdit.
+// sf-mod-check patch (0.9.0): builds a local conflict patch for a load order, with no AI and no hand editing.
 // It runs the same analysis as `conflict`, then writes one light plugin that loads last and, for every record with a
 // lost change:
 //   - starts from the record as the game uses it today (each field from the last plugin that supplies it, so partial
@@ -10,7 +10,7 @@
 // and on a record with no lost change it adds the record as the game uses it today with that one field picked.
 // Cells, worldspaces, placed objects and navmeshes are built since 0.13.0 (each record itself only; a placed object's or
 // navmesh's cell and an exterior cell's worldspace come along as the game uses them today). The records inside quests or
-// dialogue topics are not built in this version: the report lists them for xEdit. Nor is the navmesh info map (NAVI), whose copies
+// dialogue topics are not built in this version: the report lists them to be done by hand. Nor is the navmesh info map (NAVI), whose copies
 // each list only one plugin's navmeshes. Records that end up equal to today's winner are
 // left out (no ITMs). It reads plugins and writes only its output folder: never the Data folder, never Plugins.txt.
 //   sf-mod-check patch [--plugins <Plugins.txt>] [--data <Data folder>] [--extra-data <folder>] [--out <folder>]
@@ -219,7 +219,7 @@ public static class PatchCommand
                    "don't copy it by hand either (the Creation Kit rebuilds it when a navmesh is finalized)";
         var hit = NotBuilt.FirstOrDefault(t => t.IsAssignableFrom(getter));
         if (hit is null) return null;
-        return "scenes and dialogue branches are not built by this version; copy the fields in xEdit";
+        return "scenes and dialogue branches are not built by this version: sf-mod-check can't merge their fields yet, so make that change in the Creation Kit";
     }
 
     /// <summary>Why a record that loses to an official BlueprintShips file isn't built (0.12.0).</summary>
@@ -385,7 +385,7 @@ public static class PatchCommand
                 cantWhy = $"the plugin {name} in the load order can't be read";
                 Console.Error.WriteLine($"{(named ? "--name " + name : $"The patch's default name {name}")}: your load order already has a plugin of that name ({oldPath}), " +
                                         $"and sf-mod-check can't read its header ({unreadable}), so it can't tell whether it is an older patch. " +
-                                        "Close any program that has it open (xEdit, the Creation Kit), fix this account's read access to it or replace a damaged copy, then run again.");
+                                        "Close any program that has it open (such as the Creation Kit), fix this account's read access to it or replace a damaged copy, then run again.");
                 Log.Write($"--name {name} stopped: {oldPath} can't be read: {unreadable}");
                 return 2;
             }
@@ -440,7 +440,7 @@ public static class PatchCommand
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
             cantWhy = $"the load order can't be read: {e.GetType().Name}";
-            Console.Error.WriteLine($"can't read the load order: {e.Message} Check that this account can read that file or folder, close any program that has a plugin open (xEdit, the Creation Kit), and try again.");
+            Console.Error.WriteLine($"can't read the load order: {e.Message} Check that this account can read that file or folder, close any program that has a plugin open (such as the Creation Kit), and try again.");
             return 2;
         }
         try
@@ -1214,7 +1214,7 @@ public static class PatchCommand
         if (bi < 0) return null;
         var b = seen[bi];
         return isInfo
-            ? $"this dialogue line sits under topic {name(a.Parent)} in {a.Plugin} and topic {name(b.Parent)} in {b.Plugin}; a line can't be in two topics, so it is not patched: pick one in xEdit"
+            ? $"this dialogue line sits under topic {name(a.Parent)} in {a.Plugin} and topic {name(b.Parent)} in {b.Plugin}; a line can't be in two topics, so it is not patched: sf-mod-check can't move a line to another topic yet"
             : $"this topic belongs to quest {name(a.Parent)} in {a.Plugin} and quest {name(b.Parent)} in {b.Plugin}; a topic can't be in two quests, so it is not patched";
     }
 
@@ -2353,7 +2353,7 @@ public static class PatchCommand
             {
                 foreach (var miss in QuestMerge.MissingAliasRefs(pq, vs.Select(v => v.Rec).OfType<IQuestGetter>().ToList()))
                 {
-                    plan.Notes.Add($"Quest {first.EditorID} [{fk}]: {miss}, because another plugin's version of the quest removes or replaces that alias; check it in xEdit");
+                    plan.Notes.Add($"Quest {first.EditorID} [{fk}]: {miss}, because another plugin's version of the quest removes or replaces that alias; check it in the Creation Kit");
                     Log.Write($"patch: {LogName(first.RecordType, first.EditorID, fk)}: {miss}");
                 }
             }
@@ -2633,7 +2633,7 @@ public static class PatchCommand
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 if (since.ElapsedMilliseconds > 2000)
-                    throw new IOException($"{old} can't be replaced, so it is still the old one: {e.Message} If another program has it open (xEdit, the Creation Kit or the game), close that program and run again", e);
+                    throw new IOException($"{old} can't be replaced, so it is still the old one: {e.Message} If another program has it open (such as the Creation Kit or the game), close that program and run again", e);
             }
     }
 
@@ -2950,10 +2950,10 @@ public static class PatchCommand
         }
         if (plan.NotBuilt.Count > 0)
         {
-            // 0.12.0: records lost to a BlueprintShips file can't be done in xEdit either; their reason says so
+            // 0.12.0: records lost to a BlueprintShips file can't be done by hand either; their reason says so
             sb.AppendLine(plan.NotBuilt.All(n => n.Blueprint)
                 ? $"## Not built ({plan.NotBuilt.Count}): no patch can restore these"
-                : $"## Not built ({plan.NotBuilt.Count}): do these by hand in xEdit, except where the reason says otherwise");
+                : $"## Not built ({plan.NotBuilt.Count}): do these by hand in the Creation Kit, except where the reason says otherwise");
             sb.AppendLine();
             foreach (var n in plan.NotBuilt)
                 sb.AppendLine($"- {Md(n.RecordType)} {Md(n.EditorID)} [{Md(n.FormKey)}]{(n.Fields.Count > 0 ? $" ({string.Join(", ", n.Fields.Select(f => Md(Misread.NameOf(n.RecordType, f))))})" : "")}: {Md(n.Why)}");
@@ -2963,7 +2963,7 @@ public static class PatchCommand
         {
             sb.AppendLine($"## Not fully compared ({PluginCount(plan.NotFullyCompared)}): a lost change may be missing here");
             sb.AppendLine();
-            sb.AppendLine("sf-mod-check couldn't read or load all of these plugins, so this patch and the lists above may lack a conflict with them. Compare them in xEdit.");
+            sb.AppendLine("sf-mod-check couldn't read or load all of these plugins, so this patch and the lists above may lack a conflict with them. `sf-mod-check check` on each says what can't be read.");
             sb.AppendLine();
             foreach (var n in plan.NotCompared) sb.AppendLine($"- {Md(n.Plugin)}: {Md(n.Why)}");
             sb.AppendLine();

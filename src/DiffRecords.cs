@@ -46,7 +46,7 @@ public sealed class RecordIndex
     /// <summary>Records whose FormID names a master index past the end of its list (keyed by the stored FormID).</summary>
     public int PastEnd;
     /// <summary>(0.29.0) Those records' keys, in file order, with their type, stored FormID and EditorID (summary counts
-    /// them as the plugin's own, as xEdit and Mutagen read them; diff keeps them apart by stored FormID).</summary>
+    /// them as the plugin's own, as Mutagen reads them; diff keeps them apart by stored FormID).</summary>
     public List<(RecKey Key, string Sig, uint FormId, string? EditorId)> PastEndRecords { get; } = [];
     /// <summary>Records with the same key as an earlier one in this plugin (only the first is kept).</summary>
     public int Duplicates;
@@ -78,7 +78,7 @@ public sealed class RecordIndex
     internal static RecKey PastEndKey(Style written, uint storedFormId) => new($"{PastEndFile}{written.ToString().ToLowerInvariant()} master)", storedFormId);
     internal const string PastEndFile = "(no ";
 
-    /// <summary>(0.29.0 code-review round 2) The local ID of a stored FormID past the end of its master list as xEdit and
+    /// <summary>(0.29.0 code-review round 2) The local ID of a stored FormID past the end of its master list as
     /// Mutagen read it (the plugin's own, IdMap.DecodeAsRead), masked as this plugin's own keys are: an FE or FD ID keeps
     /// only its local bits, as check shows it.</summary>
     public uint OwnLocal(uint storedFormId) => IdMap.Mask(ids.DecodeAsRead(storedFormId).Local, Header.Style);

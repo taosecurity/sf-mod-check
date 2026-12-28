@@ -117,7 +117,7 @@ public class EditFormIdsTests
         var stdout = Ok(game, "--compact", "medium");
         Assert.Equal(["K0 01000800", "K1 01000803", "K2 01000802", "K3 01001804", "K4 01000801", "K5 0100FFFF"], Keywords(New(game)));
         Assert.Equal(All, Links(New(game)));
-        Assert.Contains("still a full one (set the medium flag in the Creation Kit or xEdit)", stdout);
+        Assert.Contains("still a full one (sf-mod-check can't set the medium flag yet; in the Creation Kit, File > Convert Active File to... makes a medium master)", stdout);
     }
 
     /// <summary>The whole job in one run, with another edit that goes with it.</summary>
@@ -359,12 +359,12 @@ public class EditFormIdsTests
     [InlineData("--compact light", "many", "Mod.esm has 2,049 records of its own, and a light plugin holds 2,048 (000800 to 000FFF)", "Use --compact medium, or keep the IDs it has.")]
     [InlineData("--renumber 1000 --set-light", "fits", "Mod.esm has 4 own records with an ID outside 000800 to 000FFF", "or use --compact light, which puts every own record there.")]
     [InlineData("--set-light", "far", "Mod.esm has 4 own records with an ID outside 000800 to 000FFF", "or add --compact light, which renumbers those records in the same run.")]
-    [InlineData("--set-light", "low", "Mod.esm has 1 own record with an ID outside 000800 to 000FFF (the first is KYWD 000123)", "or compact it in xEdit first (--compact doesn't take records below 000800).")]
+    [InlineData("--set-light", "low", "Mod.esm has 1 own record with an ID outside 000800 to 000FFF (the first is KYWD 000123)", "Keep it a full plugin. sf-mod-check can't compact records below 000800 yet (--compact doesn't take them)")]
     [InlineData("--set-light", "many", "Mod.esm has 1 own record with an ID outside 000800 to 000FFF", "Keep it a full plugin: it has 2,049 records of its own, and a light one holds up to 2,048.")]
     [InlineData("--renumber 1000", "none", "Mod.esm has no records of its own, so --renumber 001000 has nothing to renumber", "Leave out")]
-    [InlineData("--renumber 1000", "low", "Mod.esm has 1 of its own records below 000800 (the first is 000123)", "Renumber the plugin in xEdit instead")]
-    [InlineData("--compact light", "marked", "Mod.esm is marked as a light plugin, but it has a record 001234 of its own", "Take the type flag off")]
-    [InlineData("--renumber 1000", "stuck", "--renumber 001000 changes FormIDs of Mod.esm, and CONT M_Box [", "Renumber the plugin in the Creation Kit or xEdit instead")]
+    [InlineData("--renumber 1000", "low", "Mod.esm has 1 of its own records below 000800 (the first is 000123)", "sf-mod-check can't renumber a plugin with records below 000800 yet.")]
+    [InlineData("--compact light", "marked", "Mod.esm is marked as a light plugin, but it has a record 001234 of its own", "can't take the type flag off yet")]
+    [InlineData("--renumber 1000", "stuck", "--renumber 001000 changes FormIDs of Mod.esm, and CONT M_Box [", "sf-mod-check can't renumber this plugin yet.")]
     [InlineData("--renumber 1000", "gone", "Mod.esm's master Gone.esm isn't found", "--masters-dir")]
     public void What_cant_be_done_is_refused(string args, string what, string reason, string fix)
     {

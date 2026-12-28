@@ -108,6 +108,19 @@ public class TriagePluginsTests
         m.Cells.Add(new CellBlock { SubBlocks = new ExtendedList<CellSubBlock> { new CellSubBlock { Cells = new ExtendedList<Cell> { cell } } } });
     }
 
+    [Fact]
+    public void The_tip_for_a_deleted_reference_says_clean_undeletes_the_placed_references()
+    {
+        using var game = new Game();
+        game.Mod("TrDel.esm", (m, open) =>
+        {
+            PlacedOverride(m, open("Starfield.esm"));
+            m.Cells.Records.First().SubBlocks.First().Cells.First().Temporary.First().IsDeleted = true;
+        });
+        var del = One(Run(game.Context()), TriageLevel.Look, "trdel.esm", "deletes 1 record of Starfield.esm");
+        Assert.EndsWith(" (`sf-mod-check clean` undeletes and disables the placed references in a new copy)", del.Text);
+    }
+
     // ---- 0.36.0: quest-fragment-cast, on the mod's scripts and the game's ----
 
     /// <summary>A mod with one quest whose stage 10 fragment casts it to the script given; the quest carries SFM:Carried,

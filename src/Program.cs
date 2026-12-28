@@ -1,4 +1,4 @@
-// sf-mod-check (sfmodcheck until 0.8.0): read-only checks of Starfield mods. Command "check" covers the part of xEdit's "Check for Errors" our
+// sf-mod-check (sfmodcheck until 0.8.0): read-only checks of Starfield mods. Command "check" covers the error check our
 // build gates use: it prints ERROR / WARNING lines, a HINT line per check that found something, and one RESULT line.
 // Exit 0 = no errors, 1 = errors, 2 = could not run.
 //   sf-mod-check check <plugin> [--data <Data folder>] [--masters-dir <folder>]... [--max <lines per check>] [--quiet] [--no-hints]
@@ -27,7 +27,8 @@
 //   sf-mod-check edit <plugin> --out <new> ...  (a few safe edits written to a new, proved file: EditCli.cs, 0.25.0; exit 0, 1 or 2)
 //   sf-mod-check copy <plugin> --record <record>... --out <new>  (records as overrides in a new, proved plugin: CopyCommand.cs, 0.37.0; exit 0, 1 or 2)
 //   sf-mod-check recipe <file> --out <new folder> | --check <folder>  (a text file of edit and copy commands: RecipeCommand.cs, 0.39.0; exit 0, 1 or 2)
-//   sf-mod-check clean <plugin | archive | folder> [...]  (xEdit's Quick Auto Clean, plus dropping unused masters, into a new folder: CleanCommand.cs, 0.34.0; exit 0, 1 or 2)
+//   sf-mod-check clean <plugin | archive | folder> [...]  (ITMs, deleted references and unused masters, into a new folder: CleanCommand.cs, 0.34.0; exit 0, 1 or 2)
+//   sf-mod-check kept-files [--remove unused|all [--yes]]  (what this tool keeps on disk, and removing it: KeptFilesCommand.cs, 0.40.0; exit 0, 1 or 2)
 //   sf-mod-check commands [--json]               (this tool's own commands, as text or as the PMT command list: CommandsCommand.cs, 0.36.0; exit 0 or 2)
 //   sf-mod-check <plugin> [...]                  (same as check: older callers, and a plugin dropped on the exe)
 //   sf-mod-check --version
@@ -64,6 +65,7 @@ return code;
 
 int Dispatch(string[] args)
 {
+    TextsOnLinux.Prepare();   // 0.40.0: before any command opens a plugin
     // SFMODCHECK_CACHE_DIR moves both caches, for every mode (the tests use it; so can a portable install).
     if (Environment.GetEnvironmentVariable("SFMODCHECK_CACHE_DIR") is { Length: > 0 } cacheDir)
     {
@@ -180,6 +182,7 @@ int Dispatch(string[] args)
     if (args.Length > 0 && args[0] == "copy") return CopyCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.37.0
     if (args.Length > 0 && args[0] == "recipe") return RecipeCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.39.0
     if (args.Length > 0 && args[0] == "clean") return CleanCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.34.0
+    if (args.Length > 0 && args[0] == "kept-files") return KeptFilesCommand.Run(args.Skip(1).ToArray(), Version);   // 0.40.0
     if (args.Length > 0 && args[0] == "commands") return CommandsCommand.Run(args.Skip(1).ToArray(), Version);   // 0.36.0
     var rest = args.Length > 0 && args[0] == "check" ? args.Skip(1).ToArray() : args;
     return Check(rest);
@@ -310,7 +313,7 @@ int CheckLogged(string[] a, out bool resultPrinted, out string cantWhy)
     try { header = RawHeader.Read(plugin); }
     catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
     {
-        Console.Error.WriteLine($"can't read {Path.GetFullPath(plugin)}: {e.Message} Close any program that has it open (xEdit, the Creation Kit) and try again.");
+        Console.Error.WriteLine($"can't read {Path.GetFullPath(plugin)}: {e.Message} Close any program that has it open (such as the Creation Kit) and try again.");
         Log.Write($"stopped: can't read the plugin header: {e}");
         cantWhy = $"{Path.GetFileName(plugin)} can't be read: {e.GetType().Name}";
         return 2;

@@ -20,9 +20,17 @@ data/field-priorities.txt
     for each field of each Starfield record type, the conflict priority xEdit's Starfield definitions
     (Core/wbDefinitionsSF1.pas and Core/wbDefinitionsCommon.pas at commit b0e67b16, release 4.1.5r, by ElminsterAU
     and the xEdit team) assign to it, keyed by the field names in Mutagen's Starfield record definitions (commit
-    0188012c, GPL-3.0). It holds the priorities as data only, no xEdit code. The table is used under the Mozilla
+    3a19f92b, GPL-3.0). It holds the priorities as data only, no xEdit code. The table is used under the Mozilla
     Public License 2.0 (https://mozilla.org/MPL/2.0/) and stays under it with its header kept; its source form is
     this file and data/gen/gen_field_priorities.py, which makes it from the xEdit and Mutagen sources.
+
+Names, type lists and record layouts in src
+    Some flag and value names, the list of base object types and some record layouts in the source code (the navmesh
+    and navmesh info map layouts and the cell grid's among them) come from xEdit's public definitions
+    (https://github.com/TES5Edit/TES5Edit: Core/wbDefinitionsSF1.pas and Core/wbDefinitionsCommon.pas at commit
+    b0e67b16, release 4.1.5r; the navmesh layouts from release 4.1.5s), by ElminsterAU and the xEdit team, under the
+    Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/). sfmodcheck states them in its own code and holds no
+    xEdit code.
 
 Libraries (not included in the source; downloaded from nuget.org at build time)
     Mutagen.Bethesda.Starfield and its Mutagen dependencies, by Noggog and the Mutagen contributors, GPL-3.0

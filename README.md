@@ -1,7 +1,7 @@
 # sf-mod-check
 
-sf-mod-check finds problems in a Starfield plugin before you play it or release it. It only reads files and never
-changes a plugin, and it checks a typical mod in about 4 seconds.
+sf-mod-check finds problems in a Starfield plugin before you play it or release it. It never
+changes your plugins, and it checks a typical mod in about 4 seconds.
 
 Install it with `dotnet tool install --global sf-mod-check` (from nuget.org, since 0.18.0), or download the exe zip
 from [Releases](https://github.com/taosecurity/sf-mod-check/releases) and unzip it ([Install](#install)). Its
@@ -9,9 +9,10 @@ commands:
 
 - [`check`](#run-it) reads one plugin (`.esm`) and reports problems that would break it in the game: damaged files,
   bad headers, FormIDs outside the plugin's range, links to records that don't exist, broken conditions, scenes and
-  navmesh links, repeated EditorIDs, deleted records, ITM records and edits to official Story Manager and Planet
+  navmesh links, perk effects the game skips, leveled lists that contain themselves, repeated EditorIDs, deleted
+  records, ITM records and edits to official Story Manager and Planet
   Content Manager nodes. After each kind of problem it says how to fix
-  it in xEdit or the Creation Kit. For a ship mod, it also lists each ship's modules and the systems it lacks.
+  it with sf-mod-check or the Creation Kit, or what sf-mod-check can't do yet. For a ship mod, it also lists each ship's modules and the systems it lacks.
 - [`conflict`](#conflicts-between-mods-sf-mod-check-conflict) reads your whole load order and reports which changes
   it throws away (official changes undone by mods, one mod's changes lost to another) and what to do about each.
   Since 0.38.1 it can read a load order and a mod list that you exported from Vortex (`--vortex-loadorder`,
@@ -89,8 +90,10 @@ commands:
 - [`recipe`](#run-edits-and-copies-from-a-file-sf-mod-check-recipe-since-0390) (0.39.0) runs a text file of `edit` and `copy`
   commands into a new folder, and says later whether what the files were made from has changed.
 
-  sf-mod-check never changes your files: `patch`, `clean`, `edit`, `copy` and `recipe` write new ones, and the other
-  commands only read.
+  sf-mod-check never changes your files: `patch`, `clean`, `edit`, `copy` and `recipe` write new ones, `kept-files`
+  can remove the folders that sf-mod-check made, with anything saved in a cache or temporary one and any plugin saved in a copy, and the other commands only read.
+- [`kept-files`](#what-sf-mod-check-keeps-on-your-disk-and-how-to-remove-it-sf-mod-check-kept-files-since-0400) (0.40.0)
+  lists what sf-mod-check keeps on your disk and can remove it.
 - [`flags`](#a-plugins-header-and-record-flags-sf-mod-check-flags-since-0361) (0.36.1) prints a plugin's header facts
   and its record flags by name.
 - [`forbidden-text`](#words-that-must-not-appear-sf-mod-check-forbidden-text-since-0361) (0.36.1) looks for words that
@@ -143,7 +146,8 @@ used on its author's own mods since 2026-11-07, and reports from other mods are 
 2. Drag your plugin (`MyMod.esm`) onto `sf-mod-check.exe`. A window opens, prints the result and stays open until you
    press Enter.
 3. Read the lines that start with ERROR (the mod is broken) and WARNING (probably a mistake). After each kind of
-   problem, a HINT line says how to fix it in xEdit or the Creation Kit. The last line says OK or FAILED.
+   problem, a HINT line says how to fix it with sf-mod-check or the Creation Kit, or what sf-mod-check can't do
+   yet. The last line says OK or FAILED.
 
 sf-mod-check looks for the game's masters (Starfield.esm and the others) in Steam's usual Data folder,
 `C:\Program Files (x86)\Steam\steamapps\common\Starfield\Data`. If your game is somewhere else (Game Pass, a Steam
@@ -192,6 +196,10 @@ Two ways. Each file on the [Releases](https://github.com/taosecurity/sf-mod-chec
   After that, `sf-mod-check` works from any prompt. `dotnet tool update --global sf-mod-check` installs a newer one, and
   `dotnet tool uninstall --global sf-mod-check` removes it. Without nuget.org, download `sf-mod-check.<version>.nupkg`
   from the Releases page into a folder and add `--add-source <that folder> --version <version>` to the install command.
+  Since 0.40.0 the names and texts of a translated plugin are read on Linux when an archive is in the plugin's folder.
+  Before, every command showed them empty or unreadable. With 0.39.0 or older, put `LocalAppData=$HOME/.local/share`
+  in front of the command, for example `LocalAppData=$HOME/.local/share sf-mod-check find ...`. The capital letters
+  matter. This was tried on Debian under WSL and not on a PC that runs the game on Linux with Proton.
 - **Stand-alone exe** (Windows, no .NET needed): `sf-mod-check-<version>-win-x64.zip` from the Releases page. Unzip it and
   run `sf-mod-check.exe`, or drop plugins on it. To clean a mod without typing, drop one plugin or one mod zip on
   `Clean a mod.cmd` (keep it beside `sf-mod-check.exe`): it runs `sf-mod-check clean`, writes the cleaned copy and its
@@ -292,6 +300,10 @@ by two spaces.
 The log names folders on your PC (your user name may be in them). Read it before you attach it to an
 [issue](https://github.com/taosecurity/sf-mod-check/issues).
 
+The reports of `conflict` can also name the full path of BA2 Limit Fix's log, which may hold your user name. With the
+fix confirmed, report.md, report.html, conflicts.json, and the screen give that path. In the other cases conflicts.json
+gives it when a log was found and read. Read these before you share them too.
+
 For a dropped plugin (drag and drop), open a command prompt in the exe's folder and run the command above with the
 plugin's full path.
 
@@ -356,7 +368,7 @@ case or undocumented fields; since 0.13.0 letter case also covers a file name st
 component's file) or, since 0.12.0, **Lost** (an official `BlueprintShips-*.esm` file wins, and nothing
 can bring the change back, so there is nothing to choose). Each conflict gets a recommendation: load-order moves when one is safe, an update to
 look for, or a small local patch. [`sf-mod-check patch`](#build-a-conflict-patch-sf-mod-check-patch) builds that
-patch for you (0.9.0); the report also gives the steps for xEdit and a prompt you can give to an AI coding assistant.
+patch for you (0.9.0); the report also gives a prompt you can give to an AI coding assistant.
 `conflict` only reads plugins: it never changes one, and it never changes your load order.
 
 **Values that count as not used by the game** (0.38.0): a script property value in a partial copy of a quest (Traps,
@@ -368,7 +380,7 @@ What such a quest's copies change is told apart: a script property value is lost
 the script data to the last copy that holds any, so one mod can lose a part to each of two plugins. The report gives no
 advice on moving one plugin after another when both hold a copy that counts for the script data of such a quest, and says so: which values the
 quest's scripts would have after the move isn't certain.
-For such a quest its advice is to use `patch`, not xEdit or the prompt for an AI coding assistant: a plugin's whole
+For such a quest its advice is to use `patch`, not a copy by hand or with an AI coding assistant: a plugin's whole
 script data can undo another plugin's change.
 
 **The load order it uses** is the game's: `Starfield.esm` and Bethesda's other files first, then your Plugins.txt
@@ -469,12 +481,47 @@ Then open `sf-mod-check-conflict\report.html` in a browser.
     GNRL archive named `- Textures.ba2` counts as general.
   - **Why it matters:** the game has 256 slots for each kind. A 257th general archive damages the game's memory, and
     a 257th texture archive wraps around to slot 0 (wrong textures or crashes).
-  - **Over the limit:** when either count is over 256, the RESULT line adds ", WARNING N general archives (over
-    256)" or ", WARNING N texture archives (over 256)". The report gets a WARNING and a High recommended action,
-    listed first (remove or merge mods that bring archives, or use a BA2 limit fix).
+  - **Over the limit (0.40.0):** BA2 Limit Fix is an SFSE plugin by another author that raises the limit. When
+    either count is over 256, `conflict` looks for it and reads its log. What it finds decides the warning.
+    - **Not found.** The RESULT line adds ", WARNING N general archives (over 256)" or ", WARNING N texture archives
+      (over 256)". The report gets a WARNING and a High recommended action, listed first. It says to remove or merge
+      mods that bring archives, or to use a BA2 limit fix.
+    - **Installed, not yet confirmed.** The fix's DLL is there, but no log settles whether it works. The RESULT line
+      adds ", WARNING N general archives (over 256; BA2 Limit Fix not yet confirmed)", or the same for texture
+      archives. The recommended action is Medium. It gives the reason and says to start the game once through SFSE.
+      Then run `conflict` again.
+    - **Installed, but it did not load.** A log newer than the DLL says "BA2 limit extension was not installed". The
+      action stays High. It says to update the fix, or to remove or merge mods that bring archives. The RESULT line
+      reads as for "Not found".
+    - **Installed, but its last log is from another game version.** A log newer than the DLL names a game version
+      other than the installed one. The action stays High and names both versions. It says to look for an update of
+      the fix that supports the installed version, or to remove or merge mods that bring archives. The RESULT line
+      reads as for "Not found".
+    - **Confirmed.** The log is newer than the DLL and names the installed game's version. It also says that the
+      limit was extended. There is no warning at 65535 archives of one kind or fewer. An Info note shows the log's
+      totals beside the counts from `conflict`. The RESULT line adds ", N general archives (over 256, handled by BA2
+      Limit Fix)", or the same for texture archives. The archive paragraph of both reports then says "without BA2
+      Limit Fix, more than that leads to memory damage, wrong textures or crashes". The note is printed on the screen
+      too, and `--quiet` leaves it out.
+  - **Where it looks for the fix:** the DLL is `SFSE\Plugins\BA2LimitSF.dll` in the Data folder. With `--mo2`, MO2's
+    Overwrite folder and enabled mods are searched too, and so are Vortex staging folders when `conflict` reads them.
+    A folder or archive given with `--extra-data` or `--candidate` isn't searched. The log is `BA2LimitSF.log` under
+    `Documents\My Games\Starfield\SFSE\Logs` or on the Desktop, and the newer one counts.
+  - **Not tried with a real run of the fix:** the detection was checked with log lines that a user reported and with
+    the fix's published source, version 1.0.0. We had no log from a run of the fix in our own game.
+  - **Example:** this test ran on a PC that loads 188 general archives. We added 100 copies of one small archive to
+    pass the limit, and a stand-in file took the place of the fix's DLL. With no log, the warning was this:
+
+        WARNING: 288 general (GNRL) archives load, over the game's 256 slots for them by 32: the extra ones write past the game's archive table (memory damage, crashes). BA2 Limit Fix is installed, not yet confirmed (no BA2LimitSF.log was found under Documents\My Games\Starfield\SFSE\Logs or on the Desktop): start the game once through SFSE, then run this again
+
+    Then we wrote a log from the reported lines. The same run had this note instead of the warning:
+
+        note: 288 general (GNRL) archives load, over the game's 256 slots, and BA2 Limit Fix raises that limit: its log (C:\Users\You\Documents\My Games\Starfield\SFSE\Logs\BA2LimitSF.log) shows it working on Starfield 1.16.244.0; on its last start the game registered GNRL=347 (91 overflow), DX10=207 (0 overflow). Counted here: general 288, texture 52
+
   - **Where the counts are:** always in the report's Summary and "Missing assets" section and in conflicts.json
-    (`archiveCounts`: `gnrl`, `dx10`, `slots`; `archiveLimitWarnings`). `--no-assets` still counts them (it reads
-    only each archive's header).
+    (`archiveCounts`: `gnrl`, `dx10`, `slots`; `archiveLimitWarnings`). conflicts.json also has `archiveLimitFix`
+    (0.40.0: `state`, `why`, `log`, `gameVersion`, `inGame`, `note`), which is null unless a count is over 256.
+    `--no-assets` still counts them (it reads only each archive's header).
   - **Unreadable archives:** an archive whose header can't be read isn't counted. The archive paragraph names it and
     says the true counts may be higher, and with `--no-assets` the RESULT line adds ", N archives that can't be read
     (not counted)".
@@ -698,7 +745,7 @@ model's light layer without its mesh, a map marker's flags without its name, a w
 flags. Taking the field from the partial form would lose the other parts. Since 0.36.1 this includes two
 parts that are off or 0 in the earlier copy: a weather's switch that disables every cloud layer, and a package's idle
 timer of 0. The report lists the record under "Not built" and names the plugin and the missing parts, and the RESULT
-line says `1 records not built (1 because a partial form holds only part of a field)`. Copy the field by hand in xEdit.
+line says `1 records not built (1 because a partial form holds only part of a field)`. Copy the field by hand in the Creation Kit.
 
 A few fields hold links that Mutagen, the library sf-mod-check writes with, doesn't know as links, such as a placed
 object's Ship Arrival target (XSAD). Since 0.36.1 `patch` renumbers those for the patch's own masters, with the list in
@@ -729,7 +776,7 @@ leaves the record out and names both:
 
     NOT KEPT: PlacedObject B_Ref [00080B:Base.esm]: XTV2 traversal flags: Early.esm and Late.esm have different values, and patch can't tell which one to keep
 
-The patch still holds every other record, and you can use it. Copy the listed records by hand in xEdit.
+The patch still holds every other record, and you can use it. Copy the listed records by hand in the Creation Kit.
 
 A run that leaves out other records you have to do by hand also writes the patch with the rest, and its RESULT line
 starts with `RESULT: OK`, because the patch is right as far as it goes. In both cases the line gives their number
@@ -749,7 +796,7 @@ that the game uses (0.36.0). The patch would need that parent record too, and wo
 report lists the object or line under "Not built" and names the plugin. When only some fields of a copy can't be read
 (one is cut short, for example), the row names the plugin and the fields too (0.36.1), as Mutagen spells them
 (with the corrected names). Copy the
-change by hand in xEdit. A `--pick` on any record with a copy Mutagen can't read isn't used either, and its WARNING
+change by hand in the Creation Kit. A `--pick` on any record with a copy Mutagen can't read isn't used either, and its WARNING
 names the plugin (0.36.1 for a pick of the whole record).
 
 A record whose change is lost to an official `BlueprintShips-*.esm` file isn't built (0.12.0): the game loads those
@@ -874,10 +921,11 @@ kept simple:
   merges by line, and a line one plugin added goes right after the line before it in that plugin's list. A line in two
   topics, a topic in two quests, or a line or topic whose parent no plugin holds is not built, and the report says why.
 - After a quest is built, an objective target or fragment alias that names an alias the merged quest no longer has
-  (because another plugin removed or replaced it) gets a Notes line telling you to check it in xEdit.
+  (because another plugin removed or replaced it) gets a Notes line telling you to check it in the Creation Kit.
 
-**What it doesn't build yet:** scenes and dialogue branches (SCEN and DLBR), so the report lists them for xEdit
-instead ("scenes and dialogue branches are not built by this version; copy the fields in xEdit"). The navmesh info map (NAVI) is never patched: each plugin's copy lists only its own navmeshes, so a merged copy would
+**What it doesn't build yet:** scenes and dialogue branches (SCEN and DLBR), so the report lists them
+instead ("scenes and dialogue branches are not built by this version: sf-mod-check can't merge their fields yet, so
+make that change in the Creation Kit"). The navmesh info map (NAVI) is never patched: each plugin's copy lists only its own navmeshes, so a merged copy would
 hide entries.
 
 **Rebuild it when your mods change.** The patch lists every plugin it took values from as a master. After you add,
@@ -1196,7 +1244,9 @@ point at, or the resource a recipe needs (0.16.0). It reads your load order and 
 - `--max 0` (0.37.1): lift the limits. `find` shows at most 50 entries of a list, 40 fields, 300 characters of an entry, 2,000 lines of
   `--full`, 200 changes of each copy with `--versions`, and so on, and it says so wherever such a limit stops it. `--max 0` lifts these,
   for one record, for a plugin's listing and for `--where`, `--fields` and `--editorid-match`. In a listing it also lists every
-  record. To see every value whole, use `--full --max 0`. Some things are short in every run, without a note:
+  record. To see every value whole, use `--full --max 0`. Since 0.40.0 a result too large for JSON, such as every record
+  of a very large plugin, ends with exit code 2 and says so. Run it again without `--json`, or ask for less with `--max`
+  or `--type`. This message is `find`'s alone. Some things are short in every run, without a note:
   - without `--full`, bytes and a list inside another value show only their number, such as `Conditions=(3 entries)`;
   - in `--versions`, a value with parts of its own that is more than three levels deep in another value (a condition of an added
     quest stage) shows only as its type's name;
@@ -2083,7 +2133,10 @@ archive) and its masters and changes nothing.
     has no record of the same type, or can't be compared, are counted separately;
   - the **changed fields**: for the overrides that differ from the master's version, each top-level field and how many
     overrides change it, with examples written as `<FormKey> <EditorID>: <master value> -> <plugin value>` (a value is cut
-    to 120 characters). A partial form's empty fields aren't counted. Since 0.38.0 the script property values of partial
+    to 120 characters). Since 0.40.0 two values that have more than their first 40 characters in common are shown from just
+    before their first difference, with `...` at the start. A partial form's empty fields aren't counted. Since 0.40.0 a field that a master's partial form
+    leaves out is compared with the copy before it, which is the value the game has. `find --versions` can still list a
+    `Name` that `summary` doesn't, when only the translations differ and the English text is the same. Since 0.38.0 the script property values of partial
     quests aren't either, because sf-mod-check counts them as not used by the game (Traps, ["Partial forms"](#traps-wrong-answers-with-no-error)): they are listed under
     `Not used by the game` (`--json`: `unusedScriptProperties`, only when there are any). A field Mutagen doesn't know, such as a spell's
     MDOB, is listed by its four letters with its bytes as hex (since 0.37.0 the size and the first bytes that differ when it is longer than 64 bytes), and only when nothing else in the record changed (0.36.1);
@@ -2152,7 +2205,7 @@ changes nothing (0.28.0).
 - **Which strings:** every value the game translates, at any depth of a record, each named by its field path
   (`Name`, `Responses[0].ResponseText`). A **new** record lists all its strings. An **override** lists only the strings
   it changes, each with the master's text as `was:`; a string the master has and the override clears or leaves out
-  shows as `(no text)` (in `--json`, an empty `text`), except in a partial form (a quest, cell or topic flagged so),
+  shows as `(no text)` (in `--json`, an empty `text`), except in a partial form (a record flagged so),
   whose left-out fields the game takes from the master, and in a localized plugin, where a string whose string file
   is missing reads as empty too. When the winning master version is itself a partial form, `was:` takes each field it
   leaves out from the version under it, as the game does. List entries (message buttons, quest stages) are matched by their text, so an entry
@@ -2356,8 +2409,18 @@ every misc item whose EditorID starts with your mod's prefix (0.27.0). It is a s
   field counts as not equal), `~` (contains the text), `has` (a flag is set, or a list has the entry) and `exists`
   (the field isn't empty; no value after it). Empty is what `find`'s fields block leaves out, so 0, false and a flags
   field with no flag set count as empty.
+- **One record (0.40.0):** `--where "FormKey = 000800:MyMod.esm"` chooses one record. Only `=` and `!=` work with
+  `FormKey`. `--where "EditorID = MyMod_Cup"` chooses a record by its EditorID.
+- **A flag by its number (0.40.0):** `has` also takes a flag's number, so `--where "Flags has 0x40000000"` finds a flag
+  that has no name. The number finds the flag in both kinds of quest alias, also where a location alias has no name for
+  it. A spell's `Type` and a legendary item's `LegendaryMods.Slot` are lists of values and not sets of flags, so `has`
+  is refused there. Use `=`.
+- **A misspelled spell type or legendary slot is refused (0.40.0).** After `=` or `!=`, `find` and `edit` name the
+  values that exist, for example `Type has no value "Illness". Its values: Spell, Disease, Power, LesserPower, Ability, Poison, Addiction, Voice`.
+  Only these two sets are checked this way. With other named values, a misspelled one finds nothing, as in 0.39.0.
 - **All the flags at once:** after `=` and `!=`, the value of a flags field is all its flags, by name, in any order
-  (`Flags = Unique, Essential`), with the bits without a name as `find` prints them (`0x2000010`), or one plain number.
+  (`Flags = Unique, Essential`), with the bits without a name as `find` prints them (`0x2000010`), or one plain number. Since 0.40.0 that number can
+  be a 0x number such as `Flags = 0x30`.
   Since 0.38.1 a name that isn't one of the field's flags is refused (exit 2) with the list of names, as with `has`.
 - **Names:** field, flag and value names are the Mutagen library's, except the ones it has wrong: those have the names of
   xEdit's definitions since 0.38.1. An old name is refused with the right one. A few old names now stand for another value;
@@ -2368,7 +2431,9 @@ every misc item whose EditorID starts with your mod's prefix (0.27.0). It is a s
   (0.29.0 listed it for `!=`).
 - **Flags with no name:** a flag field shows the named flags that are set, and any bit the library has no name for in
   hex, for example `Female, Unique, 0x2000010`. A number stored in a flags field is therefore not the count of named
-  flags: use `has` with the name.
+  flags: use `has` with the name or the number. Since 0.40.0 plain `find`, `--full`, and `--json` show flags this way.
+  `--fields` does too when the field is named by itself, such as `--fields Aliases.Flags`. On a whole group or list,
+  such as `--fields Aliases`, it still shows one bare number. The highest bit shows as `0x80000000`.
 - `--editorid-match <regex>`: keep the records whose EditorID matches a .NET regular expression (letter case ignored).
   Without `--type` it searches every record type. A pattern that takes over 2 seconds on one EditorID is refused.
 - `--max <n>` (default 100; 0 lists them all). The load order options are the same as for `find`, or `--plugin`.
@@ -2814,7 +2879,8 @@ your plugin: it writes a **new** file, and keeps it only after proving that noth
                      [--persistent on|off <reference>]... [--redirect <old>=<new>]...
                      [--remove <record>]... [--with-children]
                      [--type <type> [--where "<filter>"]... [--set "<field>=<value>"]... [--add-to "<list>=<record>"]...
-                      [--remove-from "<list>=<record>"]... [--as-overrides] [--preview]]
+                      [--remove-from "<list>=<record>"]... [--add-to "<field>=<flag>"]...
+                      [--remove-from "<field>=<flag>"]... [--as-overrides] [--preview]]
                      [--data <Data folder>] [--masters-dir <folder>]... [--json] [--quiet] [--verbose] [--log <file>]
 
 Give at least one edit. A record is named by its EditorID, its FormKey (`000B23:MyMod.esm`) or a console FormID.
@@ -2839,6 +2905,7 @@ Give at least one edit. A record is named by its EditorID, its FormKey (`000B23:
 | Change one field in many records (a script, or Apply Filter and edit) | `--type`, `--where`, `--set` |
 | Add a keyword or another list entry to many records | `--type`, `--where`, `--add-to` |
 | Take a list entry out of many records | `--type`, `--where`, `--remove-from` |
+| Set or clear one flag in many records | `--type`, `--where`, `--add-to` or `--remove-from` |
 | Make such changes as overrides in a patch | the same with `--as-overrides` |
 | Copy as override or as new record | [`copy`](#copy-records-into-a-new-plugin-sf-mod-check-copy-since-0370) |
 | Check the script properties records fill | `check`, rule `script-property` |
@@ -2940,6 +3007,16 @@ too.
 - **Set a value.** `--set "Weight=2.5"` gives a field a new value. It can be a number, a text, or a link to a record
   (`--set "Race=MyMod_Race"`). A dot names a part of a field (`Weight.Thin`). You can put one
   space on each side of the `=`: `Name = Big cup` sets "Big cup". Any other space after the `=` becomes part of a text.
+- **Set a named value (0.40.0).** `--set "Type=Disease"` takes the name in any letter case. The value's number works
+  too, also as a 0x number.
+- **Set true or false (0.40.0).** `--set "VendorValues.BuysStolenItems=true"` or `=false`. Nothing else is taken, so
+  `1` and `0` are refused. It works for the `Data` of a true/false game setting too.
+- **Set a file's path (0.40.0).** `--set "Model.File=MyMod\Cup.nif"` stores the path as you type it. No file is read,
+  copied, or looked for.
+- **Set or clear one flag (0.40.0).** `--add-to "Flags=Essential"` sets a flag, and `--remove-from "Flags=Essential"`
+  takes it out. The other flags stay. Give the option once for each flag.
+- **Set all flags at once (0.40.0).** `--set "Flags=0x30"`, `--set "Flags=48"`, or `--set "Flags=Unique, Female"`.
+  `--set "Flags=0"` takes out every flag that `find` shows in the field.
 - **Change a list.** `--add-to "Keywords=MyMod_Keyword"` puts a record at the end of a list, and `--remove-from` takes
   one out. The lists are `Keywords`, `AttachParentSlots`, `ForcedLocations`, the `Items` of a form list or an outfit,
   an armor addon's `AdditionalRaces`, an NPC's `HeadParts` and `Packages`, and the `ActorEffect` of an NPC or race.
@@ -2951,9 +3028,46 @@ Only records that the plugin itself holds are changed, its overrides included. A
 as it is and is counted. When one record can't be changed safely, nothing is written, and the message names it. These
 options go in one run with each other and with `--set-light` only.
 
-**What it doesn't change:** flags, named values, true/false values, file paths, script properties, leveled lists and
-other lists that hold more than links, cells, worldspaces, placed objects and dialogue. A field that a record doesn't
-store can't be set.
+**Which names are taken (0.40.0).** You can give a named value or a flag by its number, whether its name is proven or not.
+`--add-to` and `--remove-from` refuse 0, which is no flag, and `--add-to` refuses a bit that the record doesn't show as a
+flag, such as an NPC's 0x80 ([Known limits](#known-limits)). A name works only when it is
+proven for Starfield. That means a comparison with another program's names agreed on its value, or sf-mod-check
+corrects the name (0.38.1) and you give the corrected one. Any other name is refused, and the refusal gives the number
+to use. For example, only numbers work for an NPC's `Confidence` and for a voice type's `Flags`. This preview asks for
+a name that isn't proven, on a game record:
+
+    > sf-mod-check edit Starfield.esm --type NPC_ --where "EditorID = Crew_Elite_AdoringFan" --set "Confidence=Brave" --as-overrides --preview
+    edit refused: NPC_'s Confidence shows 3 as Brave, but that name isn't proven for Starfield, so --set doesn't take it.
+    Give the number if it is the value you want: --set "Confidence=3".
+
+**What it doesn't change:** the record's header flags, script properties, leveled lists and other lists that hold more
+than links, cells, worldspaces, placed objects, and dialogue. A field in a list can't be set. A field that says how other
+data in the record is stored is refused too. A field that a record doesn't store can't be set. `sf-mod-check flags`
+shows a record's header flags. `edit --persistent` changes the persistent flag, and `edit --remove` removes a record.
+
+**The new kinds, run on game records (0.40.0).** These ran on a copy of Starfield.esm with its string archive beside it.
+The first sets two flags of a leveled list, the game's ammo list `LL_Ammo_Kore`:
+
+    > sf-mod-check edit Starfield.esm --out FlagsAgain.esm --type LVLI --where "EditorID = LL_Ammo_Kore" --add-to "Flags=CalculateFromAllLevelsLessThanOrEqualPlayer" --add-to "Flags=CalculateForEachItemInCount" --as-overrides
+    changed LVLI LL_Ammo_Kore [0ED7D4:Starfield.esm]: Flags: CalculateFromAllLevelsLessThanOrEqualPlayer added, now CalculateFromAllLevelsLessThanOrEqualPlayer, CalculateForEachItemInCount
+    ...
+    RESULT: KEPT (3 proofs passed; FlagsAgain.esm; 1 record changed; 23.5 s)
+
+The next two change a named value and a file's path:
+
+    > sf-mod-check edit Starfield.esm --out NamedAgain.esm --type SPEL --where "EditorID = ENV_SuppressSoak_ExtremeEnvironment_Toxic_Ability" --set "Type=Disease" --as-overrides
+    changed SPEL ENV_SuppressSoak_ExtremeEnvironment_Toxic_Ability [066271:Starfield.esm]: Type: Ability -> Disease
+    ...
+
+    > sf-mod-check edit Starfield.esm --out PathAgain.esm --type PROJ --where "EditorID = ImpactGrenadeProjectile" --set "Model.File=Weapons\impact_shrepnelgrenade\GrenadeImpact_Projectile.nif" --as-overrides
+    changed PROJ ImpactGrenadeProjectile [05516E:Starfield.esm]: Model.File: "Weapons\FragGrenade\GrenadeFrag_Projectile.nif" -> "Weapons\impact_shrepnelgrenade\GrenadeImpact_Projectile.nif"
+    ...
+
+None of our mods changes a true/false value in a game record, so this last one is only a test on a game faction:
+
+    > sf-mod-check edit Starfield.esm --out BoolTrue.esm --type FACT --where "EditorID = Vendor_ShipServices_RedMileFaction" --set "VendorValues.BuysStolenItems=true" --as-overrides
+    changed FACT Vendor_ShipServices_RedMileFaction [003BB6:Starfield.esm]: VendorValues.BuysStolenItems: false -> true
+    ...
 
 **Localized plugins.** A translated text of a localized plugin, such as a name or a text game setting, can be set only
 with `--as-overrides`. A text that the game doesn't translate, such as a keyword's Notes, can be set without it.
@@ -3112,7 +3226,9 @@ never changes the plugin it reads. Since 0.39.0 it also takes records from a loc
 The new file is kept only when its proofs pass: each copy equals the original and nothing else is in the file, `gap`
 finds no new loss and `check` no new ERROR. With `--into`, a fourth proof (`diff`) shows that nothing else changed. A
 record that can't be copied whole is left out and named, with what sits under it; the rest is written, the last line
-starts with `RESULT: INCOMPLETE` and the exit code is 2.
+starts with `RESULT: INCOMPLETE` and the exit code is 2. Since 0.40.0 the game's navmesh map (NAVI,
+`[000FF1:Starfield.esm]`) is always left out this way, because only the Creation Kit can make it. Before, `copy` refused
+the whole plugin. A record that Mutagen can't read is left out and named too.
 
 Exit codes: 0 every record was copied, 1 a proof failed (nothing kept), 2 refused, could not run or a record was left
 out. The report names up to 20 records of a kind; above that it counts them, and `--json` and `--log` name all.
@@ -3164,11 +3280,11 @@ with `--masters-dir`.
   no voice file.
 - **A new dialogue topic lists only the lines copied with it.** Name the topic with `--with-children` to take its lines
   too. A line copied under a topic that stays as it is may be missing from that topic's list, and a `WARNING` says so:
-  add it to the list in the Creation Kit or xEdit.
+  add it to the topic's list of lines. sf-mod-check can't change that list yet.
 - `--into` doesn't change the plugin it starts from. The new file has to take its place under the same name, for other
   plugins and archives to go on working, and the report warns when the name differs. A record that plugin holds is
   never replaced. A record with a link that can't be placed stops the run when a new master moves the plugin's own
-  numbers; adding the masters in the Creation Kit or xEdit first avoids that.
+  numbers. Then leave out `--into` and copy into a new plugin.
 
 ## Run edits and copies from a file: `sf-mod-check recipe` (since 0.39.0)
 
@@ -3965,7 +4081,7 @@ What it can't do:
     sf-mod-check commands [--json]
 
 It reads no game file and changes nothing. Without `--json` it prints one line for each command, then
-`RESULT: LISTED 29 commands (...)`. With `--json` it prints one JSON object and nothing else: every command with its
+`RESULT: LISTED 30 commands (...)`. With `--json` it prints one JSON object and nothing else: every command with its
 arguments, options and exit codes, in the PMT command list v1 format
 ([what each field means](https://taosecurity.github.io/starfield-pmt-guide/appendix/command-list.html)), for a program
 that builds menus and forms. The same list is what each command reads its options from, so the list and the tool
@@ -4009,14 +4125,16 @@ Each finding names its check in brackets.
     On a plugin with such a record, `check`, `release`, `triage`, `find`, `cell`, `lines`, `scenes`, `text`,
     `voice-lines`, `diff`, `gap`, `flags`, `summary`, `overrides`, `forbidden-text` and `conflict` run. `diff --raw`
     compares such a record without mapping its links, and says so. `edit --rename-editorids`, `--set-text`,
-    `--import-text`, `--fix-lists`, `--set-light`, `--persistent`, `--remove`, and, without `--as-overrides`, `--set`,
-    `--add-to` and `--remove-from` write it with every component byte for byte. `edit --redirect` does too, but it leaves a link in such a record at the old record, with a WARNING that names
-    it, and stops when no other link would change. `clean` cleans the rest, leaves such a record that is an ITM, keeps
+    `--import-text`, `--fix-lists`, `--set-light`, `--persistent`, `--remove`, `--set`,
+    `--add-to` and `--remove-from` write it with every component byte for byte. Since 0.40.0 `copy` and `edit
+    --as-overrides` do too; before, they stopped on such a plugin. `edit --redirect` changes the links whose place in such a
+    record is sure. A number there that may be a link to the old record stays, with a WARNING that names it, and the run
+    stops when nothing else would change. `clean` cleans the rest, leaves such a record that is an ITM, keeps
     every master, and says so. When the master's version of a placed reference that the mod deleted has such a
     component, the diff proof fails and `clean` writes nothing for that plugin.
-    These still stop with nothing written: `copy` (of any record of such a plugin, or into it), `edit --as-overrides`
-    (of any record of such a plugin; its `--preview` doesn't say so), `edit --restore-names` and `--drop-master`, and `edit --renumber`, `--compact`, `--add-master` and `--sort-masters` when they would change
-    a link in such a record. `patch` doesn't build such a record when an override has the component
+    These still stop with nothing written: `edit --restore-names` and `--drop-master`, and `edit --renumber`, `--compact`,
+    `--add-master` and `--sort-masters` when they would have to change a number in such a record that may be a link and
+    can't be placed. `copy` leaves a record out for that reason, and names it. `patch` doesn't build such a record when an override has the component
     (`fields BFCB, BFCE from <plugin> can't be written`).
 - **links**: every link points to a record that exists in the plugin or its masters, of a type that field can hold.
   The types a field can hold are the ones Mutagen lists for that kind of link, and the ones the official masters use in
@@ -4122,6 +4240,38 @@ Each finding names its check in brackets.
   missing alias are ERRORs; alias conditions that do are WARNINGs; a scene with no quest is a WARNING because it can't
   run. A few dozen official scenes break this rule on purpose. sf-mod-check learns which ones from the official masters
   in your Data folder the first time it meets an official scene (about 3 seconds, once), and skips them.
+- **perk effects the game skips** (0.40.0, rule `perk-tab-count`, WARNING): a perk effect of the kind "entry point"
+  stores a number of condition tabs. The game has its own number for each entry point. It skips an effect whose number
+  differs, so that part of the perk does nothing. We read this in Starfield.exe 1.16.244 and didn't test it in the
+  game. `check` learns the numbers from the official plugins among your plugin's masters on each run.
+  Example, on our own Astroneer Reloaded 1.3.3, which gets 20 of these warnings. Version 1.3.4 fixed the effects and
+  gets none.
+
+      sf-mod-check check AstroneerReloaded.esm
+      WARNING [perk-tab-count] ResearchCargoBuff [PERK:0008CF:AstroneerReloaded.esm]: rank 1, effect 1 (entry point 170, ModShipCargoMax) stores a condition tab count of 0, where the game has 2 for this entry point (12 official effects), so the game skips the effect
+
+- **scenes that stop their quest** (0.40.0, rule `scene-stops-quest`, WARNING): a scene has the flag "Stop quest on
+  end" (FNAM 0x2) and its quest has more than one scene. The quest stops when that scene ends. A case that your
+  plugin's masters already have isn't reported.
+  None of our released mods has the flag, so this example is a small test plugin, called MyMod here. It has one quest and two
+  plain scenes. Built with BuildKit 0.12.0 it gets 2 warnings, and built with BuildKit 0.12.1 it gets none.
+
+      sf-mod-check check MyMod.esm
+      WARNING [scene-stops-quest] MyMod_Scene1 [SCEN:000801:MyMod.esm] has the flag "Stop quest on end" (FNAM 0x2), and its quest MyMod_Quest [QUST:000800:MyMod.esm] has 2 scenes: the quest stops when this scene ends
+
+- **leveled lists that contain themselves** (0.40.0, rule `leveled-list-loop`, WARNING): a leveled list has itself
+  among its entries, straight away or through other lists. All five kinds are checked: items (LVLI), NPCs (LVLN), base
+  forms (LVLB), pack-ins (LVLP), and space cells (LVSC). The game may go round such a list again, without
+  end when the list gives all its entries or has no other entry. What the game really does hasn't been tested.
+  One released mod has such a list, whose second entry is the list itself. We also searched the 9,157 leveled lists of
+  the 176 plugins in one Data folder, which held the game's own files and mods, and none contains itself. So the
+  example below is a copy of AstridCrew.esm from our Astrid Reloaded 1.0.0 with one entry changed to point at its own
+  list. The released mod has no such entry.
+
+      sf-mod-check check AstridCrew.esm
+      WARNING [leveled-list-loop] COM_Crew_GiveItemList_Assassination [LVLI:000CF9:AstridCrew.esm] contains itself: entry 1 is the list itself
+
+- **official plugins:** for Bethesda's own plugins, what these three rules find goes to the `--log` file only.
 - **navi**: the navmesh traversal entries in the navmesh info map (NAVI) point to navmeshes that exist and aren't
   deleted.
 - **editorids**: an EditorID used by two or more new records, or a new record whose EditorID a master already uses
@@ -4211,34 +4361,37 @@ or run `sf-mod-check check MyMod.esm --data <your Data folder>` from a prompt fo
 
 What each check's findings mean and how to fix them. These are the same lines sf-mod-check prints as HINT lines:
 
-- **structure**: The file itself is damaged (or a tool wrote it wrongly). Open it in xEdit: if it loads, save it again from xEdit or the Creation Kit; if it doesn't, rebuild it from your CK project, a backup or your builder.
-- **header**: xEdit: select the File Header record. Missing master: install it, or remove it with Clean Masters (only when nothing uses it). Master order: right-click > Sort Masters. Flags: an .esm needs the ESM (Master) flag, and only one of Light (ESL) or Medium. Next Object ID: edit HEDR > Next Object ID in the File Header so it is above the plugin's highest own FormID.
-- **ids**: Own FormIDs must fit the plugin type (light 000-FFF, medium 0000-FFFF). xEdit: Compact FormIDs for ESL / for Medium, or take the Light or Medium flag off. A record whose master index is past the master list is read as the plugin's own (xEdit calls it a HITME): give it an ID in the plugin's own range (xEdit: right-click > Change FormID), or add the master it was meant to name.
-- **read**: Mutagen (the library sf-mod-check reads plugins with) can't read this record or a part of it, so the game may not either. Look at the named record in xEdit for errors in red, fields from another game or a wrong field size, then fix the field or make the record again in the CK. A component Mutagen doesn't know isn't a fault by itself: leave it in, and check its fields in xEdit or the CK.
-- **links**: A field points at a record that doesn't exist (often a missing master), is the wrong type or is deleted. xEdit: point the named record's field at an existing record of the right type, or clear it. CK: re-pick it in the form's drop-down and save. 'Injected record': the plugin adds a record in a master's FormID range, fine only if you meant it. 'Overrides ..., which is a <type>': the record has a master record's FormID but another type. The game keeps whichever record loads first and silently drops the other (armor and armor addon may replace each other). Give it its own FormID (xEdit: right-click > Change FormID) or remove it.
-- **navi**: The navmesh info map (NAVI) points at a navmesh that doesn't exist, isn't a navmesh or is deleted. CK: load the cell, select its navmesh and Finalize it, then save. If the plugin deletes a navmesh that others link to, restore it instead. xEdit can't safely fix navmesh data by hand.
-- **conditions**: A condition leaves its form parameter empty, where the game's own uses of that function always fill it, uses a function number the game doesn't have, or names an alias its quest doesn't have. CK: open the record's condition list, edit the condition and pick the form, a real function or one of the quest's aliases (or remove the condition). xEdit: fill in the condition's Parameter #1/#2 field, or fix its Function or alias number.
-- **dialogue**: A dialogue response has an empty Emotion. CK: open the topic info, edit the response and pick an emotion (Neutral is fine). xEdit: set the response's TRDA Emotion to a real value.
-- **scenes**: A scene uses a quest alias its quest doesn't have, or has no quest. CK: open the scene's quest, check the Quest Aliases tab, then fix each scene actor, action and condition that names the alias (or set the scene's quest). xEdit: compare the scene's alias IDs with the quest's alias list.
-- **quest-stage-unset**: A stage of a quest the plugin adds is never set: no start stage, dialogue response, scene or script SetStage call sets it, so its log entry and fragment never run. CK: open the quest's Quest Stages tab, then set the stage from a topic info's or scene's 'Set Parent Quest Stage' field or a script (SetStage), or mark it Run On Start. If another mod's script or the game's engine sets it, ignore this. A NOTE means a script's stage number or the script itself couldn't be read, so the stages weren't checked. A WARNING that says the check stopped is not about a stage: any error inside the check can cause it (for example a script that couldn't be read); run again with --verbose and report it.
+- **structure**: The file itself is damaged (or a tool wrote it wrongly). sf-mod-check can't repair a damaged file yet. Rebuild it from your Creation Kit project, a backup or your builder.
+- **header**: A missing master: install it (sf-mod-check can't remove a master that isn't installed). A master that is installed and not used: `sf-mod-check edit <plugin> --out <new file> --drop-master <master>` removes it, and `sf-mod-check clean <plugin>` drops every unused one. Master order: `sf-mod-check edit <plugin> --out <new file> --sort-masters`. A next FormID that is too low: `sf-mod-check clean <plugin>` raises it. sf-mod-check can't change the ESM, Light or Medium flags to repair these findings yet (--set-light only turns Light on, for a full plugin): in the Creation Kit, File > Convert Active File to... makes a small, medium or full master. It can't repair the other header faults yet.
+- **ids**: Own FormIDs must fit the plugin type (light 000-FFF, medium 0000-FFFF). sf-mod-check can't fix this yet: it takes no Light or Medium flag off, and edit --compact and --renumber refuse a plugin that has records outside its type's range already. In the Creation Kit, File > Compact Active File Form IDs for... fits a plugin into a small or medium master. It also can't give one record another FormID yet, for a duplicate FormID or for a record whose master index is past the master list, which is read as the plugin's own.
+- **read**: Mutagen (the library sf-mod-check reads plugins with) can't read this record or a part of it, so the game may not either. sf-mod-check can't repair it yet: make the record again in the Creation Kit, or ask the plugin's author. A component Mutagen doesn't know isn't a fault by itself: leave it in.
+- **links**: A field points at a record that doesn't exist (often a missing master), is the wrong type or is deleted. A form list entry whose record doesn't exist: `sf-mod-check edit <plugin> --out <new file> --fix-lists` takes it out. An entry in a list that edit can change (keywords, form lists and a few more; see edit --help): `--type <type> --remove-from "<list>=<record>"`. A link in a field of its own: `--type <type> --where "EditorID = <name>" --set "<field>=<record>"` names another record (not in cells, worldspaces, placed objects or dialogue). For a link to a deleted record: `--redirect <old>=<new>` points the links to it at another record of the same type and reports the ones it leaves; it refuses a deleted navmesh or dialogue line. Other broken links can't be repaired by sf-mod-check yet. 'Injected record': the plugin adds a record in a master's FormID range, fine only if you meant it. 'Overrides ..., which is a <type>': the record has a master record's FormID but another type. The game keeps whichever record loads first and silently drops the other (armor and armor addon may replace each other). sf-mod-check can't give it a FormID of its own yet; `sf-mod-check edit <plugin> --out <new file> --remove <record>` takes it out.
+- **navi**: The navmesh info map (NAVI) points at a navmesh that doesn't exist, isn't a navmesh or is deleted. If the plugin deletes a navmesh that a master has, `sf-mod-check clean <plugin> --restore-navmesh` brings it back (don't, if the mod replaced it with its own navmesh: both would be in the cell). sf-mod-check can't repair the map or other navmesh data yet: in the Creation Kit, load the cell, finalize its navmeshes (NavMesh > Finalize Navmeshes > Loaded Area) and save.
+- **conditions**: A condition leaves its form parameter empty, where the game's own uses of that function always fill it, uses a function number the game doesn't have, or names an alias its quest doesn't have. sf-mod-check can't change a condition yet. CK: open the record's condition list, edit the condition and pick the form, a real function or one of the quest's aliases (or remove the condition).
+- **dialogue**: A dialogue response has an empty Emotion. sf-mod-check can't set it yet. CK: open the topic info, edit the response and set its Emotion Type (Neutral is fine).
+- **scenes**: A scene uses a quest alias its quest doesn't have, or has no quest. `sf-mod-check find <record> --full` shows the alias numbers of the scene and of its quest; sf-mod-check can't change a scene yet. CK: open the scene's quest, check the Quest Aliases tab, then fix each scene actor, action and condition that names the alias (or set the scene's quest).
+- **perk-tab-count**: Starfield compares the number of condition tabs a perk effect stores with its own number for that entry point, and skips the effect when they differ (read in Starfield.exe 1.16.244), so that part of the perk does nothing. If a program or script built the plugin, make it store the number the message names (PerkConditionTabCount in Mutagen). The count goes with the entry point: when the entry point is changed, set the count to the new one's. sf-mod-check can't change the count yet.
+- **scene-stops-quest**: The scene stops its whole quest when it ends, and the quest has other scenes. That is right only when no other scene or stage of the quest is needed after this one, for example when the quest plays just one of its scenes. CK: open the quest's Scenes tab, select the scene and clear 'Stop quest on end'. BuildKit 0.6.0 to 0.12.0 set this flag on every plain scene: build the plugin again with 0.12.1 or later. sf-mod-check can't change a scene's flags yet.
+- **leveled-list-loop**: A leveled list has itself among its entries, straight away or through the other lists the message names, so the game may go round the list again, without end when the list gives all its entries or has no other entry. What the game really does hasn't been tested. Take one of the entries the message names out of its list, or point it at the record you meant. sf-mod-check can't take an entry out of a leveled list yet.
+- **quest-stage-unset**: A stage of a quest the plugin adds is never set: no start stage, dialogue response, scene or script SetStage call sets it, so its log entry and fragment never run. CK: open the quest's Quest Stages tab, then set the stage from a topic info's or scene's 'Set Parent Quest Stage' field or a script (SetStage), or tick the stage's Start Up Stage box. If another mod's script or the game's engine sets it, ignore this. A NOTE means a script's stage number or the script itself couldn't be read, so the stages weren't checked. A WARNING that says the check stopped is not about a stage: any error inside the check can cause it (for example a script that couldn't be read); run again with --verbose and report it.
 - **quest-stage-missing**: A script sets a quest stage the quest doesn't have, so the call does nothing. CK: add the stage on the quest's Quest Stages tab, or fix the number in the script (or in the script property the record sets) and compile it again.
 - **quest-fragment-cast**: A quest's stage fragment casts the quest to a script the quest doesn't have, so the cast gives None and the calls through it fail. This happens when a fragment script made for one quest is used on another. CK: open the quest's Scripts tab and add the script the fragment expects, or give the quest its own fragments that use the script it has, and compile them. A WARNING means the fragment tests the cast first or never calls through it. A NOTE names quests that weren't checked because a script couldn't be found or read.
-- **script-property**: A record gives its script a value the script can't use, or leaves out one it needs. The compiled script (.pex) decides, so first make sure it is the current one. CK: open the record, select the script and click Properties, then fill the property again with the right kind of form (an alias must exist in the quest). xEdit: a value for a property the script no longer has can be removed from the script's entry in the record's VMAD. An ERROR means the script uses a property that stays empty. A Mandatory property with no value is empty (None, 0 or False) in the game. A NOTE names records that weren't fully checked because a script couldn't be found or read.
+- **script-property**: A record gives its script a value the script can't use, or leaves out one it needs. The compiled script (.pex) decides, so first make sure it is the current one. `sf-mod-check find <record> --full` shows the values; sf-mod-check can't change them yet. CK: open the record's script properties and fill the property again with the right kind of form (an alias must exist in the quest). An ERROR means the script uses a property that stays empty. A Mandatory property with no value is empty (None, 0 or False) in the game. A NOTE names records that weren't fully checked because a script couldn't be found or read.
 - **partial-quest-property**: A partial copy of a quest (record flag 0x4000) sets a script property, and sf-mod-check counts that value as not used by the game: the script gets the value of the earlier full copy, or its own default. README (Traps, "Partial forms") says what of this was tested in the game. Set the value from a script, or ship a full copy of the quest (every field, without the partial form flag). A full copy also replaces what plugins loaded before it change in the quest.
-- **topic-info-list**: A topic's list of lines names lines that sit under another topic. This happens when a tool or script copies a topic and keeps the original's list. Every topic in Starfield.esm lists only its own lines. If a tool wrote the plugin, make it write each topic's own list. xEdit: make the DIAL's TIFL entries the INFOs under it, in their order.
-- **topic-group-shared**: The header of a dialogue group has lines of its own but still links a master's shared line, usually because it was copied from a header that plays another character's lines. The game may play those lines instead (not proven). xEdit: remove the INFO's DNAM. Ignore this if you meant the group to use the shared line.
-- **scene-phase-missing**: A dialogue line starts a scene at a part (phase) name the scene doesn't have (letter case aside), so the jump goes to the wrong place. CK: open the topic info and pick the scene's real phase in its Start Scene phase field, or rename the scene's phase to match. xEdit: set the INFO's TPLS (phase name) to the name of one of the scene's phases, spaces included.
+- **topic-info-list**: A topic's list of lines names lines that sit under another topic. This happens when a tool or script copies a topic and keeps the original's list. Every topic in Starfield.esm lists only its own lines. If a tool wrote the plugin, make it write each topic's own list. sf-mod-check can't change a topic's list of lines yet.
+- **topic-group-shared**: The header of a dialogue group has lines of its own but still links a master's shared line, usually because it was copied from a header that plays another character's lines. The game may play those lines instead (not proven). sf-mod-check can't remove that link (DNAM) yet. Ignore this if you meant the group to use the shared line.
+- **scene-phase-missing**: A dialogue line starts a scene at a part (phase) name the scene doesn't have (letter case aside), so the jump goes to the wrong place. sf-mod-check can't change it yet. CK: open the topic info and pick the scene's real phase in its Start Scene phase field, or rename the scene's phase to match.
 - **scene-no-exit**: Every choice in this part of the scene leads back to the same choices, so the player can't leave the conversation. CK: give at least one choice's response a way out: the End Running Scene flag, a jump to another scene or a later phase, or no jump so the scene moves on.
 - **stage-gate-unset**: A line or scene needs a quest stage done that nothing in the plugin sets, so it never plays. CK: set the stage from a topic info's or scene's 'Set Parent Quest Stage' field or a script (SetStage), or fix the condition's stage number. If another mod or the game sets it, ignore this. A NOTE means a script or a stage number couldn't be read, so it wasn't checked.
 - **stage-set-unchecked**: The plugin sets a quest stage that no condition in the plugin checks. That is fine when a script, the stage's own fragment or its log entry is the point; otherwise add the GetStageDone condition you meant to the line or scene, or drop the stage set.
-- **scene-topic-unused**: A topic of the Scene category has spoken lines, but no scene action or player choice uses it, so they never play. CK: add the topic to a scene's Dialogue or Player Dialogue action, or delete it. xEdit: check the topic's Referenced By tab for a scene.
-- **editorids**: Give each new record its own Editor ID that no master uses either. CK: open the form and change its ID. xEdit: edit the EDID field. This usually comes from duplicating a record or Copy as New Record.
-- **editorid-prefix**: Start every new record's Editor ID with the prefix (so the Object Window filter finds them all). CK: open the form and change its ID. xEdit: edit the EDID field. A record copied from another author's mod keeps its name: list it in the --editorid-exceptions file instead (Name* covers a whole prefix).
-- **itm**: Identical to Master (ITM) records change nothing but can undo other mods' edits to the same record. xEdit: right-click the plugin > Remove "Identical to Master" records (or run QuickAutoClean). In the CK they come from opening a form and pressing OK without changes.
-- **trees**: The plugin edits an official Story Manager or Planet Content Manager node. Every mod that edits the same node conflicts, and the last one loaded wins. CK: make your own node under the official branch (Story Manager: set its parent and previous sibling) and revert your edits to the official one. xEdit: remove the override (right-click > Remove) once your own node does the job. Keep the edit only if you mean to.
-- **ships**: A ship the plugin adds has a cockpit but lacks a system every official player ship has (cockpit, reactor, grav drive, engine, fuel tank, landing gear, docker, landing bay). CK: open the ship in the Spaceship Editor, add a module for each missing system and run its flight check. xEdit: add the module to the ship's Blueprint component. A ship only NPCs fly (an enemy or a quest ship) can ignore this.
-- **assets**: A missing script means the record's script never runs; a missing model shows as an empty or error mesh. Pack the file into the mod's own archive (<plugin name> - Main.ba2), install it as a loose file under Data, or fix the path in the record (xEdit: the record's VMAD scripts or Model field). If the file comes from another mod, make that mod a master or a requirement. A folder or file name in the path that ends in a dot or a space works only as a loose file on Windows: remove the dot or space in the record. A missing material or texture makes a surface look wrong in the game: pack the .mat or .dds file with the mod (textures go in <plugin name> - Textures.ba2) or fix the path in the .nif or .mat that names it. A missing mesh means that part of the model doesn't show: pack the .mesh file (under geometries) with the mod, or export the model again with its geometry. A missing sound is silent in the game: pack the .wem file the sound bank streams (sound\soundbanks\<id>.wem) with the mod, or generate the bank again in Wwise. Run with --verbose to see which archives were read.
-- **records**: Deleted records can crash the game when the game or another mod still uses them. xEdit: on placed references (REFR, ACHR) use right-click > Undelete and Disable References. For other types, remove the deleting override in xEdit (right-click > Remove) unless you really mean it. In the CK, disable instead of deleting vanilla objects.
+- **scene-topic-unused**: A topic of the Scene category has spoken lines, but no scene action or player choice uses it, so they never play. `sf-mod-check edit <plugin> --out <new file> --remove <topic> --with-children` deletes a topic the plugin adds, with its lines. sf-mod-check can't add it to a scene yet. CK: add the topic to a scene's Dialogue or Player Dialogue action.
+- **editorids**: Give each new record its own Editor ID that no master uses either. `sf-mod-check edit <plugin> --out <new file> --rename-editorids <old>=<new>` renames the plugin's own records: give the whole old name, and note that every own Editor ID that holds it changes. It can't rename just one of two records that share a name yet. CK: open the form and change its ID. This usually comes from duplicating a record or Copy as New Record.
+- **editorid-prefix**: Start every new record's Editor ID with the prefix (so the Object Window filter finds them all). `sf-mod-check edit <plugin> --out <new file> --rename-editorids =<prefix>` puts it in front of every own record's Editor ID that doesn't have it (scripts that use an old name need the new one). CK: open the form and change its ID. A record copied from another author's mod keeps its name: list it in the --editorid-exceptions file instead (Name* covers a whole prefix).
+- **itm**: Identical to Master (ITM) records change nothing but can undo other mods' edits to the same record. `sf-mod-check clean <plugin>` removes them in a new copy (add --preview to see what it would do first). In the CK they come from opening a form and pressing OK without changes.
+- **trees**: The plugin edits an official Story Manager or Planet Content Manager node. Every mod that edits the same node conflicts, and the last one loaded wins. CK: make your own node under the official branch. Once your own node does the job, `sf-mod-check edit <plugin> --out <new file> --remove <record>` takes the override out. Keep the edit only if you mean to.
+- **ships**: A ship the plugin adds has a cockpit but lacks a system every official player ship has (cockpit, reactor, grav drive, engine, fuel tank, landing gear, docker, landing bay). sf-mod-check can't add a ship module yet. CK: open the ship in the Spaceship Editor, add a module for each missing system and run its flight check. A ship only NPCs fly (an enemy or a quest ship) can ignore this.
+- **assets**: A missing script means the record's script never runs; a missing model shows as an empty or error mesh. Pack the file into the mod's own archive (<plugin name> - Main.ba2), install it as a loose file under Data, or fix the path in the record: `sf-mod-check edit <plugin> --out <new file> --type <type> --where "EditorID = <name>" --set "<field>=<path>"` sets a path that the record holds as a field of its own, such as Model.File (`sf-mod-check find <record> --full` shows the names). sf-mod-check can't change a script's name in a record yet, or a path in a list or in a .nif or .mat file. If the file comes from another mod, make that mod a master or a requirement. A folder or file name in the path that ends in a dot or a space works only as a loose file on Windows: remove the dot or space in the record. A missing material or texture makes a surface look wrong in the game: pack the .mat or .dds file with the mod (textures go in <plugin name> - Textures.ba2) or fix the path in the .nif or .mat that names it. A missing mesh means that part of the model doesn't show: pack the .mesh file (under geometries) with the mod, or export the model again with its geometry. A missing sound is silent in the game: pack the .wem file the sound bank streams (sound\soundbanks\<id>.wem) with the mod, or generate the bank again in Wwise. Run with --verbose to see which archives were read.
+- **records**: Deleted records can crash the game when the game or another mod still uses them. `sf-mod-check clean <plugin>` undeletes and disables the placed references that the plugin deletes from a master, in a new copy; add --restore-deleted for a master's other deleted records and --restore-navmesh for its deleted navmeshes (not for one the mod replaced with its own navmesh, which is meant to stay deleted). `sf-mod-check edit <plugin> --out <new file> --remove <record>` takes one deleting override out. In the Creation Kit, tick Initially Disabled on a vanilla reference instead of deleting it.
 
 Each finding names the record by its EditorID (where it has one) and `[TYPE:FormID:Plugin]`, where FormID is the
 record's ID within the plugin that defines it, so you can find it with xEdit's FormID search or the Creation Kit's
@@ -4253,10 +4406,12 @@ filter.
   plugin with more than 500,000 records.
 - Caches live in `%LOCALAPPDATA%\sfmodcheck\` (on Linux `~/.local/share/sfmodcheck/`; the folder kept its name from
   before the rename, so caches built by older versions are used): `edid-cache\` (the masters'
-  EditorIDs, about 7 MB for Starfield.esm), `scene-quirks\` (the learned official scene list, a few KB) and
-  `vanilla-index\` (triage's list of the file names in the game's own archives, about 13 MB). Each is
-  keyed by the master's name, size and modified time, so a game update rebuilds it on the next check. Delete the
-  folder to clear them. Set the environment variable `SFMODCHECK_CACHE_DIR` to keep them somewhere else (for example
+  EditorIDs, about 7 MB for Starfield.esm), `scene-quirks\` (the learned official scene list, a few KB),
+  `vanilla-index\` (triage's list of the file names in the game's own archives, about 13 MB), and `vanilla-psc\` (the
+  game's script sources, only after `release --ck-sources`). The first two are
+  keyed by the masters' names, sizes and modified times, and `vanilla-index\` by those of the game's archives, so a game
+  update rebuilds them on the next run that needs them. Delete the
+  folder to clear them, or see [`kept-files`](#what-sf-mod-check-keeps-on-your-disk-and-how-to-remove-it-sf-mod-check-kept-files-since-0400). Set the environment variable `SFMODCHECK_CACHE_DIR` to keep them somewhere else (for example
   next to the exe for a portable copy).
 
 ## Read plugins from a copy: `SFMODCHECK_MIRROR`
@@ -4284,6 +4439,65 @@ What the run prints on stderr (unless `--quiet`), and writes to the log:
 - **`edit` and `clean` need an up-to-date copy** (`edit` since 0.36.1, `clean` since 0.37.0): when the copy of the plugin is older than the plugin, they name the plugin, write nothing and end with exit 2: `RESULT: REFUSED` from `edit`, `RESULT: CANNOT CLEAN` from `clean`. When `clean` is given a folder or a load order, it refuses only the plugins with an older copy, lists them in its reports and goes on with the others. Close the program that has the plugin open and run the command again when the mod manager has finished. Every other command reads the older copy with the warning. A plugin outside the Data folder, such as one in your build folder, is never copied, so this doesn't affect it.
 - **Not mirrored:** when you give no `--data` and Steam's usual folder has no game, sf-mod-check uses the plugin's own folder as the Data folder if it holds `Starfield.esm` (a Game Pass install, for example). That folder is read live. Give `--data` with the game's Data folder to read from the copy.
 - **Turn it off:** `setx SFMODCHECK_MIRROR ""` in a new window (or clear the variable in the system settings), and `$env:SFMODCHECK_MIRROR = $null` for one PowerShell window. You can delete the mirror folder at any time; the next run copies again.
+
+## What sf-mod-check keeps on your disk and how to remove it: `sf-mod-check kept-files` (since 0.40.0)
+
+sf-mod-check keeps some folders between runs. `kept-files` lists them with their sizes and can remove them.
+
+    sf-mod-check kept-files [--remove unused|all [--yes]] [--max <n>]
+
+It looks for these folders:
+
+- **Copies of Data folders' plugins.** You have them only when you set `SFMODCHECK_MIRROR`. They are in the folder it names
+  and in the mirror folders of earlier runs.
+- **Four caches.** They are `edid-cache`, `scene-quirks`, `vanilla-index`, and `vanilla-psc` in
+  `%LOCALAPPDATA%\sfmodcheck\` (on Linux `~/.local/share/sfmodcheck/`). `SFMODCHECK_CACHE_DIR` moves them.
+- **Temporary folders that stopped runs left.** A run removes its own when it ends. They count
+  when the folder's own date is more than a day old. A change in a folder inside it doesn't renew that date.
+
+sf-mod-check also writes `mirror-folders.txt` in the caches folder. It holds the paths of the mirror folders used so far,
+so `kept-files` finds a copy after the variable was changed or cleared. It doesn't list the files you asked for, such
+as a patch, a copy, a report, or a log. Don't save files of your own in the folders it lists. `--yes` removes a cache or
+a temporary folder whole, with anything else in it, and a copy with every plugin file in it, one that you saved there too.
+
+- **`sf-mod-check kept-files`** lists the folders, at most 20 of each kind, and counts all of them. It changes nothing.
+- **`--remove unused`** shows the copies whose Data folder is gone and the leftover temporary folders. On Windows, a copy
+  whose Data folder is on a drive that isn't connected doesn't count as gone. On Linux it does, and a later run makes the
+  copy again.
+- **`--remove all`** takes every folder it finds, to clear sf-mod-check off the PC. A later run makes again what it needs.
+- **`--yes`** removes all that `--remove` counts, shown or not. Without `--yes` nothing is removed.
+- **`--max <n>`** sets the most folders shown of each kind. The default is 20, and 0 shows all. The counts are always
+  complete.
+
+**`--yes` also deletes the folders that `--max` leaves out of the list.** You may see 20 folders and delete a thousand. The
+preview's last line says how many folders would go, and `--max 0` shows them all. Read both before you add `--yes`.
+
+With `--yes` it deletes each cache folder and temporary folder with everything in it. It deletes a copy of a Data
+folder only when the copy holds nothing but plugins and sf-mod-check's own files. Run `kept-files --remove` when no other
+sf-mod-check command is running. On Windows, a copy stays whole while another run updates it or has one of its files
+open. With `--remove all --yes` it also deletes `mirror-folders.txt` when no copy is
+left, and then the caches folder if it is empty. The mirror folder itself stays. Removing with `--yes` was tested on
+made-up folders only.
+
+Exit codes are 0 when done, 1 when something couldn't be removed, and 2 when it could not run. There is no `--json`.
+
+**Example.** This list is from a PC that builds and tests the tool all day, so it has far more than a player's PC would.
+Each `...` stands for the lines that name the folders:
+
+    sf-mod-check kept-files
+    Copies of Data folders' plugins (SFMODCHECK_MIRROR): 1131 folders, 10.42 GB
+      ...
+    Caches: 4 folders, 36.9 MB
+      ...
+    Temporary folders that stopped runs left: 78 folders, 1.30 GB
+      ...
+    105 folders, 1.30 GB of no use any more: sf-mod-check kept-files --remove unused
+    RESULT: LISTED 1213 folders, 11.75 GB, 105 of no use any more (nothing was changed)
+
+The preview of `sf-mod-check kept-files --remove unused` on that PC ends with these lines:
+
+    To remove them: sf-mod-check kept-files --remove unused --yes
+    RESULT: PREVIEW (105 folders, 1.30 GB would be removed; nothing was removed)
 
 ## Traps (wrong answers with no error)
 
@@ -4382,6 +4596,19 @@ What the run prints on stderr (unless `--quiet`), and writes to the log:
 
 Things found and left alone, because they need an unusual file or setup and no wrong answer has been seen in normal use.
 
+- **A confirmed BA2 Limit Fix holds only for a start through SFSE.** The log shows the last such start. A later start without SFSE leaves the fix unloaded and the log in place.
+- **BA2 Limit Fix can seem to need an update just after a game update.** Until the game is started through SFSE, the fix's last log names the older version. `conflict` then keeps the warning High and asks for an update, even when the installed fix already supports the new version. One start through SFSE corrects this.
+- **BA2 Limit Fix can't be confirmed without the game's version.** `conflict` reads it from Starfield.exe beside the Data folder. Where it can't, as on Linux, the fix is never confirmed. For Linux this comes from reading the code and wasn't run.
+- **Some folders are counted but not searched for BA2 Limit Fix.** Folders given with `--extra-data` or `--candidate` can add archives to the count. A DLL of the fix inside them isn't found.
+- **A fault that BA2 Limit Fix reports about itself can be missed.** Apart from "BA2 limit extension was not installed", a log that reports a fault isn't told apart from a good one.
+- **The log of BA2 Limit Fix is looked for under one account.** It is the account that runs sf-mod-check.
+- **The DLL of BA2 Limit Fix is found by its name.** Its version isn't read.
+- **Some perk effects aren't judged.** `perk-tab-count` skips an entry point that no official plugin among the masters uses, or that they use with more than one count. A plugin without an official master has none of its perks judged.
+- **`scene-stops-quest` reports only the plugin's own scenes.** A master's scene may already stop a quest. When your plugin adds another scene to that quest, nothing is said.
+- **A quest may stop with each of its scenes on purpose.** One quest of Terran Armada (SFBGS050.esm) has the flag on all three of its scenes. A mod that does the same gets the warning and can ignore it.
+- **What the game does with a leveled list that contains itself is unknown.** It hasn't been tested.
+- **A loop of leveled lists can go unreported at first.** This happens when another loop goes through the same lists. Fix the reported one and run `check` again to find it.
+- **sf-mod-check can't fix what these three rules find.** `edit` doesn't change a perk's tab count, a scene, or the entries of a leveled list.
 - On Linux, a localized master that has a component Mutagen doesn't know, and whose file or Strings folder is spelled in other letter case, is read without its text.
 - **By design:** `ba2 find` marks the loose file as the winner, with a note when the INI files it read don't set `bInvalidateOlderFiles=1` and `sResourceDataDirsFinal=`. It will let the INI pick the winner only if an in-game test with those settings unset shows the archived copy winning.
 - A sound-bank manifest that lists two banks makes events of the second bank read as misses. Wwise writes one manifest per bank, so only a hand-made manifest does this.
@@ -4403,7 +4630,20 @@ Things found and left alone, because they need an unusual file or setup and no w
 - `edit --drop-master` refuses a plugin when a number that may name a record sits in a field that nobody reads, such as a spell's MDOB, and would change with the master list. It also refuses when such a number names a record of the master, in reflection (REFL) data too. The refusal names the record and the field. Any other number in reflection data that isn't marked as a link stays as it is, and the report counts it.
 - `copy` and `edit --as-overrides` take only the English texts of a localized plugin, such as Starfield.esm. What `copy --as-new` and `--into`, and `edit --compact` and `--renumber`, leave out or refuse is in their sections above.
 - `edit --as-overrides` refuses 85 spacesuits and packs of Starfield.esm, because the English string tables don't have the name of their object template. Choose the other records with `--where`, for example `--where "EditorID ~ Clothes"`.
-- On Linux, `edit --as-overrides` and `copy` need the variable `LocalAppData` set to any folder when the source's string tables are in an archive, as Starfield.esm's are. Without it the run ends with `CANNOT EDIT` (`copy`: `CANNOT COPY`) and names the variable.
+- **`copy` and `edit` need to see the folders above their input.** Where the account can't read one of them, the run is refused with that folder's name. A copy of the plugin in a folder of your own works. For Starfield.esm, keep `Starfield - Localization.ba2` beside the copy.
+- **Some true/false fields can't be set.** Where a field is only the presence of a part of the record, the run is refused by name. These are `InvertFacing` of an activator, `ActivationAngleInvertFacing` of furniture, `BOLV` of a movement type, `SRAN` and `SGEN` of a speech challenge, and `OverrideContentPlacementPropertiesAndConditions` of a PCCN.
+- **Some flags aren't changed as flags.** An NPC's flag 0x80 shows in `Level` and not in `Flags`. So `--add-to "Flags=0x80"` is refused. `--remove-from "Flags=0x80"` says that the record is so already, and `--set "Flags=0"` leaves this flag. A misc item's `FLAG` field is plain bytes, so `edit` can't change it. A furniture's marker list and a first-person body slot take `--set` with a number, but not `--add-to` or `has`.
+- **`summary`, `diff`, and `conflict` can show flags as one number.** This happens when a set of flags has a bit without a name.
+- **The UTF-8 warning for a file path speaks of texts.** A path with a letter that Windows-1252 doesn't have gets the warning for texts that the game shows.
+- **`kept-files` finds caches only where `SFMODCHECK_CACHE_DIR` points now.** Caches in a folder that the variable named earlier stay. The list of mirror folders is in the same folder, so earlier mirror folders aren't found either, except the one that `SFMODCHECK_MIRROR` names.
+- **`kept-files` can miss an old mirror folder.** A mirror folder that only 0.39.0 or older used is found while `SFMODCHECK_MIRROR` names it.
+- **A stopped run can leave a temporary folder beside your `--out`.** Its name has `.tmp-` and 12 letters and digits at the end, or starts with `patch-tmp-`, and `kept-files` doesn't look there.
+- **`kept-files --remove all --yes` can forget a mirror folder on a drive that isn't connected.** The copies in it stay. A later `kept-files` finds them while `SFMODCHECK_MIRROR` names that folder.
+- **On Linux, `kept-files` can miss a leftover temporary folder.** A folder whose random name has only small letters isn't recognized, so it isn't listed or removed. That happens to about 1 folder in 185.
+- **On Windows, a cache or temporary folder that holds a read-only file can't be removed.** The folder and that file stay, and its other files can be gone. The message names the file.
+- **On Windows, a cache or temporary folder that holds a junction stays.** `--yes` empties it, shows an "Access ... denied" line, and ends with exit code 1. What the junction leads to is safe.
+- **`summary` can hide what was added to a long list.** This happens when the two lists differ only in letter case at their start.
+- **`--redirect` can leave some links where they are.** It refuses a navmesh or a dialogue line as the old record. Links that say where the old record is, such as navmesh data and location lists, stay. A refusal or a `WARNING` says so.
 - `edit --set` can't set a few links and numbers. `SnapBehavior` is refused for furniture, containers and movable statics, `ReflectionParent` for image spaces, and a few numbers that are stored in another form, such as angles and some percentages. The refusal names the field.
 - No `--where` filter says that a list lacks an entry. `--add-to` leaves a record that has the entry as it is, and a new entry always goes to the end of the list.
 - A plain number that is only by chance the same as a link of its record, one that Mutagen knows as a link, stops the edits that renumber: the run is refused, and the message names the record and the field. Up to 0.38.0 both were renumbered, and the proofs didn't see it. Seen with made-up plugins. A link that Mutagen doesn't list, to a record that doesn't exist, isn't found when it is the only number in doubt in its record.
@@ -4418,7 +4658,7 @@ Things found and left alone, because they need an unusual file or setup and no w
 - A FormID past the master list is read as the plugin's own record, as xEdit and Mutagen read it. How the game handles it is not proven, so `check` gives a WARNING. `diff`'s record comparison, `edit`'s proof, NAVI traversals, `conflict`, `find` and `cell` don't treat such a record specially. Since 0.36.0 `diff`'s list of moved persistent references and `release --moved-since` do read it as the plugin's own.
 - How the game merges the repeated fields of a partial form (flag 0x4000) is not proven. `triage` lays the n-th field of a type in the partial copy over the n-th of that type in the mod's base copy.
 - `patch --pick` on a quest's script data (`VirtualMachineAdapter`) takes the picked plugin's whole script data, as it does for any field. When a partial copy that loads after the picked plugin attaches a script to the quest, the patched quest doesn't have that script, and the report doesn't say so (0.37.1 and 0.38.0 write the same patch). To keep that script, leave the pick out. Seen with made-up plugins only.
-- When `patch` doesn't build a quest whose partial copies set script property values, its report still says to do the quest by hand in xEdit. Then don't copy a plugin's whole script data: it can undo another plugin's change, or make a value that counts as not used by the game a used one. Not seen on a real plugin.
+- When `patch` doesn't build a quest whose partial copies set script property values, its report still says to do the quest by hand, in the Creation Kit. Then don't copy a plugin's whole script data: it can undo another plugin's change, or make a value that counts as not used by the game a used one. Not seen on a real plugin.
 - Which fields of a partial form the game uses is hardly tested: Traps, ["Partial forms"](#traps-wrong-answers-with-no-error), says which one case was, and what sf-mod-check takes from it. For every other field it takes the partial copy's value, and that is not proven. The same goes for a partial cell or topic as a whole: if the game doesn't read such a copy, a merged patch that writes the record in full could switch a change on that the game was ignoring.
 - The `.rar` test uses a zip with a `.rar` name; no real `.rar` file is tested.
 - `release --profile creations` reads the format of `.wem` files in a console archive only. `.bnk` sound banks there are logged, not checked, because which bank formats a console can't play isn't proven.

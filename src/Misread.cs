@@ -16,9 +16,9 @@ internal static class Misread
     internal enum RunOn { CommandTarget = 8, EventCameraRef = 9, MyKiller = 10 }
 
     /// <summary>A scene's flags (0.38.1). Mutagen has Fallout 4's bits from 0x8 up, and Fallout 4's name on 0x4. The names here have the meaning
-    /// that xEdit's public Starfield definitions give those bits (Core/wbDefinitionsSF1.pas, commit b0e67b16); the other bits show as their
+    /// of public Starfield definitions (see NOTICE); the other bits show as their
     /// number. 0x2 is the Creation Kit's "Stop quest on end": the scene's end stops the quest, and Mutagen's name reads the other way round.
-    /// 0x4 has the Creation Kit wiki's label too. xEdit has 0x400 as "Allow/Disable Dialogue Camera", so which of the two it does isn't known.
+    /// 0x4 has the Creation Kit wiki's label too. Those definitions have 0x400 as "Allow/Disable Dialogue Camera", so which of the two it does isn't known.
     /// How far each name is proven is in NOTES.md.</summary>
     [Flags]
     internal enum SceneFlag
@@ -118,6 +118,36 @@ internal static class Misread
         [typeof(BipedObject)] = typeof(BipedSlot), [typeof(FirstPersonFlag)] = typeof(FirstPersonSlot), [typeof(ObjectPaletteDefaults.FootprintSizes)] = typeof(FootprintSize),
     };
 
+    // ---- the names that `edit --set` takes (0.40.0) ----
+
+    /// <summary>The sets whose names can be typed to write a value, each with the names in it that stay open. A set is here when its names
+    /// were compared with another program's and the two agree on what each value means, or when it is one of the corrected ones (Sets). A name
+    /// is open when the comparison left it disputed or unproven, or when only one of the two has it. A set that isn't here had nothing to be compared
+    /// with, or was found one bit off with nothing to prove it (a key's flags), so its values are given as numbers.</summary>
+    static readonly IReadOnlyDictionary<Type, string[]> Proven = new Dictionary<Type, string[]>
+    {
+        [typeof(FactionFlag)] = [nameof(FactionFlag.HiddenFromPC)],
+        [typeof(FurnitureMarkerFlags)] = ["InteractionPoint20", "InteractionPoint21", "HasModel"],
+        [typeof(CastType)] = ["Scroll"], [typeof(Projectile.Flag)] = ["PenetratesGeometry"], [typeof(Terminal.BackgroundType)] = ["Default"],
+        [typeof(StoryManagerEventNode.Types)] = ["BountyEvent", "InstancedLocationCreatedEvent", "LCPGlobalValueEvent", "PlayerConnect", "QuickPlayMatchEvent", "SkillIncrease", "XPLLEvent"],
+        [typeof(Mutagen.Bethesda.Starfield.Activator.Flag)] = [], [typeof(ActorValueInformation.Flag)] = [], [typeof(ActorValueInformation.Types)] = [], [typeof(AddonNode.Flag)] = [], [typeof(AffinityEvent.Flag)] = [],
+        [typeof(Ammunition.Flag)] = [], [typeof(AStoryManagerNode.Flag)] = [], [typeof(Book.DataSlateTypeEnum)] = [], [typeof(Book.Flag)] = [], [typeof(CollisionLayer.Flag)] = [],
+        [typeof(CombatStyle.Flag)] = [], [typeof(ConstructibleObject.Flag)] = [], [typeof(ConstructibleObject.LearnMethodEnum)] = [], [typeof(Container.Flag)] = [],
+        [typeof(Destructible.DestructibleFlag)] = [], [typeof(Door.FacingAxisOverrideEnum)] = [], [typeof(Door.Flag)] = [], [typeof(EquipType.Flags)] = [], [typeof(EquipTypeFlag)] = [],
+        [typeof(Explosion.Flag)] = [], [typeof(Furniture.BenchTypes)] = [], [typeof(Furniture.Flag)] = [], [typeof(Hazard.Flag)] = [], [typeof(HitBehavior)] = [], [typeof(IdleAnimation.Flag)] = [],
+        [typeof(Ingestible.Flag)] = [], [typeof(Keyword.TypeEnum)] = [], [typeof(Layer.LodBehaviorType)] = [], [typeof(LeveledItem.Flag)] = [], [typeof(LeveledNpc.Flag)] = [],
+        [typeof(LeveledPackIn.Flag)] = [], [typeof(LeveledSpaceCell.Flag)] = [], [typeof(Light.FlickerEffectOption)] = [], [typeof(Light.LightType)] = [], [typeof(LocationOwnerData.EncounterFlag)] = [],
+        [typeof(MagicEffect.Flag)] = [], [typeof(MagicEffectArchetype.TypeEnum)] = [], [typeof(Message.Flag)] = [], [typeof(Npc.Flag)] = [], [typeof(ObjectPaletteDefaults.Flag)] = [],
+        [typeof(Package.Group)] = [], [typeof(Package.Interrupt)] = [], [typeof(Package.InterruptFlag)] = [], [typeof(Package.Speed)] = [], [typeof(Package.Types)] = [], [typeof(Perk.Flag)] = [],
+        [typeof(Perk.PerkCrewAssignment)] = [], [typeof(PerkCategory)] = [], [typeof(PerkSkillGroup)] = [], [typeof(Pronoun)] = [], [typeof(Quest.Flag)] = [], [typeof(Spell.Flag)] = [],
+        [typeof(Spell.SpellType)] = [], [typeof(Stagger)] = [], [typeof(StoryManagerQuestNode.QuestFlag)] = [], [typeof(TargetObjectType)] = [], [typeof(TargetType)] = [],
+        [typeof(TerminalMenu.MenuButtonStyleOption)] = [], [typeof(TerminalMenu.ShowBodyTextOption)] = [], [typeof(TerminalMenu.StyleOption)] = [], [typeof(Weapon.FiringTypeEnum)] = [],
+    };
+
+    /// <summary>The names of a set that are proven. names: the set of the value (Names, or the value's own type).</summary>
+    public static IEnumerable<string> ProvenNames(Type names) =>
+        Proven.TryGetValue(names, out var open) ? Enum.GetNames(names).Except(open) : Sets.Values.Contains(names) ? Enum.GetNames(names) : [];
+
     /// <summary>The names that Value gives the values of a field of this type.</summary>
     static Type Names(Type t) => Sets.GetValueOrDefault(t, t);
 
@@ -135,7 +165,7 @@ internal static class Misread
         [(typeof(SceneFlag), "StopOnQuestEnd")] = "a scene's flag StopOnQuestEnd (0x2) is named StopQuestWhenSceneEnds since 0.38.1: the quest stops when the scene ends, not the other way round",
         [(typeof(SceneFlag), "ShowAllText")] = "a scene's flag ShowAllText (0x4) is named TopLevelTopicsOnEnd since 0.38.1: the old name was Fallout 4's",
         [(typeof(SceneFlag), "DisableDialogueCamera")] = "a scene's flag DisableDialogueCamera (0x800 up to 0.38.0, where 0x400 is right) is named AllowOrDisableDialogueCamera since 0.38.1: it isn't known which of the two it does",
-        [(typeof(FactionFlag), "ReportCrimesByMembersAgainstMembers")] = "a faction's flag ReportCrimesByMembersAgainstMembers isn't used since 0.38.1: up to 0.38.0 it stood for 0x30000, which is IgnorePiracy and IgnoreSmuggling together. xEdit's definitions have the name on 0x40000, which sf-mod-check shows as that number",
+        [(typeof(FactionFlag), "ReportCrimesByMembersAgainstMembers")] = "a faction's flag ReportCrimesByMembersAgainstMembers isn't used since 0.38.1: up to 0.38.0 it stood for 0x30000, which is IgnorePiracy and IgnoreSmuggling together. The name belongs to 0x40000, which sf-mod-check shows as that number",
         [(typeof(PackageFlag), "WearSleepOutfit")] = "a package's flag WearSleepOutfit isn't used since 0.38.1: up to 0.38.0 it stood for a mix of other bits. The bit it was meant for, 0x20000000, is WeaponDrawnReady",
         [(typeof(LocationAliasFlag), "IsCompanion")] = "a location alias has no flag IsCompanion: 0x800000 means something else there, and shows as that number since 0.38.1",
     };
@@ -224,7 +254,7 @@ internal static class Misread
             // one byte; the three after it hold leftover bytes in some of the game's own locks (0.39.0)
             case LockLevel level when holder is ILockDataGetter:
                 return (LockLevel)((int)level & 0xFF);
-            case LockData.Flag flags when holder is ILockDataGetter:   // one byte too, as xEdit has it
+            case LockData.Flag flags when holder is ILockDataGetter:   // one byte too
                 return (LockFlag)((int)flags & 0xFF);
             // a float in most packages and a whole number in some, and nothing says which: as a float, a number this
             // small would be next to nothing, so it is the whole number

@@ -65,7 +65,7 @@ static class EditorIdRenamer
 
     static readonly Dictionary<string, string> FoundByName = new()
     {
-        ["AVMD"] = "other AVMD records link to it by its EditorID (in VNAM), so change it there too, in the Creation Kit or xEdit",
+        ["AVMD"] = "other AVMD records link to it by its EditorID (in VNAM), so change it there too, in the Creation Kit",
         ["VTYP"] = @"the game looks for its voice files in the folder Sound\Voice\<plugin>\<EditorID>, so rename that folder too",
         ["WRLD"] = @"the game looks for its terrain in Terrain\<EditorID>.btd, so rename that file too",
     };

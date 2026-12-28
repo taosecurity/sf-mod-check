@@ -30,7 +30,11 @@ was OK in 0.36.1 can FAIL; a value for a property the script doesn't have and an
 WARNINGs, and a script that couldn't be read is a NOTE. Since 0.38.0 `partial-quest-property` (a WARNING, exit code 0)
 names the script property values (at most ten, then "and <n> more") that a partial copy of a quest sets and that count as
 not used by the game (README, "Traps", "Partial forms": what was tested in the game and what is reasoning). It reads only the
-plugin's masters, so `find` with a whole load order can name another value for the same property. It is a command-line cousin of part of
+plugin's masters, so `find` with a whole load order can name another value for the same property. Since 0.40.0 three more
+rules give WARNINGs and leave the exit code as it was: `perk-tab-count` (a perk effect that the game skips, so that part
+of the perk does nothing: read in the game's program, not tested in the game), `scene-stops-quest` (a scene that stops its quest when it ends, while the quest has other
+scenes), and `leveled-list-loop` (a leveled list that contains itself, and what the game does then hasn't been tested).
+Read the HINT line to the user. sf-mod-check can't fix these three. It is a command-line cousin of part of
 xEdit's "Check for Errors".
 
 Use it when someone has made or changed a mod and wants to know whether the plugin is sound before they play it or
@@ -250,10 +254,20 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     line and the other checks still count.
 
 12. `conflict` counts the archives the game would load, general (GNRL) and texture (DX10) separately, even with
-    `--no-assets`. The game has 256 slots for each kind; over that, the RESULT line adds
-    ", WARNING <n> general archives (over 256)" or ", WARNING <n> texture archives (over 256)", and the report has a
-    High recommended action. To read the counts in a script, use conflicts.json's `archiveCounts` (`gnrl`, `dx10`,
-    `slots`) and `archiveLimitWarnings` (one text per registry over the limit, else empty). Each archive is counted
+    `--no-assets`. The game has 256 slots for each kind. Over that, `conflict` looks for BA2 Limit Fix (0.40.0) and
+    reads its log. Read the RESULT line and tell the user what it says:
+
+    - **", WARNING <n> general archives (over 256)".** The fix wasn't found, its log says it did not load, or its
+      last log is from another game version. The report's recommended action is High and says which.
+    - **", WARNING <n> general archives (over 256; BA2 Limit Fix not yet confirmed)".** The action is Medium. Ask the
+      user to start the game once through SFSE, and then run `conflict` again.
+    - **", <n> general archives (over 256, handled by BA2 Limit Fix)".** This is no warning. Don't tell the user to
+      remove mods for it.
+
+    The same three forms are used for texture archives. With the fix confirmed, more than 65535 of one kind is a
+    warning again. To read the counts in a script, use conflicts.json's `archiveCounts` (`gnrl`, `dx10`, `slots`),
+    `archiveLimitWarnings` (one text per registry over the limit, else empty) and `archiveLimitFix` (null unless a
+    count is over 256; `state` is `notFound`, `unconfirmed`, `failed`, `otherVersion` or `confirmed`). Each archive is counted
     by its header type (GNRL general, DX10 texture), as the game does, so a GNRL archive named `- Textures.ba2`
     counts as general. An archive whose header can't be read isn't counted; `unreadableArchives` lists it (with
     `--no-assets` too).
@@ -410,7 +424,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     example `--pick 0012AB:Starfield.esm:Water=Starfield.esm` keeps a worldspace's water as the game ships it when a
     mod filled it). Use it only when the user asks for that value. "Not built" records (scenes and
     dialogue branches; cells, worldspaces, placed objects and navmeshes are built since 0.13.0,
-    dialogue topics and lines since 0.19.0) must be done in xEdit; give the user the report's list. The navmesh info map (NAVI)
+    dialogue topics and lines since 0.19.0) are done by hand, in the Creation Kit; give the user the report's list. The navmesh info map (NAVI)
     is listed there too but must not be copied by hand. The `conflict` run on `Plugins-with-patch.txt` still lists
     those records, Choices that kept the winner's value, and harmless lost changes (only a reorder, letter case or
     undocumented fields; letter case includes a file name stored as raw bytes since 0.13.0), which `patch` leaves alone by design. Exit 1 means the read-back
@@ -838,15 +852,16 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     action, and `WARNING [read]` for any other such component, which wasn't checked. `find` names it on the record it
     shows: a `not read:` line, in `--json` `componentsNotRead` [{`component`, `plugins`}]. `conflict` doesn't compare
     it: "Tool limits hit" names it when a later mod doesn't have it as an earlier mod does. `text --export` names the
-    text fields in it (`notExported`), and `find --stage-checks` lists it as not checked. On such a plugin `copy`,
-    `edit --as-overrides` (whichever record it takes; its `--preview` doesn't say so), `edit --restore-names` and
+    text fields in it (`notExported`), and `find --stage-checks` lists it as not checked. On such a plugin `edit --restore-names` and
     `--drop-master` stop with nothing written, as do `edit --renumber`, `--compact`,
-    `--add-master` and `--sort-masters` when they would change a link in such a record. `edit --redirect` leaves a
-    link in such a record at the old record, with a WARNING that names it (read the warnings before you call a
-    redirect complete), and stops when no other link would change. `diff --raw` compares such a record without
+    `--add-master` and `--sort-masters` when they would have to change a number in such a record that may be a link and
+    can't be placed. `copy` leaves a record out for that reason, and names it. `edit --redirect` changes the links whose
+    place in such a record is sure. A number that may be a link to the old record stays, with a WARNING that names it (read
+    the warnings before you call a redirect complete), and the run stops when nothing else would change. `diff --raw` compares such a record without
     mapping its links, and says so. `clean` keeps every master of such a plugin, and `patch` doesn't build such a
     record when an override has the component. Don't work around it by removing the component. Since 0.39.0 `edit --set`,
-    `--add-to` and `--remove-from`, without `--as-overrides`, write such a record with every component byte for byte.
+    `--add-to` and `--remove-from` write such a record with every component byte for byte, and since 0.40.0 `copy` and
+    `edit --as-overrides` do too (before, both stopped on such a plugin).
 
 27. Give a downloaded mod to a command without unpacking it (0.26.0). `find`, `conflict`, `lines`, `scenes`,
     `overrides` and `summary` take a `.zip`, `.7z` or `.rar` in `--plugin` and `--extra-data`:
@@ -903,7 +918,9 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     Several `--where` must all match. A record whose winning copy is deleted is never listed. An unknown field is
     refused (exit 2) with that type's field list: use it to learn the names. Since 0.30.0 that list holds every
     field `find` prints for the type (0.29.0 refused an OMOD's `DataName`, `MaxRank` and `LevelTierScaledOffset`). **Flags with no name** (bits the library doesn't name) print in hex in the fields, for example
-    `Female, Unique, 0x2000010`. Field, flag and value names are the Mutagen library's, except the ones it has wrong: those
+    `Female, Unique, 0x2000010` (not with `--fields` on a whole group or list, which shows one bare number). Since 0.40.0
+    `has` takes such a number, in both kinds of quest alias. A misspelled spell `Type` or `LegendaryMods.Slot` after `=`
+    or `!=` is refused with the values; with other named values a misspelled one finds nothing. Field, flag and value names are the Mutagen library's, except the ones it has wrong: those
     have the names of xEdit's definitions since 0.38.1. An old name is refused with the right one. A few old names now stand
     for another value; the changelog lists them. `--editorid-match <regex>` keeps records whose EditorID matches a .NET regular
     expression (letter case ignored); without `--type` it searches every type. There is no query language. With `--plugin`, only the
@@ -967,7 +984,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     `--plugin`, `--plugins`, `--mo2`, `--profile` and `--extra-data`). It lists every translated string of the plugin's
     records at any depth, named by field path (`Name`, `Responses[0].ResponseText`): all strings of a new record, and
     for an override only the strings it changes, each with `was:` (the master's text); a master string the override
-    clears or leaves out is listed as `(no text)` (JSON `text: ""`), except in a partial form (QUST, CELL or DIAL with
+    clears or leaves out is listed as `(no text)` (JSON `text: ""`), except in a partial form (a record of any type with
     record flag 0x4000) and in a localized plugin (a string it can't look up reads as empty too). A partial-form master
     version's left-out fields are read from the version under it for `was:`. List entries are
     matched by text, so an added or left-out entry lists only that entry. An override that changes no
@@ -984,7 +1001,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
         sf-mod-check commands
         sf-mod-check commands --json
 
-    The first prints one line for each command and `RESULT: LISTED 29 commands (...)`. `--json` prints only one JSON
+    The first prints one line for each command and `RESULT: LISTED 30 commands (...)`. `--json` prints only one JSON
     object in the PMT command list v1 format (`format` `pmt-command-list`, `formatVersion` 1, `tool`, `toolVersion`,
     `commands`, each with `name`, `summary`, `arguments`, `options`, `writes`, `returns` and `exitCodes`; the format:
     https://taosecurity.github.io/starfield-pmt-guide/appendix/command-list.html). Exit 0 listed, 2 bad arguments.
@@ -1167,11 +1184,14 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
         sf-mod-check edit MyMod.esm --type MISC --where "Name ~ Salvage" --set Weight=0.5 --as-overrides --set-light --out MyPatch.esm
 
     `--type` is needed, and `--where` (repeatable) takes the filters of `find --where`. `--set <field>=<value>` sets a
-    number, a text or a link. `--add-to <list>=<record>` and `--remove-from` change `Keywords`, `AttachParentSlots`,
+    number, a text, a link, and since 0.40.0 a named value, `true` or `false`, a file's path (stored as typed) or a
+    whole set of flags (`Flags=0x30`). Since 0.40.0 `--add-to "Flags=Essential"` and `--remove-from` also set and clear
+    one flag. A named value or a flag can be given by its number, and by its name only when that is proven. A refused name's
+    message gives the number. `--add-to` and `--remove-from` refuse 0, and `--add-to` a bit that the record doesn't show as a flag (an NPC's 0x80). `--where "FormKey = 000800:MyMod.esm"` chooses one record. `--add-to <list>=<record>` and `--remove-from` change `Keywords`, `AttachParentSlots`,
     `ForcedLocations`, `Items` (form list, outfit), `AdditionalRaces` (armor addon), an NPC's `HeadParts` and `Packages`,
     and the `ActorEffect` of an NPC or race. Only records the plugin itself holds change. When one can't be changed
-    safely, nothing is written. They go in one run only with each other and `--set-light`. Flags, named values,
-    true/false values, file paths, script properties, leveled lists, cells, worldspaces, placed objects and dialogue
+    safely, nothing is written. They go in one run only with each other and `--set-light`. The record's header flags,
+    script properties, leveled lists, cells, worldspaces, placed objects and dialogue
     aren't changed. A translated text of a localized plugin, such as a name or a text game setting, needs
     `--as-overrides`; a text the game doesn't translate, such as a keyword's Notes, doesn't. `Name = Big cup` sets
     "Big cup". From
@@ -1207,6 +1227,21 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     compares whole files, and doesn't look at masters that no line names or at the new files. Exit 0 = kept or unchanged,
     1 = a proof failed or something changed, 2 = refused or could not run.
 
+51. List what sf-mod-check keeps on the user's disk, and remove it (0.40.0):
+
+        sf-mod-check kept-files
+        sf-mod-check kept-files --remove unused
+
+    The first only lists. The second only shows what `--yes` would remove. **This command deletes folders when `--remove`
+    and `--yes` are both given.** Show the user the preview and ask before you add `--yes`. The list shows at most 20
+    folders of each kind (`--max 0` shows all), and `--yes` deletes the ones it leaves out too: give the user the number in
+    the `RESULT: PREVIEW` line. `--remove all` covers all the copies, caches and leftover temporary folders that
+    `kept-files` finds. README, "Known limits", says which it can miss. It doesn't list patches, copies, reports or logs. A
+    cache or a temporary folder is removed whole, with anything else saved in it. A copy of a Data folder goes with every
+    plugin file in it, one that the user saved there too; any other file of the user's keeps the copy. Run `--remove` when no other sf-mod-check
+    command is running. Removing was tested
+    on made-up folders only. Exit 0 = done, 1 = something couldn't be removed, 2 = could not run.
+
 ## 6. Inputs and outputs
 
 - **Input:** one plugin file per run, plus its masters, found in this order: `--masters-dir` folders (or the plugin's
@@ -1218,7 +1253,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   beside the plugin count (0.16.2).
 - **Output (stdout):** a summary line; `ERROR [check] ...` lines (broken: fix before release); `WARNING [check] ...`
   lines (probably a mistake); `NOTE [quest-stage-unset] ...` lines (0.19.0: quest stages that weren't checked, and
-  why; not counted in RESULT); `HINT [check] ...` lines (how to fix that check's findings in xEdit or the Creation Kit);
+  why; not counted in RESULT); `HINT [check] ...` lines (how to fix that check's findings with sf-mod-check or the Creation Kit, or what sf-mod-check can't do yet);
   a `SHIPS: <n> ships listed: ...` count line only when the plugin adds or overrides a ship (0.10.0; the per-ship
   listing of modules by system, class, weapon slots and missing systems is in the `--verbose`/`--log` log; missing
   systems on an added ship with a cockpit are a `WARNING [ships]` line); and always one last line `RESULT: OK|FAILED|CANNOT CHECK ...` (since 0.36.0 it adds `, <n> with no type to test` after the link count, for links in fields that may hold any record). Scripts should read only the exit code and the lines
@@ -1400,7 +1435,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   `severity` ERROR for a script or WARNING for a model, `kind`, `path`, `script`, `users`, `finding`; since 0.14.0
   materials, textures and sounds are in `missingFiles`, with the same keys) and
   `unreadableArchives` (`archive`, `why`), `archiveCounts` (`gnrl`, `dx10`, `slots`; null if not counted) and
-  `archiveLimitWarnings`, and since 0.10.0, unless `--no-priorities` is given, a `priority` on each `lost` entry and
+  `archiveLimitWarnings`, since 0.40.0 `archiveLimitFix` (null unless a count is over 256; `state`, `why`, `log`,
+  `gameVersion`, `inGame` with `gnrl`, `gnrlOverflow`, `dx10` and `dx10Overflow`, and `note`), and since 0.10.0, unless `--no-priorities` is given, a `priority` on each `lost` entry and
   field (`normal` or `critical`), `benign` (entries shaped like `lost`, each field's `priority` `benign` or `ignore`)
   and `fieldPriorities` (`source`, `criticalEntries`, `benignEntries`), and since 0.38.0, only when there are any,
   `unusedScriptProperties` (each with `Plugin`, `formKey`, `EditorID`, `script`, `property`, `value`, `gameUses`,
@@ -1411,7 +1447,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   problems (report: <path>; <seconds> s)` (with field priorities on, ", <n> benign entries shown apart" and, when
   there are any, " (<c> critical lost-change entries)" come right after the lost-change part; with ", <n> overrides that change a record's type", ", <n> missing assets
   (<s> scripts, <m> models)", ", <n> archives that can't be read" (with `--no-assets`: ", <n> archives that can't be
-  read (not counted)"), ", WARNING <n> general|texture archives (over 256)", ", <n> read problems (records not
+  read (not counted)"), ", WARNING <n> general|texture archives (over 256)" (since 0.40.0 also "(over 256; BA2 Limit Fix not yet confirmed)", ", <n> general|texture archives (over 256, handled by BA2 Limit Fix)" or ", WARNING <n> general|texture archives (over BA2 Limit Fix's 65535)"), ", <n> read problems (records not
   compared ...)" and ", <n> assets-check notes (...)" before `(report:` when there are any), or `RESULT: CANNOT CHECK (...)` or `RESULT: STOPPED (...)`. Progress lines go to stderr. Stack traces that Mutagen
   (the plugin library) prints itself when it can't fully read a scene's actions, for example
   `System.ArgumentException: Unexpected header type: PAQO` (5 on the author's 157-mod order; `check` can meet them
@@ -1480,8 +1516,9 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   (all FormKeys)}], and `why` for `cannot check`}. Exit codes: 0 = up to date; 1 = rebuild or review;
   2 = nothing checked (the patch isn't active; `state` `not active`) or can't check (no or unknown manifest, an unreadable patch or load order, a bad argument). `--help` exits 0.
 - **Caches:** `%LOCALAPPDATA%\sfmodcheck\` on Windows, `~/.local/share/sfmodcheck/` on Linux (the folder kept its old
-  name; the masters' EditorIDs, the learned list of official scenes and triage's index of the game's archive file
-  names; rebuilt by themselves after a game update). The environment variable
+  name; the masters' EditorIDs, the learned list of official scenes, triage's index of the game's archive file
+  names, and the game's script sources after `release --ck-sources`; the first three are rebuilt by themselves after a
+  game update; `mirror-folders.txt` there notes the mirror folders used). The environment variable
   `SFMODCHECK_CACHE_DIR` moves them. Deleting the folder is safe.
 - **Data-folder copy (0.33.0):** set the environment variable `SFMODCHECK_MIRROR` to a folder outside the Data
   folder (there is no command-line option) and every command reads plugins (`.esm`, `.esp`, `.esl` at the top of the
@@ -1507,7 +1544,10 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
 
 ## 7. Limits
 
-1. It never changes, moves or deletes a plugin, the load order or anything in the game folder. (`edit`, 0.25.0, writes a
+1. It never changes, moves or deletes a plugin, the load order or anything in the game folder. (`kept-files`, 0.40.0,
+   deletes only folders that sf-mod-check made, its plugin copies among them, and only with `--remove` and `--yes`. A cache or temporary folder goes whole,
+   and a plugin copy goes with a plugin that the user saved in it.
+   `--remove all --yes` also deletes its list `mirror-folders.txt` when no copy is left, and then the caches folder if it is empty.) (`edit`, 0.25.0, writes a
    checked **new** copy to the `--out` path you give; it never overwrites a file and never touches its input, and
    neither do `copy` and `clean`. `recipe` writes only into a new folder that it makes.) It writes only its
    caches, the `--log` file, (conflict) the `--out` report folder, (patch) its `--out` folder, which may not be the
@@ -1547,7 +1587,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
    names with non-ASCII characters or loose paths over 200 characters (rule `file-name`, a WARNING; since 0.15.0
    `triage` reports the same file names as LOOKs in its Files section).
 4. A patch `conflict` suggests or `patch` builds holds other authors' data: it is for the player's own game, never
-   for publishing. `patch` doesn't build scenes or dialogue branches (the report lists them for xEdit). Since
+   for publishing. `patch` doesn't build scenes or dialogue branches (the report lists them). Since
    0.19.0 it builds dialogue topics and lines (each inside its topic and quest, a parent brought in only for them going
    in as the game uses it today) and merges a quest's stages and objectives by Index, its aliases by alias ID and its
    script data by script and property name; condition lists, a line's responses and its script data are one value

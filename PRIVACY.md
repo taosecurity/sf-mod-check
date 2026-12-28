@@ -16,14 +16,27 @@ sfmodcheck runs on your own computer. It collects no data and sends nothing anyw
 - the official masters in the Data folder (Starfield.esm and the other Bethesda plugins), to learn the official scene
   list and the masters' EditorIDs;
 - for `conflict`: the load order file you give with `--plugins` (or the game's own
-  `%LOCALAPPDATA%\Starfield\Plugins.txt`), and every plugin it lists, from `--extra-data` and the Data folder.
+  `%LOCALAPPDATA%\Starfield\Plugins.txt`), and every plugin it lists, from `--extra-data` and the Data folder;
+- for `conflict`, the archive settings in `Starfield.ini` in the game's folder, in `StarfieldCustom.ini` in
+  `Documents\My Games\Starfield`, and in the files you give with `--ini`;
+- for `conflict`, the archives (`.ba2`) that the load order loads, and the loose files in the Data folder and the mod
+  folders, to find missing scripts, models, materials, textures and sounds, and to read the texts of translated
+  plugins (with `--no-assets`, only those texts and what kind each archive is);
+- for `conflict` with `--mo2`: `ModOrganizer.ini`, the profile's `plugins.txt`, `loadorder.txt` and `modlist.txt`, the
+  Overwrite folder, the folders of the enabled mods, and `Documents\My Games\Starfield\Data`;
+- for `conflict` with `--vortex-loadorder`: that export. With `--vortex-modlist` also: the modlist export, Vortex's
+  deployment records in the Data folder (`vortex.deployment*.json`), the folders of the enabled mods in Vortex's
+  staging folder, and `Documents\My Games\Starfield\Data`;
+- for `conflict`, when more than 256 archives of one kind load: whether the mod BA2 Limit Fix is there
+  (`BA2LimitSF.dll` in the Data folder and the mod folders), its log `BA2LimitSF.log` in
+  `Documents\My Games\Starfield\SFSE\Logs` and on the Desktop, and the version of `Starfield.exe`.
 
 ## What it writes
 
 `conflict` writes its report (`report.html`, `report.md`, `conflicts.json`) to the folder you name with `--out`
-(`sfmodcheck-conflict` in the current folder by default). The report lists your load order and the plugin and folder
-paths it used, and it quotes record data from the plugins, other authors' work included; check it before you share
-it. The report page loads nothing from the web.
+(`sf-mod-check-conflict` in the current folder by default). The report lists your load order and the plugin and folder
+paths it used, and it quotes record data from the plugins, other authors' work included. It can also hold the path of
+BA2 Limit Fix's log, which has your Windows user name in it. Check the report before you share it. The report page loads nothing from the web.
 
 `clean` writes the cleaned copy, its receipt (`<plugin>.clean.json`) and its report (`clean-report.html`,
 `clean-report.md`) to the output folder (`--out`, or a new `<input>-cleaned` folder beside the input, or
@@ -39,22 +52,36 @@ to the mod's author, so check those paths before you send it. The report page lo
   modified time;
 - `scene-quirks\`: the list of official scenes the scenes check skips, learned from your official masters.
 
-They hold data from your own game files only, and stay on your computer. Delete the folder at any time; sfmodcheck
-rebuilds what it needs on the next check.
+Other commands add two more caches there. `triage` keeps `vanilla-index\`, a list of the file names in the game's
+archives. `release --ck-sources` keeps `vanilla-psc\`, the game's script sources unpacked from the Creation Kit's zip.
+When you set `SFMODCHECK_MIRROR`, sf-mod-check keeps copies of your Data folder's plugins in that folder, and it notes
+the folder's path in `mirror-folders.txt` beside the caches.
+
+The caches hold data from the game's files, the Creation Kit's script sources and the mods you have installed, and they
+stay on your computer. Delete the folder at any time; sfmodcheck rebuilds the caches it needs. `mirror-folders.txt` goes
+with the folder, and `sf-mod-check kept-files` then no longer finds a mirror folder that `SFMODCHECK_MIRROR` doesn't
+name. `kept-files` lists what is kept and can remove it.
 
 It prints its results to the console. It writes a log file only when you ask for one with `--log <file>`, to the file
 you name (`--verbose` prints the same lines on the console instead). The log lists the paths of the plugin, its
 masters, the Data folder and the caches, so it can include your Windows user name; read it before you share it.
 
-`release` unpacks the zips you give it into a temp folder (`%TEMP%\sfmodcheck-release-...`) and removes that folder
+`release` unpacks the zips you give it into a temp folder (`%TEMP%\sf-mod-check-release-...`) and removes that folder
 when it ends, also after an error. With `--dmmdeps` it makes a second copy of the zip's files for DMMDeps in the same
 temp folder.
 
 ## Other programs it starts
 
-Only on request, and only the exact build it checks by SHA-256: `release --dmmdeps <exe>` starts DMMDeps
-(`dmmdeps-fat.exe`, v0.4.4) and `release --papyrus <exe>` starts papyrus-tools (v0.16.3). Both are other
-people's programs that run on your computer on the temp copy; what they do is covered by their own documents. Without those options it starts nothing.
+Only on request:
+
+- `release --dmmdeps <exe>` starts DMMDeps (`dmmdeps-fat.exe`, v0.4.5), and `release --papyrus <exe>` starts
+  papyrus-tools (v0.16.3). Both run on the temp copy, and only when the file is the exact build that sf-mod-check
+  knows by its SHA-256.
+- `triage --manalyze <exe>` starts Manalyze on the DLL and EXE files of the mod. sf-mod-check doesn't check which build
+  the file is. It asks only for Manalyze's offline plugins, never for the VirusTotal one, which sends a hash online.
+
+These are other people's programs that run on your computer. What they do is covered by their own documents. Without
+those options it starts nothing.
 
 ## Personal data
 

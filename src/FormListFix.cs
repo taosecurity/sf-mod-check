@@ -55,7 +55,7 @@ sealed class FormListFix
         var edid = RecordIndex.EditorId(PluginEdit.Body(input, rec)) is { Length: > 0 } name ? name : null;
         var shown = CopyRecords.Shown(List, edid, key);
         if (fields.Any(f => f.Type is Entry or Place && f.Data.Length != 4))
-            throw new EditRefusedException($"{shown} has an entry or a condition of an unknown size, so its broken entries can't be taken out.", "Look at the list in xEdit, or leave out " + Option + ".");
+            throw new EditRefusedException($"{shown} has an entry or a condition of an unknown size, so its broken entries can't be taken out.", "sf-mod-check can't repair that entry yet: look at the list in the Creation Kit, or leave out " + Option + ".");
         var withConditions = fields.Where(f => f.Type == Place).Select(f => (int)LinkPlaces.U32(f.Data, 0)).ToHashSet();
         lists[rec.Offset] = (rec, gone);
         foreach (var i in gone.Order())

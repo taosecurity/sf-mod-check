@@ -490,7 +490,7 @@ sealed class PatchLinks(LoadOrderSetup lo, string dataDir, IReadOnlyList<string>
 
     GameData Game() => new(dataDir, overDirs.Count > 0 ? overDirs : null);
 
-    string Folder() => Directory.CreateDirectory(Path.Combine(work ??= Directory.CreateTempSubdirectory("sf-mod-check-patch-").FullName, $"{++files}")).FullName;
+    string Folder() => Directory.CreateDirectory(Path.Combine(work ??= WorkFolders.New("patch"), $"{++files}")).FullName;
 
     static byte[] Header(uint flags, IReadOnlyList<string> masters) => Record("TES4", 0, flags,
         [("HEDR", [.. BitConverter.GetBytes(0.96f), .. BitConverter.GetBytes(1), .. BitConverter.GetBytes(FirstModId)]), .. masters.Select(m => ("MAST", (byte[])[.. Encoding.UTF8.GetBytes(m), 0]))]);

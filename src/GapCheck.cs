@@ -422,6 +422,8 @@ public static class GapCheck
                 if (file == mm.Self)   // the master's own record: its own style, or Mutagen's full style
                 {
                     want[((uint)mm.List(Style.Full).Count << 24) | local] = key;
+                    // 0.40.0: or the place after all its masters, whatever their styles, as some tools number it (seen in a light mod)
+                    want.TryAdd(((uint)mh.Masters.Count << 24) | local, key);
                     if (mstyle == Style.Medium) want[0xFD000000 | ((uint)mm.List(Style.Medium).Count << 16) | (local & 0xFFFF)] = key;
                     else if (mstyle == Style.Light) want[0xFE000000 | ((uint)mm.List(Style.Light).Count << 12) | (local & 0xFFF)] = key;
                     continue;

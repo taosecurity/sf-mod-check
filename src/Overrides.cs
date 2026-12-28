@@ -97,7 +97,7 @@ public static class Overrides
             {
                 // A parent that holds child records in the plugin (a cell with placed references, a worldspace with
                 // cells, a quest or topic with dialogue) has to be there for its children, even when it changed nothing
-                // itself; xEdit's "Remove ITM" keeps those too. (Sweep 2026-11-09 over three real
+                // itself; an ITM removal keeps those too. (Sweep 2026-11-09 over three real
                 // plugins, a conflict patch among them.)
                 // Fix 21 (0.35.0): a parent whose child record was left out of the read (ReadRepair, Mutagen can't
                 // read it) holds that child in the plugin too.

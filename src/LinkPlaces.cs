@@ -76,7 +76,7 @@ static class LinkPlaces
         /// <summary>The stored FormID of a record of its own, which shows how it stores those; null when it has none.</summary>
         public uint? OwnRecord { get { Scan(); return ownRecord; } }
         /// <summary>The number of record 0 for each index its own records are stored under. More than one when some are stored
-        /// past the end of its master list, which Mutagen and xEdit read as its own.</summary>
+        /// past the end of its master list, which Mutagen reads as its own.</summary>
         public HashSet<uint> OwnFirsts { get { Scan(); return ownFirsts!; } }
         uint? ownRecord;
         HashSet<uint>? ownFirsts;
@@ -271,6 +271,8 @@ static class LinkPlaces
     internal sealed record Both(List<(string Sig, byte[] Data)>? Mutagens, List<(string Sig, byte[]? Data)>? Right, HashSet<FormKey> Listed)
     {
         public HashSet<uint> Unsure { get; init; } = [];
+        /// <summary>Why Mutagen can't list the record's links; null when it can.</summary>
+        public string? Unread { get; init; }
         /// <summary>The numbers of the links that Mutagen wrote.</summary>
         public HashSet<uint> Moved { get; init; } = [];
     }
@@ -477,20 +479,27 @@ static class LinkPlaces
                     Write(keys, false, found);
                     found[keys[0]] = found[keys[0]] with { Unsure = source.InFullForm(source.Records[keys[0]]) };
                 }
-                else found[keys[0]] = new(null, null, ListedPastUnknown(keys[0]));
+                else found[keys[0]] = new(null, null, ListedPastUnknown(keys[0], out var unread)) { Unread = unread };
             }
         }
 
         /// <summary>0.38.0: the links Mutagen lists in a record that has a component it doesn't know, without that component; none when
         /// it can't read the record for another reason. Nothing shows where they are, so PlacesOf counts those it can't find as Unplaced.</summary>
-        HashSet<FormKey> ListedPastUnknown(FormKey key)
+        /// <param name="unread">why that other reason stops it</param>
+        HashSet<FormKey> ListedPastUnknown(FormKey key, out string? unread)
         {
+            unread = null;
+            if (source.Records[key].Sig == "GMST") return [];   // Mutagen needs its EditorID, which the stand-in hasn't got; it has no links
             if (!withLinks) return [];
             try
             {
                 var (donor, standIns) = Donor([key]);
                 using var mod = ReadRepair.PastUnknown(donor, ModKey.FromFileName(source.Name), game.ReadParams());
-                return mod?.EnumerateMajorRecords().Where(r => r.FormKey == standIns[key]).Select(Listed).FirstOrDefault() ?? [];
+                if (mod != null) return mod.EnumerateMajorRecords().Where(r => r.FormKey == standIns[key]).Select(Listed).FirstOrDefault() ?? [];
+                using var plain = DataFolder.Open(donor, game.ReadParams());
+                try { _ = plain.EnumerateMajorRecords().First(r => r.FormKey == standIns[key]).EnumerateFormLinks(iterateNestedRecords: false).Count(); }
+                catch (Exception e) when (Fatal.Recoverable(e)) { unread = e.Message; }
+                return [];
             }
             catch (Exception e) when (Fatal.Recoverable(e))
             {
@@ -648,7 +657,11 @@ static class LinkPlaces
 
     /// <param name="Links">the record's links</param>
     /// <param name="Unplaced">numbers that may be links: a copy that would have to change one can't be written</param>
-    internal sealed record Found(List<Place> Links, List<Place> Unplaced);
+    internal sealed record Found(List<Place> Links, List<Place> Unplaced)
+    {
+        /// <summary>Why Mutagen can't list the record's links; null when it can.</summary>
+        public string? Unread { get; init; }
+    }
 
     /// <summary>For a command that compares two plugins' copies of a record, or two versions of one plugin: whether the stored fields say the same.
     /// Every link has to name the same record (a voice file number the same file), whatever its number, and all else has to be the same bytes. Null when
@@ -707,7 +720,7 @@ static class LinkPlaces
     {
         var source = Open(path, folders);
         source.Load(keys);
-        var work = Directory.CreateTempSubdirectory($"sf-mod-check-{command}-").FullName;
+        var work = WorkFolders.New(command);
         try { return PatchCommand.Quietly(() => Find(source, folders, work, command)); }
         finally
         {
@@ -788,7 +801,7 @@ static class LinkPlaces
     /// some full ones, have records there.)</summary>
     static Found PlacesOf(Source source, Stored record, Both both, Func<string, uint, uint?> numbers)
     {
-        var found = new Found([], []);
+        var found = new Found([], []) { Unread = both.Unread };
         var nth = new Dictionary<string, int>();
         var counts = new HashSet<uint>();   // numbers Mutagen takes for links
         bool inUnknown = false;   // 0.38.0: in a component Mutagen doesn't know, where a low number may be a link too: nothing lists its links

@@ -83,7 +83,7 @@ public static class CommandTable
         AssetUseCommand.Spec, SpecCheckCommand.Spec,
         ConflictCommand.Spec, PatchCommand.Spec, PatchCheck.Spec, GapCheck.Spec,
         ReleaseCommand.Spec, ForbiddenTextCommand.Spec, TriageCommand.Spec, DiffCommand.Spec, CleanCommand.Spec, EditCommand.Spec, CopyCommand.Spec, RecipeCommand.Spec,
-        Ba2Command.ListSpec, Ba2Command.ExtractSpec, Ba2Find.Spec, CommandsCommand.Spec];
+        Ba2Command.ListSpec, Ba2Command.ExtractSpec, Ba2Find.Spec, KeptFilesCommand.Spec, CommandsCommand.Spec];
 }
 
 /// <summary>Options that several commands share, declared once. A command that needs another wording or type copies one

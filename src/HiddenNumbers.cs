@@ -51,7 +51,7 @@ static class HiddenNumbers
 
     /// <summary>Whether LinkPlaces finds every link in a field that Mutagen keeps as bytes, so that any other number in it is none: the navmesh map's entries
     /// (it reads them itself, or is unsure about each number), traversals and reflection data (BuildKit knows their layouts). And a navmesh's geometry (NVNM),
-    /// which a building's or a static's record can have too: xEdit has one layout for all, and Mutagen reads its links.</summary>
+    /// which a building's or a static's record can have too: there is one layout for all, and Mutagen reads its links.</summary>
     public static bool LinksKnown(string record, string field, byte[] data) =>
         (record, field) is ("NAVI", "NVMI") or ("CELL" or "REFR", "XTV2") || field == "NVNM" || data.AsSpan().StartsWith("BETH"u8);
 
@@ -81,8 +81,8 @@ static class HiddenNumbers
         return at == d.Length && d.Length >= 4 && LinkPlaces.U32(d, 0) == found.Count ? found : null;
     }
 
-    /// <summary>xEdit has the layout: a text, a byte, two texts, a count, the entries, and 32 bytes (24 in old records). All 730 of Starfield.esm and the
-    /// mods read so. Of their 683 numbers 661 name a record, 535 of them a block; xEdit's comment says the game doesn't use them.</summary>
+    /// <summary>The layout: a text, a byte, two texts, a count, the entries, and 32 bytes (24 in old records). All 730 of Starfield.esm and the
+    /// mods read so. Of their 683 numbers 661 name a record, 535 of them a block; they are said to be unused by the game.</summary>
     static List<int>? EditorBlocks(byte[] d)
     {
         long at = 0;

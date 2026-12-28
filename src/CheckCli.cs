@@ -49,12 +49,13 @@ public static class CheckCli
         "       sf-mod-check edit <plugin> --out <new plugin> [--drop-master <master>] [--set-light] [--set-text <record> --text \"<text>\"]... [--rename-editorids <old>=<new>] [--json] [...]   (sf-mod-check edit --help)\n" +
         "       sf-mod-check copy <plugin> --record <record>... --out <new plugin> [--records-from <file>] [...]   (sf-mod-check copy --help)\n" +
         "       sf-mod-check recipe <recipe file> --out <new folder> | --check <folder>   (sf-mod-check recipe --help)\n" +
+        "       sf-mod-check kept-files [--remove unused|all [--yes]] [--max <n>]   (sf-mod-check kept-files --help)\n" +
         "       sf-mod-check commands [--json]   (sf-mod-check commands --help)\n" +
         "       sf-mod-check --version";
 
     public static readonly CommandSpec Spec = new("check", "Check one plugin for errors.")
     {
-        Help = "Checks a plugin's structure, FormIDs, links, conditions, scenes and assets, and prints each finding with a hint. It changes nothing.",
+        Help = "Checks a plugin's structure, FormIDs, links, conditions, scenes, perks, leveled lists and assets, and prints each finding with a hint. It changes nothing.",
         Arguments = [new("plugin", "The plugin to check.", Accepts.Plugin) { Required = true }],
         Options =
         [

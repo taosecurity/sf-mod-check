@@ -49,7 +49,8 @@ DEF_OUT = os.path.normpath(os.path.join(HERE, "..", "field-priorities.txt"))
 DEF_XEDIT_COMMIT = "b0e67b16"
 DEF_XEDIT_RELEASE = "4.1.5r"
 
-CREDIT = "Field conflict priorities derived from xEdit (https://github.com/TES5Edit/TES5Edit), MPL-2.0"
+CREDIT = ("Field conflict priorities derived from xEdit (ElminsterAU and the xEdit team, "
+          "https://github.com/TES5Edit/TES5Edit), MPL-2.0; see NOTICE")
 
 # xEdit priority -> our four buckets. Order of severity for "the highest priority inside a field".
 BUCKET = {
@@ -1214,7 +1215,6 @@ def build(xedit_core: str, mutagen_records: str, mutagen_dll: str | None, source
 MPL_HEADER = [
     "This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL",
     "was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.",
-    "Original: https://github.com/TES5Edit/TES5Edit (ElminsterAU and the xEdit team). See NOTICE.",
 ]
 
 
@@ -1235,17 +1235,17 @@ def table_lines(data: dict) -> list:
     lines = [
         "# Field conflict priorities for sf-mod-check conflict: <record type> <Mutagen field> <priority> [flags].",
         f"# {CREDIT}.",
-        f"# Describes xEdit commit {src['commit']} (release {src['release']}): wbDefinitionsSF1.pas with "
+        f"# Describes the source at commit {src['commit']} (release {src['release']}): wbDefinitionsSF1.pas with "
         "wbDefinitionsCommon.pas. Field names from Mutagen's Starfield record XML at commit "
         f"{mut_commit} (Mutagen.Bethesda.Starfield 0.55.0).",
         "# Made by data/gen/gen_field_priorities.py. Priorities: ignore, benign, normal, critical; "
-        "a field that isn't listed is normal (xEdit's default, cpNormal).",
+        "a field that isn't listed is normal (the source's default, cpNormal).",
         "# Flags: benign-if-added = benign only when the earlier copy lacks the value and no later plugin overrides "
-        "it, else normal; dynamic=<callback> = xEdit changes the priority per element at run time (the static value "
+        "it, else normal; dynamic=<callback> = the source changes the priority per element at run time (the static value "
         "is given).",
         "# 'type <Mutagen class> <record type>' maps Mutagen's record classes to record types; "
         "'header <field> <priority>' covers the record header.",
-        f"# {s['records']} record types, {s['fields']} xEdit members ({s['fields_mapped']} mapped), "
+        f"# {s['records']} record types, {s['fields']} source members ({s['fields_mapped']} mapped), "
         f"{s['mutagen_fields']} Mutagen fields ({s['mutagen_mapped']} listed below).",
         "#",
     ] + [f"# {x}" for x in MPL_HEADER]

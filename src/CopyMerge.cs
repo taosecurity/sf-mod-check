@@ -49,7 +49,7 @@ sealed class CopyTarget : RemasteredPlugin
     /// <summary>Finds the links that have to be renumbered. Refuses when a record can't be.</summary>
     public void FindLinks(IReadOnlyList<string> folders, string work) => FindLinks(folders, work, "copy",
         $"the copies need {string.Join(", ", NewMasters.Skip(Masters.Count).Select(SafeText.OneLine))} as new master(s) of {SafeText.OneLine(Name)}, which changes the numbers of its own records",
-        "Leave out --into and copy into a new plugin, or add the masters to the plugin in the Creation Kit or xEdit first.");
+        "Leave out --into and copy into a new plugin.");
 
     /// <summary>The header with the new masters, and with the ONAM entries and the next free ID as the new file has them.</summary>
     /// <param name="lastNew">the highest ID of a new record, or 0</param>

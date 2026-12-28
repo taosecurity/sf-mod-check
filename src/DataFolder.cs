@@ -32,7 +32,7 @@ public static class DataFolder
     public static bool Quiet { get; internal set; }
 
     static readonly object gate = new();
-    static StringComparer PathCase => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+    internal static StringComparer PathCase => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     // Data folder -> its copy's folder, and back, for the Data folders synced in this process
     static readonly Dictionary<string, string> copyOf = new(PathCase);
     static readonly Dictionary<string, string> realOf = new(PathCase);
@@ -83,6 +83,7 @@ public static class DataFolder
             copyOf[real] = r.Folder;
             realOf[r.Folder] = real;
             results.Add(r);
+            KeptFilesCommand.NoteMirror(root);
             var err = DataMirror.Settings.Err ?? Console.Error;
             if (!Quiet) err.WriteLine(r.Summary);
             Log.Write(r.Summary);
@@ -148,7 +149,7 @@ public static class DataFolder
         throw new EditRefusedException($"The copy of {name} in the SFMODCHECK_MIRROR folder is out of date: " +
             (lockHeld ? "another sf-mod-check run is still updating the copies." : "the plugin couldn't be copied again (see the warning above)."),
             lockHeld ? $"Run {command} again when the mod manager has finished and the other sf-mod-check run has ended."
-                : $"Close any program that has {name} open (xEdit, the Creation Kit or the game). Run {command} again when the mod manager has finished.");
+                : $"Close any program that has {name} open (such as the Creation Kit or the game). Run {command} again when the mod manager has finished.");
     }
 
     /// <summary>The Data folder a copy's folder was made from; null for any other folder.</summary>

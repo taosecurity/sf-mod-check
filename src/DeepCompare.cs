@@ -211,7 +211,7 @@ public sealed class DeepCompare
         if (a.GetType() != b.GetType()) return false;
         // byte blobs (unknown data, navmesh geometry): compare bytes, not slice positions in two different files
         if (Overrides.BlobEq(a, b) is bool blobs) return LinksIn(null, null, "", a, b)?.Same ?? (blobs || BlobsAlwaysEqual);
-        // XCLC (cell grid) = X, Y, one byte of land flags, 3 unused bytes (xEdit wbDefinitionsCommon.pas). Mutagen 0.54.4
+        // XCLC (cell grid) = X, Y, one byte of land flags, 3 unused bytes (see NOTICE). Mutagen 0.54.4
         // reads flags + unused as one 4-byte value, and Bethesda leaves junk in the unused bytes (Starfield.esm cell
         // 0151D8: A9CE0000), so compare only the point and the low byte (0.5.0).
         if (a is ICellGridGetter ga && b is ICellGridGetter gb) return Overrides.CellGridEq(ga, gb);

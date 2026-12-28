@@ -28,7 +28,7 @@ public static class SummaryCommand
         "  identical to their master version (ITM), and the fields its overrides change, with the master's value and the\n" +
         "  plugin's; then the cells it touches in each worldspace and in the interiors, and its placed references there\n" +
         "  (new, override, deleted) by the record type of their base. A record whose master index is past the end of\n" +
-        "  the master list counts as new, as xEdit and Mutagen read it, with a WARNING line. A layout the Creation Kit\n" +
+        "  the master list counts as new, as Mutagen reads it, with a WARNING line. A layout the Creation Kit\n" +
         "  never writes and Mutagen can't read (a stored-traversals component with no STRD, interior cells outside a\n" +
         "  block group) is read anyway, with a WARNING line naming the records.\n" +
         "  <plugin or archive>  a plugin (.esm, .esp or .esl) or a mod archive (.zip, .7z or .rar). An archive with several\n" +
@@ -242,7 +242,7 @@ public static class SummaryCommand
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
             cantWhy = $"the plugin and its masters can't be read: {e.GetType().Name}";
-            Console.Error.WriteLine($"can't read the plugin and its masters: {e.Message} Check that this account can read them, close any program that has a plugin open (xEdit, the Creation Kit), and try again.");
+            Console.Error.WriteLine($"can't read the plugin and its masters: {e.Message} Check that this account can read them, close any program that has a plugin open (such as the Creation Kit), and try again.");
             Log.Write($"stopped: reading the load order: {e}");
             return 2;
         }
@@ -323,8 +323,9 @@ public static class SummaryCommand
     /// <summary>The top-level fields an override changes against its master version: DiffFields' field list (bookkeeping
     /// and child records left out, padding ignored), the record flags without the compressed and partial-form bits, and
     /// for a partial form only the fields it provides (an empty field there keeps the earlier value).</summary>
-    /// <param name="script">0.38.0: what ov, a partial quest, changes in its script data (PartialQuest); null for every other record</param>
-    internal static List<string> ChangedFields(IMajorRecordGetter ov, IMajorRecordGetter master, QuestChange? script = null)
+    /// <param name="masters">the master version, or, when that is a partial form, it and the versions under it (Layers)</param>
+    /// <param name="script">0.38.0: what ov changes in its script data when it or a master version is a partial quest (PartialQuest); null for every other record</param>
+    internal static List<string> ChangedFields(IMajorRecordGetter ov, IReadOnlyList<IMajorRecordGetter> masters, QuestChange? script = null)
     {
         var l = new List<string>();
         foreach (var p in DiffFields.Compared(ov.GetType()))
@@ -337,12 +338,55 @@ public static class SummaryCommand
                     continue;
                 }
                 if (!FieldCompare.ProvidesOptional(ov, p, out var vo)) continue;
+                var master = Giver(masters, p);
                 var vm = FieldCompare.Get(p, master);
                 if (!DeepCompare.DiffWithMaster.Eq(HiddenCompare.Field(ov, p.Name, vo), HiddenCompare.Field(master, p.Name, vm), 0)) l.Add(p.Name);
             }
-            catch (Exception e) when (Fatal.Recoverable(e)) { l.Add($"{p.Name} (unreadable)"); }
+            catch (Exception e) when (Fatal.Recoverable(e)) { l.Add(p.Name + DiffFields.Unreadable); }
         }
         return l;
+    }
+
+    /// <summary>Two different values from their first difference on, with up to 40 characters before it: whole list entries where they fit.</summary>
+    internal static (string From, string To) FromDifference(string was, string now)
+    {
+        const int Before = 40;
+        var start = Math.Max(0, was.AsSpan().CommonPrefixLength(now) - Before);
+        if (start > 0 && was.IndexOf("; ", start, Before, StringComparison.Ordinal) is >= 0 and var entry) start = entry + 2;
+        string Text(string v) => Cut((start > 0 ? "..." : "") + v[start..]);
+        return (Text(was), Text(now));
+    }
+
+    static string Cut(string v) => v.Length > ValueWidth ? v[..(ValueWidth - 3)] + "..." : v;
+
+    /// <summary>The version that gives a field its value in the game: a partial form keeps the earlier version's for a field it
+    /// leaves out (rule T2). The newest version when none gives it. One that can't be read counts as giving it: the field is then unreadable.</summary>
+    static IMajorRecordGetter Giver(IReadOnlyList<IMajorRecordGetter> masters, System.Reflection.PropertyInfo p)
+    {
+        return masters.Count == 1 ? masters[0] : masters.FirstOrDefault(Gives) ?? masters[0];
+
+        bool Gives(IMajorRecordGetter m)
+        {
+            try { return FieldCompare.ProvidesOptional(m, p, out _); }
+            catch (Exception e) when (Fatal.Recoverable(e)) { return true; }
+        }
+    }
+
+    /// <summary>0.40.0: a master version, and, when it is a partial form, the versions under it down to the first whole one, the
+    /// newest first. summary compared an override with the partial form alone, so it listed every field that form leaves out
+    /// as changed.</summary>
+    static List<IMajorRecordGetter> Layers(IMajorRecordGetter master, Mutagen.Bethesda.Plugins.Cache.ILinkCache cache)
+    {
+        if (!FieldCompare.IsPartial(master)) return [master];
+        // a cell the way FindItms asks for it, so that Mutagen builds no second index
+        var all = master is ICellGetter ? cache.ResolveAll<ICellGetter>(master.FormKey) : cache.ResolveAll(master.FormKey, master.Registration.GetterType);
+        var layers = new List<IMajorRecordGetter>();
+        foreach (var v in all.Where(v => v.GetType() == master.GetType()))
+        {
+            layers.Add(v);
+            if (!FieldCompare.IsPartial(v)) break;
+        }
+        return layers.Count == 0 ? [master] : layers;
     }
 
     static string? EditorIdOf(IMajorRecordGetter r)
@@ -374,7 +418,7 @@ public static class SummaryCommand
             s.Masters.Add((m, ix.MasterStyles.TryGetValue(m, out var st) ? st : null, where));
         }
         // 0.29.0 (PMTW6 row 19): a record whose master index is past the end of the master list is counted as new, as
-        // xEdit and Mutagen read it (it used to count as an override); the WARNING line says the game's handling is not proven
+        // Mutagen reads it (it used to count as an override); the WARNING line says the game's handling is not proven
         var pastKeys = ix.PastEndRecords.Select(p => p.Key).ToHashSet();
         foreach (var p in ix.PastEndRecords) s.PastEnd.Add((p.Sig, p.FormId, p.EditorId));
         foreach (var (key, rec) in ix.Records)
@@ -412,14 +456,25 @@ public static class SummaryCommand
 
         var closure = MasterClosure(t, lo);
         var cache = lo.Plugins.Where(p => closure.Contains(p.FileName)).Select(p => (IStarfieldModGetter)p.Mod).ToImmutableLinkCache();
-        // 0.38.0: a partial quest's script property values, which count as not used by the game, are listed apart. Worked out before
+        // 0.38.0: a partial quest's script property values, which count as not used by the game, are listed apart; 0.40.0: also
+        // for a whole quest over a master's partial one, whose values the game doesn't use either. Worked out before
         // the compare, which gives up on a quest with a copy that can't be read before it gets here.
         var scripts = new Dictionary<Mutagen.Bethesda.Plugins.FormKey, QuestChange>();
-        foreach (var ov in overrides.OfType<IQuestGetter>().Where(q => FieldCompare.IsPartial(q) && !IsDeleted(q)))
+        foreach (var ov in overrides.OfType<IQuestGetter>().Where(q => !IsDeleted(q)))
         {
             List<Mutagen.Bethesda.Plugins.Cache.IModContext<IQuestGetter>> theirs;
-            try { theirs = cache.ResolveAllSimpleContexts<IQuestGetter>(ov.FormKey).Reverse().ToList(); }
-            catch (Exception e) when (Fatal.Recoverable(e)) { s.Unread.Add(PartialQuest.NotApplied(ov, [t.FileName], e)); continue; }
+            try
+            {
+                // most quests have no partial copy at all, and the resolve below lists every quest of every master
+                if (!FieldCompare.IsPartial(ov) && !PartialQuest.Earlier(lo.Plugins.Where(p => closure.Contains(p.FileName)), t, ov.FormKey).Any(c => FieldCompare.IsPartial(c.Quest))) continue;
+                theirs = cache.ResolveAllSimpleContexts<IQuestGetter>(ov.FormKey).Reverse().ToList();
+            }
+            catch (Exception e) when (Fatal.Recoverable(e))
+            {
+                if (FieldCompare.IsPartial(ov)) s.Unread.Add(PartialQuest.NotApplied(ov, [t.FileName], e));
+                continue;
+            }
+            if (theirs.Count == 0) continue;
             if (PartialQuest.Of([.. theirs.Select(c => (c.ModKey.FileName.String, (IMajorRecordGetter)c.Record)), (t.FileName, ov)], s.Unread.Add) is not { } quest) continue;
             scripts[ov.FormKey] = quest.Meant(theirs.Count, gives => Enumerable.Range(0, theirs.Count).LastOrDefault(gives, -1));
             s.Unused.AddRange(quest.Unused(theirs.Count).Select(u => (ov.FormKey.ToString(), EditorIdOf(ov) ?? EditorIdOf(theirs[^1].Record), u)));
@@ -430,7 +485,8 @@ public static class SummaryCommand
             pairs++;
             if (IsDeleted(ov)) return;   // counted as deleted; its empty fields are not changes
             var script = scripts.GetValueOrDefault(ov.FormKey);
-            var changed = ChangedFields(ov, master, script);
+            var masters = Layers(master, cache);
+            var changed = ChangedFields(ov, masters, script);
             if (changed.Count == 0) return;
             summary.ChangedOverrides++;
             var sig = SigOf(ov);
@@ -440,15 +496,22 @@ public static class SummaryCommand
             {
                 var key = (sig, Misread.NameOf(ov.GetType(), f));
                 if (!summary.Fields.TryGetValue(key, out var list)) summary.Fields[key] = list = new();
-                var name = f.EndsWith(" (unreadable)", StringComparison.Ordinal) ? f[..^" (unreadable)".Length] : f;
+                var name = f.EndsWith(DiffFields.Unreadable, StringComparison.Ordinal) ? f[..^DiffFields.Unreadable.Length] : f;
                 if (script != null && name == PartialQuest.Field)
                 {
                     list.Add(new(fk, eid, Cut(SafeText.OneLine(FieldCompare.Show(script.Before, ValueWidth * 2))), Cut(SafeText.OneLine(FieldCompare.Show(script.After, ValueWidth * 2)))));
                     continue;
                 }
-                var (from, to) = (Value(master, name), Value(ov, name));
-                // a link with the same number that names another record (HiddenCompare): the records, which only the detail names
-                if (from == to && name == f && Links(master, ov, name) is { } links) (from, to) = (Cut(SafeText.OneLine(links.Before)), Cut(SafeText.OneLine(links.After)));
+                var before = Giver(masters, DiffFields.Compared(ov.GetType()).First(x => x.Name == name));
+                var (from, to) = (Value(before, name), Value(ov, name));
+                if (from == to && name == f)
+                {
+                    var (was, now) = (Whole(before, name), Whole(ov, name));
+                    // two long values that start the same: what is there from the first difference on
+                    if (was != now) (from, to) = FromDifference(was, now);
+                    // a link with the same number that names another record (HiddenCompare): the records, which only the detail names
+                    else if (Links(before, ov, name) is { } links) (from, to) = (Cut(SafeText.OneLine(links.Before)), Cut(SafeText.OneLine(links.After)));
+                }
                 list.Add(new(fk, eid, from, to));
             }
         }
@@ -457,12 +520,13 @@ public static class SummaryCommand
         {
             return Cut(SafeText.OneLine(FieldCompare.Show(r, field, ValueWidth * 2)));
         }
+        static string Whole(IMajorRecordGetter r, string field) =>
+            TriageDetail.Show(Misread.Value(null, field, FieldCompare.Get(DiffFields.Compared(r.GetType()).First(x => x.Name == field), r)), whole: true);
         static DetailLine? Links(IMajorRecordGetter master, IMajorRecordGetter ov, string field)
         {
             var p = DiffFields.Compared(ov.GetType()).First(x => x.Name == field);
             return new TriageDetail().Field(p, HiddenCompare.Field(master, field, FieldCompare.Get(p, master)), HiddenCompare.Field(ov, field, FieldCompare.Get(p, ov)), null).Lines.FirstOrDefault();
         }
-        static string Cut(string v) => v.Length > ValueWidth ? v[..(ValueWidth - 3)] + "..." : v;
         // an override that looked like an ITM and isn't: only fields Mutagen doesn't know differ, or they couldn't be compared
         int notRead = 0;
         void StoredChange(ItmFields.Change c)
@@ -529,7 +593,7 @@ public static class SummaryCommand
         foreach (var m in ix.Header.Masters) names.TryAdd(m, m);
         // 0.29.0 code-review rounds 1 and 2: a key past the master list (a record's, a cell group label's or a base's) is
         // the plugin's own here too, as in the counts per type (row 19); its key keeps the stored FormID, so it shows
-        // with the local ID xEdit and Mutagen read from it (RecordIndex.OwnLocal)
+        // with the local ID Mutagen reads from it (RecordIndex.OwnLocal)
         static bool Past(RecKey k) => k.File.StartsWith("(no ", StringComparison.Ordinal);
         bool Mine(RecKey k) => k.Own || Past(k);
         string Show(RecKey k) => k.Own ? $"{k.Local:X6}:{t.FileName}"

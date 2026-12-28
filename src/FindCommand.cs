@@ -152,10 +152,12 @@ public static class FindCommand
         "            =  the value equals (a link: its EditorID, FormKey or console FormID; a number as a number)\n" +
         "            != it doesn't (an empty field counts as not equal)   ~  the value contains the text\n" +
         "            has  the flag is set (Flags has Unique), or a list has the entry (Keywords has MyKeyword)\n" +
+        "                 a flag can be given by its number, as find prints one without a name (Flags has 0x40000000)\n" +
         "            exists  the field isn't empty (no value after it; 0, false and no flag set count as empty)\n" +
         "            The field is a name from find's fields block; a dotted path goes one level down per part\n" +
         "            (Factions.Faction = MyFaction), and a list on the way matches when any entry does. Letter case is\n" +
         "            ignored. Several --where are all required. An unknown field is refused with the type's field list.\n" +
+        "            \"FormKey = 000800:MyMod.esm\" chooses one record by its FormKey; only = and != work with it.\n" +
         "  --editorid-match  keep only records whose EditorID matches this .NET regular expression (letter case ignored);\n" +
         "            without --type it searches every record type. --max limits the list (default 100; 0 lists them all).\n" +
         "            With --full (and no --where, --fields or --tsv) each record prints its whole tree.\n" +
@@ -268,7 +270,7 @@ public static class FindCommand
         catch (Exception e)
         {
             Console.WriteLine(Fatal.ResultLine(e, () => json
-                ? CannotRunJson(version, query, $"{e.GetType().Name}: {SafeText.OneLine(e.Message.Split('\n')[0])}")
+                ? CannotRunJson(version, query, e is JsonTooLargeException ? e.Message : $"{e.GetType().Name}: {SafeText.OneLine(e.Message.Split('\n')[0])}")
                 : $"RESULT: CANNOT CHECK ({e.GetType().Name}: {SafeText.OneLine(e.Message.Split('\n')[0])})"));
             Fatal.AfterResult(() =>
             {
@@ -667,7 +669,7 @@ public static class FindCommand
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
             cantWhy = $"the load order can't be read: {e.GetType().Name}";
-            Console.Error.WriteLine($"can't read the load order: {e.Message} Check that this account can read that file or folder, close any program that has a plugin open (xEdit, the Creation Kit), and try again.");
+            Console.Error.WriteLine($"can't read the load order: {e.Message} Check that this account can read that file or folder, close any program that has a plugin open (such as the Creation Kit), and try again.");
             Log.Write($"stopped: reading the load order: {e}");
             return 2;
         }
@@ -1800,7 +1802,8 @@ public static class FindCommand
             case IEnumerable e: return Count(e);
         }
         var t = v!.GetType();
-        if (t.IsPrimitive || t.IsEnum || v is decimal) return SafeText.OneLine(Convert.ToString(v, CultureInfo.InvariantCulture));
+        if (v is Enum named) return FindWhere.EnumText(named);   // 0.40.0: as FindTree.LeafText
+        if (t.IsPrimitive || v is decimal) return SafeText.OneLine(Convert.ToString(v, CultureInfo.InvariantCulture));
         if (depth >= 2 || t.Namespace?.StartsWith("Mutagen") != true) return SafeText.OneLine(v.ToString());
         var parts = new List<string>();
         foreach (var p in FieldCompare.NestedProperties(t))
@@ -1912,22 +1915,35 @@ public static class FindCommand
         if (m.FieldCut.Values > 0) Console.WriteLine($"    {m.FieldCut.Note}");
     }
 
+    /// <summary>0.40.0: a result that doesn't fit in one JSON text. Seen with --max 0: the versions of a navmesh map (one value of 227 million
+    /// characters), and a list of 837,554 records.</summary>
+    sealed class JsonTooLargeException(Exception inner) : Exception("the result is too large for JSON. Run it again without --json and save the text output, or ask for less with --max or --type", inner);
+
     static string Json(string version, string? q, string? type, string source, int pluginCount, List<Match> matches, string result, string? hint,
                        Action<JsonObject>? extra = null, View? view = null)
     {
-        var root = new JsonObject
+        return Fitting(() =>
         {
-            ["tool"] = "sf-mod-check find",
-            ["version"] = version,
-            ["query"] = q,
-            ["type"] = type,
-            ["loadOrder"] = new JsonObject { ["source"] = source, ["plugins"] = pluginCount },
-            ["matches"] = new JsonArray(matches.Select(m => (JsonNode)MatchJson(m, view)).ToArray()),
-            ["result"] = result,
-        };
-        extra?.Invoke(root);
-        if (hint != null) root["hint"] = hint;
-        return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+            var root = new JsonObject
+            {
+                ["tool"] = "sf-mod-check find",
+                ["version"] = version,
+                ["query"] = q,
+                ["type"] = type,
+                ["loadOrder"] = new JsonObject { ["source"] = source, ["plugins"] = pluginCount },
+                ["matches"] = new JsonArray(matches.Select(m => (JsonNode)MatchJson(m, view)).ToArray()),
+                ["result"] = result,
+            };
+            extra?.Invoke(root);
+            if (hint != null) root["hint"] = hint;
+            return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        });
+    }
+
+    internal static string Fitting(Func<string> json)
+    {
+        try { return json(); }
+        catch (Exception e) when (e is OutOfMemoryException || e is ArgumentException && e.Message.Contains("too large", StringComparison.Ordinal)) { throw new JsonTooLargeException(e); }
     }
 
     /// <summary>0.38.0: a script property value of a partial quest that the game doesn't use, as find and summary give it.</summary>

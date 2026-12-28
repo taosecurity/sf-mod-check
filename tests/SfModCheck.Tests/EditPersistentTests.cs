@@ -164,7 +164,7 @@ public class EditPersistentTests
     public void Outside_it_needs_a_cell_to_go_to()
     {
         using (var game = Outdoors())
-            Refused(game, "stands in the cell at 9, 9 of WRLD M_World [", "Copy the cell into the plugin as an override in xEdit first", Args("", "M_Lost"));
+            Refused(game, "stands in the cell at 9, 9 of WRLD M_World [", "The cell has to be in the plugin as an override first", Args("", "M_Lost"));
         using (var game = Outdoors(top: false))
             Refused(game, "WRLD M_World [", "Set the flag in the Creation Kit, which makes that cell.", Args("M_T1", ""));
     }
@@ -234,7 +234,7 @@ public class EditPersistentTests
     public void A_persistent_cell_with_something_unknown_in_it_isnt_taken_over()
     {
         using var game = Overriding(false, other: true);
-        Refused(game, "World.esm's copy of it has something that can't be taken over", "Copy that cell into the plugin as an override in xEdit first", Args("M_New", ""));
+        Refused(game, "World.esm's copy of it has something that can't be taken over", "it has to be in the plugin as an override first", Args("M_New", ""));
     }
 
     static uint[] Onam(string path) => RawPlugin.Read(path).Header.Subrecords().Where(s => s.Sig == "ONAM").SelectMany(s => Enumerable.Range(0, s.Data.Length / 4).Select(i => BitConverter.ToUInt32(s.Data, i * 4))).ToArray();
@@ -305,7 +305,7 @@ public class EditPersistentTests
         Flag("M_T1", 0x20);
         Flag("M_T2", 0x400);
         Refused(game, "is marked deleted", "`sf-mod-check clean`", Args("M_T1", ""));
-        Refused(game, "doesn't stand in its cell's group of persistent references, although its flag says so", "Save the plugin in the Creation Kit or xEdit", Args("", "M_T2"));
+        Refused(game, "doesn't stand in its cell's group of persistent references, although its flag says so", "sf-mod-check can't move it to the right group yet.", Args("", "M_T2"));
     }
 
     /// <summary>What links to a reference that is temporary now is named, but not where the official plugins link to temporary ones too.</summary>

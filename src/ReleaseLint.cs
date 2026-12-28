@@ -18,6 +18,9 @@ namespace SfModCheck;
 
 public static class ReleaseLint
 {
+    /// <summary>The caches' folder for the vanilla sources.</summary>
+    internal static string SourcesDir => Path.Combine(LearnedCache.Root, "vanilla-psc");
+
     const string Rule = "papyrus-lint";
 
     // papyrus.exe is pinned to the build we tested (papyrus-tools v0.16.3, commit 9636a64), because this step reads its
@@ -287,7 +290,7 @@ public static class ReleaseLint
     public static string VanillaSources(string ckZip)
     {
         var fi = new FileInfo(ckZip);
-        var cacheDir = Path.Combine(LearnedCache.Root, "vanilla-psc");
+        var cacheDir = SourcesDir;
         var dest = Path.Combine(cacheDir, $"{fi.Length}-{new DateTimeOffset(fi.LastWriteTimeUtc).ToUnixTimeSeconds()}");
         if (File.Exists(Path.Combine(dest, "Quest.psc")))
         {

@@ -269,13 +269,13 @@ public class BulkEditTests
             b.Mod.GameSettings.Add(new GameSettingBool(b.Mod.GetNextFormKey(), StarfieldRelease.Starfield) { EditorID = "bTestD", Data = true });
         });
         byte[] Data(string name) => Record(New(game), name).Subrecords().Single(s => s.Sig == "DATA").Data;
-        foreach (var (name, value, bytes) in new[] { ("fTestA", "2.5", BitConverter.GetBytes(2.5f)), ("iTestB", "9", BitConverter.GetBytes(9)), ("sTestC", "New text", "New text\0"u8.ToArray()) })
+        foreach (var (name, value, bytes) in new[] { ("fTestA", "2.5", BitConverter.GetBytes(2.5f)), ("iTestB", "9", BitConverter.GetBytes(9)), ("sTestC", "New text", "New text\0"u8.ToArray()), ("bTestD", "false", new byte[4]) })
         {
             Ok(game, "--type", "GMST", "--where", "EditorID = " + name, "--set", "Data=" + value);
             Assert.Equal(bytes, Data(name));
             File.Delete(New(game));
         }
-        No(game, "GMST bTestD [00080A:Mod.esm]'s Data is a true/false value, which --set can't change.", "--type", "GMST", "--where", "EditorID = bTestD", "--set", "Data=0");
+        No(game, "GMST's Data is true or false, and \"0\" is neither.", "--type", "GMST", "--where", "EditorID = bTestD", "--set", "Data=0");
     }
 
     /// <summary>A record that Mutagen can't read any more with a changed byte doesn't stop the search for the right place: the script data before the value has a 0 in most of its bytes.</summary>

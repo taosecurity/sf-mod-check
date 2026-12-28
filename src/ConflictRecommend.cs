@@ -1,6 +1,6 @@
 // Moved from an older private tool (Recommend.cs) into sfmodcheck on 2026-11-16.
 // Recommendations: what to do about a conflict, when something should be done.
-// Prompt: text to paste into an AI coding assistant (or follow by hand in xEdit) to build the fix, when the fix is
+// Prompt: text to paste into an AI coding assistant (or follow by hand) to build the fix, when the fix is
 // clear (a forwarding patch).
 
 namespace SfModCheck.Conflict;
@@ -99,24 +99,24 @@ public static class Recommend
         if (fwd.Count > 0 && !moved)
         {
             var (only, others) = (fwd.Where(x => x.l.OnlyPatch).ToList(), fwd.Where(x => !x.l.OnlyPatch).ToList());   // 0.38.0
-            var can = $"{PatchCan} the {fwd.Count} forwardable field{S(fwd.Count)} ({Fields(fwd)}) without changing anything else in {winner}. Build it with sf-mod-check patch";
+            var can = $"{PatchCan} the {fwd.Count} forwardable field{S(fwd.Count)} ({Fields(fwd)}) without changing anything else in {winner}. Build it with sf-mod-check patch (not yet for scenes or dialogue branches; the navmesh info map is never patched)";
             Add(g.First().LoserOfficial ? 1 : 2,
-                only.Count == 0 ? $"{can} (no AI or xEdit needed), in xEdit by copying those values forward, or give the prompt below to an AI coding assistant."
+                only.Count == 0 ? $"{can}, with no AI needed, or give the prompt below to an AI coding assistant."
                     : $"{can}. {NotByHand(only)}" + (others.Count > 0 ? " The prompt below, for an AI coding assistant, is for the other records only." : ""),
                 others.Count > 0 ? PatchPrompt(others, PatchName(winner, loser), only) : null);
         }
         if (choice.Count > 0)
             Add(3, $"For the {choice.Count} field{S(choice.Count)} both plugins changed ({Fields(choice)}), decide which version you want{Example(choice)}. " +
-                   $"Keeping {winner}'s version needs no action; keeping {loser}'s or a mix needs a patch. Once you have decided, build a patch that keeps your choice (in xEdit, or with an AI coding assistant)." +
+                   $"Keeping {winner}'s version needs no action; keeping {loser}'s or a mix needs a patch. Once you have decided, `sf-mod-check patch --pick <FormKey>:<Field>=<plugin>` builds a patch that keeps your choice (not yet for scenes or dialogue branches; the navmesh info map is never patched), or use an AI coding assistant." +
                    (choice.Where(x => x.l.OnlyPatch).ToList() is { Count: > 0 } quests   // 0.38.0
-                       ? $" Don't copy the script property values of {Quests(quests)} by hand in xEdit or with an AI coding assistant: those in a partial copy count as not used by the game, and sf-mod-check patch builds such a quest correctly." : ""));
+                       ? $" Don't copy the script property values of {Quests(quests)} by hand or with an AI coding assistant: those in a partial copy count as not used by the game, and sf-mod-check patch builds such a quest correctly." : ""));
         return recs;
     }
 
     const string PatchCan = "A small local patch can restore";
 
     static string NotByHand(List<(LostChange l, LostField f)> only) =>
-        $"Don't copy {Quests(only)} by hand in xEdit or with an AI coding assistant: a partial copy of it sets script property values that count as not used by the game, and a plugin's whole script data can undo another plugin's change.";
+        $"Don't copy {Quests(only)} by hand or with an AI coding assistant: a partial copy of it sets script property values that count as not used by the game, and a plugin's whole script data can undo another plugin's change.";
 
     // One patch for every pair that got a patch recommendation, when there is more than one.
     public static Recommendation? Combined(IEnumerable<IGrouping<(string Winner, string Loser), LostChange>> groups, LoadOrderSetup lo, Analysis a)
@@ -199,7 +199,7 @@ public static class Recommend
             sb.AppendLine($"- Install the patch in Vortex, enable it, put it last in the load order, {(Vortex.ModlistFile == null ? "deploy, " : "")}export the load order again, and run {Vortex.RerunCommand(Mo2Options)}. These entries should be gone and no new ones should appear.");
         else
             sb.AppendLine($"- Add {(theirs.Count > 0 ? string.Join(", ", theirs) + " and then " : "")}the patch to the end of a copy of my load order ({PluginsTxt}) and run sf-mod-check conflict again with that copy. These entries should be gone and no new ones should appear.");
-        sb.AppendLine("- Run sf-mod-check check on the patch, and open it in xEdit, to look for errors.");
+        sb.AppendLine("- Run sf-mod-check check on the patch to look for errors.");
         sb.AppendLine("- Install it with my mod manager and try the affected places in game.");
         return sb.ToString().TrimEnd();
     }

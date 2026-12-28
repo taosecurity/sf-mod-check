@@ -82,7 +82,7 @@ public class PastMasterList0290Tests
         Assert.Contains("    KYWD: 2 new, 1 override, 1 ITM", lines);
         Assert.Contains(lines, l => l.StartsWith("  WARNING: 1 record has a FormID whose master index is past the end of the plugin's master list")
                                     && l.Contains($"KYWD {s.Stored:X8}") && l.Contains("counts it as a new record of this plugin")
-                                    && l.Contains("HITME") && l.Contains("not proven")
+                                    && l.Contains("counts it as a new record of this plugin, as Mutagen reads it; how the game reads it is not proven")
                                     // 0.35.0 (fix 12): says the full masters are counted apart from the light one
                                     && l.Contains("Starfield numbers full, medium and light masters separately: a full FormID's index counts only the full masters"));
         Assert.DoesNotContain("no master version", all);

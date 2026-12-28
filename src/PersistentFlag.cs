@@ -104,7 +104,7 @@ sealed class PersistentFlag
         bool persistent = (rec.Flags & Flag) != 0;
         if (persistent == on) throw new EditRefusedException($"{shown} is {(on ? "persistent" : "temporary")} already.", "Leave it out.");
         if (places.Records[rec.Offset] is var at && (at.Cell == null || at.GroupType != (persistent ? PersistentGroup : TemporaryGroup)))
-            throw new EditRefusedException($"{shown} doesn't stand in its cell's group of {(persistent ? "persistent" : "temporary")} references, although its flag says so.", "Save the plugin in the Creation Kit or xEdit, which puts it in the right group.");
+            throw new EditRefusedException($"{shown} doesn't stand in its cell's group of {(persistent ? "persistent" : "temporary")} references, although its flag says so.", "sf-mod-check can't move it to the right group yet.");
     }
 
     /// <summary>A reference that is persistent in a master can't be made temporary: no installed plugin does that, and the masters' records may count on it.</summary>
@@ -127,13 +127,13 @@ sealed class PersistentFlag
     {
         var shown = Shown(rec.Sig, rec.FormId);
         if (Subrecords.Parse(PluginEdit.Body(input, rec), out _).Find(f => f.Type == "DATA").Data is not { Length: >= 24 } at)
-            throw new EditRefusedException($"{shown} has no position, so it can't be told which cell it goes to.", "Look at the reference in the Creation Kit or xEdit.");
+            throw new EditRefusedException($"{shown} has no position, so it can't be told which cell it goes to.", "Look at the reference in the Creation Kit.");
         var (x, y) = ((int)MathF.Floor(BitConverter.ToSingle(at, 0) / GridSize), (int)MathF.Floor(BitConverter.ToSingle(at, 4) / GridSize));
         foreach (var r in records.Where(r => r.Sig == "CELL" && places.Records[r.Offset] is { GroupType: 5 } p && p.World == world))
             if (Subrecords.Parse(PluginEdit.Body(input, r), out _).Find(f => f.Type == "XCLC").Data is { Length: >= 8 } grid && BitConverter.ToInt32(grid, 0) == x && BitConverter.ToInt32(grid, 4) == y)
                 return r.FormId;
         throw new EditRefusedException($"{shown} stands in the cell at {x}, {y} of {Shown("WRLD", world)}, and {Self} doesn't have that cell, so there is no place for it as a temporary reference.",
-            "Copy the cell into the plugin as an override in xEdit first, or clear the flag in the Creation Kit.");
+            "The cell has to be in the plugin as an override first: `sf-mod-check copy` brings a master's record into a plugin with --into.");
     }
 
     /// <summary>The world's persistent cell. When the plugin doesn't have it, the last master that does gives a copy.</summary>
@@ -165,7 +165,7 @@ sealed class PersistentFlag
         var links = fields.Where(x => x.Type == Lighting && x.Data.Length == 4 && LinkPlaces.U32(x.Data, 0) != 0).ToList();
         if (body.Length == 0 || fields.Any(x => !OfWorldCell.Contains(x.Type)) || recode.Recode(r.FormId) is not { } number || links.Any(l => recode.Recode(LinkPlaces.U32(l.Data, 0)) == null))
             throw new EditRefusedException($"{Self} needs the persistent cell of {Shown("WRLD", world)} for this, and {SafeText.OneLine(master)}'s copy of it has something that can't be taken over as it is.",
-                "Copy that cell into the plugin as an override in xEdit first, or set the flag in the Creation Kit.");
+                "sf-mod-check can't make that cell for you yet: it has to be in the plugin as an override first.");
         for (int i = 0; i < fields.Count; i++)
             if (links.Contains(fields[i])) fields[i] = (Lighting, BitConverter.GetBytes(recode.Recode(LinkPlaces.U32(fields[i].Data, 0))!.Value));
         var stored = PluginEdit.PackFields(fields);

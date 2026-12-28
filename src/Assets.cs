@@ -792,16 +792,53 @@ public static class Assets
         analysis.Dx10Archives = index.Dx10.Count;
     }
 
-    /// <summary>The archive-limit warnings (0.6.0 part 2): one per registry over the game's 256 slots, else none.</summary>
+    /// <summary>conflict (0.40.0): when a count is over the game's 256 slots, asks whether BA2 Limit Fix handles it.</summary>
+    public static void FindLimitFix(IEnumerable<string> modDirs, string dataDir, Conflict.Analysis a)
+    {
+        if (a.ArchivesCounted && Math.Max(a.GnrlArchives, a.Dx10Archives) > AssetIndex.ArchiveSlots) a.LimitFix = Ba2LimitFix.Detect(modDirs, dataDir);
+    }
+
+    /// <summary>For a load order over the game's slots that BA2 Limit Fix handles (its log shows it): the note, else null.</summary>
+    public static string? ArchiveLimitNote(Conflict.Analysis a)
+    {
+        if (a.LimitFix is not { State: Ba2LimitFix.Status.Confirmed } fix) return null;
+        var over = new List<string>();
+        if (a.GnrlArchives > AssetIndex.ArchiveSlots) over.Add($"{a.GnrlArchives} general (GNRL)");
+        if (a.Dx10Archives > AssetIndex.ArchiveSlots) over.Add($"{a.Dx10Archives} texture (DX10)");
+        if (over.Count == 0) return null;
+        var seen = fix.InGame is { } t
+            ? $"on its last start the game registered GNRL={t.Gnrl} ({t.GnrlOverflow} overflow), DX10={t.Dx10} ({t.Dx10Overflow} overflow)"
+            : "its log has no archive totals";
+        return $"{string.Join(" and ", over)} archives load, over the game's {AssetIndex.ArchiveSlots} slots, and BA2 Limit Fix raises that limit: " +
+               $"its log ({SafeText.OneLine(fix.LogPath!)}) shows it working on Starfield {fix.GameVersion}; {seen}. " +
+               $"Counted here: general {a.GnrlArchives}, texture {a.Dx10Archives}";
+    }
+
+    /// <summary>The archive-limit warnings (0.6.0 part 2): one per registry over the game's 256 slots, else none.
+    /// With BA2 Limit Fix confirmed (0.40.0), only over its own limit.</summary>
     public static List<string> ArchiveLimitWarnings(Conflict.Analysis a)
     {
         var list = new List<string>();
         if (!a.ArchivesCounted) return list;
+        var confirmed = a.LimitFix?.State == Ba2LimitFix.Status.Confirmed;
         void One(int n, string kind, string what)
         {
-            if (n > AssetIndex.ArchiveSlots)
-                list.Add($"{n} {kind} archives load, over the game's {AssetIndex.ArchiveSlots} slots for them by {n - AssetIndex.ArchiveSlots}: {what}. " +
-                         "Remove or merge mods that bring archives, or use a BA2 limit fix");
+            if (confirmed)
+            {
+                if (n > Ba2LimitFix.Slots)
+                    list.Add($"{n} {kind} archives load, over BA2 Limit Fix's {Ba2LimitFix.Slots} slots for them by {n - Ba2LimitFix.Slots}. " +
+                             "Remove or merge mods that bring archives");
+                return;
+            }
+            if (n <= AssetIndex.ArchiveSlots) return;
+            var action = a.LimitFix?.State switch
+            {
+                Ba2LimitFix.Status.Unconfirmed => $"BA2 Limit Fix is installed, not yet confirmed ({a.LimitFix.Why}): start the game once through SFSE, then run this again",
+                Ba2LimitFix.Status.Failed => $"BA2 Limit Fix is installed, but it did not load ({a.LimitFix.Why}): update it, or remove or merge mods that bring archives",
+                Ba2LimitFix.Status.OtherVersion => $"BA2 Limit Fix is installed, but {a.LimitFix.Why}: look for a BA2 Limit Fix update that supports Starfield {a.LimitFix.GameVersion}, or remove or merge mods that bring archives",
+                _ => "Remove or merge mods that bring archives, or use a BA2 limit fix",
+            };
+            list.Add($"{n} {kind} archives load, over the game's {AssetIndex.ArchiveSlots} slots for them by {n - AssetIndex.ArchiveSlots}: {what}. {action}");
         }
         One(a.GnrlArchives, "general (GNRL)", "the extra ones write past the game's archive table (memory damage, crashes)");
         One(a.Dx10Archives, "texture (DX10)", "the extra ones wrap around to slot 0 (wrong textures or crashes)");

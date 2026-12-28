@@ -105,16 +105,22 @@ public static class EditCommand
         "                 without it, one that has records of its own is refused\n" +
         "  --set          give a field one value in every chosen record: \"Weight=2.5\", \"Name=New name\", \"Race=MyMod_Race\". Fields have\n" +
         "                 the names that --where uses, with a dot for a part of one (an NPC's Weight.Thin). It changes\n" +
-        "                 numbers, texts and links to one record. Flags, named values, file paths and what is in a list are refused,\n" +
-        "                 and so is a field that a chosen record doesn't store. A localized plugin's translated texts can be set\n" +
-        "                 only with --as-overrides.\n" +
+        "                 numbers, texts, links to one record, named values (\"SoundLevel=Loud\"), \"true\" or \"false\", file paths\n" +
+        "                 (\"Model.File=MyMod\\Cup.nif\", stored as given; the file isn't looked for) and a whole set of flags (\"Flags=0x30\").\n" +
+        "                 A named value or a flag can be given as its number. Its name is taken only when it is proven for Starfield;\n" +
+        "                 the refusal of another name gives the number. What is in a list is refused, and so are the record's header\n" +
+        "                 flags (MajorRecordFlagsRaw) and a field that a chosen record doesn't store. A localized plugin's translated\n" +
+        "                 texts can be set only with --as-overrides.\n" +
         "  --add-to       add a record to the end of a list in every chosen record: \"Keywords=MyMod_Keyword\". The lists are Keywords,\n" +
         "                 AttachParentSlots, ForcedLocations, AdditionalRaces (ARMA), Items (FLST and OTFT), and an NPC's HeadParts,\n" +
         "                 ActorEffect and Packages; a race has ActorEffect too. A record that has the entry already isn't changed.\n" +
-        "  --remove-from  take a record out of such a list. In a form list, the entry's conditions go with it.\n" +
+        "                 It also sets one flag and leaves the others as they are: \"Flags=Essential\", or its number, \"Flags=0x2\".\n" +
+        "  --remove-from  take a record out of such a list. In a form list, the entry's conditions go with it. Or take out\n" +
+        "                 one flag: \"Flags=Essential\".\n" +
         "  --type         the type of the records these three change, for example MISC. Only records that the plugin itself holds are\n" +
         "                 changed, new ones and overrides. Cells, worldspaces, placed objects and dialogue can't be chosen.\n" +
         "  --where        change only the records that match this filter, for example \"Weight = 0\". It works as in `find`.\n" +
+        "                 \"FormKey = 000800:MyMod.esm\" and \"EditorID = MyMod_Cup\" choose one record.\n" +
         "                 Repeat it to narrow the records down.\n" +
         "  --as-overrides write only the records that change, as overrides in a new plugin with this one as a master, the way `copy`\n" +
         "                 does. The new plugin gets the masters it needs. From a localized plugin, such as Starfield.esm, it holds the\n" +
@@ -203,13 +209,13 @@ public static class EditCommand
                 { What = "a record to remove (EditorID, FormKey or console FormID)", Example = "MyMod_OldSword", Repeatable = true, Excludes = ["--drop-master", MasterList.Add, MasterList.Sort, FormIdChange.Compact, FormIdChange.Renumber, LinkRedirect.Option, FormListFix.Option, NameRestore.Option, PersistentFlag.Option, TextImport.Option, .. BulkEdit.Options] },
             new(RecordRemoval.WithChildren, "Also remove everything that belongs to a removed cell, worldspace, quest or topic: its placed objects and navmeshes, its cells, its topics, lines, scenes and branches.", Accepts.Switch)
                 { Needs = [RecordRemoval.Option] },
-            new(BulkEdit.Set, "Give this field this value in every chosen record: a number, a text, or a link to a record. Fields have the names that --where uses. " +
+            new(BulkEdit.Set, "Give this field this value in every chosen record: a number, a text, a link to a record, a named value, true or false, a file's path or a whole set of flags. Fields have the names that --where uses. " +
                 "It is refused when a chosen record doesn't store the field, or when it can't be shown where. --type and --where choose the records.", Accepts.Text)
                 { What = "<field>=<value>", Example = "\"Weight=2.5\"", ValueName = "field=value", Repeatable = true, Needs = [BulkEdit.Type], Excludes = BulkEdit.NotWith },
-            new(BulkEdit.AddTo, "Add this record to the end of a list in every chosen record, such as Keywords, a form list's Items or an armor addon's AdditionalRaces. A record that has the entry already stays as it is.", Accepts.Text)
-                { What = "<list>=<record>", Example = "\"Keywords=MyMod_Keyword\"", ValueName = "list=record", Repeatable = true, Needs = [BulkEdit.Type], Excludes = BulkEdit.NotWith },
-            new(BulkEdit.RemoveFrom, "Take this record out of a list in every chosen record. A form list's conditions for the entry go with it. A record that doesn't have the entry stays as it is.", Accepts.Text)
-                { What = "<list>=<record>", Example = "\"Keywords=MyMod_Keyword\"", ValueName = "list=record", Repeatable = true, Needs = [BulkEdit.Type], Excludes = BulkEdit.NotWith },
+            new(BulkEdit.AddTo, "Add this record to the end of a list in every chosen record, such as Keywords, a form list's Items or an armor addon's AdditionalRaces. Or set one flag of a set, by its name or number. A record that has the entry or the flag already stays as it is.", Accepts.Text)
+                { What = "<list>=<record> or <field>=<flag>", Example = "\"Keywords=MyMod_Keyword\"", ValueName = "list=record", Repeatable = true, Needs = [BulkEdit.Type], Excludes = BulkEdit.NotWith },
+            new(BulkEdit.RemoveFrom, "Take this record out of a list in every chosen record. A form list's conditions for the entry go with it. Or take out one flag of a set. A record that doesn't have the entry or the flag stays as it is.", Accepts.Text)
+                { What = "<list>=<record> or <field>=<flag>", Example = "\"Keywords=MyMod_Keyword\"", ValueName = "list=record", Repeatable = true, Needs = [BulkEdit.Type], Excludes = BulkEdit.NotWith },
             new(BulkEdit.Type, "The type of the records that --set, --add-to and --remove-from change. Only the ones the plugin itself holds are changed, new records and overrides.", Accepts.RecordType)
                 { What = "a four-letter record type", Example = "MISC" },
             new(BulkEdit.Where, "Change only the records that match this filter, as find --where does. Give it again for more filters; a record must match them all.", Accepts.Text)

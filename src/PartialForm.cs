@@ -17,7 +17,7 @@ sealed class PartialInDoubt(string why) : Exception(why);
 
 static class PartialForm
 {
-    /// <summary>The record types that xEdit's definitions give the flag "Partial Form" to, and the only ones that partial forms in real plugins
+    /// <summary>The record types that public definitions give the flag "Partial Form" to, and the only ones that partial forms in real plugins
     /// are of (NOTES.md, 0.38.1, module M20). spec-check compares no partial form of another type, so nothing below is asked about one.</summary>
     public static bool IsKnown(IMajorRecordGetter r) => r is ICellGetter or IDialogTopicGetter or ILocationGetter or IQuestGetter or IWorldspaceGetter;
 
@@ -43,14 +43,14 @@ static class PartialForm
     static void Refuse((PluginInfo Plugin, IMajorRecordGetter Rec) copy, PropertyInfo p)
     {
         if (SharedBy(copy.Rec, p) is { } sub)
-            throw new PartialInDoubt($"the library that reads plugins has more than one field stored under the name {sub} in this record type, and it can't be trusted to tell which one the partial form in {copy.Plugin.FileName} sets: look at the record in xEdit");
+            throw new PartialInDoubt($"the library that reads plugins has more than one field stored under the name {sub} in this record type, and it can't be trusted to tell which one the partial form in {copy.Plugin.FileName} sets: look at the record in the Creation Kit");
     }
 
     /// <summary>Refuses a field that the copy sets and Mutagen doesn't give.</summary>
     static void RefuseUnread((PluginInfo Plugin, IMajorRecordGetter Rec) copy, PropertyInfo p)
     {
         if (FieldCompare.IsPartial(copy.Rec) && PlaceOf(copy.Rec, p)?.Needs is { } needs && Signatures(copy.Rec)?.Contains(needs) != true)
-            throw new PartialInDoubt($"{copy.Plugin.FileName} has a partial form of this record that sets this field, but the library that reads plugins gives the field only when the form has {needs} too, and it has none: look at the record in xEdit");
+            throw new PartialInDoubt($"{copy.Plugin.FileName} has a partial form of this record that sets this field, but the library that reads plugins gives the field only when the form has {needs} too, and it has none: look at the record in the Creation Kit");
     }
 
     static Place? PlaceOf(IMajorRecordGetter r, PropertyInfo p) => ByField.GetValueOrDefault((r.Registration.ClassType.Name, p.Name));
@@ -197,7 +197,7 @@ static class PartialForm
             RefuseUnread(copies[i], own);
             var v = Read(copies[i], own);
             if (unsure != null && !FieldCompare.IsEmpty(v)) throw new PartialInDoubt($"{unsure} has a partial form of this record, " + (count == null ? "and its file doesn't show whether it sets this field to nothing or leaves it out"
-                : $"which has the list's count ({count}) and none of its entries. The library that reads plugins doesn't read the count, so it isn't known whether the form empties the list") + ": look at the record in xEdit");
+                : $"which has the list's count ({count}) and none of its entries. The library that reads plugins doesn't read the count, so it isn't known whether the form empties the list") + ": look at the record in the Creation Kit");
             return (Misread.Own(copies[i].Rec, p.Name, v), i);
         }
         return (In(copies[^1].Rec, p) is { } last ? Misread.Own(copies[^1].Rec, p.Name, Read(copies[^1], last)) : null, copies.Count - 1);

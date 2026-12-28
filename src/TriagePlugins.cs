@@ -357,7 +357,7 @@ public static class TriagePlugins
                        "a quest or another mod that still uses a deleted record can crash the game" +
                        // the tip fits placed references only (a test mod deletes navmeshes alone; C5 acceptance)
                        (g.Any(d => d.Sig is "REFR" or "ACHR" or "PGRE" or "PMIS" or "PHZD" or "PARW" or "PBAR" or "PBEA" or "PCON" or "PFLA")
-                           ? " (xEdit's Undelete and Disable is the usual way to remove placed references)" : "");
+                           ? " (`sf-mod-check clean` undeletes and disables the placed references in a new copy)" : "");
             if (IsOfficial(g.Key)) look(p.Rel, text); else note(p.Rel, text);
         }
         if (p.DeletedOwn > 0) note(p.Rel, $"{p.DeletedOwn:N0} of its own new records are marked deleted (the game leaves them out)");

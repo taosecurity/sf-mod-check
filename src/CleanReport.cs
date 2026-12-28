@@ -196,8 +196,8 @@ public sealed class CleanReport
             "Three proofs check the new copy against the original (diff, gap, and check).",
             "The copy is written to the output folder only when all three proofs pass.",
         ]),
-        new ReportPara("The safe fixes are the ones Quick Auto Clean makes in xEdit (the tool modders use to check and clean plugins), and they run every time: ITMs are removed, deleted references are undeleted and disabled, and the header's counts are set right. Unused masters are dropped too, which Quick Auto Clean doesn't do: in xEdit that is the separate Clean Masters command. None of them changes the mod's own content. What you see in game changes only where the plugin was undoing another mod's change, as \"What cleaning gives back\" lists."),
-        new ReportPara("Three more fixes go beyond xEdit, and they run only when you ask for them: --restore-deleted brings back records the mod deleted that aren't placed references, --restore-navmesh brings back deleted navmeshes, and --remove-noise removes placed references nudged by less than 0.001. The report recommends each one only when it is safe for the plugin."),
+        new ReportPara("The safe fixes run every time: ITMs are removed, deleted references are undeleted and disabled, and the header's counts are set right. Unused masters are dropped too. None of them changes the mod's own content. What you see in game changes only where the plugin was undoing another mod's change, as \"What cleaning gives back\" lists."),
+        new ReportPara("Three more fixes run only when you ask for them: --restore-deleted brings back records the mod deleted that aren't placed references, --restore-navmesh brings back deleted navmeshes, and --remove-noise removes placed references nudged by less than 0.001. The report recommends each one only when it is safe for the plugin."),
     ]) { Hue = 265, Panel = true };
 
     ReportSection PluginSection(CleanCommand.PluginRun r, int n)
@@ -289,11 +289,11 @@ public sealed class CleanReport
             var done = u.Undeleted.Count == 0
                 ? "none needed it."
                 : $"{N(u.Undeleted.Count, "reference was", "references were")} undeleted and marked Initially Disabled ({Types(u.Undeleted, x => x.Sig)}), each rebuilt from its master's version." +
-                  (persistent > 0 ? $" {N(persistent, "of them is persistent and keeps", "of them are persistent and keep")} its position; the others were moved far below the world, as xEdit does." : " They were also moved far below the world, as xEdit does.") +
+                  (persistent > 0 ? $" {N(persistent, "of them is persistent and keeps", "of them are persistent and keep")} its position; the others were moved far below the world." : " They were also moved far below the world.") +
                   Examples(u.Undeleted.Select(x => (x.FormKey, x.EditorId)), u.Undeleted.Count);
             var extra = new List<string>();
             if (u.OnamAdded.Count > 0) extra.Add($"{N(u.OnamAdded.Count, "entry was", "entries were")} added to the header's ONAM list, so the game applies the change to those temporary references.");
-            if (u.BaseDiffers.Count > 0) extra.Add($"{N(u.BaseDiffers.Count, "deleted copy named", "deleted copies named")} another base object than the master's version, and the master's was used, as xEdit does. For example: {C(u.BaseDiffers[0])}.");
+            if (u.BaseDiffers.Count > 0) extra.Add($"{N(u.BaseDiffers.Count, "deleted copy named", "deleted copies named")} another base object than the master's version, and the master's was used. For example: {C(u.BaseDiffers[0])}.");
             yield return Fix("Deleted placed references",
                 "a placed reference is an object put in the world, such as a rock, a light, a door, or a character. Some mods delete one outright instead of disabling it.",
                 "when a quest, a script, or another mod still points at a deleted reference, the game can crash. A reference that is undeleted and disabled is just as hidden, without that risk.",
@@ -345,7 +345,13 @@ public sealed class CleanReport
         var udr = UdrLeft(r);
         if (udr.Count > 0)
         {
-            b.Add(new ReportPara($"{N(udr.Count, "deleted reference or navmesh was", "deleted references and navmeshes were")} left deleted ({Types(udr, x => x.Sig)}). They stay exactly as the mod has them, which is how the mod has always worked in your game, so you don't need to do anything. The mod's author can undelete them in xEdit or the Creation Kit."));
+            // the option is named only where the recommendation below is for it
+            var nav = udr.Any(x => x.Sig == "NAVM") ? r.Recommended.FirstOrDefault(x => x.Option == "--restore-navmesh") : null;
+            var next = nav == null ? "sf-mod-check can't undelete them yet"
+                : (nav.Recommended ? "The mod's author can bring back a navmesh that a master has with --restore-navmesh (see the opt-in fixes below)"
+                                   : "Whether to bring a navmesh back is covered by the opt-in fixes below")
+                  + (udr.Any(x => x.Sig != "NAVM") ? "; sf-mod-check can't undelete the others yet" : "");
+            b.Add(new ReportPara($"{N(udr.Count, "deleted reference or navmesh was", "deleted references and navmeshes were")} left deleted ({Types(udr, x => x.Sig)}). They stay exactly as the mod has them, which is how the mod has always worked in your game, so you don't need to do anything. {next}, and the list below says why each was left."));
             b.Add(Grouped(udr));
         }
         if (r.Restore is { Skipped.Count: > 0 } rs)
@@ -400,7 +406,7 @@ public sealed class CleanReport
         var name = SafeText.OneLine(r.Name);
         return $"I ran {C(name)} through sf-mod-check (https://github.com/taosecurity/sf-mod-check), a free tool that checks plugins and never changes the original. It found: {found}." +
                (ex.Count > 0 ? $" For example: {Join(ex)}." : "") +
-               $" You can see the same list by running: {C($"sf-mod-check clean {name}{opts} --preview")}. I haven't uploaded anything. Cleaning these in xEdit or the Creation Kit would fix them for everyone.";
+               $" You can see the same list by running: {C($"sf-mod-check clean {name}{opts} --preview")}. I haven't uploaded anything. Cleaning these with sf-mod-check clean and uploading the cleaned plugin would fix them for everyone.";
     }
 
     static string Sentence(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..] + (s.EndsWith('.') ? "" : ".");

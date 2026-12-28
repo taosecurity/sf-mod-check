@@ -71,6 +71,54 @@ public class TextCommandTests
     static List<string> Listing(string stdout) =>
         Lines(stdout).SkipWhile(l => !l.StartsWith("Mod.esm (", StringComparison.Ordinal)).TakeWhile(l => !l.StartsWith("RESULT:", StringComparison.Ordinal)).ToList();
 
+    /// <summary>0.40.0, seen on real mods: an official add-on holds a location as a partial form without its name, and the mod's whole
+    /// override has the name the game shows. Only the location it renames is listed. Nor is a name listed as cleared that the mod's own
+    /// partial form leaves out.</summary>
+    [Fact]
+    public void A_name_that_a_masters_partial_location_leaves_out_is_the_earlier_ones()
+    {
+        using var s = new Set(baseMore: b =>
+        {
+            b.Locations.AddNew("S_Mile").Name = "Red Mile";
+            b.Locations.AddNew("S_Clinic").Name = "Clinic";
+        });
+        Location Over(StarfieldMod mod, IStarfieldModGetter from, string edid) => mod.Locations.GetOrAddAsOverride(from.Locations.First(l => l.EditorID == edid));
+        void Partial(string name, string master, params string[] edids)
+        {
+            using var g = new GameData(s.Data, [s.ModDir]);
+            var from = g.Open("Starfield.esm");
+            var m = Plugin.New(name, PluginStyle.Full, "test", "made-up add-on");
+            m.Keywords.AddNew("P_Key");
+            foreach (var edid in edids)
+            {
+                var l = Over(m, master == "Starfield.esm" ? from : g.Open(master), edid);
+                l.Name = null;
+                l.MajorRecordFlagsRaw |= 0x4000;
+            }
+            PluginWriter.Write(m, s.ModDir, g, NoGap);
+        }
+        Partial("Addon.esm", "Starfield.esm", "S_Mile", "S_Clinic");
+        using (var g = new GameData(s.Data, [s.ModDir]))
+        {
+            var (sf, addon) = (g.Open("Starfield.esm"), g.Open("Addon.esm"));
+            var m = Plugin.New("Mod.esm", PluginStyle.Full, "test", "made-up mod");
+            Over(m, sf, "S_Mile");
+            Over(m, sf, "S_Clinic").Name = "The Clinic";
+            m.MiscItems.AddNew("M_Rock").Keywords = [addon.Keywords.First().ToLink<IKeywordGetter>()];   // makes Addon.esm a master
+            PluginWriter.Write(m, s.ModDir, g, NoGap);
+        }
+        var (code, stdout, stderr) = s.Text(s.Mod);
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("The Clinic", stdout);
+        Assert.Contains("        was: Clinic", stdout);
+        Assert.DoesNotContain("Red Mile", stdout);
+
+        Partial("Own.esm", "Addon.esm", "S_Mile");
+        (code, stdout, stderr) = s.Text(Path.Combine(s.ModDir, "Own.esm"));
+        Assert.True(code == 0, stdout + stderr);
+        Assert.DoesNotContain("Red Mile", stdout);
+    }
+
     [Fact]
     public void Test1_new_book_message_terminal_and_misc_strings_are_listed_with_their_paths_by_type()
     {

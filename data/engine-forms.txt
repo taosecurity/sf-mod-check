@@ -1,10 +1,9 @@
 # Records Starfield's engine creates (FormID in Starfield.esm, record type, EditorID).
-# From xEdit's Core\Hardcoded\Starfield.esm (TES5Edit, Mozilla Public License 2.0); made by tools\engine_forms.py.
-# Plus PlayerRef 000014, which xEdit's list doesn't have.
+# From xEdit (ElminsterAU and the xEdit team, https://github.com/TES5Edit/TES5Edit), MPL-2.0; see NOTICE.
+# Plus PlayerRef 000014, which the source list doesn't have.
 #
 # This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL
 # was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
-# Original: https://github.com/TES5Edit/TES5Edit (ElminsterAU and the xEdit team). See NOTICE.
 00001C BPTD PlayerBodyPartData
 00005B SMBN 
 000060 STAT 

@@ -30,7 +30,7 @@ static class LinksInDoubt
         catch (Exception e) when (Fatal.Recoverable(e) && e is not EditRefusedException)
         {
             throw new EditRefusedException($"The links of {records[0].Sig} {records[0].FormId:X8}{(records.Count > 1 ? $" and {records.Count - 1} more" : "")} can't be told apart from other values ({e.GetType().Name}: {SafeText.OneLine(e.Message)}).",
-                "Keep the master, or remove it in xEdit and check the plugin there.");
+                "Keep the master. sf-mod-check can't remove it safely yet.");
         }
         return records.ToDictionary(r => r.Offset, r =>
         {

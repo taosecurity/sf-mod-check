@@ -296,7 +296,7 @@ public static class TextCommand
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
             cantWhy = $"the plugin and its masters can't be read: {e.GetType().Name}";
-            Console.Error.WriteLine($"can't read the plugin and its masters: {e.Message} Check that this account can read them, close any program that has a plugin open (xEdit, the Creation Kit), and try again.");
+            Console.Error.WriteLine($"can't read the plugin and its masters: {e.Message} Check that this account can read them, close any program that has a plugin open (such as the Creation Kit), and try again.");
             Log.Write($"stopped: reading the load order: {e}");
             return 2;
         }
@@ -499,7 +499,7 @@ public static class TextCommand
         List<Str> MasterStrings(IMajorRecordGetter master, ref int s, ref int n)
         {
             var result = Strings(master, ref s, ref n);
-            if (!IsPartialForm(master)) return result;
+            if (!FieldCompare.IsPartial(master)) return result;
             var held = result.Select(x => TopField(x.Field)).ToHashSet(StringComparer.Ordinal);
             var under = new List<Str>();
             int s2 = 0, n2 = 0;
@@ -513,7 +513,7 @@ public static class TextCommand
                     var add = Strings(v, ref s2, ref n2).Where(x => !held.Contains(TopField(x.Field))).ToList();
                     under.AddRange(add);
                     held.UnionWith(add.Select(x => TopField(x.Field)));
-                    if (!IsPartialForm(v)) break;
+                    if (!FieldCompare.IsPartial(v)) break;
                 }
             }
             catch (Exception e) when (Fatal.Recoverable(e))
@@ -542,7 +542,7 @@ public static class TextCommand
             // loses that text, so it is listed with no text and the master's as "was" (0.28.0 step 5). Not for a partial
             // form, whose left-out fields come from the master in the game, and not for a localized plugin, whose string
             // that can't be looked up reads as empty too (0.28.0 code review round 1).
-            bool partial = IsPartialForm(ov);
+            bool partial = FieldCompare.IsPartial(ov);
             if (partial) Log.Write($"text: {ov.FormKey}: a partial form, so the master strings it leaves out are not listed as cleared");
             var changed = Changes(was, Strings(ov, ref seenStrings, ref nonEmpty, NotRead), cleared: !partial && !pt.Localized);
             if (changed.Count > 0) listed[ov.FormKey] = new Rec(SigOf(ov), ov.FormKey.ToString(), EditorIdOf(ov) ?? EditorIdOf(master), KindChanged, changed);
@@ -627,13 +627,6 @@ public static class TextCommand
             foreach (var m in left.Values.SelectMany(l => l)) changes.Add(new Str(m.Field, "", m.Text));
         return changes;
     }
-
-    /// <summary>The Starfield record types Mutagen 0.54.4 reads as partial forms (`IsPartialFormable => true` in its
-    /// Quest, Cell and DialogTopic registrations); the flag is FieldCompare.PartialFormFlag.</summary>
-    static readonly HashSet<string> PartialFormable = new(StringComparer.Ordinal) { "QUST", "CELL", "DIAL" };
-
-    /// <summary>Whether an override is a partial form: the fields it leaves out are the master's in the game.</summary>
-    internal static bool IsPartialForm(IMajorRecordGetter r) => FieldCompare.IsPartial(r) && PartialFormable.Contains(SigOf(r));
 
     /// <summary>The master names of p and of their masters, from the load order (as summary's).</summary>
     static HashSet<string> MasterClosure(PluginInfo p, LoadOrderSetup lo)

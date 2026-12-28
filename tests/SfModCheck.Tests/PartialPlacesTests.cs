@@ -197,7 +197,7 @@ public class PartialPlacesTests
                 {
                     var r = Answer("LCTN", place.Full, part, f, V(v), middle: middle);
                     Is(SpecStatus.NotChecked, r);
-                    Assert.Equal($"the library that reads plugins has more than one field stored under the name PRPS in this record type, and it can't be trusted to tell which one the partial form in {plugin} sets: look at the record in xEdit", r.Fields.Single().Note);
+                    Assert.Equal($"the library that reads plugins has more than one field stored under the name PRPS in this record type, and it can't be trusted to tell which one the partial form in {plugin} sets: look at the record in the Creation Kit", r.Fields.Single().Note);
                 }
         }
         Neither(Prop(3), "PlMod.esm");
@@ -275,12 +275,12 @@ public class PartialPlacesTests
             {
                 var r = Answer("WRLD", full, part, field, value, middle: middle);
                 Is(SpecStatus.NotChecked, r);
-                Assert.Equal($"{plugin} has a partial form of this record that sets this field, but the library that reads plugins gives the field only when the form has WNAM too, and it has none: look at the record in xEdit", r.Fields.Single().Note);
+                Assert.Equal($"{plugin} has a partial form of this record that sets this field, but the library that reads plugins gives the field only when the form has WNAM too, and it has none: look at the record in the Creation Kit", r.Fields.Single().Note);
             }
     }
 
-    const string NotKnown = "the plugin has a partial form of it, and this record type isn't one that xEdit's definitions give partial forms to (cells, topics, locations, quests and worldspaces), " +
-        "so spec-check doesn't judge which fields it holds: look at the record in xEdit";
+    const string NotKnown = "the plugin has a partial form of it, and this record type isn't one of those known to have partial forms (cells, topics, locations, quests and worldspaces), " +
+        "so spec-check doesn't judge which fields it holds: look at the record in the Creation Kit";
 
     /// <summary>The report has the reason once, for the record, and not for each field.</summary>
     [Fact]
@@ -359,7 +359,7 @@ public class PartialPlacesTests
         var full = All(Sub("TIFC", Zeros(4, 1)), Sub("TIFL", Zeros(4, 7, 9)));
         Is(SpecStatus.Matching, Answer("DIAL", full, Sub("TNAM", new byte[4]), "TopicInfoList", right));
         foreach (var n in new byte[] { 0, 1 }) foreach (var value in new[] { "[]", "null", right }) Is(SpecStatus.NotChecked, Answer("DIAL", full, Sub("TIFC", Zeros(4, n)), "TopicInfoList", value));
-        Assert.Equal("PlMod.esm has a partial form of this record, which has the list's count (TIFC) and none of its entries. The library that reads plugins doesn't read the count, so it isn't known whether the form empties the list: look at the record in xEdit",
+        Assert.Equal("PlMod.esm has a partial form of this record, which has the list's count (TIFC) and none of its entries. The library that reads plugins doesn't read the count, so it isn't known whether the form empties the list: look at the record in the Creation Kit",
             Answer("DIAL", full, Sub("TIFC", new byte[4]), "TopicInfoList", "[]").Fields.Single().Note);
         Is(SpecStatus.Matching, Answer("DIAL", full, All(Sub("TIFC", Zeros(4, 1)), Sub("TIFL", Zeros(4, 8, 9))), "TopicInfoList", "[\"000908:PlBase.esm\"]"));
     }

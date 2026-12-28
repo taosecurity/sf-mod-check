@@ -147,7 +147,7 @@ public sealed class LoadOrderInput : IDisposable
     /// <summary>A new, empty folder for one archive in the run's temp folder (made on first use).</summary>
     string NewArchiveDir()
     {
-        tempDir ??= Directory.CreateTempSubdirectory("sf-mod-check-input-").FullName;
+        tempDir ??= WorkFolders.New("input");
         if (tempCount == 0) Log.Write($"archive input: temp folder {tempDir}");
         return Path.Combine(tempDir, (++tempCount).ToString(System.Globalization.CultureInfo.InvariantCulture));
     }

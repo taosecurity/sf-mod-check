@@ -1,24 +1,24 @@
-// 0.10.0 item 7 (plan step 8b, first part): xEdit-style field conflict priorities for `conflict`.
-// The table is data\field-priorities.txt (made by data\gen\gen_field_priorities.py from xEdit's Starfield definitions,
+// 0.10.0 item 7 (plan step 8b, first part): field conflict priorities for `conflict`.
+// The table is data\field-priorities.txt (made by data\gen\gen_field_priorities.py for the source NOTICE names,
 // MPL-2.0; see NOTICE). This file loads it and rates the fields of each lost change:
 //
-//   ignore    never counts (xEdit doesn't compare it)
+//   ignore    never counts (not compared)
 //   benign    a harmless difference (most Editor IDs, location reference lists): shown apart, not a lost change
 //   normal    an ordinary difference (every field the table doesn't list)
 //   critical  ranks first (the GMST Editor ID, and every normal-or-higher field of an injected record)
 //
 // Run-time rules on top of the table (ported from the private tracker's priorities.py):
 //   - injected records: when the record's first version isn't in the plugin that owns its FormID, every normal or
-//     higher field becomes critical, except in GMST and DFOB (xEdit's rule).
+//     higher field becomes critical, except in GMST and DFOB (the table's rule).
 //   - benign-if-added (Location on placed references): benign only when the earlier copy lacks the value and no later
 //     plugin sets another one. A lost change always has a later plugin with another value, so these stay normal here.
 //   - dynamic callbacks: wbModelInfoGetCP gives ignore only below form version 38, which no Starfield record uses;
-//     wbNAVMEdgeLinksGetCP is normal with xEdit's default options. Both keep the table's static value.
-//   - our own departure: LCTN Added*/Removed* reference lists stay normal (xEdit says benign), because quest aliases
+//     wbNAVMEdgeLinksGetCP is normal with the default options. Both keep the table's static value.
+//   - our own departure: LCTN Added*/Removed* reference lists stay normal (the table says benign), because quest aliases
 //     that pick a reference by its location ref type read them, so losing one can change what a quest finds.
 //   - a second departure (user, 2026-11-21): the Conditions of Story Manager and Planet Content Manager nodes (SMBN,
-//     SMQN, SMEN, PCBN, PCMT) stay normal (xEdit says benign), because they decide when a quest starts or what
-//     content a planet gets. The tree links (PreviousSibling, Parent, Previous) keep xEdit's rating.
+//     SMQN, SMEN, PCBN, PCMT) stay normal (the table says benign), because they decide when a quest starts or what
+//     content a planet gets. The tree links (PreviousSibling, Parent, Previous) keep the table's rating.
 
 
 namespace SfModCheck.Conflict;
@@ -93,13 +93,13 @@ public sealed class FieldPriorityTable
         return t;
     }
 
-    // Record types the injected-record rule leaves alone (xEdit's own exceptions).
+    // Record types the injected-record rule leaves alone (the table's source excepts them too).
     static readonly HashSet<string> InjectExempt = ["GMST", "DFOB"];
 
     /// <summary>The record signature for a Mutagen record class name (LostChange.RecordType), or null.</summary>
     public string? SignatureOf(string mutagenClass) => Signatures.GetValueOrDefault(mutagenClass);
 
-    /// <summary>Story Manager and Planet Content Manager nodes whose Conditions stay normal (xEdit says benign).</summary>
+    /// <summary>Story Manager and Planet Content Manager nodes whose Conditions stay normal (the table says benign).</summary>
     static readonly HashSet<string> TreeNodeConditions = new(StringComparer.Ordinal) { "SMBN", "SMQN", "SMEN", "PCBN", "PCMT" };
 
     /// <summary>One field's priority in a lost change, with the run-time rules (see the top of this file).
@@ -109,7 +109,7 @@ public sealed class FieldPriorityTable
         var sig = SignatureOf(mutagenClass);
         FieldPriority p;
         if (sig == "LCTN" && (field.StartsWith("Added", StringComparison.Ordinal) || field.StartsWith("Removed", StringComparison.Ordinal)))
-            p = FieldPriority.Normal;   // our departure from xEdit (quest aliases read these lists)
+            p = FieldPriority.Normal;   // our departure from the table (quest aliases read these lists)
         else if (field == "Conditions" && sig is not null && TreeNodeConditions.Contains(sig))
             p = FieldPriority.Normal;   // second departure (user, 2026-11-21): they decide when a quest starts or content spawns
         else if (sig is not null && Fields.TryGetValue((sig, field), out var fp))
@@ -117,7 +117,7 @@ public sealed class FieldPriorityTable
         else if (Header.TryGetValue(field == "MajorRecordFlagsRaw" ? "MajorFlags" : field, out var hp))
             p = hp;                     // conflict compares the header flags as MajorRecordFlagsRaw
         else
-            p = FieldPriority.Normal;   // xEdit's default, cpNormal
+            p = FieldPriority.Normal;   // the default
         if (injected && p >= FieldPriority.Normal && !(sig is not null && InjectExempt.Contains(sig)))
             p = FieldPriority.Critical;
         return p;

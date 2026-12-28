@@ -186,7 +186,7 @@ public class MisreadTests
 
         Assert.Matches(@"(?m)^ *Level: RequiresKey$", Run(["find", "MIS_Door", "--full", .. one]));
         Assert.Contains("RESULT: FOUND 1 ", Run(["find", "--type", "REFR", "--where", "Lock.Level = 255", .. one]));
-        Assert.Matches(@"(?m)^ *Flags: 1$", Run(["find", "MIS_Door", "--full", .. one]));
+        Assert.Matches(@"(?m)^ *Flags: 0x1$", Run(["find", "MIS_Door", "--full", .. one]));
         Assert.Contains("RESULT: FOUND 1 ", Run(["find", "--type", "REFR", "--where", "Lock.Flags = 1", .. one]));
         Assert.Matches(@"Lock\.Level: .*\bNovice25 -> RequiresKey\b", Run("diff", Path.Combine(old, "LockBuild.esm"), built, "--data", data));
 

@@ -24,7 +24,7 @@ sealed class RemovedRecord(RawRecord rec, FormKey key, string? edid, bool stays)
 /// <summary>A place that holds a removed record's number in bytes no reader knows, for the report.</summary>
 public sealed record UnreadPlace(string Sig, string Name, string Detail)
 {
-    public const string Why = "it may still link to a removed record, because a field holds that number in bytes sf-mod-check can't read; look at it in xEdit";
+    public const string Why = "it may still link to a removed record, because a field holds that number in bytes sf-mod-check can't read; it can't check it yet, so look at the record in the Creation Kit";
     public override string ToString() => $"{Name}: {Why} ({Detail})";
 }
 

@@ -142,7 +142,7 @@ class RemasteredPlugin
     /// <summary>The same, with a work folder of its own.</summary>
     public void FindLinks(IReadOnlyList<string> folders, string command, string why, string fix)
     {
-        var work = Directory.CreateTempSubdirectory($"sf-mod-check-{command}-").FullName;
+        var work = WorkFolders.New(command);
         try { FindLinks(folders, work, command, why, fix); }
         finally
         {
@@ -256,7 +256,7 @@ static class MasterList
 
         var plugin = new RemasteredPlugin(inputPath, folders, find);
         plugin.SetMasters(list);
-        plugin.FindLinks(folders, "edit", $"the new master list changes FormIDs of {self}", "Change the master list in the Creation Kit or xEdit instead, and check the plugin there.");
+        plugin.FindLinks(folders, "edit", $"the new master list changes FormIDs of {self}", "sf-mod-check can't change this plugin's master list yet.");
         return plugin;
     }
 
@@ -265,7 +265,7 @@ static class MasterList
     internal static void RefuseUnreadable(string self, List<string> masters, Func<string, string?> find, string so = "its FormIDs can't be renumbered")
     {
         if (masters.GroupBy(m => m, StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1) is { } twice)
-            throw new EditRefusedException($"{self} lists its master {SafeText.OneLine(twice.Key)} twice, so its FormIDs can be read two ways.", "Take one of the two out in xEdit first.");
+            throw new EditRefusedException($"{self} lists its master {SafeText.OneLine(twice.Key)} twice, so its FormIDs can be read two ways.", "sf-mod-check can't take one of the two out yet.");
         if (masters.Find(m => find(m) == null) is { } missing)
             throw new EditRefusedException($"{self}'s master {SafeText.OneLine(missing)} isn't found, so {so}.",
                 "Give the folder that holds it with --masters-dir, or --data for the game's Data folder.");

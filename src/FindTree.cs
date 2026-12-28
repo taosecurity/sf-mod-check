@@ -158,6 +158,7 @@ internal static class FindTree
             case IFormLinkGetter fl:
                 if (fl.IsNull) { skip = true; return null; }
                 return link?.Invoke(fl) ?? "";
+            case FormKey key: return key.ToString();   // the record's own, with --where "FormKey = ..."
             case string s:
                 if (s.Length == 0) { skip = true; return null; }
                 return cut.Quoted(SafeText.OneLine(s), maxText);
@@ -179,7 +180,8 @@ internal static class FindTree
                 return null;
         }
         var t = v.GetType();
-        if (t.IsPrimitive || t.IsEnum || v is decimal) return SafeText.OneLine(Convert.ToString(v, CultureInfo.InvariantCulture));
+        if (v is Enum named) return FindWhere.EnumText(named);   // 0.40.0: a set with a bit that has no name was one number here, and names in find --where
+        if (t.IsPrimitive || v is decimal) return SafeText.OneLine(Convert.ToString(v, CultureInfo.InvariantCulture));
         if (t.Namespace?.StartsWith("Mutagen") != true) return SafeText.OneLine(v.ToString());
         return null;
     }

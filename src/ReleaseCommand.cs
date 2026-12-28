@@ -467,7 +467,7 @@ public static class ReleaseCommand
             Console.Error.WriteLine("note: the Papyrus lint needs both --papyrus and --ck-sources; it is skipped.");
 
         // ---- unpack ----
-        var work = Directory.CreateTempSubdirectory("sf-mod-check-release-").FullName;
+        var work = WorkFolders.New("release");
         Log.Write($"work folder: {work}");
         try
         {

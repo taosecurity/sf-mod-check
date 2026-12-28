@@ -186,7 +186,7 @@ public sealed class IdMap
     }
 
     /// <summary>(0.29.0) Decode, with an index past the end of its list read as the plugin itself (PastEnd true), the way
-    /// xEdit (TwbFile.FileFileIDtoLoadOrderFileID, which calls such a FormID a HITME) and Mutagen 0.54.4 read it. How the
+    /// Mutagen 0.54.4 reads it, as other tools do. How the
     /// game reads it is not proven, so the callers that use this also say so (PastEndText).</summary>
     public (string File, uint Local, Style Written, bool PastEnd) DecodeAsRead(uint fid)
     {
@@ -205,9 +205,9 @@ public sealed class IdMap
         return $"{(one ? "1 record has" : $"{count} records have")} a FormID whose master index is past the end of the plugin's master list ({shown}). " +
                "Starfield numbers full, medium and light masters separately: a full FormID's index counts only the full masters, " +
                "and the plugin's own records come right after the last of them. " +
-               $"sf-mod-check counts {(one ? "it as a new record" : "them as new records")} of this plugin, as xEdit (which calls such a FormID a HITME) " +
-               $"and Mutagen read {(one ? "it" : "them")}; how the game reads {(one ? "it" : "them")} is not proven. Renumbering {(one ? "it" : "them")} " +
-               "into the plugin's own range (xEdit: right-click > Change FormID) removes the doubt.";
+               $"sf-mod-check counts {(one ? "it as a new record" : "them as new records")} of this plugin, " +
+               $"as Mutagen reads {(one ? "it" : "them")}; how the game reads {(one ? "it" : "them")} is not proven. Renumbering {(one ? "it" : "them")} " +
+               "into the plugin's own range removes the doubt; sf-mod-check can't give one record a new FormID yet.";
     }
 
     /// <summary>Local IDs as Mutagen's FormKey has them: light files keep 12 bits, medium 16, full 24.</summary>

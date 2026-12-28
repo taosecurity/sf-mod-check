@@ -109,5 +109,5 @@ public static class FullRead
         string.Join("; ", list.Take(10).Select(p => $"{Name(p)} ({p.Fields}: {p.Why})")) +
         (list.Count > 10 ? $"; and {list.Count - 10} more (the log lists every one)" : "") +
         $". The other fields of {(list.Count == 1 ? "that record" : "those records")} were read; a problem in the named ones can't be found. " +
-        $"xEdit and the Creation Kit may read {(list.Count == 1 ? "it" : "them")}; the game's handling is not proven";
+        $"The Creation Kit may read {(list.Count == 1 ? "it" : "them")}; the game's handling is not proven";
 }

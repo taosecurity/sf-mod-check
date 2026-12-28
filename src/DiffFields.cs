@@ -128,10 +128,13 @@ public static class DiffFields
                 if (by?.HiddenLinks == true) (va, vb) = (HiddenCompare.Field(a, p.Name, va), HiddenCompare.Field(b, p.Name, vb));
                 if (!(by ?? DeepCompare.DiffIgnoringPadding).EqMember(a, b, p.Name, va, vb)) l.Add(p.Name);
             }
-            catch (Exception e) when (Fatal.Recoverable(e)) { l.Add($"{p.Name} (unreadable)"); }
+            catch (Exception e) when (Fatal.Recoverable(e)) { l.Add(p.Name + Unreadable); }
         }
         return l;
     }
+
+    /// <summary>What Differ puts after the name of a field that can't be read.</summary>
+    internal const string Unreadable = " (unreadable)";
 
     /// <summary>The name the field list gives a move to another cell.</summary>
     public const string ParentCell = "(parent cell)";

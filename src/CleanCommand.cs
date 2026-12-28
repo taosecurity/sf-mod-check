@@ -24,7 +24,7 @@ public sealed class CleanArgs
     public List<string> MastersDirs = [];
     public string? PluginsTxt, Mo2, Profile;
     public bool All;
-    /// <summary>The opt-in fixes 5, 6 and 7 (beyond xEdit).</summary>
+    /// <summary>The opt-in fixes 5, 6 and 7 (beyond a quick clean).</summary>
     public bool RestoreDeleted, RestoreNavmesh, RemoveNoise;
     public bool Json, Quiet, Verbose;
     public string? Log;
@@ -63,9 +63,9 @@ public static class CleanCommand
         "usage: sf-mod-check clean <plugin | mod archive | folder> [--out <folder>] [--preview] [--restore-deleted] [--restore-navmesh] [--remove-noise]\n" +
         "                          [--data <Data folder>] [--masters-dir <folder>]... [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "       sf-mod-check clean --plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>] --all [...]\n" +
-        "  Cleans a plugin the way xEdit's Quick Auto Clean does, into a NEW folder: overrides identical to their master\n" +
+        "  Cleans a plugin into a NEW folder: overrides identical to their master\n" +
         "  (ITMs) are removed, deleted references are undeleted and disabled, and the header's counts are set right. On top\n" +
-        "  of that, unused masters are dropped, which xEdit does with its separate Clean Masters command. The plugin itself\n" +
+        "  of that, unused masters are dropped. The plugin itself\n" +
         "  is never changed, and nothing is ever written in the game's Data folder.\n" +
         "  Each cleaned plugin is kept only when its proofs pass (diff, gap and check).\n" +
         "  <plugin>       an .esm, .esp or .esl file, or a bare plugin name found in the Data folder\n" +
@@ -95,10 +95,10 @@ public static class CleanCommand
 
     public const string Example = "sf-mod-check clean MyMod.esm";
 
-    public static readonly CommandSpec Spec = new("clean", "Clean a plugin the way xEdit's Quick Auto Clean does, into a new folder.")
+    public static readonly CommandSpec Spec = new("clean", "Clean a plugin into a new folder: ITMs, deleted references and unused masters.")
     {
         Help = "Removes overrides identical to their master, undeletes and disables deleted references and sets the header's counts right. " +
-               "On top of what Quick Auto Clean does, it drops unused masters (xEdit's separate Clean Masters command). Each cleaned plugin is kept only when its proofs pass. The input is never changed, and nothing is written in the game's Data folder.",
+               "It also drops unused masters. Each cleaned plugin is kept only when its proofs pass. The input is never changed, and nothing is written in the game's Data folder.",
         Arguments =
         [
             new("input", "The plugin to clean, a mod archive, or a folder whose plugins are cleaned (not its subfolders). A plugin's bare file name is looked for in the Data folder.",
@@ -424,7 +424,7 @@ public static class CleanCommand
                     if (plugins.Count == 0) return stop($"the folder {SafeText.OneLine(input.Path)} holds no plugin (.esm, .esp or .esl); clean doesn't look in its subfolders.", "Give the folder the plugins are in, or one plugin.");
                     break;
                 case CleanInputKind.Archive:
-                    unpackDir = Directory.CreateTempSubdirectory("sf-mod-check-clean-").FullName;
+                    unpackDir = WorkFolders.New("clean");
                     if (ArchiveInput.Open(input.Path, unpackDir, ArchiveInput.Use.Everything, out var why) is not { } u)
                         return stop($"{SafeText.OneLine(System.IO.Path.GetFileName(input.Path))} can't be cleaned: {why}.", null);
                     layoutRoot = unpackDir;
@@ -592,12 +592,12 @@ public static class CleanCommand
         catch (Exception e) when (Fatal.Recoverable(e) && e is not (UnauthorizedAccessException or IOException))
         {
             SfModCheck.Log.Write($"clean: {name}: {e}");
-            return Refuse($"it can't be read ({e.GetType().Name}: {SafeText.OneLine(e.Message)})", "Check the plugin in xEdit or the Creation Kit; a damaged plugin isn't cleaned.");
+            return Refuse($"it can't be read ({e.GetType().Name}: {SafeText.OneLine(e.Message)})", "Run `sf-mod-check check` on it to see what is wrong. sf-mod-check can't repair a damaged plugin yet, and a damaged plugin isn't cleaned.");
         }
         catch (Exception e) when (e is UnauthorizedAccessException or IOException)
         {
             SfModCheck.Log.Write($"clean: {name}: {e}");
-            return Refuse($"a file couldn't be read or written ({SafeText.OneLine(e.Message)})", "Close any program that has it open (xEdit, the Creation Kit) and try again.");
+            return Refuse($"a file couldn't be read or written ({SafeText.OneLine(e.Message)})", "Close any program that has it open (such as the Creation Kit) and try again.");
         }
         finally { run.Seconds = sw.Elapsed.TotalSeconds; }
     }
@@ -678,7 +678,7 @@ public static class CleanCommand
                 {
                     run.Result = "refused";
                     run.Reason = $"it didn't load: {why}";
-                    run.Fix = why.Contains("master", StringComparison.Ordinal) ? "Install or turn on its master, or turn the plugin off." : "Check the plugin in xEdit or the Creation Kit; a damaged plugin isn't cleaned.";
+                    run.Fix = why.Contains("master", StringComparison.Ordinal) ? "Install or turn on its master, or turn the plugin off." : "Run `sf-mod-check check` on it to see what is wrong. sf-mod-check can't repair a damaged plugin yet, and a damaged plugin isn't cleaned.";
                 }
                 runs.Add(run);
                 SfModCheck.Log.Write($"clean: {p}: {run.Result}: {run.Reason}");

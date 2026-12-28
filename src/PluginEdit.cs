@@ -214,7 +214,7 @@ public static class PluginEdit
                 throw new EditRefusedException(
                     $"{selfName} has {outside.Count} own record{(outside.Count == 1 ? "" : "s")} with an ID outside 000800 to 000FFF (the first is {first.Sig} {ids.DecodeAsRead(first.FormId).Local:X6}), and a light plugin can only hold those.",
                     own.Count > LightSlot.Capacity ? $"Keep it a full plugin: it has {FormIdChange.Many(own.Count)} records of its own, and a light one holds up to {FormIdChange.Many(LightSlot.Capacity)}."
-                        : own.Any(r => r.D.Local < LinkPlaces.FirstModId) ? $"Keep it a full plugin, or compact it in xEdit first ({FormIdChange.Compact} doesn't take records below 000800)."
+                        : own.Any(r => r.D.Local < LinkPlaces.FirstModId) ? $"Keep it a full plugin. sf-mod-check can't compact records below 000800 yet ({FormIdChange.Compact} doesn't take them); in the Creation Kit, File > Compact Active File Form IDs for... fits a plugin into a small or medium master."
                         : newIds ? $"Keep it a full plugin, or use {FormIdChange.Compact} light, which puts every own record there." : $"Keep it a full plugin, or add {FormIdChange.Compact} light, which renumbers those records in the same run.");
             }
             flags |= Flags.Light;
@@ -365,7 +365,7 @@ public static class PluginEdit
     {
         if ((h.Flags & Flags.Localized) == 0) return;
         throw new EditRefusedException($"{selfName} is localized: its text lives in Strings\\{Path.GetFileNameWithoutExtension(selfName)}_<language>.STRINGS, .DLSTRINGS and .ILSTRINGS, not in the plugin.",
-            $"{what} in those string files (for example with xEdit or a strings editor) instead.");
+            $"{what} in those string files instead; sf-mod-check can't write string files yet.");
     }
 
     /// <summary>The files of these masters and of their masters, to any depth, each once. One that isn't found is left out: the
@@ -410,7 +410,7 @@ public static class PluginEdit
         readonly Dictionary<long, LinksInDoubt.Known> asked = [];
         /// <summary>Those of them where a link moves that Mutagen doesn't list.</summary>
         public readonly HashSet<RecKey> Hidden = [];
-        const string Keep = "Keep the master. If you are sure it is unused, remove it in xEdit and check the plugin there.";
+        const string Keep = "Keep the master. sf-mod-check can't remove it safely yet.";
 
         /// <summary>A stored FormID re-encoded for the new master list, in the style it is written in. A value that
         /// names no file, or the dropped master, is left alone (the use check refused the second already).</summary>
@@ -843,7 +843,7 @@ public static class PluginEdit
         if (mutagenUses != rawUses)
             throw new EditRefusedException($"The two use checks disagree on {master}: Mutagen finds {mutagenUses} use{(mutagenUses == 1 ? "" : "s")}, the raw scan finds {atLeast}{rawUses}."
                 + (counted.Count == 0 ? "" : $" {(atLeast != "" ? "At least " : "")}{(counted.Count == 1 ? (atLeast != "" ? "one value sits" : "One value sits") : $"{counted.Count} values sit")} in bytes Mutagen keeps raw or doesn't read: {Where(input, counted)}."),
-                "Keep the master: a use one reader can't see is still a use. If you are sure, remove the master in xEdit and check the plugin there.");
+                "Keep the master: a use one reader can't see is still a use. sf-mod-check can't remove it.");
 
         // 0.37.0: a value that Mutagen reads as data can still be a link (a condition's parameter under the alias flag, for one)
         var answers = new Dictionary<long, LinksInDoubt.Known>();
@@ -861,7 +861,7 @@ public static class PluginEdit
             Log.Write($"edit: drop-master {master}: asked about {alike.Count} records with values that look like its FormIDs: {named.Count} links that Mutagen doesn't list");
             if (named.Count > 0)
                 throw new EditRefusedException($"{master} is still used: {(named.Count == 1 ? "1 value" : $"{named.Count} values")} that Mutagen doesn't list as a link name{(named.Count == 1 ? "s" : "")} its records: {Where(input, named)}.",
-                    "Keep the master, or remove what points at it first in the Creation Kit or xEdit.");
+                    "Keep the master, or remove what points at it first in the Creation Kit.");
         }
 
         var newIds = new IdMap(selfName, h.Style, h.Masters.Where((_, i) => i != k).Select(m => (m, masterStyle(m) ?? Style.Full)));
@@ -1043,8 +1043,8 @@ public static class PluginEdit
     }
 
     /// <summary>A master's own record IDs (raw header index), masked to its style, and the style. asRead (clean, code
-    /// review round 2 of 0.35.0): a record stored past the end of the master's list counts as its own too, as xEdit and
-    /// Mutagen read it (IdMap.DecodeAsRead; fix 12's real plugin stores its own records that way).</summary>
+    /// review round 2 of 0.35.0): a record stored past the end of the master's list counts as its own too, as
+    /// Mutagen reads it (IdMap.DecodeAsRead; fix 12's real plugin stores its own records that way).</summary>
     internal static (HashSet<uint> Own, Style Style) MasterRecords(string master, string path, Func<string, Style?> masterStyle, bool asRead = false)
     {
         var head = RawHeader.Read(path) ?? throw new EditRefusedException($"{master} ({path}) is not a plugin.", "Point at the real master file.");

@@ -216,7 +216,7 @@ public static class LinesCommand
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
             cantWhy = $"the load order can't be read: {e.GetType().Name}";
-            Console.Error.WriteLine($"can't read the load order: {e.Message} Check that this account can read that file or folder, close any program that has a plugin open (xEdit, the Creation Kit), and try again.");
+            Console.Error.WriteLine($"can't read the load order: {e.Message} Check that this account can read that file or folder, close any program that has a plugin open (such as the Creation Kit), and try again.");
             Log.Write($"stopped: reading the load order: {e}");
             return 2;
         }
@@ -286,7 +286,7 @@ public static class LinesCommand
             if (input.Plugin != null && Path.GetFileName(input.Plugin) is { } targetName && index.UnreadPlugins.Contains(targetName))
             {
                 // a part list of the plugin being checked would look complete (code-review round 4), as in voice-lines
-                Console.Error.WriteLine($"can't read all of {SafeText.OneLine(targetName)}'s dialogue, so the list would miss lines. Check the plugin in xEdit or the Creation Kit, save it again, and retry.");
+                Console.Error.WriteLine($"can't read all of {SafeText.OneLine(targetName)}'s dialogue, so the list would miss lines. Run `sf-mod-check check` on the plugin to see what can't be read, fix that, and retry.");
                 cantWhy = $"{SafeText.OneLine(targetName)}'s dialogue can't be read in full";
                 return 2;
             }

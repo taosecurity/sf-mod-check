@@ -149,7 +149,7 @@ public static class ForbiddenTextCommand
         Log.Write($"arguments: {string.Join(" ", a.Select(x => x.Contains(' ') ? $"\"{x}\"" : x))}");
 
         var sw = Stopwatch.StartNew();
-        work = Directory.CreateTempSubdirectory("sf-mod-check-forbidden-").FullName;
+        work = WorkFolders.New("forbidden");
         var result = ForbiddenText.Run(new(full, words, work) { AllowFile = allow, WholeWord = wholeWord, MatchCase = matchCase });
         var (code, verdict) = result.Verdict switch
         {

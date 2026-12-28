@@ -37,7 +37,7 @@ public sealed record LeftLink(string Sig, string Name, string Target, string Fie
 sealed class LinkRedirect
 {
     public const string Option = "--redirect";
-    const string InTheKit = "; change it in the Creation Kit or xEdit if it has to follow";
+    const string InTheKit = "; change it in the Creation Kit if it has to follow";
     /// <summary>The records other records stand under.</summary>
     static readonly HashSet<string> Parents = ["CELL", "WRLD", "QUST", "DIAL"];
     /// <summary>A location's lists of placed references and cells: persistent, unique, special and disabled ones, enable parents, encounter cells.</summary>
@@ -220,7 +220,7 @@ sealed class LinkRedirect
             }
         }
         foreach (var (by, field, at, of) in uses.Unread(masterStyle))
-            Left.Add(new(by.Sig, Shown(by), byOld[of].Old.Shown, $"{SafeText.OneLine(field)} at byte {at}", "it may be a link, in bytes sf-mod-check can't read; look at it in xEdit"));
+            Left.Add(new(by.Sig, Shown(by), byOld[of].Old.Shown, $"{SafeText.OneLine(field)} at byte {at}", "it may be a link, in bytes sf-mod-check can't read; it can't check it yet, so look at the record in the Creation Kit"));
 
         const string Elsewhere = "`sf-mod-check find <record> --refs` lists the links in other plugins, and `sf-mod-check copy` brings a master's record into this one";
         foreach (var p in pairs)

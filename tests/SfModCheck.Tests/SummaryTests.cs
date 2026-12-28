@@ -95,6 +95,54 @@ public class SummaryTests
 
     static List<string> Lines(string stdout) => stdout.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
 
+    /// <summary>0.40.0, seen on real mods: a whole override of a record whose newest master version is a partial form. The fields
+    /// that the form leaves out are the earlier version's, so they aren't changes.</summary>
+    [Fact]
+    public void An_override_of_a_partial_form_changes_only_what_differs_from_the_record_in_the_game()
+    {
+        using var set = new Set();
+        using (var g = new GameData(set.Data, [set.ModDir]))
+        {
+            var m = Plugin.New("Mod3.esm", PluginStyle.Full, "test", "made-up third mod");
+            var o = m.MiscItems.GetOrAddAsOverride(g.Open("Starfield.esm").MiscItems.First(k => k.EditorID == "S_Part"));
+            o.Value = 71;
+            m.MiscItems.GetOrAddAsOverride(g.Open("Mod.esm").MiscItems.First(k => k.EditorID == "S_Misc"));   // makes Mod.esm a master
+            m.MiscItems.AddNew("M3_Misc").Keywords = [set.MNew.ToLink<Mutagen.Bethesda.Starfield.IKeywordGetter>()];
+            PluginWriter.Write(m, set.ModDir, g, NoGap);
+        }
+        var (code, stdout, stderr) = set.Summary(Path.Combine(set.ModDir, "Mod3.esm"));
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Contains("S_Part: 70 -> 71", stdout);
+        Assert.Contains("1 field changed in 1 override", ExeTests.ResultLine(stdout));   // not its Name too: null -> "Part"
+    }
+
+    /// <summary>0.40.0, seen on a real mod: a keyword added at the end of a long list, where the cut values look the same. The row
+    /// shows the end of both lists, not the new keyword alone against "(not set)".</summary>
+    [Theory]
+    [InlineData(8)]
+    [InlineData(25)]
+    public void An_entry_added_to_a_long_list_shows_the_list_it_was_added_to(int before)
+    {
+        using var set = new Set();
+        using (var g = new GameData(set.Data, [set.ModDir]))
+        {
+            var m = Plugin.New("Mod3.esm", PluginStyle.Full, "test", "made-up third mod");
+            m.MiscItems.AddNew("M3_Misc").Keywords = [.. Enumerable.Range(0, before).Select(i => m.Keywords.AddNew($"M3_K{i}").ToLink<Mutagen.Bethesda.Starfield.IKeywordGetter>())];
+            m.Keywords.GetOrAddAsOverride(g.Open("Starfield.esm").Keywords.First(k => k.EditorID == "S_A"));
+            PluginWriter.Write(m, set.ModDir, g, NoGap);
+        }
+        using (var g = new GameData(set.Data, [set.ModDir]))
+        {
+            var m = Plugin.New("Mod4.esm", PluginStyle.Full, "test", "made-up fourth mod");
+            m.MiscItems.GetOrAddAsOverride(g.Open("Mod3.esm").MiscItems.First()).Keywords!.Add(set.SA.ToLink<Mutagen.Bethesda.Starfield.IKeywordGetter>());
+            PluginWriter.Write(m, set.ModDir, g, NoGap);
+        }
+        var (code, stdout, stderr) = set.Summary(Path.Combine(set.ModDir, "Mod4.esm"));
+        Assert.True(code == 0, stdout + stderr);
+        Assert.True(System.Text.RegularExpressions.Regex.IsMatch(stdout, $@"M3_Misc: (\.\.\.[0-9A-F]{{6}}:Mod3\.esm(; [0-9A-F]{{6}}:Mod3\.esm)*)\] -> \1; {set.SA}\]"), stdout);
+        Assert.DoesNotContain("(not set)", stdout);
+    }
+
     [Fact]
     public void Counts_per_type_with_deleted_overrides_and_the_masters_match_the_made_up_plugin()
     {

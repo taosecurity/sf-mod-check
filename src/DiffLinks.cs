@@ -68,7 +68,7 @@ sealed class DiffLinks(IdMap map, string own, LinkPlaces.Source? stored)
     public string? Find(string path, List<FormKey> keys, Func<string, string?> master, Func<FormKey, LinkPlaces.Found?>? known = null)
     {
         if (keys.Count == 0) return null;
-        var work = Directory.CreateTempSubdirectory("sf-mod-check-diff-").FullName;
+        var work = WorkFolders.New("diff");
         try
         {
             var folders = new List<string> { Path.GetDirectoryName(Path.GetFullPath(path))! };

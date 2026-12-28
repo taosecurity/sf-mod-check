@@ -109,8 +109,20 @@ public static class ConflictCommand
     {
         if (!a.ArchivesCounted) return "";
         var part = "";
-        if (a.GnrlArchives > AssetIndex.ArchiveSlots) part += $", WARNING {a.GnrlArchives} general archives (over {AssetIndex.ArchiveSlots})";
-        if (a.Dx10Archives > AssetIndex.ArchiveSlots) part += $", WARNING {a.Dx10Archives} texture archives (over {AssetIndex.ArchiveSlots})";
+        void One(int n, string kind)
+        {
+            if (n <= AssetIndex.ArchiveSlots) return;
+            part += a.LimitFix?.State switch
+            {
+                Ba2LimitFix.Status.Confirmed => n > Ba2LimitFix.Slots
+                    ? $", WARNING {n} {kind} archives (over BA2 Limit Fix's {Ba2LimitFix.Slots})"
+                    : $", {n} {kind} archives (over {AssetIndex.ArchiveSlots}, handled by BA2 Limit Fix)",
+                Ba2LimitFix.Status.Unconfirmed => $", WARNING {n} {kind} archives (over {AssetIndex.ArchiveSlots}; BA2 Limit Fix not yet confirmed)",
+                _ => $", WARNING {n} {kind} archives (over {AssetIndex.ArchiveSlots})",
+            };
+        }
+        One(a.GnrlArchives, "general");
+        One(a.Dx10Archives, "texture");
         // with --no-assets the assets part is empty, so archives left out of the counts are named here (code review 0.6.0)
         if (!a.AssetsChecked && a.UnreadableArchives.Count is var u and > 0) part += $", {u} archive{(u == 1 ? "" : "s")} that can't be read (not counted)";
         return part;
@@ -146,7 +158,7 @@ public static class ConflictCommand
         var before = analysis.Lost.Count;
         table.Apply(analysis);
         var critical = analysis.Lost.Count(l => l.Fields.Any(analysis.CriticalFields.Contains));
-        Log.Write($"field priorities: on (xEdit's, data\\field-priorities.txt): {before} lost-change entries before; {analysis.Lost.Count} kept " +
+        Log.Write($"field priorities: on (data\\field-priorities.txt): {before} lost-change entries before; {analysis.Lost.Count} kept " +
                   $"({critical} with a critical field, listed first), {analysis.Benign.Count} benign entries shown apart");
         foreach (var l in analysis.Benign)
             Log.Write($"field priorities: shown apart: {l.RecordType} {SafeText.OneLine(l.EditorID)} [{l.FormKey}] {l.Winner} over {l.Loser}: " +
@@ -254,7 +266,7 @@ public static class ConflictCommand
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
             cantWhy = $"the load order can't be read: {e.GetType().Name}";
-            Console.Error.WriteLine($"can't read the load order: {e.Message} Check that this account can read that file or folder, close any program that has a plugin open (xEdit, the Creation Kit), and try again.");
+            Console.Error.WriteLine($"can't read the load order: {e.Message} Check that this account can read that file or folder, close any program that has a plugin open (such as the Creation Kit), and try again.");
             Log.Write($"stopped: reading the load order: {e}");
             return 2;
         }
@@ -313,7 +325,9 @@ public static class ConflictCommand
                 // a warning, like the archive-limit lines below: shown with --quiet too (code review 0.6.0)
                 Console.Error.WriteLine($"WARNING: the {(noAssets ? "archive count" : "assets check")} stopped ({analysis.AssetsFailed}); the report notes it");
             }
+            Assets.FindLimitFix(input.Mo2?.ModDirs.Select(DataFolder.ForAssets) ?? input.Vortex?.ModDirs.Select(DataFolder.ForAssets) ?? [], dataDir, analysis);
             foreach (var w in Assets.ArchiveLimitWarnings(analysis)) Console.Error.WriteLine($"WARNING: {w}");
+            if (!quiet && Assets.ArchiveLimitNote(analysis) is { } limitNote) Console.Error.WriteLine($"note: {limitNote}");
             var candidate = input.CandidateName is { } named ? new CandidateFilter(named, input.CandidatePlugins) : null;
             candidate?.Apply(lo, analysis, input.Order().Listed);
             Recommend.Candidate = candidate == null ? null : (candidate.Plugins, Path.GetFullPath(input.Candidate!));

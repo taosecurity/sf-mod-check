@@ -112,7 +112,7 @@ public static class HtmlReport
         Card(h, a.RecordsOverriddenByMods.ToString(), "records changed by mods");
         Card(h, official.Select(l => l.FormKey).Distinct().Count().ToString(), "records losing an official change", official.Count > 0);
         Card(h, modVsMod.Select(l => l.FormKey).Distinct().Count().ToString(), "records losing a mod's change", modVsMod.Count > 0);
-        if (a.PrioritiesOn) Card(h, a.Benign.Sum(l => l.Fields.Count).ToString(), "benign differences shown apart (xEdit field priorities)");
+        if (a.PrioritiesOn) Card(h, a.Benign.Sum(l => l.Fields.Count).ToString(), "benign differences shown apart (field priorities)");
         Card(h, a.Itms.Count.ToString(), "overrides that change nothing (ITM)");
         Card(h, lo.Problems.Count.ToString(), "load-order problems", lo.Problems.Count > 0);
         if (lo.RecordsNotRead > 0) Card(h, lo.RecordsNotRead.ToString(), "records not read in full", true);
@@ -137,6 +137,7 @@ public static class HtmlReport
         if (Recommend.Combined(allGroups, lo, a) is { } combined) recs.Insert(0, combined);
         h.Append("<h2 id=\"actions\">Recommended actions</h2>");
         var assetActions = Report.AssetActions(a);
+        if (Assets.ArchiveLimitNote(a) is { } note) h.Append($"<p><span class=\"badge p3\">Info</span> <a href=\"#assets\">Archive limit</a>: {HtmlEncode(note)}.</p>");
         if (recs.Count == 0 && a.TypeChanges.Count == 0 && assetActions.Count == 0) h.Append("<p>Nothing needs doing.</p>");
         else
         {
@@ -154,7 +155,7 @@ public static class HtmlReport
             foreach (var r in assetActions.Where(r => !Report.IsArchiveLimit(r)))
                 h.Append($"<li class=\"f\"><span class=\"badge p{r.Priority}\">{r.Level}</span> <a href=\"#assets\">{HtmlEncode(r.Winner)}</a>: {HtmlEncode(r.Text)}.</li>");
             if (a.Itms.Count > 0)
-                h.Append($"<li><span class=\"badge p3\">Low</span> Optional: {a.Itms.Count} override{(a.Itms.Count == 1 ? "" : "s")} that change nothing (ITM) in {HtmlEncode(string.Join(", ", a.Itms.Select(i => i.Plugin).Distinct()))}. Harmless here; xEdit's Quick Auto Clean can remove them.</li>");
+                h.Append($"<li><span class=\"badge p3\">Low</span> Optional: {a.Itms.Count} override{(a.Itms.Count == 1 ? "" : "s")} that change nothing (ITM) in {HtmlEncode(string.Join(", ", a.Itms.Select(i => i.Plugin).Distinct()))}. Harmless here; sf-mod-check clean writes a copy without them.</li>");
             h.Append("</ul>");
         }
 
@@ -194,6 +195,7 @@ public static class HtmlReport
                     h.Append($"<li class=\"f\"><span class=\"badge p2\">WARNING</span> {HtmlEncode(w)}.</li>");
                 h.Append("</ul>");
             }
+            if (Assets.ArchiveLimitNote(a) is { } info) h.Append($"<p><span class=\"badge p3\">Info</span> {HtmlEncode(info)}.</p>");
         }
         if (a.AssetsChecked)
         {

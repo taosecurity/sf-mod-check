@@ -79,7 +79,7 @@ public class PartialFormTests
             foreach (var value in new[] { "0", "5" })
             {
                 var row = Row(order, "PfMod.esm", "PF_LeftQuest", "Unknown", value);
-                Assert.Equal((SpecStatus.NotChecked, "PfMod.esm has a partial form of this record, and its file doesn't show whether it sets this field to nothing or leaves it out: look at the record in xEdit"), (row.Status, row.Note));
+                Assert.Equal((SpecStatus.NotChecked, "PfMod.esm has a partial form of this record, and its file doesn't show whether it sets this field to nothing or leaves it out: look at the record in the Creation Kit"), (row.Status, row.Note));
             }
         }
         finally { foreach (var p in order.Plugins) p.Mod.Dispose(); }

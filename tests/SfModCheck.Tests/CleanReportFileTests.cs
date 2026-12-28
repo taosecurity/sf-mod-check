@@ -151,7 +151,7 @@ public class CleanReportFileTests
             Assert.Contains("an ITM is a record the plugin copies unchanged from one of its masters", t);
             Assert.DoesNotContain("None of them changes what the mod does", t);
             Assert.Contains("None of them changes the mod's own content", t);
-            Assert.Contains("xEdit (the tool modders use", t);
+            Assert.Contains("The safe fixes run every time", t);
             Assert.Contains("Records and groups (the header's count)", t);
             Assert.Contains("If you like, send this to the mod's author", t);
             // code-review round 5: both places that suggest sending the report warn that it shows local folders

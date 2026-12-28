@@ -414,6 +414,7 @@ public partial class ConflictTests
             // 0.36.0: the prompt names the Mutagen that is loaded, not a number typed into the source
             Assert.NotEqual("0.54.4", ProgramVersion.Mutagen);
             Assert.Contains($"Mutagen.Bethesda.Starfield {ProgramVersion.Mutagen} reads", Recommend.ForGroup(g, lo, a).Single(r => r.Prompt is not null).Prompt);
+            Assert.Contains(Recommend.ForGroup(g, lo, a), r => r.Text.Contains("Build it with sf-mod-check patch (not yet for scenes or dialogue branches; the navmesh info map is never patched), with no AI needed"));
             Recommend.ReportDir = @"C:\second";
             Assert.Contains(@"C:\second", Recommend.ForGroup(g, lo, a).Single(r => r.Prompt is not null).Prompt);
             Assert.Same(Recommend.ForGroup(g, lo, a), Recommend.ForGroup(g, lo, a));   // and cached while nothing changes

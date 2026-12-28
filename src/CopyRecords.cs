@@ -154,7 +154,7 @@ static class CopyRecords
 
         var donor = LinkPlaces.Open(readFrom, folders);
         var chosen = Choose(readFrom, bytes, donor, all, records, withChildren, prefix, target);
-        if (chosen.Where(r => !r.Along && !r.AsNew && target?.Holds(r.Key) == true).ToList() is { Count: > 0 } twice)
+        if (chosen.Where(r => !r.Along && !r.AsNew && r.Rec.Sig != "NAVI" && target?.Holds(r.Key) == true).ToList() is { Count: > 0 } twice)
             throw new EditRefusedException($"{SafeText.OneLine(target!.Name)} already holds {(twice.Count == 1 ? "" : $"{twice.Count} of the records: ")}{string.Join(", ", twice.Take(3).Select(r => r.Shown))}{(twice.Count > 3 ? " and others" : "")}, and copy never replaces a record.",
                 "Name only records it doesn't hold, or leave out --into to get them in a plugin of their own.");
         Log.Write($"copy: {chosen.Count(r => !r.Along)} of {donorName}'s {all.Count} records chosen, {chosen.Count(r => r.Along)} brought along");
@@ -177,11 +177,14 @@ static class CopyRecords
             outcome.Held = chosen.Where(r => needed.Contains(r) && r.Held).ToList();
         }
 
-        var work = Directory.CreateTempSubdirectory("sf-mod-check-copy-").FullName;
+        var work = WorkFolders.New("copy");
         string? tmp = null;
         try
         {
-            foreach (var r in chosen.Where(r => r.AsNew))
+            // 0.40.0: was a refusal of the whole copy, although the other records don't need the map
+            foreach (var r in chosen.Where(r => r.Rec.Sig == "NAVI"))
+                LeaveOut(r, "it is the game's navmesh map, which no copy can keep right; the Creation Kit makes the map when it saves a navmesh");
+            foreach (var r in chosen.Where(r => r.AsNew && !leftOut.Contains(r)))
                 if (NotAsNew(r) is { } why) LeaveOut(r, why);
             Settle();
             donor.Load(outcome.Copied.Select(r => r.Key).ToList());
@@ -207,6 +210,9 @@ static class CopyRecords
                 }
             Settle();
             var links = donor.Records.Count > 0 ? PatchCommand.Quietly(() => LinkPlaces.Find(donor, folders, Path.Combine(work, "links"), "copy")) : [];
+            foreach (var r in outcome.Copied.Where(r => links[r.Key].Unread != null).ToList())
+                LeaveOut(r, $"Mutagen can't read it ({SafeText.OneLine(links[r.Key].Unread!)}), so copy can't tell which records it links to");
+            Settle();
 
             // each record left out can take a master with it, and then other numbers change
             byte[] header = [];
@@ -282,7 +288,7 @@ static class CopyRecords
             var missing = lines.Where(l => l.AsNew || !list.Contains(l.Key)).ToList();
             if (missing.Count > 0)
                 yield return $"{topic.Shown} doesn't list {(missing.Count == 1 ? "a line" : $"{missing.Count} lines")} copied under it ({string.Join(", ", missing.Take(3).Select(l => l.Shown))}{(missing.Count > 3 ? " and others" : "")}), because copy leaves that topic as it is, so the game may not play {(missing.Count == 1 ? "it" : "them")}: "
-                    + $"add {(missing.Count == 1 ? "it" : "them")} to the topic's list of lines (TIFL, and the count TIFC) in the Creation Kit or xEdit.";
+                    + $"add {(missing.Count == 1 ? "it" : "them")} to the topic's list of lines (TIFL, and the count TIFC); sf-mod-check can't change that list yet.";
         }
     }
 
@@ -405,8 +411,7 @@ static class CopyRecords
             foreach (var p in Enumerable.Reverse(above))
                 parent = Made(p ?? throw new EditRefusedException($"{SafeText.OneLine(self)} holds {Made(r, null, false).Shown} in a group without the cell, worldspace, topic or quest it belongs to.",
                     $"Run `sf-mod-check check` on {SafeText.OneLine(self)}: the plugin's groups are damaged."), parent, along: true);
-            var c = Made(r, parent, along: false);
-            if (r.Sig == "NAVI") throw new EditRefusedException($"{c.Shown} is the game's navmesh map, which no copy can keep right.", "Leave it out; the Creation Kit makes the map when it saves a navmesh.");
+            Made(r, parent, along: false);
         };
         walker.Walk();
         return made.OrderBy(c => c.Key).Select(c => c.Value).ToList();

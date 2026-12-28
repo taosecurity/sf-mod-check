@@ -225,7 +225,7 @@ public static class Rules
         return d;
     });
 
-    /// <summary>0.29.0: condition functions the game has that Mutagen 0.54.4's list lacks, with the names xEdit's public
+    /// <summary>0.29.0: condition functions the game has that Mutagen 0.54.4's list lacks, with the names public
     /// Starfield definitions (wbDefinitionsSF1.pas) give them. Real mods use 961 and 965 (a mod's Gameplay Option switch,
     /// a vehicle check); 966 is also in the official masters' dialogue.</summary>
     public static readonly IReadOnlyDictionary<int, string> FunctionsNamedOutsideMutagen = new Dictionary<int, string>
@@ -255,11 +255,11 @@ public static class Rules
             // 0.10.0: a function number the game may not have. Mutagen 0.54.4 reads every function in its list
             // (Condition.Function, 607) into its own class and any other number into UnknownConditionData. The official
             // masters use a few numbers Mutagen lacks (966 in Starfield.esm, found 2026-11-20), so those learned numbers
-            // count as known too, and so do 961 and 965 (0.29.0, named by xEdit's definitions).
+            // count as known too, and so do 961 and 965 (0.29.0, named by public definitions).
             if (d is IUnknownConditionDataGetter)
             {
                 if (!UnknownFunction(d)) return;
-                var text = $"{name}: condition function {fn} isn't one sf-mod-check knows (the {KnownFunctionCount} in Mutagen's list and the ones the official masters use), so it may not be a real condition function. Check it in the Creation Kit or xEdit: it can come from a hand edit, from another game, or from a game update newer than this tool";
+                var text = $"{name}: condition function {fn} isn't one sf-mod-check knows (the {KnownFunctionCount} in Mutagen's list and the ones the official masters use), so it may not be a real condition function. sf-mod-check can't change a condition yet, so check it in the Creation Kit: it can come from a hand edit, from another game, or from a game update newer than this tool";
                 if (!count.TryGetValue(text, out var n)) order.Add(text);
                 count[text] = n + 1;
                 Log.Write($"conditions: {name} uses condition function {fn}, which isn't in Mutagen's list");
@@ -517,6 +517,27 @@ public static class Rules
         ConditionWalker.ForEach(s, c => { foreach (var (id, w) in ConditionAliases(c)) Need(id, w, "WARNING"); });
     }
 
+    /// <summary>0.40.0 `scene-stops-quest` (WARNING): a scene with the flag that the Creation Kit calls "Stop quest on end"
+    /// (FNAM 0x2), in a quest with more than one scene: the quest stops when that scene ends, whatever its other scenes still
+    /// have to do. Counted on 2026-12-27: each of Starfield.esm's 653 scenes with the flag is its quest's only scene. One official quest
+    /// (in SFBGS050.esm) has the flag on all three of its scenes, so the caller doesn't ask about official plugins, and a case that
+    /// the masters have already isn't reported. masters: the masters' copies of the quest, in load order.</summary>
+    public static void CheckSceneStops(IQuestGetter quest, IEnumerable<IQuestGetter> masters, Func<IMajorRecordGetter, string> name, Action<string, string, string> add)
+    {
+        const uint stops = 0x2;
+        static bool Stops(ISceneGetter s) => ((uint)(s.Flags ?? 0) & stops) != 0;
+        if (!quest.Scenes.Any(s => Stops(s) && !s.IsDeleted)) return;
+        var scenes = new Dictionary<FormKey, ISceneGetter>();
+        foreach (var s in masters.SelectMany(q => q.Scenes)) scenes[s.FormKey] = s;
+        var before = scenes.Values.Where(s => !s.IsDeleted).ToDictionary(s => s.FormKey);
+        foreach (var s in quest.Scenes) scenes[s.FormKey] = s;
+        int count = scenes.Values.Count(s => !s.IsDeleted);
+        if (count < 2) return;
+        foreach (var s in quest.Scenes.Where(s => Stops(s) && !s.IsDeleted))
+            if (before.Count < 2 || !before.TryGetValue(s.FormKey, out var theirs) || !Stops(theirs))
+                add("WARNING", "scene-stops-quest", $"{name(s)} has the flag \"Stop quest on end\" (FNAM 0x2), and its quest {name(quest)} has {count} scenes: the quest stops when this scene ends");
+    }
+
     public const string ScenePhaseMissing = "scene-phase-missing";
 
     /// <summary>0.24.0 `scene-phase-missing` (ERROR), shared by `check` and `scenes`: a dialogue line starts a scene at
@@ -597,7 +618,7 @@ public static class Rules
         }
     }
 
-    /// <summary>NVMI layout (Starfield, as xEdit's definitions describe it): navmesh, flags, approx location (3
+    /// <summary>NVMI layout (Starfield, as public definitions describe it): navmesh, flags, approx location (3
     /// floats), preferred %, edge links (count + IDs), preferred edge links (count + IDs), door links (count + 8-byte
     /// CRC/door ref), traversals (count + 60 bytes: type, cell or object, traversal, from position, to position, 3
     /// floats, flags, from navmesh, to navmesh), then island and pathing-cell data (not needed here).</summary>

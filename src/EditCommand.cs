@@ -182,8 +182,12 @@ public static class EditProof
             throw new EditRefusedException($"--out {shown} is the input; {command} never changes the input.", $"Give a new file name, {example}.");
         if (DiffCommand.RealPath(full, out var why) is not { } real)
             throw new EditRefusedException($"--out {shown} can't be checked ({why}), so {command} can't make sure it isn't the input.", $"Give a plain path, {example}.");
-        if (DiffCommand.RealPath(inputFull) is not { } realIn || string.Equals(real, realIn, PathCase))
-            throw new EditRefusedException($"--out {shown} is the input (through a link), or the input's real path can't be checked; {command} never changes the input.", $"Give a new file name in a plain folder, {example}.");
+        // 0.40.0: an account can read a plugin and still not the folders above it (another account's Steam folder)
+        if (DiffCommand.RealPath(inputFull, out why, out var inKind) is not { } realIn)
+            throw new EditRefusedException($"The input {SafeText.OneLine(inputFull)} can't be checked ({SafeText.OneLine(why ?? "")}), so {command} can't make sure that --out isn't the input.",
+                $"{DiffCommand.PathHint(inKind, "the input")}, such as a copy of the plugin in a folder of your own.");
+        if (string.Equals(real, realIn, PathCase))
+            throw new EditRefusedException($"--out {shown} is the input (through a link); {command} never changes the input.", $"Give a new file name in a plain folder, {example}.");
         if (File.Exists(full) || File.Exists(real) || Directory.Exists(real))
             throw new EditRefusedException($"--out {shown} already exists, and {command} never overwrites a file.", "Give a new file name, or move the old file away first.");
         if (!GameData.IsPlainPluginName(Path.GetFileName(full)))
@@ -291,7 +295,7 @@ public static class EditProof
     static EditOutcome AsOverrides(string inFull, string outFull, EditPlan plan, EditResult found, string dataDir, IReadOnlyList<string> mastersDirs, bool dataIsOwnFolder)
     {
         var keys = found.Bulk!.ChangedKeys.ToList();
-        var work = Directory.CreateTempSubdirectory("sf-mod-check-edit-").FullName;
+        var work = WorkFolders.New("edit");
         try
         {
             var copy = Path.Combine(work, Path.GetFileName(outFull));

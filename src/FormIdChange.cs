@@ -45,10 +45,10 @@ static class FormIdChange
             throw new EditRefusedException($"{self} has no records of its own, so {option} has nothing to renumber.", $"Leave out {option}.");
         if (own[^1] > Last(plugin.Style))
             throw new EditRefusedException($"{self} is marked as a {Named(plugin.Style)} plugin, but it has a record {own[^1]:X6} of its own, and that type holds {Range(plugin.Style)}. Two of its records could be read as one.",
-                "Take the type flag off in the Creation Kit or xEdit first, then run the edit on the full plugin.");
+                "sf-mod-check can't take the type flag off yet. In the Creation Kit, File > Convert Active File to... makes it a full master; then run the edit on that.");
         if (own[0] < LinkPlaces.FirstModId)
             throw new EditRefusedException($"{self} has {Many(own.Count(id => id < LinkPlaces.FirstModId))} of its own records below 000800 (the first is {own[0]:X6}). A number that small can also be a count or an index, so edit can't be sure to find every link to it.",
-                "Renumber the plugin in xEdit instead, and check it there.");
+                "sf-mod-check can't renumber a plugin with records below 000800 yet.");
 
         Dictionary<uint, uint> ids;
         if (compact is { } style)
@@ -76,7 +76,7 @@ static class FormIdChange
                 throw new EditRefusedException($"{self}'s own records have the IDs from {from:X6} on already.", $"Leave out {option}.");
         }
         plugin.SetIds(ids);
-        plugin.FindLinks(folders, "edit", $"{option} changes FormIDs of {self}", "Renumber the plugin in the Creation Kit or xEdit instead, and check it there.");
+        plugin.FindLinks(folders, "edit", $"{option} changes FormIDs of {self}", "sf-mod-check can't renumber this plugin yet.");
         RefuseShortForms(plugin, option, own.Count);
         return plugin;
     }
@@ -104,7 +104,7 @@ static class FormIdChange
         int links = plugin.Moved().Links;
         var flag = compact == null || setLight ? ""
             : plugin.Style == Style.Medium ? "; the plugin is still a medium one (--set-light takes only a full plugin)"
-            : compact == Style.Light ? "; the plugin is still a full one (--set-light makes it light)" : "; the plugin is still a full one (set the medium flag in the Creation Kit or xEdit)";
+            : compact == Style.Light ? "; the plugin is still a full one (--set-light makes it light)" : "; the plugin is still a full one (sf-mod-check can't set the medium flag yet; in the Creation Kit, File > Convert Active File to... makes a medium master)";
         var all = new EditChange(edit, null, $"{Many(moved.Count)} of the plugin's own records {(moved.Count == 1 ? "has a new ID" : "have new IDs")}, {moved.Min(m => m.New.ID):X6} to {moved.Max(m => m.New.ID):X6}; {Many(links)} link{(links == 1 ? "" : "s")} renumbered{flag}");
         return [all, .. moved.Select(m =>
         {

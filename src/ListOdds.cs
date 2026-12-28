@@ -8,9 +8,9 @@
 //             has no such flag: its level is a minimum [Leveled PackIn].
 //   pick one  The default is one entry picked at random [LeveledItem]. ASSUMED: every entry that counts is equally likely.
 //   use all   Flag 0x04 on an LVLI: the list gives all of its contents [LeveledItem]. ASSUMED: at or below the player's
-//             level, each with its own roll of its chance of none. On LVLN and LVLB xEdit names the same bit "Calculate
+//             level, each with its own roll of its chance of none. On LVLN and LVLB the same bit is also named "Calculate
 //             All (Still picks just one)", so those still pick one here.
-//   stack     Flag 0x20 (not on LVLB, where xEdit and Mutagen have no name for it): read from top to bottom [LeveledItem]
+//   stack     Flag 0x20 (not on LVLB, where Mutagen has no name for it): read from top to bottom [LeveledItem]
 //             "until an item is placed" [Leveled PackIn]. An entry that gives nothing passes on to the next one:
 //             all 63 official lists with an entry below an unconditioned one have a chance of none on the entry above
 //             (census 2026-12-22), such as LL_Loot_Credits_Small_To_Large_Boss_Stack with 95%, 50% and 0%.

@@ -33,7 +33,7 @@ public sealed class CleanClaims
     /// check's deleted count of each type must drop by exactly this.</summary>
     public Dictionary<string, int> DeletedDrop { get; init; } = new(StringComparer.Ordinal);
     /// <summary>The undeleted refs' FormIDs as the new file stores them (after fix 3's renumbering): gap's warning that
-    /// one lacks XTEL, and only XTEL, is fix 2's intended loss (xEdit removes the teleport too).</summary>
+    /// one lacks XTEL, and only XTEL, is fix 2's intended loss (an undeleted door has no teleport).</summary>
     public HashSet<uint> UndeletedStored { get; init; } = [];
 
     static readonly System.Text.RegularExpressions.Regex LacksXtel = new(@"^[A-Z0-9_]{4} ([0-9A-F]{8}) \(.*\): fields the master has but this plugin lacks: XTEL$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);

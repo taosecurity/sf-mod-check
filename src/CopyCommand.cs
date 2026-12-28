@@ -52,7 +52,8 @@ static class CopyCommand
         "  --quiet        leave out the tool's name and version line\n" +
         "  --verbose      also print the log (each step and proof in detail) to stderr\n" +
         "  --log <file>   write that log to a file, for a bug report\n" +
-        "A record that can't be copied whole is left out and named, the others are copied, and the result is INCOMPLETE.\n" +
+        "A record that can't be copied whole is left out and named, the others are copied, and the result is INCOMPLETE. The game's\n" +
+        "navmesh map (NAVI) is always left out, because only the Creation Kit can make it.\n" +
         $"The report names each record up to {LongList.Listed} of a kind (copied, left out). Above that it counts them; --json and --log name all.\n" +
         "Exit 0 = every record was copied, 1 = a proof failed (nothing kept), 2 = refused, could not run, or a record was left out.";
 

@@ -102,6 +102,10 @@ public static class DataMirror
             || ext.Equals(".esl", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>True for the name of a file that the sync writes into a copy's folder.</summary>
+    internal static bool IsOwn(string name) =>
+        IsPlugin(name) || name is LockName or SourceName || name.StartsWith('.') && name.EndsWith(".partial", StringComparison.Ordinal);
+
     /// <summary>The plugins at the top of a folder, by name: size and last-write time, from the listing alone.</summary>
     static Dictionary<string, (long Length, DateTime Time)> List(string dir)
     {
@@ -293,7 +297,7 @@ public static class DataMirror
         try { File.Delete(path); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    static FileStream? TryLock(string folder)
+    internal static FileStream? TryLock(string folder)
     {
         try { return new FileStream(Path.Combine(folder, LockName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
         catch (UnauthorizedAccessException) { throw; }

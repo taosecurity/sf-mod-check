@@ -261,7 +261,7 @@ public class BlueprintOrderTests
         var report = File.ReadAllText(Path.Combine(outDir, "patch-report.md"));
         Assert.Contains("## Not built (1): no patch can restore these", report);
         Assert.Contains("loads after every mod, this patch too, so no patch or load order brings this change back", report);
-        Assert.DoesNotContain("do these by hand in xEdit", report);
+        Assert.DoesNotContain("do these by hand", report);
     }
 
     [Fact]

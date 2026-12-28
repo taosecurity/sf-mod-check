@@ -72,6 +72,44 @@ public class CopyCommandTests
         Assert.Matches(@"(?m)^master Small2\.esm: MISC B_Misc \[\w{6}:Base\.esm\] links to it\r?$", stdout);
     }
 
+    /// <summary>0.40.0: this account may read the plugin and not a folder above it, as with another account's Steam folder. The
+    /// refusal blamed --out.</summary>
+    [WindowsFact("on Linux and macOS nothing below such a folder can be read")]
+    public void An_input_below_a_folder_that_cant_be_read_is_refused_by_that_folder()
+    {
+        using var game = Made();
+        var outer = Path.Combine(game.Dir, "outer");
+        var inner = Path.Combine(outer, "common");
+        var plugin = Path.Combine(Directory.CreateDirectory(Path.Combine(inner, "Data")).FullName, "Mod.esm");
+        File.Copy(Path.Combine(game.Data, "Mod.esm"), plugin);
+        void Deny(string dir, System.Security.AccessControl.FileSystemRights rights, bool on)
+        {
+            var acl = new DirectoryInfo(dir).GetAccessControl();
+            var rule = new System.Security.AccessControl.FileSystemAccessRule(System.Security.Principal.WindowsIdentity.GetCurrent().User!, rights, System.Security.AccessControl.AccessControlType.Deny);
+            if (on) acl.AddAccessRule(rule); else acl.RemoveAccessRule(rule);
+            new DirectoryInfo(dir).SetAccessControl(acl);
+        }
+        Deny(inner, System.Security.AccessControl.FileSystemRights.ReadAttributes, true);
+        Deny(outer, System.Security.AccessControl.FileSystemRights.ListDirectory, true);
+        try
+        {
+            foreach (var args in new[] { new[] { "copy", plugin, "--record", "B_Misc" }, ["edit", plugin, "--set-light"] })
+            {
+                var (code, stdout, stderr) = ExeTests.RunSplit([.. args, "--data", game.Data, "--out", New(game), "--quiet"]);
+                Assert.Equal(2, code);
+                Assert.Contains($"The input {plugin} can't be checked ({inner} on the way can't be read (access denied)", stdout);
+                Assert.Contains("Make sure this account can read every folder on the path for the input, or use another path, such as a copy of the plugin", stderr);
+                Assert.DoesNotContain("is the input (through a link)", stdout);
+            }
+        }
+        finally
+        {
+            Deny(outer, System.Security.AccessControl.FileSystemRights.ListDirectory, false);
+            Deny(inner, System.Security.AccessControl.FileSystemRights.ReadAttributes, false);
+        }
+        Assert.False(File.Exists(New(game)));
+    }
+
     [Theory]
     [InlineData("M_Nothing", "Mod.esm holds no EditorID M_Nothing")]
     [InlineData("000900:Mod.esm", "Mod.esm holds no record 000900:Mod.esm")]

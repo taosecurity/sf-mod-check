@@ -39,7 +39,7 @@ public static class Report
         md.AppendLine($"| Records overridden by mods | {a.RecordsOverriddenByMods} |");
         md.AppendLine($"| Records where an official change is lost | {official.Select(l => l.FormKey).Distinct().Count()} |");
         md.AppendLine($"| Records where one mod's change is lost to another mod | {modVsMod.Select(l => l.FormKey).Distinct().Count()} |");
-        if (a.PrioritiesOn) md.AppendLine($"| Benign differences shown apart (xEdit field priorities) | {BenignCount(a)} |");
+        if (a.PrioritiesOn) md.AppendLine($"| Benign differences shown apart (field priorities) | {BenignCount(a)} |");
         md.AppendLine($"| Overrides that change nothing (ITM) | {a.Itms.Count} |");
         if (a.Unused.Count > 0) md.AppendLine($"| {UnusedHeading} | {a.Unused.Count} |");
         md.AppendLine($"| Load-order problems | {lo.Problems.Count} |");
@@ -58,6 +58,7 @@ public static class Report
         md.AppendLine();
         var assetActions = AssetActions(a);
         if (recs.Count == 0 && a.TypeChanges.Count == 0 && assetActions.Count == 0) md.AppendLine("Nothing needs doing.");
+        if (Assets.ArchiveLimitNote(a) is { } note) md.AppendLine($"- **Info** — Archive limit: {Md(note)} (\"Missing assets\" below).");
         // the archive limit (High: a crash risk) comes first, the other asset actions after the conflicts (code review 2026-11-18)
         foreach (var r in assetActions.Where(IsArchiveLimit))
             md.AppendLine($"- **{r.Level}** — {Md(r.Winner)}: {Md(r.Text)} (\"Missing assets\" below).");
@@ -76,7 +77,7 @@ public static class Report
             md.AppendLine($"- **Medium** — {Md(g.Key)}: {g.Count()} override{(g.Count() == 1 ? "" : "s")} change{(g.Count() == 1 ? "s" : "")} a record's type, so the game drops one of the two records (\"Overrides that change a record's type\" below).");
         foreach (var r in assetActions.Where(r => !IsArchiveLimit(r)))
             md.AppendLine($"- **{r.Level}** — {(r.Winner.Length > 0 ? Md(r.Winner) + ": " : "")}{Md(r.Text)} (\"Missing assets\" below).");
-        if (a.Itms.Count > 0) md.AppendLine($"- **Low** — Optional: {a.Itms.Count} ITM override(s) in {Md(string.Join(", ", a.Itms.Select(i => i.Plugin).Distinct()))}. Harmless here; xEdit's Quick Auto Clean can remove them.");
+        if (a.Itms.Count > 0) md.AppendLine($"- **Low** — Optional: {a.Itms.Count} ITM override(s) in {Md(string.Join(", ", a.Itms.Select(i => i.Plugin).Distinct()))}. Harmless here; `sf-mod-check clean <plugin>` writes a copy without them.");
         md.AppendLine();
 
         if (lo.Problems.Count > 0)
@@ -117,7 +118,8 @@ public static class Report
             md.AppendLine(Md(ArchiveCountIntro(a)));
             md.AppendLine();
             foreach (var w in Assets.ArchiveLimitWarnings(a)) md.AppendLine($"- **WARNING** {Md(w)}.");
-            if (Assets.ArchiveLimitWarnings(a).Count > 0) md.AppendLine();
+            if (Assets.ArchiveLimitNote(a) is { } info) md.AppendLine($"- **Info** {Md(info)}.");
+            if (Assets.ArchiveLimitWarnings(a).Count > 0 || Assets.ArchiveLimitNote(a) != null) md.AppendLine();
         }
         if (a.AssetsChecked)
         {
@@ -250,6 +252,14 @@ public static class Report
             // 0.6.0: the archives the game would load per registry (null when not counted); slots is the game's limit
             archiveCounts = a.ArchivesCounted ? new { gnrl = a.GnrlArchives, dx10 = a.Dx10Archives, slots = AssetIndex.ArchiveSlots } : null,
             archiveLimitWarnings = Assets.ArchiveLimitWarnings(a),
+            // 0.40.0: only when a count is over the slots; else null
+            archiveLimitFix = a.LimitFix is { } lf ? new
+            {
+                state = lf.State switch { Ba2LimitFix.Status.NotFound => "notFound", Ba2LimitFix.Status.Unconfirmed => "unconfirmed", Ba2LimitFix.Status.Failed => "failed", Ba2LimitFix.Status.OtherVersion => "otherVersion", _ => "confirmed" },
+                why = lf.Why.Length > 0 ? lf.Why : null, log = lf.LogPath, gameVersion = lf.GameVersion,
+                inGame = lf.InGame is { } lt ? new { gnrl = lt.Gnrl, gnrlOverflow = lt.GnrlOverflow, dx10 = lt.Dx10, dx10Overflow = lt.Dx10Overflow } : null,
+                note = Assets.ArchiveLimitNote(a),
+            } : null,
         };
         var options = new JsonSerializerOptions { WriteIndented = true };
         // --no-priorities writes exactly 0.9.1's file; with priorities on, each lost entry and field gets its priority
@@ -293,7 +303,7 @@ public static class Report
         obj["benign"] = benign;
         obj["fieldPriorities"] = new System.Text.Json.Nodes.JsonObject
         {
-            ["source"] = "xEdit's Starfield definitions (data\\field-priorities.txt, MPL-2.0)",
+            ["source"] = "the conflict priority table (data\\field-priorities.txt, MPL-2.0, see NOTICE)",
             ["criticalEntries"] = a.Lost.Count(l => l.Fields.Any(a.CriticalFields.Contains)),
             ["benignEntries"] = a.Benign.Count,
         };
@@ -311,18 +321,18 @@ public static class Report
     }
 
     public const string BenignIntro =
-        "These fields differ between the plugin that lost the change and the winner, but xEdit rates them as harmless " +
+        "These fields differ between the plugin that lost the change and the winner, but the conflict priority table rates them as harmless " +
         "(benign: most Editor IDs, the Master reference lists a location keeps, and a few tree links) " +
         "or doesn't compare them at all " +
         "(ignore). They are listed here for completeness and are not counted as lost changes, not recommended for a patch " +
         "and not in the counts above. Run with --no-priorities to count them as lost changes, as sf-mod-check 0.9.1 did.";
 
     // In the Impact cell of a critical field (report.md); report.html shows a badge.
-    public const string CriticalNote = "Critical (xEdit priority): ";
+    public const string CriticalNote = "Critical (field priority): ";
 
     public const string PrioritiesNote =
-        "Field priorities come from xEdit's Starfield definitions (data\\field-priorities.txt, made from xEdit 4.1.5r, MPL-2.0): " +
-        "fields xEdit ignores or rates benign are listed under \"Benign differences\" instead of as lost changes, and critical " +
+        "Field priorities come from the table data\\field-priorities.txt (MPL-2.0, see NOTICE): " +
+        "fields the table ignores or rates benign are listed under \"Benign differences\" instead of as lost changes, and critical " +
         "fields (the FormID and Game Setting names, and the fields of a record injected into another plugin's FormIDs) are " +
         "marked and listed first. One departure: a location's Added and Removed reference lists stay normal, because quest " +
         "aliases read them. Use --no-priorities to turn this off.";
@@ -401,12 +411,12 @@ public static class Report
 
     /// <summary>The summary cell: "102 / 151", with "(over the limit)" when either is over 256.</summary>
     public static string ArchiveCountText(Analysis a) =>
-        $"{a.GnrlArchives} / {a.Dx10Archives}{(Assets.ArchiveLimitWarnings(a).Count > 0 ? " (over the limit)" : "")}";
+        $"{a.GnrlArchives} / {a.Dx10Archives}{(Assets.ArchiveLimitWarnings(a).Count > 0 ? " (over the limit)" : Assets.ArchiveLimitNote(a) != null ? " (over 256, handled by BA2 Limit Fix)" : "")}";
 
     /// <summary>The archive-count paragraph of the "Missing assets" section (shown with --no-assets too).</summary>
     public static string ArchiveCountIntro(Analysis a) =>
         $"Archives the game loads for this load order: {a.GnrlArchives} general (GNRL) and {a.Dx10Archives} texture (DX10). " +
-        $"The game has {AssetIndex.ArchiveSlots} slots for each kind; more than that leads to memory damage, wrong textures or crashes. " +
+        $"The game has {AssetIndex.ArchiveSlots} slots for each kind; {(a.LimitFix?.State == Ba2LimitFix.Status.Confirmed ? "without BA2 Limit Fix, " : "")}more than that leads to memory damage, wrong textures or crashes. " +
         "Counted: the archives named after each active plugin and those the game's INI lists (other languages' voice archives don't load and aren't counted). " +
         "Each archive is counted by its header type (GNRL general, DX10 texture), as the game does, so a GNRL archive named \"- Textures.ba2\" counts as general." +
         (a.UnreadableArchives.Count is var u and > 0
@@ -442,7 +452,7 @@ public static class Report
     {
         var list = new List<Recommendation>();
         foreach (var w in Assets.ArchiveLimitWarnings(a))
-            list.Add(new Recommendation(1, "Archive limit", "", w));
+            list.Add(new Recommendation(a.LimitFix?.State == Ba2LimitFix.Status.Unconfirmed ? 2 : 1, "Archive limit", "", w));
         foreach (var g in AssetsByPlugin(a))
         {
             // each kind counted and its effect named (code review 0.14.0: textures, materials and sounds aren't models)

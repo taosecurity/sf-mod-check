@@ -488,7 +488,7 @@ public static class TriageCommand
                 $"can't use --fail-on-replaced {namesFile}: this run writes its report to that file. Give a file of your own, such as the mod's description.");
 
         // ---- unpack ----
-        var work = Directory.CreateTempSubdirectory("sf-mod-check-triage-").FullName;
+        var work = WorkFolders.New("triage");
         Log.Write($"work folder: {work}");
         try
         {

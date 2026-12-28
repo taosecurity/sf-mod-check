@@ -189,7 +189,7 @@ public static class ScenesCommand
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
             cantWhy = $"the load order can't be read: {e.GetType().Name}";
-            Console.Error.WriteLine($"can't read the load order: {e.Message} Check that this account can read that file or folder, close any program that has a plugin open (xEdit, the Creation Kit), and try again.");
+            Console.Error.WriteLine($"can't read the load order: {e.Message} Check that this account can read that file or folder, close any program that has a plugin open (such as the Creation Kit), and try again.");
             Log.Write($"stopped: reading the load order: {e}");
             return 2;
         }
@@ -268,7 +268,7 @@ public static class ScenesCommand
                     : [Path.GetFileName(input.Plugin)], StringComparer.OrdinalIgnoreCase);
             if (targetFile != null && targetFile.FirstOrDefault(f => index.UnreadPlugins.Contains(f) || index.UnreadScenePlugins.Contains(f)) is { } unreadFile)
             {
-                Console.Error.WriteLine($"can't read all of {SafeText.OneLine(unreadFile)}'s dialogue or scenes, so the tree would miss parts. Check the plugin in xEdit or the Creation Kit, save it again, and retry.");
+                Console.Error.WriteLine($"can't read all of {SafeText.OneLine(unreadFile)}'s dialogue or scenes, so the tree would miss parts. Run `sf-mod-check check` on the plugin to see what can't be read, fix that, and retry.");
                 cantWhy = $"{SafeText.OneLine(unreadFile)}'s dialogue can't be read in full";
                 return 2;
             }
