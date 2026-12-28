@@ -41,7 +41,8 @@ from other authors' records, and both can hold folder paths of this PC, which ca
 - In `patch-report.md`: the file the load order came from, the commands to run next, load-order problems, and why a
   plugin or record couldn't be read or built.
 - In `patch-decisions.json`: `choicesFile` (the file you gave with `--choices`), `loadOrderProblems` (such as the mods,
-  profile, or staging folder of your mod manager), and the reasons in `notCompared`, `notBuilt`, and `notes`.
+  profile, or staging folder of your mod manager), and the reasons in `notCompared`, `notBuilt`, `choicesNotUsed`, and
+  `notes`.
 
 `patch-sources.json` holds the names of plugins and records, sizes, dates, and hashes, and no folder paths. When you
 share one of these files, you share what it holds.
@@ -50,7 +51,10 @@ share one of these files, you share what it holds.
 table you name. To do so they read the plugin's string files, beside it or in an archive there, and its masters.
 
 `check --fix-plan <file>` writes that one new file. It holds the paths of the plugin and of the folders you gave, which
-can include your Windows user name. `recipe --add` and `--remove` change the recipe file you name.
+can include your Windows user name. A plan saved in the game's folder also holds the path of your Documents folder.
+`recipe --add` and `--remove` change the recipe file you name. A recipe run writes its new files and
+`recipe-sources.json` to the `--out` folder. That file holds the paths that the recipe's lines name, as the lines have
+them.
 
 `conflict` writes its report (`report.html`, `report.md`, `conflicts.json`) to the folder you name with `--out`
 (`sf-mod-check-conflict` in the current folder by default). The report lists your load order and the plugin and folder
