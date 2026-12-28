@@ -10,6 +10,7 @@
 // NOTES.md "0.28.0 (Followups)", part (a), has the design.
 // 0.36.1: --lint judges those strings instead of listing them (TextLint.cs).
 // 0.37.0: --export writes every text of the plugin to a table for translation (TextTable.cs), which `edit --import-text` reads.
+// 0.41.0: also for a localized plugin, in one --language (StringFiles.cs); `localize --import-text` reads that table.
 // Exit 0 = listed (also when nothing is found), 1 = --lint-fail and a finding, 2 = could not run. Text ends with one RESULT line; --json prints one object.
 using System.Collections;
 using System.Diagnostics;
@@ -29,10 +30,10 @@ namespace SfModCheck;
 
 public static class TextCommand
 {
-    public const string Usage =
+    public static readonly string Usage =
         "usage: sf-mod-check text <plugin | archive> [--data <Data folder>] [--masters-dir <folder>]... [--type <SIG>,...]\n" +
         "                         [--lint [--lint-rules <file>] [--lint-only <rule>,...] [--lint-fail] [--max <n>]]\n" +
-        "                         [--export <new table>] [--json] [--out <file>] [--quiet] [--verbose] [--log <file>]\n" +
+        "                         [--export <new table> [--language <code>]] [--json] [--out <file>] [--quiet] [--verbose] [--log <file>]\n" +
         "  Lists every string a player can see that a plugin adds or changes: item, book, message and terminal text, quest\n" +
         "  names and objectives, dialogue, and every other text the game translates. A new record lists all its strings;\n" +
         "  an override lists only the strings it changes, each with the master's text as \"was\" (a string it clears\n" +
@@ -55,8 +56,11 @@ public static class TextCommand
         "  --max        with --lint: the most rows of each list (default 100; 0 lists them all); --json is never cut\n" +
         "  --export     write a table for translation to this new file instead of listing the text: every text of the plugin, also\n" +
         "               those an override keeps from its master, one row each, with an empty Translation column. Fill that in with a\n" +
-        "               spreadsheet or an editor, and `edit --import-text` puts it into the plugin. The file is tab-separated UTF-8. An\n" +
-        "               existing file is never replaced. One plugin at a time, and not a localized one (its text is in .STRINGS files)\n" +
+        "               spreadsheet or an editor, and `edit --import-text` puts it into the plugin; for a localized plugin,\n" +
+        "               `localize --import-text` puts it into its string files. The file is tab-separated UTF-8. An existing file is\n" +
+        "               never replaced. One plugin at a time\n" +
+        $"  --language   with --export, for a localized plugin: the language of the texts ({string.Join(", ", StringFiles.Languages)};\n" +
+        "               default en). The table names it in a column of its own\n" +
         "  --json       print one JSON object instead of the text\n" +
         "  --out        write the text (or the JSON) to this file, replacing it, and print only the counts\n" +
         "               (a mod file, a program, an .ini, a loose asset, a link to one, the --log file or a folder is refused)\n" +
@@ -82,9 +86,11 @@ public static class TextCommand
             new("--lint-fail", "A finding fails the check, for a release script.", Accepts.Switch) { Needs = ["--lint"] },
             new("--max", "With --lint, print at most this many rows of each list. 0 prints them all. The JSON is never cut.", Accepts.Integer)
                 { What = "a number of rows (0 = all)", Example = "20", Minimum = 0, Default = $"{DefaultMax}", Needs = ["--lint"] },
-            new(Export, "Write every text of the plugin to this new file, a table with an empty Translation column, instead of listing the text. edit --import-text puts the filled table into the plugin. " +
-                        "An existing file is never replaced, and a localized plugin is refused.", Accepts.File)
+            new(Export, "Write every text of the plugin to this new file, a table with an empty Translation column, instead of listing the text. edit --import-text puts the filled table into the plugin, and localize --import-text into the string files of a localized one. " +
+                        "An existing file is never replaced.", Accepts.File)
                 { What = "a new file name", Example = "MyMod-texts.tsv", ValueName = "new table", Output = true, Excludes = ["--lint", "--out"] },
+            new("--language", $"With --export, for a localized plugin: the language of the texts, one of {string.Join(", ", StringFiles.Languages)}.", Accepts.Text)
+                { What = "a language", Example = "de", Default = StringFiles.English, Needs = [Export] },
             new("--json", "Print one JSON object instead of the text.", Accepts.Switch),
             new("--out", "Write the text (or the JSON) to this file, replacing it, and print only the counts. A mod file, a program, an .ini, " +
                          "a loose asset, a link to one, the --log file or a folder is refused.", Accepts.File)
@@ -184,6 +190,7 @@ public static class TextCommand
         bool lint = false, lintFail = false;   // 0.36.1: --lint (TextLint.cs)
         string? lintRules = null, lintOnly = null;
         int? max = null;
+        string? language = null;
         using var input = new LoadOrderInput(allowPlugin: true, ArchiveInput.Use.PluginsOnly, "text", positionalPlugin: true);
         var reader = new OptionReader(Spec);
         input.Register(reader, "--data", "--masters-dir");
@@ -204,6 +211,13 @@ public static class TextCommand
         });
         reader.Value("--out", v => { outFile = v; });
         reader.Value(Export, v => { exportFile = v; });
+        reader.Value("--language", v =>
+        {
+            var (codes, error) = StringFiles.Read(v);
+            if (error != null || codes.Count > 1) return new(error ?? "--language takes one language here: run text --export once for each.", "--language needs one of the game's languages");
+            language = codes[0];
+            return null;
+        });
         reader.Value("--log", v => { logFile = v; });
         reader.Switch("--json", () => json = true);
         reader.Switch("--verbose", () => verbose = true);
@@ -238,6 +252,12 @@ public static class TextCommand
         {
             Console.Error.WriteLine($"{Export} and {notWithExport} don't go in one run: run text once for each.");
             cantWhy = $"{Export} with {notWithExport}";
+            return 2;
+        }
+        if (language != null && exportFile == null)
+        {
+            Console.Error.WriteLine($"--language goes with {Export}: add {Export} <new table>, or leave out --language.");
+            cantWhy = $"--language without {Export}";
             return 2;
         }
         HashSet<string>? types = null;
@@ -317,12 +337,15 @@ public static class TextCommand
             }
             if (exportFile != null)
             {
+                var strings = IsLocalized(targets[0]) ? new PluginStrings(targets[0].Path) : null;
+                var inCode = language ?? StringFiles.English;
                 var stop = targets.Count > 1 ? ($"{SafeText.OneLine(target)} holds {targets.Count} plugins, and a table is for one: unpack it, and run text {Export} on each plugin.", "more than one plugin to export")
-                    : IsLocalized(targets[0]) ? ($"{SafeText.OneLine(targets[0].FileName)} is localized: its text is in Strings\\{SafeText.OneLine(Path.GetFileNameWithoutExtension(targets[0].FileName))}_<language>.STRINGS, .DLSTRINGS and .ILSTRINGS, not in the plugin. Translate those files instead, for example with a strings editor.", "the plugin is localized")
+                    : strings == null && language != null ? ($"{SafeText.OneLine(targets[0].FileName)} isn't localized: it holds its texts itself, in one language. Leave out --language.", "--language for a plugin that isn't localized")
+                    : strings?.Has(inCode) == false ? ($"{SafeText.OneLine(targets[0].FileName)} is localized, and its {inCode} string files aren't {StringFiles.Searched}. {(strings.Languages is { Count: > 0 } has ? $"It has: {string.Join(", ", has)} (--language)." : StringFiles.Extract)}", $"the plugin has no {inCode} string files")
                     : ((string Message, string Why)?)null;
                 if (stop is { } s) { Console.Error.WriteLine(s.Message); cantWhy = s.Why; return 2; }
                 foreach (var l in lo.ProblemLines) if (!quiet && !json) Console.Error.WriteLine($"note: {l}");
-                if (!WriteTable(targets[0], lo, types, exportFile, json, version, out resultPrinted, out cantWhy)) return 2;
+                if (!WriteTable(targets[0], lo, types, exportFile, strings, strings == null ? null : inCode, json, version, out resultPrinted, out cantWhy)) return 2;
                 Log.Write($"exit code 0, {sw.Elapsed.TotalSeconds:F1} s");
                 return 0;
             }
@@ -388,16 +411,29 @@ public static class TextCommand
     }
 
     /// <summary>--export: writes the table and prints the result. False with the reason when the file can't be written.</summary>
-    static bool WriteTable(PluginInfo t, LoadOrderSetup lo, HashSet<string>? types, string path, bool json, string version, out bool printed, out string why)
+    /// <param name="strings">the string files of a localized plugin, and language which of them to read; null for any other plugin</param>
+    static bool WriteTable(PluginInfo t, LoadOrderSetup lo, HashSet<string>? types, string path, PluginStrings? strings, string? language, bool json, string version, out bool printed, out string why)
     {
         Analyzer.Where = $"finding the texts of {t.FileName}";
         (printed, why) = (false, $"the {Export} file can't be written");
         var bytes = File.ReadAllBytes(t.Path);
         var masters = lo.Plugins.ToDictionary(p => p.FileName, p => RawHeader.Read(p.Path)?.Style ?? Style.Full, StringComparer.OrdinalIgnoreCase);
         var ids = new IdMap(t.FileName, PluginEdit.Layout(bytes).Style, t.Masters.Select(m => (m, masters.GetValueOrDefault(m, Style.Full))));
-        var (texts, unsure) = TextPlaces.Find(bytes, ids, t, (r, _) => types?.Contains(r.Sig) != false);
+        List<TextPlace> texts;
+        List<string> unsure;
+        try
+        {
+            (texts, unsure) = strings != null ? strings.Find(bytes, ids, language!, r => types?.Contains(r.Sig) != false)
+                : TextPlaces.Find(bytes, ids, t, (r, _) => types?.Contains(r.Sig) != false);
+        }
+        catch (EditRefusedException e)
+        {
+            Console.Error.WriteLine($"{SafeText.OneLine(e.Reason)} {SafeText.OneLine(e.Fix)}");
+            why = SafeText.OneLine(e.Reason);
+            return false;
+        }
         texts = [.. texts.OrderBy(p => p.Rec.Sig, StringComparer.Ordinal)];   // by type as in the list, each type in the plugin's own order
-        try { TextTable.Write(path, texts); }
+        try { TextTable.Write(path, texts, language); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             Console.Error.WriteLine($"can't write {SafeText.OneLine(path)}: {SafeText.OneLine(e.Message)}");
@@ -410,7 +446,7 @@ public static class TextCommand
         if (json)
             Console.WriteLine(new JsonObject
             {
-                ["tool"] = "sf-mod-check text", ["version"] = version, ["result"] = "done", ["plugin"] = t.FileName, ["export"] = full,
+                ["tool"] = "sf-mod-check text", ["version"] = version, ["result"] = "done", ["plugin"] = t.FileName, ["export"] = full, ["language"] = language,
                 ["texts"] = texts.Count, ["records"] = records,
                 ["notExported"] = new JsonArray(unsure.Select(u => (JsonNode)u).ToArray()),
                 ["loadOrderProblems"] = new JsonArray(lo.Problems.Select(p => (JsonNode)p).ToArray()),
@@ -418,7 +454,7 @@ public static class TextCommand
             }.ToJsonString(Indented));
         else
         {
-            Console.WriteLine($"Wrote {SafeText.OneLine(full)}: {Plural(texts.Count, "text", "texts")} in {Plural(records, "record", "records")}. Fill in its Translation column, then run: sf-mod-check edit <plugin> --out <new plugin> {TextImport.Option} <table>");
+            Console.WriteLine($"Wrote {SafeText.OneLine(full)}: {Plural(texts.Count, "text", "texts")} in {Plural(records, "record", "records")}. Fill in its Translation column, then run: {(language == null ? $"sf-mod-check edit <plugin> --out <new plugin> {TextImport.Option} <table>" : $"sf-mod-check localize <plugin> --out <new folder> {TextImport.Option} <table> --language <its language>")}");
             foreach (var u in unsure.Take(LongList.Listed)) Console.WriteLine($"WARNING: not exported: {SafeText.OneLine(u)}");
             if (unsure.Count > LongList.Listed) Console.WriteLine($"  and {unsure.Count - LongList.Listed} more (--json or --log names every one)");
             Console.WriteLine($"RESULT: text: exported {Plural(texts.Count, "text", "texts")} in {Plural(records, "record", "records")} of {SafeText.OneLine(t.FileName)}{(unsure.Count > 0 ? $"; WARNING: {unsure.Count} not exported" : "")}");

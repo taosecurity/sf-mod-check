@@ -1,4 +1,4 @@
-// The checks. Read-only: nothing is written anywhere.
+// The checks. Read-only: nothing is written anywhere, except the file that --fix-plan names (FixPlan.cs).
 //   structure  raw pass over every group, record and field (sizes, group layout, compressed records decode)
 //   header     HEDR, Master/Light/Medium flags, masters present and in a valid order, record count, NextFormID
 //   ids        each record's FormID: master index inside the lists, own IDs inside the plugin's range, no duplicates
@@ -52,6 +52,8 @@ public sealed class Options
     public string? EditorIdPrefix;
     /// <summary>--editorid-exceptions (0.31.0): records that keep their names; null = none.</summary>
     public EditorIdExceptions? EditorIdExceptions;
+    /// <summary>--fix-plan (0.41.0): also write a recipe of the fixes (FixPlan.cs); null = none.</summary>
+    public FixPlanArgs? FixPlan;
     /// <summary>False when the caller (release, over several plugins) reports the unused exceptions lines itself.</summary>
     public bool ReportUnusedEditorIdExceptions = true;
 }
@@ -73,6 +75,12 @@ public sealed class Result
     public bool CannotCheckLinks;
     /// <summary>0.37.0: the links reported as broken, for `edit --fix-lists`.</summary>
     public readonly List<BrokenLink> BrokenLinks = new();
+    /// <summary>0.41.0: what --fix-plan wrote, or why it wrote nothing; null without it.</summary>
+    public string? FixPlan;
+    /// <summary>0.41.0: the types of the masters' records that the plugin deletes, for the fix plan.</summary>
+    public readonly HashSet<string> DeletedFromMasters = new();
+    /// <summary>0.41.0: the missing files with every record that uses them; only kept for --fix-plan.</summary>
+    public List<MissingAsset> MissingAssets = [];
     /// <summary>Official scenes in the plugin the scenes rule skipped because no quirk list covers their master
     /// (the master isn't in the Data folder), and why.</summary>
     public int ScenesNotChecked;
@@ -116,6 +124,21 @@ public static class Checker
     public static string PluginDir(Options o) => o.DataIsOwnFolder ? o.DataDir : DataFolder.Plugins(o.DataDir);
 
     public static Result Run(Options o)
+    {
+        var r = Examine(o);
+        if (o.FixPlan == null) return r;
+        // what was found is shown whatever becomes of the plan
+        try { r.FixPlan = FixPlan.Write(o, r); }
+        catch (Exception e) when (Fatal.Recoverable(e))
+        {
+            Log.Write($"fix plan: {e}");
+            r.FixPlan = $"no plan was written: {SafeText.OneLine(e.Message)}";
+        }
+        Console.Error.WriteLine($"fix plan: {r.FixPlan}");
+        return r;
+    }
+
+    static Result Examine(Options o)
     {
         var sw = Stopwatch.StartNew();
         var r = new Result();
@@ -285,6 +308,7 @@ public static class Checker
             {
                 if (!deleted.TryGetValue(rec.Sig, out var dl)) deleted[rec.Sig] = dl = new();
                 dl.Add($"{local:X6}:{file}");
+                if (file != self) r.DeletedFromMasters.Add(rec.Sig);
             }
             if (!seen.TryAdd((file.ToLowerInvariant(), local), rec)) Add("ERROR", "ids", $"{what}: the same record as {seen[(file.ToLowerInvariant(), local)].Sig} {seen[(file.ToLowerInvariant(), local)].FormId:X8} (duplicate FormID)");
             if (file != self) continue;
@@ -840,6 +864,7 @@ public static class Checker
             var uses = new AssetUses();
             var (scriptCount, modelCount) = Assets.Check(mod, index, Name, add, game.LinkCache, uses, game.LoadOrder.Cast<IModGetter>().ToList(), official: IsOfficial(self));
             r.Scripts = scriptCount; r.Models = modelCount;
+            if (o.FixPlan != null) r.MissingAssets = uses.Missing;
             Stage($"assets: {scriptCount} script uses, {modelCount} model uses, {uses.Textures} textures, {uses.Materials} materials, {uses.Meshes} meshes " +
                   $"({uses.FilesRead} of the plugin's own .nif, .mat and .bnk files read), {index.Loaded.Count} archives read");
         }
@@ -906,6 +931,9 @@ public static class Checker
         var used = SeenByField.Value.GetValueOrDefault((linkType.Name, field));
         return used?.Contains(sig) == true ? null : MayFit(linkType, AllowedSigs(linkType)!, used, sig) ? "WARNING" : "ERROR";
     }
+
+    /// <summary>The record types that the official files use in a field, for links of this kind.</summary>
+    internal static IEnumerable<string> SeenIn(Type linkType, string field) => SeenByField.Value.GetValueOrDefault((linkType.Name, field)) ?? [];
 
     /// <summary>The one doubt left about a type that is outside Mutagen's list for the link and that the official masters
     /// don't use in the field (used; null = they never fill it). Mutagen's list is known to be incomplete there (the masters
@@ -1078,7 +1106,7 @@ public static class Checker
     static readonly Dictionary<string, Type?> getterCache = new();
 
     /// <summary>Mutagen's type for a record type: the broadest one with only that signature, or null.</summary>
-    static Type? GetterOf(string sig)
+    internal static Type? GetterOf(string sig)
     {
         lock (getterCache)
             return getterCache.TryGetValue(sig, out var t) ? t : getterCache[sig] = typeof(IStarfieldModGetter).Assembly.GetTypes()

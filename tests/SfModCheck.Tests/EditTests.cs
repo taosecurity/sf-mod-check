@@ -197,6 +197,7 @@ public class EditTests
         var e = Assert.Throws<EditRefusedException>(() => Apply(w, loc, Text("SFM_TwoLines", "x")));
         Assert.Contains("localized", e.Reason);
         Assert.Contains("Strings\\localized_<language>.STRINGS", e.Reason);
+        Assert.Equal("Edit the line in those string files instead, or put the texts into the plugin first with `sf-mod-check localize <plugin> --into-plugin --out <new folder>`.", e.Fix);
     }
 
     [Theory]

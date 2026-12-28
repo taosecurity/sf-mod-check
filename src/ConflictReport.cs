@@ -39,6 +39,7 @@ public static class Report
         md.AppendLine($"| Records overridden by mods | {a.RecordsOverriddenByMods} |");
         md.AppendLine($"| Records where an official change is lost | {official.Select(l => l.FormKey).Distinct().Count()} |");
         md.AppendLine($"| Records where one mod's change is lost to another mod | {modVsMod.Select(l => l.FormKey).Distinct().Count()} |");
+        if (a.Accepted is { } ac) md.AppendLine($"| {AcceptedLabel} | {ac.Changes.Count} |");
         if (a.PrioritiesOn) md.AppendLine($"| Benign differences shown apart (field priorities) | {BenignCount(a)} |");
         md.AppendLine($"| Overrides that change nothing (ITM) | {a.Itms.Count} |");
         if (a.Unused.Count > 0) md.AppendLine($"| {UnusedHeading} | {a.Unused.Count} |");
@@ -48,6 +49,15 @@ public static class Report
         md.AppendLine($"| Missing assets | {AssetsCount(a)} |");
         if (a.ArchivesCounted) md.AppendLine($"| Archives loaded (general / texture; {AssetIndex.ArchiveSlots} slots each) | {ArchiveCountText(a)} |");
         md.AppendLine();
+        if (a.Records.Count > 0)
+        {
+            md.AppendLine(Md(ClassesIntro));
+            md.AppendLine();
+            md.AppendLine("| Class | Records | Meaning |");
+            md.AppendLine("|---|---|---|");
+            foreach (var (name, count, meaning) in ClassRows(a)) md.AppendLine($"| {name} | {count} | {meaning} |");
+            md.AppendLine();
+        }
         md.AppendLine("How to read the tables: **Forwardable** means the winning plugin did not mean to change that field; it just carries an older value, so a patch can copy the lost value forward safely. **Choice** means both plugins changed the same field, so someone has to pick. **No effect** means the versions differ only in list order, letter case or undocumented fields. **Lost** means an official BlueprintShips file wins: the game loads it after every mod, so no load order or patch brings the change back, and there is nothing to choose.");
         md.AppendLine();
 
@@ -152,6 +162,27 @@ public static class Report
         md.AppendLine();
         WriteGroups(md, modVsMod, lo, a);
 
+        if (a.Accepted is { } accepted)
+        {
+            md.AppendLine($"## {AcceptedHeading}");
+            md.AppendLine();
+            md.AppendLine(Md(AcceptedIntro));
+            md.AppendLine();
+            foreach (var w in accepted.Warnings) md.AppendLine($"- **WARNING** {Md(w)}");
+            foreach (var line in accepted.GroupLines) md.AppendLine($"- {Md(line)}.");
+            if (accepted.Warnings.Count + accepted.GroupLines.Count > 0) md.AppendLine();
+            if (accepted.Changes.Count == 0) { md.AppendLine("None."); md.AppendLine(); }
+            else
+            {
+                md.AppendLine("| Record | Winning plugin | Loses changes from | Field | Kind | Accepted by | Lost value | Winning value |");
+                md.AppendLine("|---|---|---|---|---|---|---|---|");
+                foreach (var x in accepted.Changes)
+                    foreach (var (l, f) in x.Change.Fields.Select(f => (x.Change, f)))
+                        md.AppendLine($"| {Md(l.RecordType)} {Md(SafeText.OneLine(l.EditorID))} {Code(l.FormKey.ToString())} | {Md(LoadOrderSetup.Display(l.Winner))} | {Md(LoadOrderSetup.Display(l.Loser))} | {(a.CriticalFields.Contains(f) ? CriticalNote : "")}{Md(f.Name)} | {Impact.Kind(l, f)} | {Md(string.Join(", ", x.By))} | {Cut(f.LoserValue)} | {Cut(f.WinnerValue)} |");
+                md.AppendLine();
+            }
+        }
+
         if (a.PrioritiesOn)
         {
             md.AppendLine("## Benign differences (not counted as lost)");
@@ -233,7 +264,7 @@ public static class Report
             loadOrderProblems = lo.Problems,
             recordsNotRead = lo.NotRead,
             a.RecordsOverriddenByMods,
-            lost = a.Lost.Select(l => new { formKey = l.FormKey.ToString(), l.RecordType, l.EditorID, l.Loser, l.LoserOfficial, l.Winner, l.Fields }),
+            lost = a.Lost.Select(LostJson),
             itms = a.Itms.Select(i => new { i.Plugin, formKey = i.FormKey.ToString(), i.RecordType, i.EditorID }),
             a.UnreadableFields,
             a.Errors,
@@ -260,11 +291,19 @@ public static class Report
                 inGame = lf.InGame is { } lt ? new { gnrl = lt.Gnrl, gnrlOverflow = lt.GnrlOverflow, dx10 = lt.Dx10, dx10Overflow = lt.Dx10Overflow } : null,
                 note = Assets.ArchiveLimitNote(a),
             } : null,
+            // 0.41.0: the class of every record a mod overrides that two or more plugins hold, and of each plugin's copy
+            // (ConflictClasses.cs); recordClasses counts them
+            recordClasses = ConflictClasses.Counts(a.Records).ToDictionary(c => ConflictClasses.Name(c.Class), c => c.Count),
+            records = a.Records.Select(r => new
+            {
+                formKey = r.FormKey.ToString(), recordType = r.RecordType, editorID = r.EditorID, @class = ConflictClasses.Name(r.Class), accepted = r.Accepted,
+                copies = r.Copies.Select(c => new { plugin = c.Plugin, @class = ConflictClasses.Name(c.Class) }),
+            }),
         };
         var options = new JsonSerializerOptions { WriteIndented = true };
-        // --no-priorities writes exactly 0.9.1's file; with priorities on, each lost entry and field gets its priority
+        // --no-priorities writes 0.9.1's `lost` entries; with priorities on, each lost entry and field gets its priority
         // and a "benign" array (the same shape as "lost") holds the differences shown apart.
-        var root = a.PrioritiesOn || a.Unused.Count > 0 || a.Candidate != null ? JsonSerializer.SerializeToNode(json, options)! : null;
+        var root = a.PrioritiesOn || a.Unused.Count > 0 || a.Candidate != null || a.Accepted != null ? JsonSerializer.SerializeToNode(json, options)! : null;
         if (a.Unused.Count > 0)   // 0.38.0: only when there is one
             root!["unusedScriptProperties"] = JsonSerializer.SerializeToNode(a.Unused.Select(u => new
             {
@@ -273,9 +312,36 @@ public static class Report
             }), options);
         if (a.Candidate is { } c)   // 0.39.0: only with --candidate
             root!["candidate"] = JsonSerializer.SerializeToNode(new { name = c.Name, plugins = c.Plugins, notCompared = c.NotCompared.Select(n => new { plugin = n.Plugin, why = n.Why }) }, options);
+        if (a.Accepted is { } acc)   // 0.41.0: only with --accept-file
+        {
+            // the entries in the shape of "lost"
+            var entries = JsonSerializer.SerializeToNode(acc.Changes.Select(c => LostJson(c.Change)), options)!.AsArray();
+            for (int i = 0; i < acc.Changes.Count; i++) entries[i]!["acceptedBy"] = JsonSerializer.SerializeToNode(acc.Changes[i].By, options);
+            root!["accepted"] = entries;
+            root["acceptFiles"] = JsonSerializer.SerializeToNode(new
+            {
+                files = acc.Files, warnings = acc.Warnings,
+                groups = acc.Groups.Select(g => new { name = g.Name, source = g.Source, leftOut = g.LeftOut, hidden = acc.HiddenBy(g).Count }),
+            }, options);
+        }
         File.WriteAllText(Path.Combine(outDir, "conflicts.json"),
             a.PrioritiesOn ? WithPriorities(root!, a, options) : root?.ToJsonString(options) ?? JsonSerializer.Serialize(json, options));
     }
+
+    static object LostJson(LostChange l) => new { formKey = l.FormKey.ToString(), l.RecordType, l.EditorID, l.Loser, l.LoserOfficial, l.Winner, l.Fields };
+
+    // 0.41.0: what report.md and report.html say
+    internal const string ClassesIntro = "How bad each conflict is: the class of every record that a mod overrides and two or more plugins hold. " +
+        "conflicts.json has each record's class, and one for each plugin's copy, under \"records\".";
+    /// <summary>The table of the classes: "clash", "9, 4 of them accepted", what it means.</summary>
+    internal static IEnumerable<(string Name, string Records, string Meaning)> ClassRows(Analysis a) => ConflictClasses.Counts(a.Records).Select(c =>
+        (ConflictClasses.Name(c.Class), c.Count + (a.Records.Count(r => r.Class == c.Class && r.Accepted) is > 0 and var n ? $", {n} of them accepted" : ""), ConflictClasses.Meaning(c.Class)));
+
+    internal const string AcceptedLabel = "Lost changes you accept (--accept-file)";
+    internal const string AcceptedHeading = "Lost changes you accept (not counted)";
+    internal const string AcceptedIntro = "A line or a group in a file given with --accept-file accepts these lost changes. They are still lost in the game. " +
+        "They are listed here for completeness, and are not in the counts above and get no recommendation.";
+    internal const string AcceptLinesIntro = "Lines that accept these lost changes, for a text file given with --accept-file:";
 
     internal const string UnusedHeading = "Script property values that count as not used by the game";
     /// <summary>0.38.0: what report.md and report.html say over the list.</summary>
@@ -285,15 +351,15 @@ public static class Report
     static string WithPriorities(System.Text.Json.Nodes.JsonNode root, Analysis a, JsonSerializerOptions options)
     {
         var table = FieldPriorityTable.Load();
-        var lost = root["lost"]!.AsArray();
-        for (int i = 0; i < a.Lost.Count; i++)
+        var lost = a.Lost.Select((l, i) => (l, root["lost"]!.AsArray(), i));
+        var accepted = (a.Accepted?.Changes ?? []).Select((c, i) => (c.Change, root["accepted"]!.AsArray(), i));   // 0.41.0
+        foreach (var (l, entries, i) in lost.Concat(accepted))
         {
-            var l = a.Lost[i];
-            lost[i]!["priority"] = l.Fields.Any(a.CriticalFields.Contains) ? "critical" : "normal";
-            var fields = lost[i]!["Fields"]!.AsArray();
+            entries[i]!["priority"] = l.Fields.Any(a.CriticalFields.Contains) ? "critical" : "normal";
+            var fields = entries[i]!["Fields"]!.AsArray();
             for (int j = 0; j < l.Fields.Count; j++) fields[j]!["priority"] = a.CriticalFields.Contains(l.Fields[j]) ? "critical" : "normal";
         }
-        var benign = JsonSerializer.SerializeToNode(a.Benign.Select(l => new { formKey = l.FormKey.ToString(), l.RecordType, l.EditorID, l.Loser, l.LoserOfficial, l.Winner, l.Fields }), options)!.AsArray();
+        var benign = JsonSerializer.SerializeToNode(a.Benign.Select(LostJson), options)!.AsArray();
         for (int i = 0; i < a.Benign.Count; i++)
         {
             var fields = benign[i]!["Fields"]!.AsArray();
@@ -540,6 +606,10 @@ public static class Report
                 foreach (var f in l.Fields)
                     md.AppendLine($"| {Md(l.RecordType)} {Md(SafeText.OneLine(l.EditorID))} {Code(l.FormKey.ToString())} | {Md(f.Name)} | {Impact.Kind(l, f)} | {(a.CriticalFields.Contains(f) ? CriticalNote : "")}{Md(Impact.Flat(Impact.ForField(l, f)))} | {Cut(f.LoserValue)} | {Cut(f.WinnerValue)} |");
             if (g.Count() > RowsPerGroup) md.AppendLine($"\n… {g.Count() - RowsPerGroup} more records in conflicts.json");
+            md.AppendLine();
+            md.AppendLine(AcceptLinesIntro);
+            md.AppendLine();
+            foreach (var l in g.Take(RowsPerGroup)) md.AppendLine("    " + AcceptedConflicts.LineFor(l));   // indented code, so nothing in it is Markdown
             md.AppendLine();
         }
     }

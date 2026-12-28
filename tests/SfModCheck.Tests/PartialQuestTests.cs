@@ -273,6 +273,42 @@ public class PartialQuestTests
                         "in parentheses: what the game has without the patch: SFM:Main.Count = 2 (the game has 10 from ModB.esm; the patch has 5)\n", report);
     }
 
+    /// <summary>0.41.0: a choice for the whole record that names a partial copy could never take a field that copy doesn't set, so a choice for
+    /// that field isn't the reason.</summary>
+    [Fact]
+    public void A_choice_for_a_field_a_partial_copy_lacks_isnt_why_that_copy_wasnt_used()
+    {
+        using var game = new PartialQuestGame();
+        game.Mod("ModA.esm", false, q => { q.Name = "A"; });
+        game.Mod("ModB.esm", false, q => { q.Name = "B"; });
+        game.Mod("ModC.esm", true, q => q.VirtualMachineAdapter!.Scripts.Add(Script("SFM:Extra")));
+        var (_, stdout, stderr) = game.Run("patch", "--out", Path.Combine(game.Dir, "patch"), "--pick", $"{game.Quest}=ModC.esm", "--pick", $"{game.Quest}:Name=ModA.esm");
+        var warning = $"WARNING: --pick {game.Quest}=ModC.esm was not used: that record has no Choice field that ModC.esm supplies, or the record isn't patched";
+        Assert.True(stderr.Contains(warning), stdout + stderr);
+    }
+
+    /// <summary>0.41.0: patch-decisions.json shows a partial copy's script data as the game uses it. This copy leaves the property Key out, and the game keeps it.</summary>
+    [Fact]
+    public void The_decisions_show_a_partial_quests_scripts_as_the_game_has_them()
+    {
+        using var game = new PartialQuestGame();
+        game.Mod("ModA.esm", false, q => { q.Name = "A"; });
+        game.Mod("ModB.esm", false, q => { q.Summary = "B"; });
+        game.Mod("ModC.esm", true, q =>
+        {
+            q.VirtualMachineAdapter!.Scripts[0].Properties.RemoveAll(p => p.Name == "Key");
+            q.VirtualMachineAdapter.Scripts.Add(Script("SFM:Extra"));
+        });
+        game.Patch(out _);
+        var data = PatchChoicesTests.Field(JsonDocument.Parse(File.ReadAllText(Path.Combine(game.Dir, "patch", "patch-decisions.json"))).RootElement, game.Quest.ToString(), "VirtualMachineAdapter");
+        var mine = data.GetProperty("values").EnumerateArray().Single(v => v.GetProperty("plugin").GetString() == "ModC.esm").GetProperty("value").GetString()!;
+        Assert.True(mine.Contains("SFM:Extra") && mine.Contains("ScriptObjectProperty"), data.ToString());
+        Assert.Equal(mine, data.GetProperty("patchValue").GetString());
+        // it doesn't set the name, so there is no value to show and no line that takes it
+        var name = PatchChoicesTests.Field(JsonDocument.Parse(File.ReadAllText(Path.Combine(game.Dir, "patch", "patch-decisions.json"))).RootElement, game.Quest.ToString(), "Name").GetProperty("values").EnumerateArray().Last();
+        Assert.Equal(("ModC.esm", null, false, null), (name.GetProperty("plugin").GetString(), name.GetProperty("value").GetString(), name.GetProperty("sameAsPatch").GetBoolean(), name.GetProperty("choicesLine").GetString()));
+    }
+
     // ---- the shared code ----
 
     [Fact]

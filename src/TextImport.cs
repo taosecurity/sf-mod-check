@@ -29,9 +29,9 @@ sealed class TextImport
     public string? Warning { get; private set; }
 
     /// <summary>Line breaks as a table has them after a spreadsheet or an editor saved it.</summary>
-    static string Lines(string text) => text.ReplaceLineEndings("\n");
+    internal static string Lines(string text) => text.ReplaceLineEndings("\n");
 
-    static string Quoted(string text) => $"\"{SafeText.OneLine(text.Length > 60 ? text[..60] + "..." : text)}\"";
+    internal static string Quoted(string text) => $"\"{SafeText.OneLine(text.Length > 60 ? text[..60] + "..." : text)}\"";
 
     /// <summary>Finds the texts that change. Throws EditRefusedException when a row can't be used or none changes a text.</summary>
     /// <param name="folders">where the masters are, the Data folder last</param>
@@ -39,19 +39,11 @@ sealed class TextImport
     {
         var self = SafeText.OneLine(ids.Self);
         var plan = new TextImport(table);
-        var filled = new List<(TextTable.Row Row, FormKey Key, int Number)>();
-        var wrong = new List<(int Line, string Why)>();
-        foreach (var row in TextTable.Read(table))
-        {
-            if (string.IsNullOrWhiteSpace(row.Translation)) { plan.empty++; continue; }
-            if (Lines(row.Translation) == Lines(row.Original)) { plan.same++; continue; }
-            if (!FormKey.TryFactory(row.Record, out var key)) wrong.Add((row.Line, $"{Quoted(row.Record)} isn't a FormKey"));
-            else if (!int.TryParse(row.Number, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number == 0) wrong.Add((row.Line, $"{Quoted(row.Number)} isn't a field number"));
-            else if (row.Translation.Contains('\0')) wrong.Add((row.Line, "its translation holds a zero character, which would end the text there"));
-            else filled.Add((row, key, number));
-        }
-        foreach (var twice in filled.GroupBy(f => (f.Key, f.Row.Field, f.Number)).Where(g => g.Count() > 1))
-            wrong.Add((twice.Skip(1).First().Row.Line, $"line {twice.First().Row.Line} has a translation for the same text ({twice.Key.Key} {SafeText.OneLine(twice.Key.Field)} {twice.Key.Number})"));
+        var rows = TextTable.Read(table);
+        plan.empty = rows.Count(r => string.IsNullOrWhiteSpace(r.Translation));
+        var changed = rows.Where(r => !string.IsNullOrWhiteSpace(r.Translation) && Lines(r.Translation) != Lines(r.Original)).ToList();
+        plan.same = rows.Count - plan.empty - changed.Count;
+        var (filled, wrong) = Filled(changed);
 
         MasterList.RefuseUnreadable(self, masters, masterPath, "the texts in it can't be read");
         var wanted = filled.Select(f => f.Key).ToHashSet();
@@ -72,21 +64,39 @@ sealed class TextImport
             else if (Subrecords.Parse(PluginEdit.Body(input, rec), out _).Count(f => f.Type == row.Field) < number) wrong.Add((row.Line, $"{self} holds no text {name}"));
             else wrong.Add((row.Line, $"it isn't sure that {name} is a text"));
         }
-        if (wrong.Count > 0)
-        {
-            wrong = [.. wrong.OrderBy(w => w.Line)];
-            foreach (var w in wrong) Log.Write($"edit: import-text: line {w.Line}: {w.Why}");
-            throw new EditRefusedException($"{wrong.Count} row{(wrong.Count == 1 ? "" : "s")} of {plan.file} can't be used: {string.Join("; ", wrong.Take(5).Select(w => $"line {w.Line}: {w.Why}"))}{(wrong.Count > 5 ? $"; and {wrong.Count - 5} more (--log lists them)" : "")}.",
-                "Correct those rows or empty their translation. When the plugin has changed since, write a new table with `sf-mod-check text <plugin> --export <file>`.");
-        }
+        RefuseWrong(wrong, plan.file);
         if (changes.Count == 0)
             throw new EditRefusedException($"No row of {plan.file} changes a text: {plan.empty} without a translation, {plan.same} with one that is the original.", "Fill in the Translation column of the texts to change.");
         plan.Make(changes, places);
         return plan;
     }
 
+    /// <summary>The rows that have a translation, each with the text it is for, and what is wrong with any other.</summary>
+    internal static (List<(TextTable.Row Row, FormKey Key, int Number)> Filled, List<(int Line, string Why)> Wrong) Filled(IEnumerable<TextTable.Row> rows)
+    {
+        var (filled, wrong) = (new List<(TextTable.Row Row, FormKey Key, int Number)>(), new List<(int Line, string Why)>());
+        foreach (var row in rows)
+            if (!FormKey.TryFactory(row.Record, out var key)) wrong.Add((row.Line, $"{Quoted(row.Record)} isn't a FormKey"));
+            else if (!int.TryParse(row.Number, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number == 0) wrong.Add((row.Line, $"{Quoted(row.Number)} isn't a field number"));
+            else if (row.Translation.Contains('\0')) wrong.Add((row.Line, "its translation holds a zero character, which would end the text there"));
+            else filled.Add((row, key, number));
+        foreach (var twice in filled.GroupBy(f => (f.Key, f.Row.Field, f.Number)).Where(g => g.Count() > 1))
+            wrong.Add((twice.Skip(1).First().Row.Line, $"line {twice.First().Row.Line} has a translation for the same text ({twice.Key.Key} {SafeText.OneLine(twice.Key.Field)} {twice.Key.Number})"));
+        return (filled, wrong);
+    }
+
+    /// <summary>Refuses a table with a row that can't be used.</summary>
+    internal static void RefuseWrong(List<(int Line, string Why)> wrong, string file)
+    {
+        if (wrong.Count == 0) return;
+        wrong = [.. wrong.OrderBy(w => w.Line)];
+        foreach (var w in wrong) Log.Write($"import-text: line {w.Line}: {w.Why}");
+        throw new EditRefusedException($"{wrong.Count} row{(wrong.Count == 1 ? "" : "s")} of {file} can't be used: {string.Join("; ", wrong.Take(5).Select(w => $"line {w.Line}: {w.Why}"))}{(wrong.Count > 5 ? $"; and {wrong.Count - 5} more (--log lists them)" : "")}.",
+            "Correct those rows or empty their translation. When the plugin has changed since, write a new table with `sf-mod-check text <plugin> --export <file>`.");
+    }
+
     /// <summary>The translation with the kind of line break the original has.</summary>
-    static string WithBreaksOf(string original, string translation) =>
+    internal static string WithBreaksOf(string original, string translation) =>
         translation.ReplaceLineEndings(original.IndexOf('\n') is > 0 and var at && original[at - 1] == '\r' ? "\r\n" : "\n");
 
     static readonly Encoding Windows = CodePagesEncodingProvider.Instance.GetEncoding(1252, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback)!;

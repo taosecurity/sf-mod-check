@@ -26,7 +26,8 @@ public static class TypeChanges
         "The game keeps whichever record loads first and silently drops the other (armor and armor addon records are the " +
         "exception: they may replace each other); for placed objects in temporary groups, the object may vanish when its " +
         "cell loads. Usually the plugin meant to add a new record and has a wrong master index or FormID: give the record " +
-        "its own FormID (sf-mod-check can't change one record's FormID yet) or take it out with `sf-mod-check edit <plugin> --out <new file> --remove <record>`.";
+        "its own FormID with `sf-mod-check edit <plugin> --out <new file> --change-id <record>=<new ID>`. When a master of the plugin has the " +
+        "other record, edit refuses that: take the record out with `sf-mod-check edit <plugin> --out <new file> --remove <record>`, or make it again in the Creation Kit.";
 
     /// <summary>Every later mod record whose type differs from the first record with the same FormID, in load order.
     /// targets: the records mods override (FormKey and the first override's Mutagen type). error: a plugin that couldn't

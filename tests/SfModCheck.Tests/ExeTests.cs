@@ -293,24 +293,21 @@ public class ExeTests
     [Fact]
     public void Every_option_is_in_the_usage_readme_and_agents()
     {
-        // The option table, README.md and AGENTS.md must name the same options (CLAUDE.md: AGENTS.md changes
-        // in the same commit as any change to the options).
+        // The command table, README.md and AGENTS.md must name the same commands, options and exit codes (AGENTS.md changes
+        // in the same commit as any change to the options). Documents.cs says what counts as naming one.
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null && !File.Exists(Path.Combine(dir.FullName, "src", "Program.cs"))) dir = dir.Parent;
         Assert.True(dir != null, "src\\Program.cs not found above " + AppContext.BaseDirectory);
         var check = CheckCli.Spec.Options.Select(o => o.Name).ToHashSet();   // 0.36.0: from the option table
-        Assert.Equal(new[] { "--data", "--editorid-exceptions", "--editorid-prefix", "--ini", "--language", "--log", "--masters-dir", "--max", "--no-assets", "--no-hints", "--quiet", "--verbose" }, check.Order());   // --editorid-*: 0.31.0
+        Assert.Equal(new[] { "--data", "--editorid-exceptions", "--editorid-prefix", "--fix-plan", "--ini", "--language", "--log", "--masters-dir", "--max", "--no-assets", "--no-hints", "--quiet", "--verbose" }, check.Order());   // --editorid-*: 0.31.0
         var conflict = ConflictCommand.Spec.Options.Select(o => o.Name).ToHashSet();
-        Assert.Equal(new[] { "--candidate", "--data", "--extra-data", "--ini", "--language", "--log", "--max-memory", "--mo2", "--no-assets", "--no-priorities", "--out", "--plugins", "--profile", "--quiet", "--verbose", "--vortex-loadorder", "--vortex-modlist", "--vortex-staging" }, conflict.Order());
+        Assert.Equal(new[] { "--accept-file", "--candidate", "--data", "--extra-data", "--ini", "--language", "--log", "--max-memory", "--mo2", "--no-assets", "--no-priorities", "--out", "--plugins", "--profile", "--quiet", "--verbose", "--vortex-loadorder", "--vortex-modlist", "--vortex-staging" }, conflict.Order());
         var (_, usage) = Run("check");
         var (_, conflictUsage) = Run("conflict", "--help");
-        foreach (var file in new[] { "README.md", "AGENTS.md" })
-        {
-            var text = File.ReadAllText(Path.Combine(dir!.FullName, file));
-            Assert.All(check.Union(conflict), o => Assert.True(text.Contains("`" + o) || text.Contains(" " + o + " "), $"{file} doesn't mention {o}"));
-        }
         Assert.All(check, o => Assert.Contains(o, usage));
         Assert.All(conflict, o => Assert.Contains(o, conflictUsage));
+        var problems = new[] { "README.md", "AGENTS.md" }.SelectMany(file => Documents.Problems(file, File.ReadAllText(Path.Combine(dir!.FullName, file)), CommandTable.All, exitCodes: file == "AGENTS.md")).ToList();
+        Assert.True(problems.Count == 0, $"{problems.Count} differences between the documents and the command table (Documents.cs says what counts):\n{string.Join("\n", problems)}");
     }
 
     // ---- conflict: arguments and errors (part 2 of the move, 2026-11-16; synthetic conflict cases come later)
@@ -386,12 +383,14 @@ public class ExeTests
             $"README.md doesn't have the hint for {kv.Key} word for word"));
     }
 
-    // 0.40.0: --redirect needs a record that exists, so the hint offers it for a deleted one only, and it leaves some links
-    [Fact]
-    public void The_links_hint_offers_redirect_for_a_deleted_record()
-    {
-        Assert.Contains("For a link to a deleted record: `--redirect <old>=<new>` points the links to it at another record of the same type and reports the ones it leaves; it refuses a deleted navmesh or dialogue line. Other broken links can't be repaired by sf-mod-check yet.", Hints.ByCheck["links"]);
-    }
+    // 0.41.0: what each of these three hints offers, and what it says edit can't do yet
+    [Theory]
+    [InlineData("header", "`edit --set-light` and `--set-medium` set the Light or Medium flag of a full plugin, and `--clear-medium` takes the Medium flag off a medium plugin. A plugin with both flags counts as light, so `--clear-medium` refuses it. sf-mod-check can't change the ESM flag or take the Light flag off yet: in the Creation Kit,")]
+    [InlineData("ids", "Records written medium-style in a full plugin: `sf-mod-check edit <plugin> --out <new file> --set-medium` sets the flag that goes with them, if it is meant to be a medium plugin. sf-mod-check can't fix an ID outside the range yet: it takes no Light flag off, and edit --compact, --renumber, --change-id and --clear-medium refuse a plugin that has records outside its type's range already.")]
+    [InlineData("ids", "It also can't give a record with a duplicate FormID another one yet, or a record whose master index is past the master list, which is read as the plugin's own.")]
+    [InlineData("links", "For a link to a deleted record, or to one that doesn't exist (give its FormKey): `--redirect <old>=<new>` points the links to it at another record of the same type and reports the ones it leaves; it refuses a deleted navmesh or dialogue line, and a missing record when none of the links to it says which type it takes. sf-mod-check can't repair every broken link yet.")]
+    [InlineData("links", "the plugin adds a record in a master's FormID range, fine only if you meant it. `--change-id <record>=<new ID>` gives it an ID of the plugin's own. Links to a record that another plugin added that way are broken without that plugin: `--unlink-injected <plugin>` takes out the ones in lists and optional fields.")]
+    public void A_hint_names_the_edit_option_that_repairs_the_fault(string check, string sentence) => Assert.Contains(sentence, Hints.ByCheck[check]);
 
     // ---- 0.4.1 (review fixes, 2026-11-16) ----
 

@@ -96,8 +96,8 @@ static class CopyProof
         var (style, masters, _, records) = PluginEdit.Layout(now);
         // the target's own records come after the last master of their form, so its name at the end of each list gives their numbers. A light
         // or medium plugin can use the full form too, for some or for all of them, and a full one that was light before the light form
-        var ids = new IdMap("", style, masters.Select(m => (m, styleOf(m))).Concat(Enum.GetValues<Style>().Select(form => (target.Name, form))));
-        var recode = new IdRecode(target.Source.Ids, ids, styleOf, newIds: target.NewIds);
+        var ids = new IdMap("", style, masters.Select(m => (m, styleOf(m))).Concat(Enum.GetValues<Style>().Where(form => form != target.LeftForm).Select(form => (target.Name, form))));
+        var recode = new IdRecode(target.Source.Ids, ids, styleOf, newKeys: target.NewKeys, ownForm: target.OwnForm);
         var byId = records.GroupBy(r => r.FormId).ToDictionary(g => g.Key, g => g.First());
         var (oldGroups, newGroups, read) = (Groups(target.FilePath), Groups(tmp), target.Reader(target.Name));
         foreach (var rec in target.Records)
@@ -154,8 +154,10 @@ static class CopyProof
     {
         var place = number >> 24;
         var full = was.List(Style.Full);
-        if (place > full.Count || place >= 0xFD) return number;   // it names no plugin
-        var file = place == full.Count ? was.Self : full[(int)place];
+        // (edit --clear-medium) a number in the medium form is the plugin's own file, and only a plugin that isn't medium any more needs it in another form
+        bool own = place == 0xFD && was.SelfStyle == Style.Medium && now.SelfStyle != Style.Medium;
+        if (!own && (place > full.Count || place >= 0xFD)) return number;   // it names no plugin
+        var file = own || place == full.Count ? was.Self : full[(int)place];
         int At(Style style) => now.List(style).ToList().FindIndex(m => m.Equals(file, StringComparison.OrdinalIgnoreCase));
         return number & 0xFFFFFF | (At(Style.Full) is >= 0 and var at ? (uint)at << 24 : file == now.Self ? (uint)now.List(Style.Full).Count << 24 : At(Style.Medium) >= 0 ? 0xFD000000 : At(Style.Light) >= 0 ? 0xFE000000 : place << 24);
     }

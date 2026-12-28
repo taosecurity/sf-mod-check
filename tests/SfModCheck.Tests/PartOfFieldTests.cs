@@ -23,7 +23,7 @@ public class PartOfFieldTests
     /// what is missing, and no patch was written.</summary>
     static void Refused((string Folder, string Said) run, string reason)
     {
-        Assert.Contains("1 records not built " + Why + ", 1 to do by hand (report: ", run.Said);
+        Assert.Contains("1 record not built " + Why + ", 1 to do by hand (report: ", run.Said);
         Assert.Contains(reason, File.ReadAllText(Path.Combine(run.Folder, "patch-report.md")).Replace("\\", ""));
         Assert.False(File.Exists(Path.Combine(run.Folder, "ConflictPatch.esm")));
     }

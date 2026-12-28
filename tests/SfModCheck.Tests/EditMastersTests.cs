@@ -20,7 +20,7 @@ public class EditMastersTests
 
     static (int Code, string Stdout, string Stderr) Edit(Game game, params string[] args) => EditFile(game, Input(game), New(game), args);
 
-    static (int Code, string Stdout, string Stderr) EditFile(Game game, string input, string output, params string[] args)
+    internal static (int Code, string Stdout, string Stderr) EditFile(Game game, string input, string output, params string[] args)
     {
         var (o, e) = (new StringWriter(), new StringWriter());
         var code = EditCommand.Run([input, "--out", output, "--data", game.Data, "--quiet", .. args], "9.9.9", "byline", o, e);

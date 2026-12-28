@@ -26,6 +26,7 @@
 //   sf-mod-check voice-format <input>... (a report of voice files' formats and lip files: VoiceFormatCommand.cs, 0.23.0; exit 0 or 2)
 //   sf-mod-check edit <plugin> --out <new> ...  (a few safe edits written to a new, proved file: EditCli.cs, 0.25.0; exit 0, 1 or 2)
 //   sf-mod-check copy <plugin> --record <record>... --out <new>  (records as overrides in a new, proved plugin: CopyCommand.cs, 0.37.0; exit 0, 1 or 2)
+//   sf-mod-check localize <plugin> --out <new folder>  (a plugin's texts into string files, one set for each language, and back: LocalizeCommand.cs, 0.41.0; exit 0, 1 or 2)
 //   sf-mod-check recipe <file> --out <new folder> | --check <folder>  (a text file of edit and copy commands: RecipeCommand.cs, 0.39.0; exit 0, 1 or 2)
 //   sf-mod-check clean <plugin | archive | folder> [...]  (ITMs, deleted references and unused masters, into a new folder: CleanCommand.cs, 0.34.0; exit 0, 1 or 2)
 //   sf-mod-check kept-files [--remove unused|all [--yes]]  (what this tool keeps on disk, and removing it: KeptFilesCommand.cs, 0.40.0; exit 0, 1 or 2)
@@ -180,6 +181,7 @@ int Dispatch(string[] args)
     if (args.Length > 0 && args[0] == "voice-format") return VoiceFormatCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.23.0
     if (args.Length > 0 && args[0] == "edit") return EditCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.25.0
     if (args.Length > 0 && args[0] == "copy") return CopyCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.37.0
+    if (args.Length > 0 && args[0] == "localize") return LocalizeCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.41.0
     if (args.Length > 0 && args[0] == "recipe") return RecipeCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.39.0
     if (args.Length > 0 && args[0] == "clean") return CleanCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.34.0
     if (args.Length > 0 && args[0] == "kept-files") return KeptFilesCommand.Run(args.Skip(1).ToArray(), Version);   // 0.40.0

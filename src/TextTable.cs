@@ -1,10 +1,11 @@
-// The table of texts for translation (0.37.0): `text --export` writes it and `edit --import-text` reads it back.
+// The table of texts for translation (0.37.0): `text --export` writes it, and `edit --import-text` or, for a localized plugin, `localize --import-text` reads it back.
 // TextPlaces says where each text a player can see is stored: the record, the field and which of those fields it is. TextTable is the file.
 // Design: NOTES.md, "0.37.0", "Step 18".
 using System.Globalization;
 using System.Text;
 using BuildKit;
 using Mutagen.Bethesda.Plugins;
+using Mutagen.Bethesda.Strings;
 using SfModCheck.Conflict;
 
 namespace SfModCheck;
@@ -18,6 +19,25 @@ sealed record TextPlace(RawRecord Rec, FormKey Key, string? EditorId, string Fie
     public string Text { get; } = TextPlaces.Decode(Data);
     public (FormKey Key, string Field, int Number) Id => (Key, Field, Number);
     public string Shown => CopyRecords.Shown(Rec.Sig, EditorId, Key);
+}
+
+/// <summary>A field of a record that holds a text (0.41.0).</summary>
+/// <param name="At">where it is among the record's fields</param>
+/// <param name="Number">which field of this type in the record, from 1</param>
+/// <param name="Table">which string file has its text in a localized plugin</param>
+sealed record TextField(int At, string Type, int Number, StringsSource Table);
+
+/// <summary>One text field of a plugin, as stored.</summary>
+sealed record HeldText(RawRecord Rec, FormKey Key, string? EditorId, TextField Field, byte[] Data)
+{
+    public string Shown => CopyRecords.Shown(Rec.Sig, EditorId, Key);
+
+    /// <summary>In a localized plugin: which text it is. Each kind of string file has numbers of its own.</summary>
+    public (StringsSource Table, uint Number) Id => (Field.Table, StringNumber);
+
+    /// <summary>In a localized plugin: the number of its text.</summary>
+    public uint StringNumber => Data.Length == 4 ? LinkPlaces.U32(Data, 0)
+        : throw new EditRefusedException($"The {Field.Type} of {Shown} has {Data.Length} bytes, and a localized plugin has a 4-byte number there.", "Make its string files again in the Creation Kit.");
 }
 
 static class TextPlaces
@@ -38,15 +58,65 @@ static class TextPlaces
     /// <summary>Whether the field holds a text in every record type, and never a number.</summary>
     internal static bool AlwaysText(string field) => Fields.GetValueOrDefault(field) == "";
 
-    static readonly UTF8Encoding Utf8 = new(false, throwOnInvalidBytes: true);
+    /// <summary>The text fields of a record, empty ones too, and the string file that has the text of each in a localized plugin (0.41.0). In 15 official localized plugins,
+    /// Starfield.esm with them, each field of the list above always holds a text or its number, but for three that hold one only sometimes.</summary>
+    public static List<TextField> FieldsIn(string sig, List<(string Type, byte[] Data)> fields)
+    {
+        var found = new List<TextField>();
+        var count = new Dictionary<string, int>(StringComparer.Ordinal);
+        byte effect = 0;
+        bool words = false;
+        for (int at = 0; at < fields.Count; at++)
+        {
+            var (type, data) = fields[at];
+            int number = count[type] = count.GetValueOrDefault(type) + 1;
+            if (type == "EPFT" && data.Length > 0) effect = data[0];
+            if (type == "EDID" && data.Length > 0) words = data[0] is (byte)'s' or (byte)'S';
+            if (HoldsText(sig, type) && (sig, type) switch
+            {
+                ("GMST", "DATA") => words,   // the first letter of a game setting's name says what it holds
+                ("PERK", "EPFD") => effect == 7,   // the kind of value in the EPFT before it
+                ("DOOR", "CNAM") => count.ContainsKey("FNAM"),   // before the flags it is the folder of its animations
+                _ => true,
+            })
+                found.Add(new(at, type, number, type == "NAM1" ? StringsSource.IL : type == "DESC" && sig != "LSCR" || (sig, type) == ("QUST", "CNAM") ? StringsSource.DL : StringsSource.Normal));
+        }
+        return found;
+    }
 
-    /// <summary>A stored text. The Creation Kit writes Windows-1252, and some tools write UTF-8; bytes that are valid UTF-8 are read as that.</summary>
+    /// <summary>Every text field of a plugin, in its own order, those of deleted records too.</summary>
+    public static IEnumerable<HeldText> Held(byte[] file, IdMap ids)
+    {
+        foreach (var r in PluginEdit.Layout(file).Records)
+        {
+            var fields = Subrecords.Parse(PluginEdit.Body(file, r), out var why);
+            if (why != null) throw new EditRefusedException($"{r.Sig} {r.FormId:X8}'s fields don't add up ({why}).", "Run `sf-mod-check check` on the plugin; the record is damaged.");
+            foreach (var f in FieldsIn(r.Sig, fields)) yield return new(r, PluginEdit.KeyFor(ids, r.FormId), EditorId(fields), f, fields[f.At].Data);
+        }
+    }
+
+    static string? EditorId(List<(string Type, byte[] Data)> fields) => fields.Find(f => f.Type == "EDID").Data is { Length: > 1 } e ? Encoding.UTF8.GetString(e).TrimEnd('\0') : null;
+
+
+    // Which encoding a stored text has, in a plugin's own field and in the string files of every language:
+    //   UTF-8          when its bytes are valid UTF-8 (the game's files of every language but English; some tools write it elsewhere too);
+    //   Windows-1252   when they aren't, and Windows-1252 has a letter for each byte (the Creation Kit's plugins, the game's English files, and some mods' other files).
+    // Any other bytes aren't Readable, and localize refuses to write such a text in another encoding: nobody can say what it is.
+    // Some bytes are a text in both, and are read as UTF-8: DF A0 is a sharp s before a no-break space, or one letter of an African script. So localize reads a text only
+    // to write it in another encoding (StringFiles.Moved). Any other goes on byte for byte, and the proof compares bytes, never what they are read as.
+
+    /// <summary>A stored text, by the rule above.</summary>
     public static string Decode(byte[] data)
     {
         var text = data.AsSpan().TrimEnd((byte)0);
-        try { return Utf8.GetString(text); }
-        catch (DecoderFallbackException) { return ForbiddenText.Cp1252.GetString(text); }
+        return (System.Text.Unicode.Utf8.IsValid(text) ? Encoding.UTF8 : ForbiddenText.Cp1252).GetString(text);
     }
+
+    /// <summary>Whether a stored text is read as UTF-8 and Windows-1252 would give another one.</summary>
+    public static bool IsUtf8(byte[] data) => !Ascii.IsValid(data) && System.Text.Unicode.Utf8.IsValid(data);
+
+    /// <summary>Whether a stored text is UTF-8 or Windows-1252.</summary>
+    public static bool Readable(byte[] data) => System.Text.Unicode.Utf8.IsValid(data) || !data.Any(b => b is 0x81 or 0x8D or 0x8F or 0x90 or 0x9D);
 
     /// <summary>Finds the texts of the wanted records that Mutagen lists, each with its field, in the plugin's own order. A text whose field isn't sure is
     /// in Unsure, as words for the report: another number of the record's text fields hold it than Mutagen lists, or Mutagen can't read it.</summary>
@@ -60,7 +130,6 @@ static class TextPlaces
             if (PluginEdit.KeyFor(ids, r.FormId) is var key && wanted(r, key)) records[key] = r;
         var read = new HashSet<FormKey>();
         List<(string Type, byte[] Data)> FieldsOf(RawRecord r) => Subrecords.Parse(PluginEdit.Body(file, r), out _);
-        static string? EditorId(List<(string Type, byte[] Data)> fields) => fields.Find(f => f.Type == "EDID").Data is { Length: > 1 } e ? Encoding.UTF8.GetString(e).TrimEnd('\0') : null;
         RecordWalk.Each(plugin, rec =>
         {
             if (!records.TryGetValue(rec.FormKey, out var r) || !read.Add(rec.FormKey)) return;
@@ -103,21 +172,25 @@ static class TextPlaces
     }
 }
 
-/// <summary>The file: one row for each text, tab-separated, UTF-8 with a BOM, quoted as in a CSV file, so a text with a tab, a quote or a line break stays in its cell.</summary>
+/// <summary>The file: one row for each text, tab-separated, UTF-8 with a BOM, quoted as in a CSV file, so a text with a tab, a quote or a line break stays in its cell.
+/// The table of a localized plugin has one more column, the language of the original (0.41.0).</summary>
 static class TextTable
 {
-    const string Key = "FormKey", Field = "Field", Number = "Number", Original = "Original", Translation = "Translation";
+    const string Key = "FormKey", Field = "Field", Number = "Number", Original = "Original", Translation = "Translation", Language = "Language";
     static readonly string[] Columns = [Key, "Type", "EditorID", Field, Number, Original, Translation];
     static readonly string[] Needed = [Key, Field, Number, Original, Translation];
 
     /// <summary>One row as read.</summary>
     /// <param name="Line">the line of the file it starts on, from 1</param>
-    public sealed record Row(int Line, string Record, string Field, string Number, string Original, string Translation);
+    /// <param name="Language">the language of the original, in a table from a localized plugin; empty in any other</param>
+    public sealed record Row(int Line, string Record, string Field, string Number, string Original, string Translation, string Language);
 
     /// <summary>Writes a new file. An existing one is never replaced: it can hold a translation.</summary>
-    public static void Write(string path, IEnumerable<TextPlace> texts)
+    /// <param name="language">of a localized plugin: the language of the texts, which gets a column of its own</param>
+    public static void Write(string path, IEnumerable<TextPlace> texts, string? language = null)
     {
         var rows = texts.Select(t => new[] { t.Key.ToString(), t.Rec.Sig, t.EditorId ?? "", t.Field, t.Number.ToString(CultureInfo.InvariantCulture), t.Text, "" }).Prepend(Columns);
+        if (language != null) rows = rows.Select((r, i) => (string[])[.. r, i == 0 ? Language : language]);
         var bytes = Encoding.UTF8.GetBytes("\uFEFF" + string.Concat(rows.Select(r => string.Join('\t', r.Select(Cell)) + "\r\n")));
         using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
         file.Write(bytes);
@@ -156,11 +229,11 @@ static class TextTable
         var separator = new[] { '\t', ',', ';' }.FirstOrDefault(c => Needed.All((names = head.Split(c).Select(n => n.Trim().Trim('"')).ToList()).Contains));
         if (separator == default)
             throw new EditRefusedException($"{shown} isn't a table of texts: its first line has to name the columns {string.Join(", ", Needed)}.", "Write one with `sf-mod-check text <plugin> --export <file>`, and fill in its last column.");
-        var at = Needed.Select(n => names.IndexOf(n)).ToArray();
+        var at = Needed.Append(Language).Select(n => names.IndexOf(n)).ToArray();
         return Parse(text, separator, shown).Skip(1).Where(r => r.Cells.Any(c => c.Length > 0)).Select(r =>
         {
-            string At(int i) => at[i] < r.Cells.Count ? r.Cells[at[i]] : "";
-            return new Row(r.Line, At(0).Trim(), At(1).Trim(), At(2).Trim(), At(3), At(4));
+            string At(int i) => at[i] >= 0 && at[i] < r.Cells.Count ? r.Cells[at[i]] : "";
+            return new Row(r.Line, At(0).Trim(), At(1).Trim(), At(2).Trim(), At(3), At(4), At(5).Trim());
         }).ToList();
     }
 

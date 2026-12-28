@@ -287,8 +287,11 @@ public partial class ConflictTests
         var md = File.ReadAllText(Path.Combine(game.Dir, "report", "report.md"));
         // outside the AI prompt block (plain data in its own fence), the name never appears raw: recommendations,
         // summary table, heading, impact lines, load order and the record table are all escaped
-        var outsidePrompt = md.Replace(PromptPart(md), "");
-        Assert.DoesNotContain(loser, outsidePrompt);
+        // 0.41.0: nor outside the ready-made --accept-file line, which is indented code (four spaces, after a blank line)
+        var outsidePrompt = md.Replace(PromptPart(md), "").ReplaceLineEndings("\n").Split('\n').ToList();
+        var line = Assert.Single(outsidePrompt, l => l.Contains(loser));
+        Assert.StartsWith("    ", line);
+        Assert.Equal("", outsidePrompt[outsidePrompt.IndexOf(line) - 1]);
         Assert.Contains(@"### ModB.esm over Mod\_\[A\]\`.esm", md);
         Assert.Contains(@"| ModB.esm | Mod\_\[A\]\`.esm |", md);
         Assert.Contains(@"B\`Misc\*bold\*", md);
@@ -461,6 +464,10 @@ public partial class ConflictTests
             Assert.Contains("record type differs between plugins: Base.esm has a MISC, ModT.esm a KYWD", page);
             Assert.Contains("The game keeps whichever record loads first and silently drops the other", page);
         }
+        const string way = "give the record its own FormID with `sf-mod-check edit <plugin> --out <new file> --change-id <record>=<new ID>`. When a master of the plugin has the other record, edit refuses that: " +
+            "take the record out with `sf-mod-check edit <plugin> --out <new file> --remove <record>`, or make it again in the Creation Kit.";
+        Assert.Contains(Report.Md(way), md);
+        Assert.Contains(System.Net.WebUtility.HtmlEncode(way), html);
         Assert.Contains("**Medium** — ModT.esm: 1 override changes a record's type", md);
     }
 

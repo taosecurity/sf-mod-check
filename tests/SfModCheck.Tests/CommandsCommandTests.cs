@@ -131,6 +131,28 @@ public class CommandsCommandTests
         var help = MainHelp();
         Assert.Equal(CommandTable.All.Select(c => c.Name).Order(), help.Select(h => h.Name).Distinct().Order());
         Assert.All(help, h => Assert.Subset(CommandTable.All.Single(c => c.Name == h.Name).Options.Select(o => o.Name).ToHashSet(), OptionsIn(h.Line).ToHashSet()));
+        // every option of conflict is on its line
+        Assert.Equal(ConflictCommand.Spec.Options.Select(o => o.Name).Order(StringComparer.Ordinal), OptionsIn(help.Single(h => h.Name == "conflict").Line));
+        // every way to use recipe is on its line
+        Assert.Equal(RecipeCommand.Spec.Options.Select(o => o.Name).Except(["--quiet", "--verbose", "--log"]).Order(StringComparer.Ordinal), OptionsIn(help.Single(h => h.Name == "recipe").Line));
+        Assert.Equal(["--import-text", "--into-plugin", "--language", "--out"], OptionsIn(help.Single(h => h.Name == "localize").Line));
+    }
+
+    /// <summary>Where edit's help says which options one goes with, it names each of them and no other.</summary>
+    [Fact]
+    public void Edits_help_names_the_options_that_one_goes_with()
+    {
+        var edits = EditCommand.Spec.Options.Where(o => o.Excludes.Length > 0).ToList();
+        var told = Regex.Split(EditCommand.Usage.Replace("\n                 ", " "), "\n(?=  --)").Select(text => (Option: text.Trim().Split(' ')[0], With: Regex.Match(text, "one run (it goes )?only with ([^.]*)\\.").Groups[2].Value))
+            .Where(t => t.With != "").ToList();
+        Assert.Equal(["--import-text", "--rebuild-onam", "--persistent", "--unlink-injected", "--preview"], told.Select(t => t.Option));
+        Assert.All(told, t =>
+        {
+            // the text of --preview speaks of --set, --add-to and --remove-from
+            var those = t.Option == "--preview" ? BulkEdit.Options : [t.Option];
+            var its = edits.Single(o => o.Name == those[0]);
+            Assert.Equal(edits.Select(o => o.Name).Except(its.Excludes).Except(those).Order(StringComparer.Ordinal), OptionsIn(t.With));
+        });
     }
 
     [Fact]

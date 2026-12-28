@@ -15,7 +15,9 @@
 // left out (no ITMs). It reads plugins and writes only its output folder: never the Data folder, never Plugins.txt.
 //   sf-mod-check patch [--plugins <Plugins.txt>] [--data <Data folder>] [--extra-data <folder>] [--out <folder>]
 //                      [--name <Patch.esm>] [--only <a.esm>[,<b.esm>...]]... [--pick <FormKey>[:<Field>]=<plugin>]...
-//                      [--include-official] [--max-memory <GB>] [--quiet] [--verbose] [--log <file>]
+//                      [--choices <file>] [--include-official] [--max-memory <GB>] [--quiet] [--verbose] [--log <file>]
+// --choices (0.41.0) reads such picks from a file, and records to leave out of the patch (PatchChoices.cs). What the run decided for
+// each field is written as data too (PatchDecisions.cs).
 // --include-official (0.10.0, off by default) also restores changes one official plugin loses to another.
 // Exit 0 = patch written (or nothing to patch), 1 = reading it back found a difference, so nothing was written (0.37.1),
 // 2 = could not run, or (0.36.1) the patch is good but left out records to do by hand or couldn't compare every plugin in
@@ -45,7 +47,7 @@ public static class PatchCommand
         "usage: sf-mod-check patch [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]] [--data <Data folder>]\n" +
         "                          [--extra-data <folder>] [--out <folder>]\n" +
         "                          [--name <Patch.esm>] [--only <a.esm>[,<b.esm>...]]... [--pick <FormKey>[:<Field>]=<plugin>]...\n" +
-        "                          [--include-official] [--max-memory <GB>] [--quiet] [--verbose] [--log <file>]\n" +
+        "                          [--choices <file>] [--include-official] [--max-memory <GB>] [--quiet] [--verbose] [--log <file>]\n" +
         LoadOrderInput.VortexUsage +
         "       sf-mod-check patch check <patch.esm> [...]   (is a patch still up to date? sf-mod-check patch check --help)";
 
@@ -67,6 +69,9 @@ public static class PatchCommand
             new("--pick", "Take one plugin's value: <FormKey>=<plugin> for a record's choices, or <FormKey>:<Field>=<plugin> for one field, " +
                           "for example 064F3C:Starfield.esm:Value=ModA.esm.", Accepts.Text)
                 { What = "<FormKey>=<plugin> or <FormKey>:<Field>=<plugin>", ValueName = "FormKey=plugin", Repeatable = true },
+            new("--choices", "A text file with your choices, one on each line: what --pick takes, or <FormKey>=" + PatchChoices.LeaveAloneWord + " to leave that record out of the patch. " +
+                             "Lines that start with # are skipped. A --pick wins over the file.", Accepts.File)
+                { What = "a text file with one choice on each line", Example = "choices.txt" },
             new("--include-official", "Also bring back changes that one official plugin loses to another.", Accepts.Switch) { Excludes = ["--only"] },
             CommonOptions.MaxMemory with { Help = "Stop, with exit code 3, when the run uses more than this many GB of memory. Without it, there is no limit." },
             CommonOptions.Quiet with { Help = "Leave out the tool's name and version line and the progress lines." },
@@ -80,6 +85,7 @@ public static class PatchCommand
             new(OutputKind.Text, "stdout"),
             new(OutputKind.Plugin, "--out") { File = "*.es*" },
             new(OutputKind.Markdown, "--out") { File = "patch-report.md" },
+            new(OutputKind.Json, "--out") { File = PatchDecisions.FileName },
             new(OutputKind.Json, "--out") { File = PatchSources.FileName },
             new(OutputKind.Files, "--out") { File = "Plugins-with-patch.txt" },
         ],
@@ -108,14 +114,22 @@ public static class PatchCommand
         public string? Overruled { get; set; }
         /// <summary>Why a pick could not be used (its "was not used" warning says this instead of the general text).</summary>
         public string? Why { get; set; }
+        /// <summary>The line of the --choices file it comes from ("choices.txt line 3"), null for a --pick (0.41.0).</summary>
+        public string? Source { get; init; }
+        /// <summary>What it decides, and the whole choice, as the user gave them.</summary>
+        public string Target => $"{FormKey}{(Typed is null ? "" : ":" + Typed)}";
+        public string Text => $"{Target}={Plugin}";
+        /// <summary>What the report says decided, and that with the choice.</summary>
+        public string By => Source ?? "--pick";
+        public string Label => Source is null ? $"--pick {Text}" : $"{Source} ({Text})";
     }
 
     /// <summary>The "was not used" warning for a pick nothing took.</summary>
-    internal static string NotUsedWarning(Pick pk) =>
-        $"WARNING: --pick {pk.FormKey}{(pk.Typed is null ? "" : ":" + pk.Typed)}={pk.Plugin} was not used: " +
-        (pk.Why ?? (pk.Field is null
-            ? $"that record has no Choice field that {pk.Plugin} supplies, or the record isn't patched"
-            : $"that record has no field {pk.Typed} that {pk.Plugin} supplies, or the record isn't patched"));
+    internal static string NotUsedWarning(Pick pk) => $"WARNING: {pk.Label} was not used: {NotUsedWhy(pk)}";
+
+    internal static string NotUsedWhy(Pick pk) => pk.Overruled ?? pk.Why ?? (pk.Field is null
+        ? $"that record has no Choice field that {pk.Plugin} supplies, or the record isn't patched"
+        : $"that record has no field {pk.Typed} that {pk.Plugin} supplies, or the record isn't patched");
 
     /// <summary>Field --pick options on the mesh of one navmesh that name two plugins. A navmesh's mesh comes whole from
     /// one plugin, so the run stops with this message rather than choosing one of them (code review 0.13.0, round 7:
@@ -270,7 +284,7 @@ public static class PatchCommand
         Analyzer.MaxManagedBytes = 0; Analyzer.Progress = null; Analyzer.Where = "";
         resultPrinted = false;
         cantWhy = "bad arguments; see the message above";
-        string? outDir = null, logFile = null;
+        string? outDir = null, logFile = null, choicesFile = null;
         using var input = new LoadOrderInput(command: "patch");
         var name = DefaultName;
         var named = false;   // --name given
@@ -291,6 +305,7 @@ public static class PatchCommand
             picks.Add(pick);
             return null;
         });
+        reader.Value("--choices", v => { choicesFile = v; return null; }, () => choicesFile == null ? null : new("--choices is given twice: put every choice in one file."));
         reader.Value("--max-memory", m => double.TryParse(m, NumberStyles.Float, CultureInfo.InvariantCulture, out maxGb) && double.IsFinite(maxGb) && maxGb >= 0.000001 && maxGb <= 1_000_000
             ? null
             : new($"--max-memory needs a number of GB from 0.000001 to 1000000, not \"{m}\", for example: --max-memory 8"));
@@ -304,7 +319,7 @@ public static class PatchCommand
         if (help) { Console.WriteLine(Usage); return 0; }
         if (!quiet) Console.Error.WriteLine(byline);
         if (verbose) Log.ToStderr();
-        if (logFile != null && Log.ToFile(logFile) is { } logError) { Console.Error.WriteLine(logError); cantWhy = Log.FailWhy; return 2; }
+        if (logFile != null && Log.ToFile(logFile, choicesFile == null ? [] : [(choicesFile, "the --choices file")]) is { } logError) { Console.Error.WriteLine(logError); cantWhy = Log.FailWhy; return 2; }
         Log.Write($"sf-mod-check {version} patch on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}, .NET {Environment.Version}");
         Log.Write($"arguments: {string.Join(" ", a.Select(x => x.Contains(' ') ? $"\"{x}\"" : x))}");
         Log.Write($"working folder: {Environment.CurrentDirectory}");
@@ -315,6 +330,17 @@ public static class PatchCommand
             Console.Error.WriteLine("--include-official can't be used with --only: --only patches only the named plugins' changes, and --include-official " +
                                     "adds changes one official plugin loses to another. Use one or the other.");
             return 2;
+        }
+
+        var choices = new PatchChoices();
+        List<UnusedChoice> overruled = [];
+        if (choicesFile != null)
+        {
+            choicesFile = Path.GetFullPath(choicesFile);
+            if (choices.Read(choicesFile) is { } badChoices) { cantWhy = "the --choices file can't be used; see the message above"; Console.Error.WriteLine(badChoices); return 2; }
+            Log.Write($"choices: {choicesFile}: {choices.Picks.Count} picks, {choices.LeaveAlone.Count} records to leave alone");
+            overruled = choices.GiveWay(picks);
+            foreach (var u in overruled) Console.Error.WriteLine($"note: {u.Source} ({u.Line}) is not used: {u.Why}");
         }
 
         // The patch's name: a plain plugin file name the game keeps in Plugins.txt.
@@ -357,6 +383,24 @@ public static class PatchCommand
             return 2;
         }
         Log.Write($"output folder: {outDir}");
+        if (choicesFile is { } own && new[] { ReportName, PatchDecisions.FileName, PatchSources.FileName, WithPatchName, WithoutPatchName }.FirstOrDefault(n => OutGuard.SameFile(own, Path.Combine(outDir, n))) is { } overIt)
+        {
+            cantWhy = $"the --choices file is the {overIt} that the run writes";
+            Console.Error.WriteLine($"--choices {SafeText.OneLine(own)} is the file that this run writes as {overIt}, so your choices would be lost. Give the choices file another name or place.");
+            return 2;
+        }
+        // 0.41.0: a run replaces the plugin of the patch's name there, or deletes it when nothing is left to patch, so it must be an
+        // older patch (seen with a real mod's plugin: 0.40.0 and older replaced and deleted it without a word)
+        var patchPath = Path.Combine(outDir, name);
+        if (File.Exists(patchPath) && OldPatchEvidence(patchPath, out var notRead) is null)
+        {
+            var isnt = notRead is null ? "isn't a patch made by sf-mod-check" : "can't be read";
+            cantWhy = $"the plugin {name} in the --out folder {isnt}";
+            Console.Error.WriteLine($"{SafeText.OneLine(patchPath)} is already there, and it {isnt} ({notRead ?? $"its header's author is not \"{PatchAuthor}\""}), so patch doesn't replace it. " +
+                                    "Give another folder with --out or another name with --name. If it is your own patch, saved again in another program or damaged, delete or move that file. Then run again.");
+            Log.Write($"stopped: {patchPath} {isnt}{(notRead is null ? "" : $": {notRead}")}");
+            return 2;
+        }
         if (maxGb > 0) { Analyzer.MaxManagedBytes = (long)(maxGb * 1e9); Log.Write($"memory limit: {maxGb.ToString(CultureInfo.InvariantCulture)} GB"); }
 
         // The load order without an older copy of this patch: the new patch replaces it, and must not be built on it.
@@ -408,7 +452,7 @@ public static class PatchCommand
                 // a Plugins.txt copy without it, kept beside the patch (as before 0.16.0)
                 var lines = File.ReadAllLines(pluginsTxt);
                 Directory.CreateDirectory(outDir);
-                orderTxt = Path.Combine(outDir, "Plugins-without-patch.txt");
+                orderTxt = Path.Combine(outDir, WithoutPatchName);
                 File.WriteAllLines(orderTxt, lines.Where(l => !IsPatch(l.Trim().TrimStart('*'))));
                 order = LoadOrderSetup.ReadPluginsTxt(orderTxt);
             }
@@ -465,9 +509,13 @@ public static class PatchCommand
             foreach (var pk in picks.Where(pk => !byName.ContainsKey(pk.Plugin)))
             {
                 cantWhy = $"--pick names {SafeText.OneLine(pk.Plugin)}, which is not in the load order";
-                Console.Error.WriteLine($"--pick {pk.FormKey}{(pk.Typed is null ? "" : ":" + pk.Typed)}={SafeText.OneLine(pk.Plugin)}: that plugin isn't active in the load order.");
+                Console.Error.WriteLine($"{SafeText.OneLine(pk.Label)}: that plugin isn't active in the load order.");
                 return 2;
             }
+
+            // a line of the file may name a mod that is gone since: it matches nothing, as a line for a record that is gone does
+            var unused = choices.LeaveOutInactive(byName.ContainsKey);
+            picks.AddRange(choices.Picks);
 
             Analysis analysis;
             // --include-official (0.10.0): also restore changes one official plugin loses to another, for the record types
@@ -490,42 +538,51 @@ public static class PatchCommand
             var functions = FragmentFunctionsFor(lo, dataDir, overDirs, input.CopyDoubt);
             Plan plan;
             Ready ready;
-            try { (plan, ready) = MakePlan(() => Build(lo, analysis, onlySet, picks, functions, links.Of), links, lo, picks, input.PluginDir, overDirs); }
+            try { (plan, ready) = MakePlan(() => Build(lo, analysis, onlySet, picks, functions, links.Of, choices.LeaveAlone), links, lo, picks, input.PluginDir, overDirs); }
             catch (MeshPickConflict e)
             {
-                cantWhy = "two --pick options name different plugins for one navmesh's mesh";
+                cantWhy = $"{(choicesFile is null ? "two --pick options" : "two choices")} name different plugins for one navmesh's mesh";
                 Console.Error.WriteLine(e.Message);
                 return 2;
             }
             plan.IncludeOfficial = includeOfficial;
             plan.NotCompared.AddRange(lo.NotLoaded.Concat(analysis.NotCompared));
             foreach (var n in plan.NotCompared) Log.Write($"patch: not fully compared: {n.Plugin}: {SafeText.OneLine(n.Why)}");
-            var patchPath = Path.Combine(outDir, name);
             var masters = ready.Masters;
             var mismatches = MakePatch(plan, ready, lo, input.PluginDir, overDirs, outDir, name);
             UnusePicksOfLeftOut(plan, picks);   // a record refused while writing
             foreach (var pk in picks.Where(pk => !pk.Used && pk.Why is null))
                 if (plan.NotBuilt.FirstOrDefault(r => r.FormKey == pk.FormKey) is { } nb) pk.Why = $"that record isn't built: {nb.Why}";
-            foreach (var pk in picks.Where(pk => !pk.Used))
-                Console.Error.WriteLine(NotUsedWarning(pk));
+            unused.AddRange(choices.LeaveAlone.Where(l => !plan.NotBuilt.Any(n => n.FormKey == l.Key))
+                .Select(l => new UnusedChoice(l.Value, PatchChoices.LeaveAloneLine(l.Key), "this patch changes nothing in that record, so there is nothing to leave out")));
+            foreach (var u in unused) Console.Error.WriteLine($"WARNING: {u.Source} ({SafeText.OneLine(u.Line)}) was not used: {u.Why}");
+            var idle = picks.Where(pk => !pk.Used || pk.Overruled is not null).ToList();
+            foreach (var pk in idle) Console.Error.WriteLine(NotUsedWarning(pk));
             foreach (var line in plan.NotKept) Console.WriteLine($"NOT KEPT: {line}");
-            foreach (var pk in picks.Where(pk => pk.Used && pk.Overruled is not null))
-                Console.Error.WriteLine($"WARNING: --pick {pk.FormKey}{(pk.Typed is null ? "" : ":" + pk.Typed)}={pk.Plugin} was not used: {pk.Overruled}");
 
             // 0.36.0: said in the RESULT line, because such a record would have gone in with a wrong value before
             int inPart = plan.NotBuilt.Count(n => n.Why.Contains(InPartWords, StringComparison.Ordinal));
             var inPartText = inPart == 0 ? "" : $" ({inPart} because {InPartWords} a field)";
             // 0.36.1 (the user's answer of 2026-12-22): a run that refused records says how many and ends with exit code 2
-            int byHand = plan.NotBuilt.Count(n => n.ByHand);
+            var count = plan.Count;
+            int byHand = count.ByHand;
             var byHandText = byHand == 0 ? "" : $", {byHand} to do by hand";
             // and so does a run that couldn't compare some plugins in full: a lost change may be missing from the patch
             var incomplete = plan.NotFullyCompared;
             if (incomplete > 0) byHandText += $", {PluginCount(incomplete)} not fully compared";
+            if (count.LeftAlone > 0) byHandText += $", {count.LeftAlone} record{(count.LeftAlone == 1 ? "" : "s")} left alone";   // 0.41.0
+            var notBuilt = $"{count.NotBuilt} record{(count.NotBuilt == 1 ? "" : "s")} not built{inPartText}{byHandText}";
             var problems = lo.Problems.Count == 0 ? "" : $", {lo.Problems.Count} load-order problem{(lo.Problems.Count == 1 ? "" : "s")}";
             int okCode = byHand == 0 && incomplete == 0 ? 0 : 2;
             var reportPath = Path.Combine(outDir, ReportName);
             var withPatchTxt = Path.Combine(outDir, WithPatchName);
             var sourcesPath = Path.Combine(outDir, PatchSources.FileName);
+            void WriteReports(List<string>? of)
+            {
+                WriteReport(reportPath, plan, lo, name, of, version, input.Mo2, input.RerunOptions(), input.Vortex, choicesFile);
+                PatchDecisions.Write(Path.Combine(outDir, PatchDecisions.FileName), version, plan, lo, of is null ? null : name, of ?? [], choicesFile,
+                    overruled.Concat(unused).Concat(idle.Select(pk => new UnusedChoice(pk.By, pk.Text, NotUsedWhy(pk)))));
+            }
             if (plan.Records.Count == 0)
             {
                 // nothing to build: remove an old patch file from an earlier run, so nobody installs it by mistake
@@ -534,9 +591,9 @@ public static class PatchCommand
                 if (File.Exists(withPatchTxt)) File.Delete(withPatchTxt);
                 // and its manifest, which would describe that patch (0.15.0)
                 if (File.Exists(sourcesPath)) File.Delete(sourcesPath);
-                WriteReport(reportPath, plan, lo, name, null, version, input.Mo2, input.RerunOptions(), input.Vortex);
+                WriteReports(null);
                 resultPrinted = true;
-                Console.WriteLine($"RESULT: {(plan.NotKept.Count == 0 ? "OK, nothing to patch" : "INCOMPLETE, no patch written")}: {plan.Forwarded} forwardable fields, {plan.NotBuilt.Count} records not built{inPartText}{byHandText}{problems} " +
+                Console.WriteLine($"RESULT: {(plan.NotKept.Count == 0 ? "OK, nothing to patch" : "INCOMPLETE, no patch written")}: {plan.Forwarded} forwardable fields, {notBuilt}{problems} " +
                                   $"(report: {reportPath}; {sw.Elapsed.TotalSeconds:F0} s)");
                 return okCode;
             }
@@ -561,13 +618,11 @@ public static class PatchCommand
             PatchSources.Write(sourcesPath, sources);
             Log.Write($"patch-sources: {sourcesPath}: {sources.Masters.Count} masters, {sources.Records.Count} records, " +
                       $"{sources.Records.Sum(r => r.Editors.Count(e => e.Hash is null))} editor copies without a hash");
-            WriteReport(reportPath, plan, lo, name, masters, version, input.Mo2, input.RerunOptions(), input.Vortex);
+            WriteReports(masters);
             resultPrinted = true;
-            var choiceKept = plan.Choices.Count(c => !c.Picked && !c.Forward);
-            var listsMerged = plan.Choices.Count(c => c.Merged);
             var head = plan.NotKept.Count == 0 ? "RESULT: OK" : "RESULT: INCOMPLETE";
-            Console.WriteLine($"{head}, patch {patchPath}: {plan.Records.Count} records, {plan.Forwarded} fields forwarded, {plan.Choices.Count(c => c.Picked && !c.Merged)} picks used, {listsMerged} shared lists merged, " +
-                              $"{choiceKept} choice{(choiceKept == 1 ? "" : "s")} kept the winner's value, {plan.NotBuilt.Count} record{(plan.NotBuilt.Count == 1 ? "" : "s")} not built{inPartText}{byHandText}, " +
+            Console.WriteLine($"{head}, patch {patchPath}: {count.Records} records, {count.Forwarded} fields forwarded, {count.Picks} picks used, {count.ListsMerged} shared lists merged, " +
+                              $"{count.WinnerKept} choice{(count.WinnerKept == 1 ? "" : "s")} kept the winner's value, {notBuilt}, " +
                               $"{masters.Count} masters{problems} (report: {reportPath}; {sw.Elapsed.TotalSeconds:F0} s)");
             Fatal.AfterResult(() => Log.Write($"result: {plan.Records.Count} records, {plan.Forwarded} forwarded, {sw.Elapsed.TotalSeconds:F1} s"));
             return okCode;
@@ -578,7 +633,8 @@ public static class PatchCommand
     // ---------- the plan ----------
 
     /// <param name="Picked">set by a --pick (counted as a pick, not as a forwarded field)</param>
-    public sealed record ForwardedField(string Field, string From, string Text, bool Picked = false);
+    /// <param name="Merged">merged entry by entry into what the patch had, with no Choice row that says so (0.41.0)</param>
+    public sealed record ForwardedField(string Field, string From, string Text, bool Picked = false, bool Merged = false);
     /// <param name="Forward">two losing plugins changed a field the winner left alone: the later one's value is used
     /// (not the winner's), unless a --pick names the other</param>
     public sealed record ChoiceField(FormKey FormKey, string RecordType, string? EditorID, string Field, string Winner, string Other, bool Picked, string Text, bool Merged = false, bool Forward = false);
@@ -622,9 +678,12 @@ public static class PatchCommand
     {
         /// <summary>It loses to an official BlueprintShips file, so no patch can bring it back (0.12.0).</summary>
         public bool Blueprint { get; init; }
+        /// <summary>The line of the --choices file that leaves the record out of the patch, null for any other reason (0.41.0).</summary>
+        public string? LeftAloneBy { get; init; }
         /// <summary>The user has something to do for it (0.36.1). Not so for a change lost to a BlueprintShips file or for
         /// the navmesh info map, which nobody can or should copy: nearly every load order has one of those.</summary>
-        public bool ByHand => !Blueprint && !Impact.IsNavi(RecordType);
+        public IEnumerable<string> ShownFields => Fields.Select(f => Misread.NameOf(RecordType, f));
+        public bool ByHand => LeftAloneBy is null && !Blueprint && !Impact.IsNavi(RecordType);
     }
     /// <param name="Sources">for each field copied whole, the plugin's version of the record its value came from</param>
     /// <param name="Merged">for each list field merged entry by entry, its entries as the plugins hold them</param>
@@ -651,8 +710,15 @@ public static class PatchCommand
     static List<(PluginInfo, IMajorRecordGetter)> MadeFromOf(List<(PluginInfo Plugin, IMajorRecordGetter Rec)> vs, List<ForwardedField> forwarded) =>
         vs.Where((v, i) => i >= BaseOf(vs) || forwarded.Any(f => f.From.Equals(v.Plugin.FileName, StringComparison.OrdinalIgnoreCase))).ToList();
 
+    /// <summary>The numbers of the RESULT line, patch-report.md and patch-decisions.json (0.41.0).</summary>
+    public sealed record Counts(int Records, int Forwarded, int Picks, int ListsMerged, int WinnerKept, int NotBuilt, int ByHand, int LeftAlone);
+
     public sealed class Plan
     {
+        public Counts Count => new(Records.Count, Forwarded, Choices.Count(c => c.Picked && !c.Merged), Choices.Count(c => c.Merged), Choices.Count(c => !c.Picked && !c.Forward),
+            Refused.Count(), NotBuilt.Count(x => x.ByHand), LeftAlone.Count());
+        /// <summary>Every record that was worked out, with the values it could have (0.41.0, patch-decisions.json).</summary>
+        public List<PatchDecisions.Record> Decided { get; } = new();
         public List<PatchRecord> Records { get; } = new();
         /// <summary>Where each patched cell goes (0.13.0).</summary>
         public Dictionary<FormKey, CellPlace> Places { get; } = new();
@@ -663,6 +729,9 @@ public static class PatchCommand
         public Dictionary<FormKey, FormKey> DialogParents { get; } = new();
         public List<ChoiceField> Choices { get; } = new();
         public List<NotBuiltRecord> NotBuilt { get; } = new();
+        /// <summary>NotBuilt in its two parts (0.41.0): what the user left out, and what patch could not build.</summary>
+        public IEnumerable<NotBuiltRecord> LeftAlone => NotBuilt.Where(x => x.LeftAloneBy is not null);
+        public IEnumerable<NotBuiltRecord> Refused => NotBuilt.Where(x => x.LeftAloneBy is null);
         /// <summary>0.36.1: a line for each record that was built and then left out, because the patch would hold a wrong link
         /// (PatchLinks) or lose a field (PatchFields).</summary>
         public List<string> NotKept { get; } = new();
@@ -682,8 +751,9 @@ public static class PatchCommand
     /// <summary>Works out every patch record from the analysis. Reads only the records it needs, one record type at a
     /// time (as the analyzer does), so memory stays near the analysis's own.</summary>
     /// <param name="copyOf">gives the copy to use for a plugin's copy of a record (PatchLinks.Of); null for the plugin's own</param>
+    /// <param name="leaveAlone">the records the user leaves out, each with the line that says so (PatchChoices)</param>
     public static Plan Build(LoadOrderSetup lo, Analysis analysis, ISet<string> only, List<Pick> picks, Func<string, ISet<string>?>? fragmentFunctions = null,
-        Func<PluginInfo, IMajorRecordGetter, IMajorRecordGetter>? copyOf = null)
+        Func<PluginInfo, IMajorRecordGetter, IMajorRecordGetter>? copyOf = null, IReadOnlyDictionary<FormKey, string>? leaveAlone = null)
     {
         copyOf ??= (_, copy) => copy;
         var plan = new Plan();
@@ -701,6 +771,12 @@ public static class PatchCommand
             var cls = g.First().RecordType;
             var getter = GetterOf(cls);
             var fwdFields = g.SelectMany(l => l.Fields.Where(f => !Impact.IsMinor(f)).Select(f => f.Field)).Distinct().ToList();
+            if (leaveAlone?.GetValueOrDefault(g.Key) is { } line)
+            {
+                plan.NotBuilt.Add(new(g.Key, cls, g.First().EditorID, $"{line} leaves it alone", fwdFields) { LeftAloneBy = line });
+                Log.Write($"patch: {LogName(cls, g.First().EditorID, g.Key)} left alone: {line}");
+                continue;
+            }
             // 0.12.0: a change lost to an official BlueprintShips file can't be patched. The game loads those files
             // after every plugin, the patch too, so their version would still win. The navmesh info map keeps its own
             // reason (WhyNotBuilt below), as it always has (step 4b).
@@ -1027,12 +1103,13 @@ public static class PatchCommand
         return plan;
     }
 
-    static void UnusePicksOfLeftOut(Plan plan, List<Pick> picks)
+    /// <summary>Nothing of a refused record is in the patch, so no choice for it was used, and none for a field ranked above one for the whole record.</summary>
+    internal static void UnusePicksOfLeftOut(Plan plan, List<Pick> picks)
     {
-        var inPatch = plan.Records.Select(r => r.FormKey).ToHashSet();
+        var inPatch = plan.Records.Where(r => !r.Parent).Select(r => r.FormKey).ToHashSet();   // a refused record can be in only as a parent
         var leftOut = plan.NotBuilt.Select(r => r.FormKey).Where(k => !inPatch.Contains(k)).ToHashSet();
         plan.Choices.RemoveAll(c => leftOut.Contains(c.FormKey));
-        foreach (var pk in picks.Where(pk => pk.Used && leftOut.Contains(pk.FormKey)))
+        foreach (var pk in picks.Where(pk => (pk.Used || pk.Field is null) && leftOut.Contains(pk.FormKey)))
         {
             pk.Used = false;
             pk.Overruled = null;
@@ -1568,6 +1645,8 @@ public static class PatchCommand
             foreach (var g in list.OfType<IAComponentGetter>().Select(ComponentKind).OfType<string>().GroupBy(k => k))
                 if (g.Count() > 1) into.Add(g.Key);
         }
+        // why a field has another value than today's when no lost change was brought back in it (0.41.0, patch-decisions.json)
+        var along = new Dictionary<string, string>(StringComparer.Ordinal);
         bool isLocation = vs[^1].Rec is ILocationGetter;
         // A location's Master* lists hold the base game's own entries, and full-copy mods leave them empty: the patch
         // takes them from the last official version that has them, as the in-game-proven builder does.
@@ -1578,6 +1657,7 @@ public static class PatchCommand
                 if (o < 0 || o == source[p.Name]) continue;
                 if (!SetField(rec, p.Name, copies.Of(o))) throw new InvalidOperationException($"field {Misread.NameOf(p)} can't be set");
                 source[p.Name] = o;
+                along[p.Name] = $"a location's base game list comes from the last official plugin that has it, {vs[o].Plugin.FileName}";
             }
         PropertyInfo? MasterTwin(string field) => isLocation && field.StartsWith("Added") && byName.TryGetValue("Master" + field[5..], out var t) ? t : null;
         // The versions plugin li was built on that hold field (its own masters, transitively), latest last.
@@ -2027,13 +2107,13 @@ public static class PatchCommand
                         forwarded.RemoveAll(x => x.Field == f.Field);
                         if (builtOrigin[Vmad] == li) forwarded.Add(new(f.Field, l.Loser, vchange));
                     }
-                    else forwarded.Add(new(f.Field, l.Loser, SafeText.OneLine($"merged by script, property, stage fragment and alias{(putBack is not null ? $" ({putBack})" : vchange.Length > 0 ? $" ({vchange})" : "")}")));
+                    else forwarded.Add(new(f.Field, l.Loser, SafeText.OneLine($"merged by script, property, stage fragment and alias{(putBack is not null ? $" ({putBack})" : vchange.Length > 0 ? $" ({vchange})" : "")}"), Merged: true));
                     continue;
                 }
                 if (Mergeable(f.Field) && MergeAny(f.Field, li, l, true))
                 {
                     setBy[f.Field] = l.Loser;
-                    forwarded.Add(new(f.Field, l.Loser, MergedText(f.Field, l.Winner)));
+                    forwarded.Add(new(f.Field, l.Loser, MergedText(f.Field, l.Winner), Merged: true));
                     continue;
                 }
                 // an earlier loser's merge is thrown away here, so its additions are gone even when the lists held look alike
@@ -2054,6 +2134,9 @@ public static class PatchCommand
         // A navmesh's mesh fields take no pick here or in the loops below: the navmesh step at the end applies the one
         // mesh pick rule (code review 0.13.0, round 7).
         bool MeshField(string field) => isNavmesh && NavmeshUnit.Contains(field);
+        // the whole mesh is copied from the picked plugin, so its copy must hold every part (a partial copy holding only
+        // NNAM would leave the geometry empty; code review 0.13.0, round 8)
+        bool HoldsMesh(int i) => i >= 0 && NavmeshUnit.Where(byName.ContainsKey).All(f => Gives(i, byName[f]));
         // A --pick takes plugin i's whole value of a field. 0.38.0: of a partial quest, its script data with the script property
         // values the game has, as Settle keeps them.
         void Take(string field, int i)
@@ -2077,11 +2160,11 @@ public static class PatchCommand
             Take(field, pIdx);
             setBy[field] = pick.Plugin;
             forwarded.RemoveAll(x => x.Field == field);
-            forwarded.Add(new(field, pick.Plugin, "picked with --pick", Picked: true));
+            forwarded.Add(new(field, pick.Plugin, $"picked with {pick.By}", Picked: true));
             var rows = plan.Choices.Where(c => c.FormKey == fk && c.Field == field && c.Forward).ToList();
             plan.Choices.RemoveAll(rows.Contains);
             var r0 = rows[0];
-            plan.Choices.Add(new(fk, r0.RecordType, r0.EditorID, field, rows[^1].Winner, pick.Plugin, true, $"--pick: {pick.Plugin}'s value is used", Forward: true));
+            plan.Choices.Add(new(fk, r0.RecordType, r0.EditorID, field, rows[^1].Winner, pick.Plugin, true, $"{pick.By}: {pick.Plugin}'s value is used", Forward: true));
         }
         // Choice fields: the winner's value stays unless a --pick names another plugin. A list both changed is merged
         // entry by entry instead (each one's additions and removals), unless a --pick takes one plugin's whole list.
@@ -2105,9 +2188,9 @@ public static class PatchCommand
                     setBy[f.Field] = pick.Plugin;
                     forwarded.RemoveAll(x => x.Field == f.Field);
                     var pickedWinner = pick.Plugin.Equals(l.Winner, StringComparison.OrdinalIgnoreCase);
-                    if (!pickedWinner) forwarded.Add(new(f.Field, pick.Plugin, "picked with --pick", Picked: true));
+                    if (!pickedWinner) forwarded.Add(new(f.Field, pick.Plugin, $"picked with {pick.By}", Picked: true));
                     // the row names the plugin picked (with three versions, a pick of the last loser is credited to it)
-                    plan.Choices.Add(new(fk, l.RecordType, l.EditorID, f.Field, l.Winner, pickedWinner ? l.Loser : pick.Plugin, true, $"--pick: {pick.Plugin}'s value is used"));
+                    plan.Choices.Add(new(fk, l.RecordType, l.EditorID, f.Field, l.Winner, pickedWinner ? l.Loser : pick.Plugin, true, $"{pick.By}: {pick.Plugin}'s value is used"));
                     continue;
                 }
                 var li = IndexOf(l.Loser);
@@ -2133,6 +2216,8 @@ public static class PatchCommand
                 plan.Choices.Add(new(fk, l.RecordType, l.EditorID, f.Field, l.Winner, l.Loser, false,
                     $"both changed it; the winner {l.Winner}'s value is kept{(change.Length > 0 ? $" ({l.Loser} {change})" : "")}"));
             }
+        // the field choices that a choice for the whole record gives way to: those on its Choice fields. The ones used below are on other fields
+        var ranksAbove = picks.Where(by => by.FormKey == fk && by.Field is not null && by.Used).ToList();
 
         // 0.13.0: a field --pick the loops above didn't take keeps the named plugin's value on any field: one a loser's
         // change was forwarded into, one nobody lost, or one of a record only the pick names. This is how a patch keeps a
@@ -2174,12 +2259,12 @@ public static class PatchCommand
                 && !vs[by].Plugin.FileName.Equals(pick.Plugin, StringComparison.OrdinalIgnoreCase)
                 && !dropped.Contains(vs[by].Plugin.FileName, StringComparer.OrdinalIgnoreCase))
                 dropped.Add(vs[by].Plugin.FileName);
-            if (!asToday) forwarded.Add(new(field, pick.Plugin, "picked with --pick", Picked: true));
+            if (!asToday) forwarded.Add(new(field, pick.Plugin, $"picked with {pick.By}", Picked: true));
             var gone = dropped.Count > 0 ? $"; {string.Join(" and ", dropped)}'s change to {Shown(field)} is dropped" : "";
             // a pick that changes nothing counts as taken but adds no row (as on Choice fields)
             if (!asToday || dropped.Count > 0)
-                plan.Choices.Add(new(fk, first.RecordType, first.EditorID, field, winner, asToday ? dropped[^1] : pick.Plugin, true, $"--pick: {pick.Plugin}'s value is used{gone}"));
-            Log.Write($"patch: {LogName(first.RecordType, first.EditorID, fk)}: --pick keeps {pick.Plugin}'s {Shown(field)}{(asToday ? " (today's value)" : "")}{gone}");
+                plan.Choices.Add(new(fk, first.RecordType, first.EditorID, field, winner, asToday ? dropped[^1] : pick.Plugin, true, $"{pick.By}: {pick.Plugin}'s value is used{gone}"));
+            Log.Write($"patch: {LogName(first.RecordType, first.EditorID, fk)}: {pick.By} keeps {pick.Plugin}'s {Shown(field)}{(asToday ? " (today's value)" : "")}{gone}");
         }
 
         // 0.13.0: a navmesh's mesh (NavmeshUnit: geometry, NNAM, pre-cut entries) is one value, taken whole from one
@@ -2194,28 +2279,25 @@ public static class PatchCommand
         if (isNavmesh)
         {
             var unit = NavmeshUnit.Where(byName.ContainsKey).ToList();
-            // the whole mesh is copied from the picked plugin, so its copy must hold every part (a partial copy holding only
-            // NNAM would leave the geometry empty; code review 0.13.0, round 8)
-            bool HoldsMesh(Pick pk) => IndexOf(pk.Plugin) is var pi && pi >= 0 && unit.All(f => FieldCompare.Provides(vs[pi].Rec, byName[f], out _));
             var fieldPicks = picks.Where(pk => pk.FormKey == fk && pk.Field is not null && NavmeshUnit.Contains(pk.Field)).ToList();
-            foreach (var pk in fieldPicks.Where(pk => !HoldsMesh(pk)))
+            foreach (var pk in fieldPicks.Where(pk => !HoldsMesh(IndexOf(pk.Plugin))))
                 pk.Why = IndexOf(pk.Plugin) < 0 ? $"{pk.Plugin} doesn't hold that navmesh" : $"{pk.Plugin}'s copy of that navmesh is partial and doesn't hold its whole mesh (geometry, NNAM and pre-cut entries)";
-            var usable = fieldPicks.Where(HoldsMesh).ToList();
+            var usable = fieldPicks.Where(pk => HoldsMesh(IndexOf(pk.Plugin))).ToList();
             var named = usable.GroupBy(pk => vs[IndexOf(pk.Plugin)].Plugin.FileName, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
             if (named.Count > 1)
                 throw new MeshPickConflict(
-                    $"--pick {fk}:{named[0].Field}={named[0].Plugin} and --pick {fk}:{named[1].Field}={named[1].Plugin} name two plugins for the mesh of navmesh " +
+                    $"{named[0].Label} and {named[1].Label} name two plugins for the mesh of navmesh " +
                     $"{(string.IsNullOrEmpty(first.EditorID) ? "" : SafeText.OneLine(first.EditorID) + " ")}[{fk}]. A navmesh's geometry, NNAM and pre-cut entries come whole " +
-                    "from one plugin: keep only the --pick that names the plugin whose mesh you want, and run again.");
+                    $"from one plugin: keep only the {(named.Any(pk => pk.Source is not null) ? "choice" : "--pick")} that names the plugin whose mesh you want, and run again.");
             bool meshIsChoice = lost.Any(l => l.Fields.Any(f => f.WinnerChangedToo && !Impact.IsMinor(f) && unit.Contains(f.Field)));
-            var wholePicks = picks.Where(pk => pk.FormKey == fk && pk.Field is null && HoldsMesh(pk)).ToList();
+            var wholePicks = picks.Where(pk => pk.FormKey == fk && pk.Field is null && HoldsMesh(IndexOf(pk.Plugin))).ToList();
             var decides = usable.LastOrDefault() ?? (meshIsChoice ? wholePicks.LastOrDefault() : null);
             // a whole-record pick left with nothing to take, on a navmesh whose mesh isn't a Choice field, says why (code
             // review 0.13.0, round 8)
             if (decides is null)
                 foreach (var pk in wholePicks.Where(pk => !pk.Used))
-                    pk.Why ??= "that navmesh's mesh isn't a field the winner and another plugin both changed, so a whole-record --pick leaves it alone; " +
-                               $"to take {pk.Plugin}'s mesh, use --pick {fk}:NavmeshGeometry={pk.Plugin}";
+                    pk.Why ??= $"that navmesh's mesh isn't a field the winner and another plugin both changed, so a whole-record {(pk.Source is null ? "--pick" : "choice")} leaves it alone; " +
+                               $"to take {pk.Plugin}'s mesh, use {(pk.Source is null ? "--pick" : "the line")} {fk}:NavmeshGeometry={pk.Plugin}";
             if (decides is not null)
             {
                 var di = IndexOf(decides.Plugin);
@@ -2227,7 +2309,7 @@ public static class PatchCommand
                 if (usable.Count > 0 && meshIsChoice)
                     foreach (var pk in wholePicks.Where(pk => !pk.Used))
                         if (vs[IndexOf(pk.Plugin)].Plugin.FileName.Equals(picked, StringComparison.OrdinalIgnoreCase)) pk.Used = true;
-                        else pk.Why = $"the --pick on {decides.Field} ({picked}) decides that navmesh's whole mesh, and a field --pick ranks above a whole-record --pick";
+                        else pk.Why = $"{(decides.Source is null ? "the --pick" : decides.Source)} on {decides.Field} ({picked}) decides that navmesh's whole mesh, and a choice for a field ranks above one for the whole record";
                 // the plugins whose change to the mesh goes: the row names one of them when the winner itself is picked
                 var meshGone = forwarded.Where(x => unit.Contains(x.Field)).Select(x => x.From)
                     .Concat(plan.Choices.Where(c => c.FormKey == fk && unit.Contains(c.Field)).Select(c => c.Other))
@@ -2239,15 +2321,15 @@ public static class PatchCommand
                     if (source[f] != di && !SetField(rec, f, copies.Of(di))) throw new InvalidOperationException($"field {f} can't be set");
                     source[f] = di;
                     if (di != today[f] && !FieldCompare.DeepEq(Held(f, di), Held(f, today[f]), 0))
-                        forwarded.Add(new(f, picked, "picked with --pick (part of the navmesh's mesh)", Picked: true));
+                        forwarded.Add(new(f, picked, $"picked with {decides.By} (part of the navmesh's mesh)", Picked: true));
                 }
                 // a pick that changes nothing counts as taken but adds no row, as on every other field (code review 0.13.0, round 8)
                 bool meshChanged = forwarded.Any(x => unit.Contains(x.Field) && x.Picked);
                 if (meshChanged || meshGone.Count > 0)
                     plan.Choices.Add(new(fk, first.RecordType, first.EditorID, unit[0], vs[^1].Plugin.FileName,
                         (!meshChanged || picked.Equals(vs[^1].Plugin.FileName, StringComparison.OrdinalIgnoreCase)) && meshGone.Count > 0 ? meshGone[^1] : picked, true,
-                        $"--pick: {picked}'s whole mesh is used (a navmesh's geometry, NNAM and pre-cut entries come from one plugin, so other plugins' changes to them are dropped)"));
-                Log.Write($"patch: navmesh {fk}: --pick takes {picked}'s whole mesh (geometry, NNAM, pre-cut entries){(meshChanged || meshGone.Count > 0 ? "" : ", which is today's mesh")}");
+                        $"{decides.By}: {picked}'s whole mesh is used (a navmesh's geometry, NNAM and pre-cut entries come from one plugin, so other plugins' changes to them are dropped)"));
+                Log.Write($"patch: navmesh {fk}: {decides.By} takes {picked}'s whole mesh (geometry, NNAM, pre-cut entries){(meshChanged || meshGone.Count > 0 ? "" : ", which is today's mesh")}");
             }
             else
             {
@@ -2280,6 +2362,16 @@ public static class PatchCommand
             }
         }
 
+        // 0.41.0: a choice for the whole record that took nothing, because choices for its fields rank above it, says so. One that names
+        // the same plugin as they do got what it asked for. The navmesh step above has its own reasons.
+        foreach (var pk in picks.Where(pk => pk.FormKey == fk && pk.Field is null && !pk.Used && pk.Why is null && IndexOf(pk.Plugin) >= 0))
+        {
+            var above = ranksAbove.Where(by => Gives(IndexOf(pk.Plugin), byName[by.Field!])).ToList();
+            if (above.Count == 0) continue;
+            if (above.All(by => IndexOf(by.Plugin) == IndexOf(pk.Plugin))) pk.Used = true;
+            else pk.Why = $"{string.Join(" and ", above.Select(by => $"{by.Label} decides {by.Typed}"))}, and a choice for a field ranks above one for the whole record";
+        }
+
         // The merged lists go into the record (same order as their entries were collected).
         foreach (var (field, state) in merged)
         {
@@ -2295,6 +2387,39 @@ public static class PatchCommand
             p.SetValue(rec, value);
         }
         static object? VmadCopy(object? v) => v is IQuestAdapterGetter a ? a.DeepCopy() : v;
+        // 0.41.0, for patch-decisions.json: the fields in which the copies differ, and those that something decided. A value that can't be
+        // read is said so and never stops the record, which didn't need it.
+        List<PatchDecisions.Field> DecidedFields()
+        {
+            var picked = picks.Where(pk => pk.FormKey == fk && pk.Used && pk.Overruled is null && pk.Field is not null).Select(pk => pk.Field!).ToHashSet();
+            var decided = forwarded.Select(f => f.Field).Concat(plan.Choices.Where(c => c.FormKey == fk).Select(c => c.Field)).Concat(picked).ToHashSet();
+            var fields = new List<PatchDecisions.Field>();
+            foreach (var p in getterFields)
+                try
+                {
+                    var held = new Dictionary<int, object?>();
+                    for (int i = 0; i < vs.Count; i++)
+                        if (FieldCompare.Compared(copies.Quest, i, vs[i].Rec, p, out var v)) held[i] = VmadCopy(v);
+                    if (!decided.Contains(p.Name) && held.Values.All(v => FieldCompare.DeepEq(held.Values.First(), v, 0))) continue;
+                    string Shows(int i) => IsVmad(p.Name) && copies.Quest is not null ? FieldCompare.Show(VmadCopy(Held(p.Name, i)), 600) : FieldCompare.Show(vs[i].Rec, p.Name);
+                    PatchDecisions.Value ValueOf(int i)
+                    {
+                        var plugin = vs[i].Plugin.FileName;
+                        if (!held.ContainsKey(i)) return new(plugin, null, false, null);
+                        var same = PatchHas(p.Name, i);
+                        return new(plugin, Shows(i), same, same || MeshField(p.Name) && !HoldsMesh(i) ? null : $"{fk}:{Shown(p.Name)}={plugin}");
+                    }
+                    var made = built.GetValueOrDefault(p.Name) ?? merged.GetValueOrDefault(p.Name)?.Select(x => x.Held).ToList();
+                    fields.Add(new(p.Name, made is null ? Shows(source[p.Name]) : FieldCompare.Show(made, 600), Enumerable.Range(0, vs.Count).Select(ValueOf).ToList(), picked.Contains(p.Name),
+                        decided.Contains(p.Name) || PatchHas(p.Name, today[p.Name]) ? null : along.GetValueOrDefault(p.Name)));
+                }
+                catch (Exception e) when (Fatal.Recoverable(e))
+                {
+                    Log.Write($"patch: {LogName(first.RecordType, first.EditorID, fk)}: the values of {Shown(p.Name)} can't be shown: {e.GetType().Name}: {e.Message}");
+                    if (decided.Contains(p.Name)) fields.Add(new(p.Name, $"(unreadable: {e.GetType().Name})", [], picked.Contains(p.Name)));
+                }
+            return fields;
+        }
         bool ListSame(List<object?> a, List<object?> b)
         {
             if (a.Count != b.Count) return false;
@@ -2311,12 +2436,12 @@ public static class PatchCommand
         // a copy no longer knows its plugin's master list
         bool Unchanged(List<object?> now, List<object?> was) => now.Concat(was).Select(x => x?.GetType()).Distinct().Count() <= 1 ? ListSame(now, was)
             : ListSame(now.Select(QuestMerge.Plain).ToList(), was.Select(QuestMerge.Plain).ToList());
+        // the patch's value of the field is the one plugin i's copy has
+        bool PatchHas(string field, int i) => built.TryGetValue(field, out var bv) ? FieldCompare.DeepEq(bv, VmadCopy(Held(field, i)), 0)
+            : merged.TryGetValue(field, out var st) ? Unchanged(st.Select(x => x.Held).ToList(), Items(Held(field, i)))
+            : source[field] == i || FieldCompare.DeepEq(Held(field, source[field]), Held(field, i), 0);
         // Nothing differs from today's record: leave it out (an ITM would only add risk).
-        var changed = getterFields.Any(p => built.TryGetValue(p.Name, out var bv)
-            ? !FieldCompare.DeepEq(bv, VmadCopy(Held(p.Name, today[p.Name])), 0)
-            : merged.TryGetValue(p.Name, out var st)
-            ? !Unchanged(st.Select(x => x.Held).ToList(), Items(Held(p.Name, today[p.Name])))
-            : source[p.Name] != today[p.Name] && !FieldCompare.DeepEq(Held(p.Name, source[p.Name]), Held(p.Name, today[p.Name]), 0));
+        var changed = getterFields.Any(p => !PatchHas(p.Name, today[p.Name]));
         // the B notes go in only for a record that got this far (a refused record has its own row); a record left out
         // because it equals today's says the game keeps those entries
         // (only the notes whose merged entry is still in the patch's final list)
@@ -2329,6 +2454,7 @@ public static class PatchCommand
             }
             plan.Notes.Add(changed ? n : n.Replace("; the patch kept ", "; the game keeps ").Replace("; the patch has ", "; the game has "));
         }
+        plan.Decided.Add(new(fk, first.RecordType, first.EditorID, DecidedFields(), forwarded));
         if (!changed)
         {
             plan.Notes.Add($"{first.RecordType} {first.EditorID} [{fk}]: the patched record would equal today's, so it is left out");
@@ -2603,14 +2729,14 @@ public static class PatchCommand
         }
     }
 
-    const string ReportName = "patch-report.md", WithPatchName = "Plugins-with-patch.txt";
+    const string ReportName = "patch-report.md", WithPatchName = "Plugins-with-patch.txt", WithoutPatchName = "Plugins-without-patch.txt";
 
-    /// <summary>Replaces the old patch. Its report and load order go first, into the work folder: a run stopped before it writes its own
+    /// <summary>Replaces the old patch. Its report, decisions and load order go first, into the work folder: a run stopped before it writes its own
     /// would leave them beside the new patch (0.37.1). They come back when the patch can't be replaced. The old patch-sources.json
     /// stays, because `patch check` sees that it describes another build.</summary>
     static void Replace(string file, string target, string work)
     {
-        var old = new[] { ReportName, WithPatchName }.Select(n => (Here: Path.Combine(Path.GetDirectoryName(target)!, n), Aside: Path.Combine(work, n)))
+        var old = new[] { ReportName, PatchDecisions.FileName, WithPatchName }.Select(n => (Here: Path.Combine(Path.GetDirectoryName(target)!, n), Aside: Path.Combine(work, n)))
             .Where(f => File.Exists(f.Here)).ToList();
         try
         {
@@ -2861,17 +2987,25 @@ public static class PatchCommand
     static string Md(FormKey k) => Md(k.ToString());
     static string PluginCount(int n) => $"{n} plugin{(n == 1 ? "" : "s")}";
 
-    static void WriteReport(string path, Plan plan, LoadOrderSetup lo, string name, List<string>? masters, string version, Mo2Profile? mo2 = null, string rerunOptions = "", VortexOrder? vortex = null)
+    static void WriteReport(string path, Plan plan, LoadOrderSetup lo, string name, List<string>? masters, string version, Mo2Profile? mo2 = null, string rerunOptions = "", VortexOrder? vortex = null, string? choicesFile = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"# Conflict patch: {name}");
         sb.AppendLine();
         sb.AppendLine($"Made by sf-mod-check {version} patch on {DateTime.Now:yyyy-MM-dd HH:mm}, for this load order only ({lo.OrderSource}).");
+        if (choicesFile is not null) sb.AppendLine($"Made with the choices in {Md(Path.GetFileName(choicesFile))}.");
         sb.AppendLine("For your own game only: the patch holds other authors' data, so don't publish it.");
         sb.AppendLine();
         if (plan.Records.Count == 0)
         {
-            sb.AppendLine("Nothing to patch: no lost change could be brought back by a patch built here.");
+            // one clause for each reason the run has. A choice still counted as used is on a record that would equal today's
+            static string The(int n) => n == 1 ? "the record" : $"the {n} records";
+            var why = new List<string>();
+            if (plan.Count.LeftAlone > 0) why.Add($"your choices file leaves out {The(plan.Count.LeftAlone)} under Left alone");
+            if (plan.Count.Picks > 0) why.Add("your choices keep the values the game uses today");
+            if (why.Count > 0 && plan.Count.NotBuilt > 0) why.Add($"{The(plan.Count.NotBuilt)} under Not built could not be built");
+            sb.AppendLine(why.Count == 0 ? "Nothing to patch: no lost change could be brought back by a patch built here."
+                : $"Nothing to patch: {string.Join(", ", why)}, and this run brings back no other change.");
             sb.AppendLine();
         }
         else
@@ -2898,6 +3032,7 @@ public static class PatchCommand
             if (plan.IncludeOfficial)
                 sb.AppendLine("   Made with --include-official: it also restores changes one official plugin loses to another. `conflict` never lists those, so it can't show them restored.");
             sb.AppendLine("3. Try the affected places in game. Build the patch again whenever you add, remove or update a mod it lists as a master.");
+            sb.AppendLine($"4. To change what the patch does and keep it so, put one choice on each line of a text file and build the patch again with `--choices <file>`. `<FormKey>:<Field>=<plugin>` takes that plugin's value, and `<FormKey>={PatchChoices.LeaveAloneWord}` leaves the record out. {PatchDecisions.FileName} has a ready-made line for every value that the patch didn't take.");
             sb.AppendLine();
             sb.AppendLine($"Masters ({masters?.Count ?? 0}, in load order): {string.Join(", ", (masters ?? new()).Select(m => Md(m)))}");
             sb.AppendLine();
@@ -2929,9 +3064,8 @@ public static class PatchCommand
             foreach (var p in lo.Problems) sb.AppendLine($"- {Md(p)}");
             sb.AppendLine();
         }
-        var kept = plan.Choices.Count(c => !c.Picked && !c.Forward);
+        var (kept, mergedLists) = (plan.Count.WinnerKept, plan.Count.ListsMerged);
         var later = plan.Choices.Count(c => !c.Picked && c.Forward);
-        var mergedLists = plan.Choices.Count(c => c.Merged);
         if (plan.Choices.Count > 0)
         {
             sb.AppendLine($"## Choices ({plan.Choices.Count}; {kept} kept the winner's value{(later > 0 ? $", {later} used the later of two losing plugins' values" : "")}{(mergedLists > 0 ? $", {mergedLists} lists merged entry by entry" : "")})");
@@ -2948,15 +3082,25 @@ public static class PatchCommand
             }
             sb.AppendLine();
         }
-        if (plan.NotBuilt.Count > 0)
+        var (notBuilt, leftAlone) = (plan.Refused.ToList(), plan.LeftAlone.ToList());
+        string Row(NotBuiltRecord n) => $"- {Md(n.RecordType)} {Md(n.EditorID)} [{Md(n.FormKey)}]{(n.Fields.Count > 0 ? $" ({string.Join(", ", n.ShownFields.Select(f => Md(f)))})" : "")}: {Md(n.Why)}";
+        if (leftAlone.Count > 0)
+        {
+            sb.AppendLine($"## Left alone ({leftAlone.Count})");
+            sb.AppendLine();
+            sb.AppendLine("Your choices file leaves these records out of the patch, so the changes named here stay lost. To have a record patched again, take its line out of the file.");
+            sb.AppendLine();
+            foreach (var n in leftAlone) sb.AppendLine(Row(n));
+            sb.AppendLine();
+        }
+        if (notBuilt.Count > 0)
         {
             // 0.12.0: records lost to a BlueprintShips file can't be done by hand either; their reason says so
-            sb.AppendLine(plan.NotBuilt.All(n => n.Blueprint)
-                ? $"## Not built ({plan.NotBuilt.Count}): no patch can restore these"
-                : $"## Not built ({plan.NotBuilt.Count}): do these by hand in the Creation Kit, except where the reason says otherwise");
+            sb.AppendLine(notBuilt.All(n => n.Blueprint)
+                ? $"## Not built ({notBuilt.Count}): no patch can restore these"
+                : $"## Not built ({notBuilt.Count}): do these by hand in the Creation Kit, except where the reason says otherwise");
             sb.AppendLine();
-            foreach (var n in plan.NotBuilt)
-                sb.AppendLine($"- {Md(n.RecordType)} {Md(n.EditorID)} [{Md(n.FormKey)}]{(n.Fields.Count > 0 ? $" ({string.Join(", ", n.Fields.Select(f => Md(Misread.NameOf(n.RecordType, f))))})" : "")}: {Md(n.Why)}");
+            foreach (var n in notBuilt) sb.AppendLine(Row(n));
             sb.AppendLine();
         }
         if (plan.NotCompared.Count > 0)

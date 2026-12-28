@@ -17,6 +17,8 @@ sfmodcheck runs on your own computer. It collects no data and sends nothing anyw
   list and the masters' EditorIDs;
 - for `conflict`: the load order file you give with `--plugins` (or the game's own
   `%LOCALAPPDATA%\Starfield\Plugins.txt`), and every plugin it lists, from `--extra-data` and the Data folder;
+- for `conflict` with `--accept-file`: the files you name, and for a `.modgroups` file with checksums, the whole of the
+  plugins they belong to;
 - for `conflict`, the archive settings in `Starfield.ini` in the game's folder, in `StarfieldCustom.ini` in
   `Documents\My Games\Starfield`, and in the files you give with `--ini`;
 - for `conflict`, the archives (`.ba2`) that the load order loads, and the loose files in the Data folder and the mod
@@ -33,10 +35,28 @@ sfmodcheck runs on your own computer. It collects no data and sends nothing anyw
 
 ## What it writes
 
+`patch` writes the patch and its reports in the `--out` folder. `patch-report.md` and `patch-decisions.json` hold data
+from other authors' records, and both can hold folder paths of this PC, which can show your Windows account name:
+
+- In `patch-report.md`: the file the load order came from, the commands to run next, load-order problems, and why a
+  plugin or record couldn't be read or built.
+- In `patch-decisions.json`: `choicesFile` (the file you gave with `--choices`), `loadOrderProblems` (such as the mods,
+  profile, or staging folder of your mod manager), and the reasons in `notCompared`, `notBuilt`, and `notes`.
+
+`patch-sources.json` holds the names of plugins and records, sizes, dates, and hashes, and no folder paths. When you
+share one of these files, you share what it holds.
+
+`localize` writes a new plugin and its string files to the `--out` folder that you name, and `text --export` writes the
+table you name. To do so they read the plugin's string files, beside it or in an archive there, and its masters.
+
+`check --fix-plan <file>` writes that one new file. It holds the paths of the plugin and of the folders you gave, which
+can include your Windows user name. `recipe --add` and `--remove` change the recipe file you name.
+
 `conflict` writes its report (`report.html`, `report.md`, `conflicts.json`) to the folder you name with `--out`
 (`sf-mod-check-conflict` in the current folder by default). The report lists your load order and the plugin and folder
 paths it used, and it quotes record data from the plugins, other authors' work included. It can also hold the path of
-BA2 Limit Fix's log, which has your Windows user name in it. Check the report before you share it. The report page loads nothing from the web.
+BA2 Limit Fix's log, which has your Windows user name in it. `conflicts.json` also holds the full path of each
+`--accept-file` file. Check the report before you share it. The report page loads nothing from the web.
 
 `clean` writes the cleaned copy, its receipt (`<plugin>.clean.json`) and its report (`clean-report.html`,
 `clean-report.md`) to the output folder (`--out`, or a new `<input>-cleaned` folder beside the input, or
@@ -45,7 +65,7 @@ copies go to `%TEMP%\sf-mod-check-clean-...` and `%TEMP%\sf-mod-check-view-...` 
 folder, the reports and the load order it used, so it can include your Windows user name; it suggests sending the report
 to the mod's author, so check those paths before you send it. The report page loads nothing from the web.
 
-`check` writes only its own caches, in `%LOCALAPPDATA%\sfmodcheck\` (on Linux `~/.local/share/sfmodcheck/`; the environment variable
+Without `--fix-plan` and `--log`, `check` writes only its own caches, in `%LOCALAPPDATA%\sfmodcheck\` (on Linux `~/.local/share/sfmodcheck/`; the environment variable
 `SFMODCHECK_CACHE_DIR` moves them):
 
 - `edid-cache\`: the EditorIDs of the masters it has read, one file per master, keyed by the master's name, size and

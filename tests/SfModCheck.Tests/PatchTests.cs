@@ -394,6 +394,38 @@ public class PatchTests
         Assert.False(Directory.Exists(game.Out), "a refused run made the output folder");
     }
 
+    // 0.41.0: 0.40.0 and older replaced a mod's plugin of the patch's name in --out, and deleted it when there was nothing to patch
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public void A_plugin_of_that_name_in_the_out_folder_that_is_not_an_older_patch_is_never_replaced_or_deleted(bool somethingToPatch, bool cutShort)
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
+        game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
+        game.Mod("MyMod.esm", (m, b) => Misc(m, b).Weight = 99);   // not in the load order
+        var there = Path.Combine(Directory.CreateDirectory(game.Out).FullName, "MyMod.esm");
+        File.WriteAllBytes(there, File.ReadAllBytes(Path.Combine(game.Data, "MyMod.esm")).Take(cutShort ? 30 : int.MaxValue).ToArray());
+        var before = File.ReadAllBytes(there);
+        var (code, stdout, stderr) = game.Patch(somethingToPatch ? ["Base.esm", "ModA.esm", "ModB.esm"] : ["Base.esm", "ModA.esm"], "--name", "MyMod.esm", "--log", Path.Combine(game.Dir, "run.log"));
+        Assert.True(code == 2, stdout + stderr);
+        Assert.Contains($"stopped: {there} {(cutShort ? "can't be read: " : "isn't a patch made by sf-mod-check")}", File.ReadAllText(Path.Combine(game.Dir, "run.log")));
+        Assert.Equal($"RESULT: CANNOT BUILD (the plugin MyMod.esm in the --out folder {(cutShort ? "can't be read" : "isn't a patch made by sf-mod-check")})", ExeTests.ResultLine(stdout));
+        Assert.Contains($"{there} is already there", stderr);
+        Assert.Contains(cutShort ? "the file may be damaged" : "its header's author is not \"sf-mod-check patch\"", stderr);
+        Assert.Equal(before, File.ReadAllBytes(there));
+        Assert.Equal([there], Directory.GetFileSystemEntries(game.Out));
+
+        // an older patch is replaced, and with nothing to patch it is removed, as before
+        if (cutShort) return;
+        File.Delete(there);
+        Assert.Equal(0, game.Patch(["Base.esm", "ModA.esm", "ModB.esm"], "--name", "MyMod.esm").Code);
+        (code, stdout, stderr) = game.Patch(somethingToPatch ? ["Base.esm", "ModA.esm", "ModB.esm"] : ["Base.esm", "ModA.esm"], "--name", "MyMod.esm");
+        Assert.True(code == 0, stdout + stderr);
+        Assert.Equal(somethingToPatch, File.Exists(there));
+    }
+
     [Theory]
     [InlineData("Patch-ShatteredSpace.esm")]
     [InlineData("BlueprintShips-Patch.esm")]
@@ -495,9 +527,8 @@ public class PatchTests
         game.Mod("ModA.esm", (m, b) => Misc(m, b).Value = 10);
         game.Mod("ModB.esm", (m, b) => Misc(m, b).Weight = 2);
         var txt = game.Txt("Base.esm", "ModA.esm", "ModB.esm");
-        Directory.CreateDirectory(game.Out);
+        Assert.Equal(0, game.Patch(["Base.esm", "ModA.esm", "ModB.esm"]).Code);   // the old patch
         var target = Path.Combine(game.Out, "ConflictPatch.esm");
-        File.WriteAllText(target, "the old patch");
         using var held = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read);   // the run waits 2 s for it at its last step
         var psi = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "sf-mod-check.exe")) { UseShellExecute = false };
         foreach (var a in new[] { "patch", "--data", game.Data, "--plugins", txt, "--out", game.Out, "--quiet" }) psi.ArgumentList.Add(a);

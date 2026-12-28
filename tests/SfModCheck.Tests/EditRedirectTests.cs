@@ -296,6 +296,94 @@ public class EditRedirectTests
         Assert.False(File.Exists(New(game)));
     }
 
+    /// <summary>0.41.0: the old record can be one that doesn't exist, in the plugin's own range or a master's. Its links are broken ones, and go.</summary>
+    [Theory]
+    [InlineData("000999:Mod.esm", PluginStyle.Full)]
+    [InlineData("000999:Mod.esm", PluginStyle.Light)]
+    [InlineData("0ABCDE:Base.esm", PluginStyle.Medium)]
+    public void Links_to_a_missing_record_go_to_one_that_exists(string missing, PluginStyle style)
+    {
+        using var game = new Game();
+        game.Mod("Mod.esm", style, b =>
+        {
+            b.Fill(4);
+            b.Mod.MiscItems.AddNew("M_Sword").Keywords = [Keyword("000801:Mod.esm"), Keyword(missing)];
+            var list = b.Mod.FormLists.AddNew("M_List");
+            list.Items.Add(new FormLink<IStarfieldMajorRecordGetter>(FormKey.Factory(missing)));
+        });
+        var stdout = Ok(game, "--redirect", $"{missing}=Mod_K2");
+        var id = Id(New(game), "Mod_K2");
+        Assert.Equal([id - 1, id], Field(New(game), "M_Sword", "KWDA"));
+        Assert.Equal([id], Field(New(game), "M_List", "LNAM"));   // the list takes any type, and the keyword list says which one it was
+        Assert.Equal(["M_List", "M_Sword"], Changed(game));
+        Assert.Contains($"edit redirect {missing}: the missing record [{missing}] -> KYWD Mod_K2 [000802:Mod.esm]: 2 links in 2 records changed", stdout);
+    }
+
+    /// <summary>The fields that name a missing record say which type it had: another one is refused, and so is a guess.</summary>
+    [Theory]
+    [InlineData("000999:Mod.esm=B_Misc", "M_Sword links to the missing record [000999:Mod.esm] in the field MISC.Keywords, which doesn't take a MISC, and MISC B_Misc [000800:Base.esm] is one.", "Name a new record of a type it takes: KYWD.")]
+    [InlineData("000998:Mod.esm=Mod_K0", "no field that names the missing record [000998:Mod.esm] says which type it had", "In a form list, --fix-lists takes out every entry that doesn't exist, and --add-to adds another one.")]
+    [InlineData("000997:Mod.esm=Mod_K0", "nothing in Mod.esm links to the missing record [000997:Mod.esm].", "`sf-mod-check check` lists each link of the plugin to a record that doesn't exist.")]
+    [InlineData("000123:Base.esm=Mod_K0", "neither Mod.esm nor a master of it holds record 000123:Base.esm", "named by its FormKey, as `sf-mod-check check` shows it.")]
+    [InlineData("000996:Mod.esm=M_Self", "Mod.esm has no link to the missing record [000996:Mod.esm] that can be redirected: FLST M_Self", "Leave out this --redirect.")]
+    [InlineData("000995:Mod.esm=Mod_K0", "in the field ContainerItem.Item, which doesn't take a KYWD", " and others.")]
+    [InlineData("000999:Mod.esm=B_Navm", "NAVM B_Navm [", "Change them in the Creation Kit.")]
+    [InlineData("M_Gone=Mod_K0", "neither Mod.esm nor a master of it holds EditorID M_Gone", "named by its FormKey")]
+    public void A_missing_records_type_must_be_known_and_fit(string pair, string why, string fix)
+    {
+        using var game = Mod(b =>
+        {
+            b.Mod.MiscItems.AddNew("M_Sword").Keywords = [Keyword("000999:Mod.esm")];
+            var list = b.Mod.FormLists.AddNew("M_List");
+            list.Items.Add(new FormLink<IStarfieldMajorRecordGetter>(FormKey.Factory("000998:Mod.esm")));
+            b.Mod.FormLists.AddNew("M_Self").Items.Add(new FormLink<IStarfieldMajorRecordGetter>(FormKey.Factory("000996:Mod.esm")));
+            b.Mod.Containers.AddNew("M_Box").Items = [new ContainerEntry { Item = new ContainerItem { Item = new FormLink<IItemGetter>(FormKey.Factory("000995:Mod.esm")), Count = 1 } }];
+        });
+        var (code, stdout, stderr) = Redirect(game, pair);
+        Assert.True(code == 2, stdout + stderr);
+        Assert.Contains(why, stdout);
+        Assert.Contains(fix, stderr);
+        Assert.False(File.Exists(New(game)));
+    }
+
+    /// <summary>GetItemCount counts misc items in the game's own files, though Mutagen's list for its parameter lacks them. So a misc item can stand in.</summary>
+    [Fact]
+    public void A_type_the_official_files_use_in_the_field_fits()
+    {
+        using var game = Mod(b =>
+        {
+            var counts = new GetItemCountConditionData();
+            counts.FirstParameter.Link.SetTo(FormKey.Factory("000999:Mod.esm"));
+            b.Mod.ConstructibleObjects.AddNew("M_Recipe").Conditions.Add(new ConditionFloat { ComparisonValue = 1, Data = counts });
+        });
+        Assert.Contains("the missing record [000999:Mod.esm] -> MISC B_Misc [000800:Base.esm]: 1 link in 1 record changed", Ok(game, "--redirect", "000999:Mod.esm=B_Misc"));
+    }
+
+    /// <summary>A type in Mutagen's list for the field fits, also one that the official files never use there: a creature as a legendary's template.</summary>
+    [Fact]
+    public void A_type_in_the_fields_list_fits()
+    {
+        using var game = Mod(b =>
+        {
+            b.Mod.Npcs.AddNew("M_Man").LegendaryTemplate.SetTo(FormKey.Factory("000999:Mod.esm"));
+            b.Mod.BiomeMarkers.AddNew("M_Creature");
+        });
+        Assert.Contains("the missing record [000999:Mod.esm] -> BMMO M_Creature [000805:Mod.esm]: 1 link in 1 record changed", Ok(game, "--redirect", "000999:Mod.esm=M_Creature"));
+    }
+
+    /// <summary>A record that one master put into another's range exists, so its own type counts. Without the place it came from it would pass for a missing one.</summary>
+    [Fact]
+    public void A_record_a_master_injected_isnt_missing()
+    {
+        using var game = new Game();
+        game.Mod("Extra.esm", PluginStyle.Full, b => b.Mod.Keywords.Add(new Keyword(FormKey.Factory("0ABCDE:Base.esm"), StarfieldRelease.Starfield) { EditorID = "E_Injected" }));
+        game.Mod("Mod.esm", PluginStyle.Full, b => { b.Fill(4); b.Mod.MiscItems.AddNew("M_Sword").Keywords = [Keyword("0ABCDE:Base.esm")]; }, ["Extra.esm"]);
+        Assert.Contains("KYWD E_Injected [0ABCDE:Base.esm] and MISC B_Misc [000800:Base.esm] have different types", Redirect(game, "0ABCDE:Base.esm=B_Misc").Stdout);
+        Assert.Contains("KYWD E_Injected [0ABCDE:Base.esm] -> KYWD Mod_K2 [000802:Mod.esm]: 1 link", Ok(game, "--redirect", "0ABCDE:Base.esm=Mod_K2"));
+        File.Delete(New(game));
+        Ok(game, "--redirect", "0ABCDE:Base.esm=Mod_K1");
+    }
+
     /// <summary>A location lists what is placed in it, with the cell. A quest's link to the same object follows.</summary>
     [Fact]
     public void A_locations_list_of_placed_objects_stays()

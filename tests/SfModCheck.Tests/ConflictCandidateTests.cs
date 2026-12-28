@@ -161,6 +161,60 @@ public class ConflictCandidateTests
     }
 
     [Fact]
+    public void Accepted_changes_and_classes_are_narrowed_to_the_candidate_too()   // 0.41.0
+    {
+        using var g = new Game();
+        // in B_Two, ModA loses its value to Cand.esm; in B_One, to ModB.esm
+        var ids = Json(g.Conflict("all", "--candidate", g.Candidate).Out).GetProperty("lost").EnumerateArray().Select(l => l.GetProperty("formKey").GetString()).Distinct().ToList();
+        var two = Assert.Single(ids);
+        var one = Json(g.Conflict("installed").Out).GetProperty("lost").EnumerateArray().Single(l => l.GetProperty("formKey").GetString() != two).GetProperty("formKey").GetString();
+        var file = Path.Combine(g.Dir, "ok.txt");
+        File.WriteAllLines(file, [$"{one}:ModA.esm:ModB.esm:Value", $"{two}:ModA.esm:Cand.esm:Value"]);
+        var run = g.Conflict("accepted", "--candidate", g.Candidate, "--accept-file", file);
+        Assert.DoesNotContain("matched no lost change", run.Stderr);   // both lines fit the load order
+        Assert.Contains("RESULT: OK, 0 lost-change entries (0 official, 0 mod vs mod), 1 accepted entry shown apart, ", run.Stdout);
+        var json = Json(run.Out);
+        Assert.Equal(two, Assert.Single(json.GetProperty("accepted").EnumerateArray()).GetProperty("formKey").GetString());
+        Assert.All(json.GetProperty("records").EnumerateArray(), r => Assert.Contains(r.GetProperty("copies").EnumerateArray(), c => c.GetProperty("plugin").GetString() == "Cand.esm"));
+        Assert.Equal(2, json.GetProperty("records").GetArrayLength());
+    }
+
+    [Fact]
+    public void What_a_group_does_not_hide_is_narrowed_to_the_candidate_too()   // 0.41.0
+    {
+        using var g = new Game();
+        // Mid.esm and Last.esm are installed too: in B_One ModA loses its value to Last.esm, and in B_Two to Cand.esm
+        g.Mod(g.Data, "Mid.esm", (_, o) => { o("B_One").EditorID = "B_OneM"; o("B_Two").EditorID = "B_TwoM"; });
+        g.Mod(g.Data, "Last.esm", (_, o) => { o("B_One").EditorID = "B_OneL"; });
+        File.WriteAllLines(g.Txt, ["*Base.esm", "*ModA.esm", "*Mid.esm", "*Last.esm"]);
+        var group = Path.Combine(g.Dir, "g.modgroups");
+        File.WriteAllLines(group, ["[G]", "@ModA.esm", "#Mid.esm"]);
+        const string says = "group \"G\" (g.modgroups line 1) does not hide 1 lost change in 1 record, because a plugin that isn't in the group wins: ";
+        string Page(string name, params string[] extra) => File.ReadAllText(Path.Combine(g.Conflict(name, ["--accept-file", group, .. extra]).Out, "report.md"));
+        Assert.Contains($"{says}Last.esm.", Page("installed"));   // ModA's B_Two change is lost to Mid.esm there
+        var page = Page("candidate", "--candidate", g.Candidate);
+        Assert.Contains($"{says}Cand.esm.", page);
+        Assert.DoesNotContain("wins: Last.esm", page);
+    }
+
+    [Fact]
+    public void The_advice_to_run_patch_is_about_every_accepted_change_with_a_candidate_too()   // 0.41.0
+    {
+        using var g = new Game();
+        var installed = Json(g.Conflict("installed").Out).GetProperty("lost").EnumerateArray().First(l => l.GetProperty("Winner").GetString() == "ModB.esm" && l.GetProperty("EditorID").GetString() == "B_One");
+        var file = Path.Combine(g.Dir, "ok.txt");
+        File.WriteAllLines(file, [$"{installed.GetProperty("formKey").GetString()}:ModA.esm:ModB.esm:Value"]);
+        // no move of ModA helps, so the advice for Cand.esm is a patch
+        g.Mod(g.Candidate, "Cand.esm", (_, o) => { o("B_Two").Weight = 3; });
+        g.Mod(g.Data, "ModA.esm", (_, o) => { o("B_One").Value = 10; (o("B_Two").Value, o("B_Two").Weight) = (20, 9); });
+        var run = g.Conflict("accepted", "--candidate", g.Candidate, "--accept-file", file);
+        Assert.Contains("0 accepted entries shown apart", run.Stdout);
+        var page = File.ReadAllText(Path.Combine(run.Out, "report.md"));
+        Assert.All(page.Split('\n').Where(l => l.StartsWith("- ") && l.Contains("sf-mod-check patch")), l => Assert.Contains("doesn't read --accept-file", l));
+        Assert.Contains("doesn't read --accept-file", page);
+    }
+
+    [Fact]
     public void A_candidate_that_cant_be_used_is_refused_with_the_reason()
     {
         using var g = new Game();

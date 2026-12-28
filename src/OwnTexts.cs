@@ -8,6 +8,7 @@ using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Binary.Parameters;
 using Mutagen.Bethesda.Plugins.Records;
 using Mutagen.Bethesda.Strings;
+using Mutagen.Bethesda.Strings.DI;
 
 namespace SfModCheck;
 
@@ -40,9 +41,22 @@ sealed class OwnTexts
 
     public byte[] In(FormKey key, byte[] body) => texts.GetValueOrDefault(key) is { Count: > 0 } ? PluginEdit.PackFields(In(key, Subrecords.Parse(body, out _))) : body;
 
-    /// <summary>The string tables of a localized plugin: loose files in the Strings folder, or in the archives beside the plugin.</summary>
+    /// <summary>The string tables of a localized plugin: loose files in the Strings folder, or in the archives beside the plugin that are named after it.</summary>
     public static StringsFolderLookupOverlay Tables(string path) =>
-        StringsFolderLookupOverlay.TypicalFactory(GameRelease.Starfield, ModKey.FromFileName(Path.GetFileName(path)), DataFolder.AssetDirOf(path), DataFolder.ReadParams(path).StringsParam);
+        StringsFolderLookupOverlay.TypicalFactory(GameRelease.Starfield, ModKey.FromFileName(Path.GetFileName(path)), DataFolder.AssetDirOf(path), StringsOf(path));
+
+    /// <summary>Where Mutagen finds the string tables of a plugin. It reads those of every language as Windows-1252, whatever they are: back in that code page (ForbiddenText.Cp1252) a text's
+    /// bytes are the file's own. Read as UTF-8, a letter that isn't would be lost.</summary>
+    public static StringsReadParameters StringsOf(string path) => new()
+    {
+        StringsFolderOverride = Path.Combine(DataFolder.AssetDirOf(path), StringFiles.Folder), BsaFolderOverride = DataFolder.AssetDirOf(path),
+        EncodingProvider = new Windows1252(),
+    };
+
+    sealed class Windows1252 : IMutagenEncodingProvider
+    {
+        public IMutagenEncoding GetEncoding(GameRelease release, Language language) => MutagenEncoding._1252;
+    }
 
     /// <summary>Finds the texts of these records. Throws EditRefusedException when the plugin has no English string tables.</summary>
     /// <param name="path">the plugin, with its string tables where the game has them</param>

@@ -16,16 +16,16 @@ namespace SfModCheck.Tests;
 
 public class EditFormIdsTests
 {
-    static string Input(Game game) => Path.Combine(game.Data, "Mod.esm");
+    internal static string Input(Game game) => Path.Combine(game.Data, "Mod.esm");
 
-    static (int Code, string Stdout, string Stderr) Edit(Game game, params string[] args)
+    internal static (int Code, string Stdout, string Stderr) Edit(Game game, params string[] args)
     {
         var (o, e) = (new StringWriter(), new StringWriter());
         var code = EditCommand.Run([Input(game), "--out", New(game), "--data", game.Data, "--quiet", .. args], "9.9.9", "byline", o, e);
         return (code, o.ToString(), e.ToString());
     }
 
-    static string Ok(Game game, params string[] args)
+    internal static string Ok(Game game, params string[] args)
     {
         var before = File.ReadAllBytes(Input(game));
         var (code, stdout, stderr) = Edit(game, args);
@@ -35,7 +35,7 @@ public class EditFormIdsTests
         return stdout;
     }
 
-    static uint First(PluginStyle style) => style switch { PluginStyle.Light => 0xFE000000, PluginStyle.Medium => 0xFD000000, _ => 0x01000000 };
+    internal static uint First(PluginStyle style) => style switch { PluginStyle.Light => 0xFE000000, PluginStyle.Medium => 0xFD000000, _ => 0x01000000 };
 
     /// <summary>Mod.esm with six keywords, and with links of each kind to K1 and K4: one Mutagen lists, one it keeps as bytes, one in the full
     /// form, one in a script's struct, one in a perk's text and one in a condition.</summary>
@@ -83,11 +83,11 @@ public class EditFormIdsTests
             Of(BitConverter.ToUInt32(Record(path, "B_Recipe").Subrecords().Where(s => s.Sig == "CTDA").ElementAt(1).Data, 12))];
     }
 
-    static uint Local(uint number) => number & ((number >> 24) switch { 0xFE => 0xFFFu, 0xFD => 0xFFFFu, _ => 0xFFFFFFu });
+    internal static uint Local(uint number) => number & ((number >> 24) switch { 0xFE => 0xFFFu, 0xFD => 0xFFFFu, _ => 0xFFFFFFu });
 
-    static string[] Keywords(string path) => [.. Records(path).Where(r => r.Type == "KYWD").Select(r => $"{PatchLinksTests.Edid(r)} {r.FormId:X8}")];
+    internal static string[] Keywords(string path) => [.. Records(path).Where(r => r.Type == "KYWD").Select(r => $"{PatchLinksTests.Edid(r)} {r.FormId:X8}")];
 
-    static readonly string[] All = ["K1", "K4", "K4", "K4", "K4", "K4", "K4"];
+    internal static readonly string[] All = ["K1", "K4", "K4", "K4", "K4", "K4", "K4"];
 
     /// <summary>Only what lies outside the range moves, to the lowest free IDs, in the order of the old IDs.</summary>
     [Theory]
@@ -106,7 +106,7 @@ public class EditFormIdsTests
         Assert.Contains("2 records renumbered; 1 warning about the old IDs; ", stdout);
         Assert.Contains("a script (Game.GetFormFromFile) that uses one of the 2 renumbered records by its old ID loses it", stdout);
         Assert.Equal(style == PluginStyle.Full, stdout.Contains("still a full one (--set-light makes it light)"));
-        Assert.Equal(style == PluginStyle.Medium, stdout.Contains("still a medium one (--set-light takes only a full plugin)"));
+        Assert.Equal(style == PluginStyle.Medium, stdout.Contains("still a medium one (--set-light and --set-medium take only a full plugin; --clear-medium makes it one)"));
         Assert.Equal(style.ToString(), RawHeader.Read(New(game))!.Style.ToString());
     }
 
@@ -117,7 +117,7 @@ public class EditFormIdsTests
         var stdout = Ok(game, "--compact", "medium");
         Assert.Equal(["K0 01000800", "K1 01000803", "K2 01000802", "K3 01001804", "K4 01000801", "K5 0100FFFF"], Keywords(New(game)));
         Assert.Equal(All, Links(New(game)));
-        Assert.Contains("still a full one (sf-mod-check can't set the medium flag yet; in the Creation Kit, File > Convert Active File to... makes a medium master)", stdout);
+        Assert.Contains("still a full one (--set-medium makes it medium)", stdout);
     }
 
     /// <summary>The whole job in one run, with another edit that goes with it.</summary>
@@ -194,6 +194,23 @@ public class EditFormIdsTests
         Assert.Equal(0xFE000904u, BitConverter.ToUInt32(Record(New(game), "B_Misc").Subrecords().Single(s => s.Sig == "KWDA").Data, 8));
     }
 
+    /// <summary>A line's voice file number in the light form is no FormID, so it doesn't keep the plugin's own records from getting longer ones.</summary>
+    [Fact]
+    public void A_voice_file_number_is_no_link()
+    {
+        using var game = new Game();
+        game.Mod("Mod.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(4);
+            var quest = b.Mod.Quests.AddNew("M_Quest");
+            var topic = new DialogTopic(b.Mod) { EditorID = "M_Topic", Quest = quest.ToLink<IQuestGetter>() };
+            topic.Responses.Add(new DialogResponses(b.Mod) { EditorID = "M_Line" });
+            quest.DialogTopics.Add(topic);
+        }, null, ("M_Line", "TRDA", _ => [.. Id(0), .. Id(0xFE000801), .. Id(0), .. Id(0)]));
+        Ok(game, "--renumber", "001000");
+        Assert.Equal(0xFE000801u, BitConverter.ToUInt32(Record(New(game), "M_Line").Subrecords().Single(f => f.Sig == "TRDA").Data, 4));
+    }
+
     /// <summary>The block and sub-block an interior cell is in come from its ID. Everything under it goes along, the group labels follow, and
     /// what the header counts and lists is right.</summary>
     [Theory]
@@ -219,7 +236,7 @@ public class EditFormIdsTests
         Assert.Equal([0x88u, Record(New(game), "M_Scene").FormId], TnamOf(New(game)));
     }
 
-    static (uint Block, uint Sub) Blocks(string path, string record)
+    internal static (uint Block, uint Sub) Blocks(string path, string record)
     {
         (uint, uint) found = default;
         var id = Record(path, record).FormId;
@@ -242,7 +259,7 @@ public class EditFormIdsTests
         File.WriteAllBytes(path, [.. Clean.PackHeader(bytes.AsSpan(0, 24).ToArray(), fields), .. bytes.AsSpan(24 + BitConverter.ToInt32(bytes, 4))]);
     }
 
-    static uint[] TnamOf(string path) => RawPlugin.Read(path).Header.Subrecords().Single(f => f.Sig == "TNAM").Data is var d ? [BitConverter.ToUInt32(d), BitConverter.ToUInt32(d, 4)] : [];
+    internal static uint[] TnamOf(string path) => RawPlugin.Read(path).Header.Subrecords().Single(f => f.Sig == "TNAM").Data is var d ? [BitConverter.ToUInt32(d), BitConverter.ToUInt32(d, 4)] : [];
 
     /// <summary>--add-master moves the same numbers, so the list has to follow there too.</summary>
     [Fact]
@@ -363,7 +380,7 @@ public class EditFormIdsTests
     [InlineData("--set-light", "many", "Mod.esm has 1 own record with an ID outside 000800 to 000FFF", "Keep it a full plugin: it has 2,049 records of its own, and a light one holds up to 2,048.")]
     [InlineData("--renumber 1000", "none", "Mod.esm has no records of its own, so --renumber 001000 has nothing to renumber", "Leave out")]
     [InlineData("--renumber 1000", "low", "Mod.esm has 1 of its own records below 000800 (the first is 000123)", "sf-mod-check can't renumber a plugin with records below 000800 yet.")]
-    [InlineData("--compact light", "marked", "Mod.esm is marked as a light plugin, but it has a record 001234 of its own", "can't take the type flag off yet")]
+    [InlineData("--compact light", "marked", "Mod.esm is marked as a light plugin, but it has a record 001234 of its own", "can't take the type flag off such a plugin")]
     [InlineData("--renumber 1000", "stuck", "--renumber 001000 changes FormIDs of Mod.esm, and CONT M_Box [", "sf-mod-check can't renumber this plugin yet.")]
     [InlineData("--renumber 1000", "gone", "Mod.esm's master Gone.esm isn't found", "--masters-dir")]
     public void What_cant_be_done_is_refused(string args, string what, string reason, string fix)
@@ -484,8 +501,8 @@ public class EditFormIdsTests
         if (wrong == "record") Id(0x01000800).CopyTo(bytes, At("K0\0") - 6 - 24 + 12);
         var made = Path.Combine(game.Dir, "Mod.esm");
         File.WriteAllBytes(made, bytes);
-        var ids = Records(Input(game)).Where(r => r.FormId >> 24 == 1).Select(r => Local(r.FormId)).Order().Select((id, i) => (id, New: 0x801u + (uint)i)).ToDictionary(p => p.id, p => p.New);
-        var allow = new DiffAllowance { NewIds = ids, NextId = NextId(New(game)), HeaderCounts = true, NumbersMoved = true, ReproveChanged = (_, _, _) => null };
+        var ids = Records(Input(game)).Where(r => r.FormId >> 24 == 1).Select(r => Local(r.FormId)).Order().Select((id, i) => (id, New: 0x801u + (uint)i)).ToDictionary(p => FormKey.Factory($"{p.id:X6}:Mod.esm"), p => FormKey.Factory($"{p.New:X6}:Mod.esm"));
+        var allow = new DiffAllowance { NewKeys = ids, NextId = NextId(New(game)), HeaderCounts = true, NumbersMoved = true, ReproveChanged = (_, _, _) => null };
         foreach (var unlisted in new[] { Record(Input(game), "B_Misc"), Record(Input(game), "B_Ref"), Record(Input(game), "M_Perk") })
             if (wrong != "link" || PatchLinksTests.Edid(unlisted) != "B_Misc")
                 allow.Changed[unlisted.FormId >> 24 == 1 ? new("", Local(unlisted.FormId)) : new("base.esm", unlisted.FormId)] = "renumbered";

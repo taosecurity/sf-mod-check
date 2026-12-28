@@ -8,6 +8,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using BuildKit;
+using Mutagen.Bethesda.Plugins;
 
 namespace SfModCheck;
 
@@ -32,7 +33,7 @@ public sealed class EditOutcome
     public List<string> Warnings { get; init; } = [];
     /// <summary>Every warning of the run.</summary>
     public IEnumerable<string> AllWarnings =>
-        [.. Warnings, .. Edit.Links.Select(l => l.ToString()), .. Edit.IdWarnings, .. Edit.Removal?.LossWarning() is { } loss ? [loss] : Array.Empty<string>(), .. Edit.Removal?.Unread.Select(u => u.ToString()) ?? [], .. Edit.Redirect?.Left.Select(l => l.ToString()) ?? [], .. Edit.Names?.Left.Select(l => l.ToString()) ?? [], .. Edit.Persistent?.Left.Select(l => l.ToString()) ?? [], .. Edit.StoredWarning is { } stored ? [stored] : Array.Empty<string>()];
+        [.. Warnings, .. Edit.Links.Select(l => l.ToString()), .. Edit.IdWarnings, .. Edit.TypeWarning is { } type ? [type] : Array.Empty<string>(), .. Edit.Removal?.LossWarning() is { } loss ? [loss] : Array.Empty<string>(), .. Edit.Removal?.Unread.Select(u => u.ToString()) ?? [], .. Edit.Redirect?.Left.Select(l => l.ToString()) ?? [], .. Edit.Names?.Left.Select(l => l.ToString()) ?? [], .. Edit.Persistent?.Left.Select(l => l.ToString()) ?? [], .. Edit.StoredWarning is { } stored ? [stored] : Array.Empty<string>()];
     /// <summary>The first proof that failed, or null.</summary>
     public ProofResult? Failed => Proof.FirstOrDefault(p => !p.Passed);
 }
@@ -43,8 +44,6 @@ public sealed class EditOutcome
 /// fixes did.</summary>
 public sealed class DiffAllowance
 {
-    /// <summary>The header's type changes from full to light (edit --set-light); required when set.</summary>
-    public bool SetLight { get; init; }
     /// <summary>Masters the new file no longer lists ("master removed: X"); each is required. Records then read the
     /// same by their fields while their stored bytes differ (the renumbering), which is allowed.</summary>
     public HashSet<string> MastersRemoved { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -55,8 +54,10 @@ public sealed class DiffAllowance
     public bool NumbersMoved { get; init; }
     /// <summary>(edit --add-master and --sort-masters) The new file's master list, in its order; null when the order must stay.</summary>
     public IReadOnlyList<string>? MasterOrder { get; init; }
-    /// <summary>(edit --compact and --renumber) The new local IDs of the plugin's own records, and the header's next free ID after them.</summary>
-    public IReadOnlyDictionary<uint, uint>? NewIds { get; init; }
+    /// <summary>The type the header changes to: from full to light or medium, or (--clear-medium) from medium to full; required when set.</summary>
+    public string? NewType { get; init; }
+    /// <summary>(edit --compact, --renumber and --change-id) The new keys of records, and the header's next free ID after them.</summary>
+    public IReadOnlyDictionary<FormKey, FormKey>? NewKeys { get; init; }
     public uint? NextId { get; init; }
     /// <summary>(copy --into) Records the new file holds besides the input's: exactly these. The header's count of interior
     /// cells may change with them (the copies proof checks it).</summary>
@@ -70,6 +71,8 @@ public sealed class DiffAllowance
     /// <summary>HEDR's record count and next object ID may change (clean, fix 4; edit --remove, --compact and --renumber): the count must then be the new
     /// file's records plus groups, and a changed next ID must be raised (its top byte kept).</summary>
     public bool HeaderCounts { get; init; }
+    /// <summary>(edit --change-id) HEDR's record count may stay as it was, right or not, when the number of records and groups does.</summary>
+    public bool CountKept { get; init; }
     /// <summary>Re-proves the Removed records from the input's own bytes with a second reader (clean: the ITM compare
     /// against the winning master version); returns the first problem, or null. Called only when the new file lacks
     /// exactly the Removed records.</summary>
@@ -93,6 +96,8 @@ public sealed class DiffAllowance
     public HashSet<RecKey> OnamAdded { get; } = [];
     /// <summary>(edit --persistent) Records the new file's ONAM no longer lists although they stay.</summary>
     public HashSet<RecKey> OnamRemoved { get; } = [];
+    /// <summary>(edit --rebuild-onam) The entries may stand in another order.</summary>
+    public bool OnamRebuilt { get; init; }
     /// <summary>With a removed master: the records with a new number in a link that Mutagen doesn't list. They are compared in the files (HiddenProblem).</summary>
     public HashSet<RecKey> HiddenLinks { get; } = [];
     /// <summary>What the messages call a change ("edit" or "fix"), as in "no edit touches it".</summary>
@@ -101,12 +106,12 @@ public sealed class DiffAllowance
     /// <summary>edit's rules: --set-light, --drop-master, the --set-text targets, the new EditorIDs, the records of --remove, the new master list, the new IDs, the links of --redirect, the lists of --fix-lists, the references of --persistent and the records of --set, --add-to and --remove-from.</summary>
     public static DiffAllowance ForEdit(EditPlan plan, EditResult result, Func<string, Style?> masterStyle)
     {
-        var a = new DiffAllowance { SetLight = plan.SetLight, Texts = result.Texts, HeaderCounts = result.Removal != null || result.Masters?.NewNextId != null || result.Persistent != null, NewIds = result.Masters?.NewIds, NextId = result.Masters?.NewNextId, InteriorsRemoved = result.Removal?.TakesInteriors == true,
+        var a = new DiffAllowance { Texts = result.Texts, HeaderCounts = result.Removal != null || result.Masters?.NewNextId != null || result.Persistent != null, NewKeys = result.Masters?.NewKeys, CountKept = result.Masters?.KeepsHeaderCounts == true, NewType = plan.NewStyle is { } type ? FormIdChange.TypeChange(type) : null, OnamRebuilt = result.Onam != null, NextId = result.Masters?.NewNextId, InteriorsRemoved = result.Removal?.TakesInteriors == true,
             NumbersMoved = result.Masters?.Moves == true, MasterOrder = result.Masters?.NewMasters, ReproveChanged = result.Redirect is { } redirect ? (_, file, _) => redirect.Problem(file, result.Texts) : result.Lists is { } lists ? (_, file, _) => lists.Problem(file, result.Texts, masterStyle) : result.Bulk is { } bulk ? (_, file, _) => bulk.Problem(file) : result.Masters == null && result.Persistent == null ? null : (_, _, _) => null };   // Diff in EditProof.Run looks at those two again
         foreach (var r in result.Removal?.Removed ?? []) a.Removed[result.Removal!.DiffKey(r.Rec)] = RecordRemoval.Option;
         if (plan.DropMaster != null) a.MastersRemoved.Add(plan.DropMaster);
         a.HiddenLinks.UnionWith(result.HiddenLinks);
-        return result.Masters?.Allow(a) ?? result.Redirect?.Allow(a) ?? result.Lists?.Allow(a) ?? result.Persistent?.Allow(a) ?? result.Bulk?.Allow(a) ?? a;
+        return result.Masters?.Allow(a) ?? result.Redirect?.Allow(a) ?? result.Lists?.Allow(a) ?? result.Persistent?.Allow(a) ?? result.Bulk?.Allow(a) ?? result.Onam?.Allow(a) ?? a;
     }
 }
 
@@ -213,7 +218,7 @@ public static class EditProof
     public static EditOutcome Run(string input, string? outPath, EditPlan plan, string dataDir, IReadOnlyList<string> mastersDirs, bool dataIsOwnFolder = false)
     {
         var inFull = CheckInput(input);
-        var (preview, overrides) = (plan.Bulk?.Preview == true, plan.Bulk?.Overrides == true);
+        var (preview, overrides) = (plan.OnlyAsk || plan.Bulk?.Preview == true, plan.Bulk?.Overrides == true);
         var outFull = preview && outPath == null ? "" : CheckOut(outPath, inFull);
         var name = Path.GetFileName(inFull);
         var outName = Path.GetFileName(outFull);
@@ -273,7 +278,7 @@ public static class EditProof
                 try { return Diff(asInput); }
                 finally { PluginEdit.DeleteTemp(asInput); }
             }));
-            outcome.Proof.Add(Guard("gap", () => GapProof(() => gapIn, tmp, dirs, name, outName, result.Remap, result.Lists is { } lists ? w => lists.Intended(w, gapIn.Warnings) : result.Bulk is { } bulk ? w => bulk.Intended(w, gapIn.Warnings) : null, newNames: result.NewNames, compareWith: result.Masters?.Masters)));
+            outcome.Proof.Add(Guard("gap", () => GapProof(() => gapIn, tmp, dirs, name, outName, result.Remap, result.Lists is { } lists ? w => lists.Intended(w, gapIn.Warnings) : result.Bulk is { } bulk ? w => bulk.Intended(w, gapIn.Warnings) : result.Masters is { } moved ? moved.Intended : null, newNames: result.NewNames, compareWith: result.Masters?.Masters)));
             outcome.Proof.Add(Guard("check", () => CheckProof(() => checkIn, tmp, dataDir, dataIsOwnFolder, masterOnly, name, outName, result.Remap, newNames: result.NewNames)));
             foreach (var p in outcome.Proof) Log.Write($"edit: proof {p.Name}: {(p.Passed ? "passed" : "FAILED")}: {p.Reason}");
             if (outcome.Failed == null)
@@ -305,7 +310,7 @@ public static class EditProof
             if (made.LeftOut.Count > 0 || !made.Kept)
                 throw new EditRefusedException(made.LeftOut.Count > 0 ? $"{made.LeftOut[0].Record.Shown} can't be copied into a plugin of overrides: {made.LeftOut[0].Why}."
                     : $"The records can't be copied into a plugin of overrides: the {made.Failed?.Name} proof of the copy failed ({made.Failed?.Reason}).", $"Leave out {BulkEdit.Overrides} to change the records in a new copy of the whole plugin.");
-            var its = Run(copy, outFull, new EditPlan { SetLight = plan.SetLight, Bulk = new() { Type = plan.Bulk!.Type, Changes = found.Bulk.ByFormKey, Only = keys } }, dataDir, mastersDirs, dataIsOwnFolder);
+            var its = Run(copy, outFull, new EditPlan { SetLight = plan.SetLight, SetMedium = plan.SetMedium, Bulk = new() { Type = plan.Bulk!.Type, Changes = found.Bulk.ByFormKey, Only = keys } }, dataDir, mastersDirs, dataIsOwnFolder);
             // the first edit names the records and the values as the plugin has them
             var outcome = new EditOutcome
             {
@@ -344,7 +349,7 @@ public static class EditProof
         RawHeader? Header(string m) => find(m) is { } p ? RawHeader.Read(p) : null;
         var self = Path.GetFileName(inFull);
         var oldIx = RecordIndex.Build(inFull, Header, out var e1) ?? throw new InvalidDataException(e1);
-        var newIx = RecordIndex.Build(tmp, Header, out var e2, allow.NewIds);
+        var newIx = RecordIndex.Build(tmp, Header, out var e2, allow.NewKeys);
         if (newIx == null) return new("diff", false, $"the new file can't be read back: {e2}");
         var d = PluginDiff.Compare(oldIx, newIx);
         DiffFields.Apply(d, self, allow.Masked, allow.MaskedOld, find);
@@ -352,14 +357,14 @@ public static class EditProof
 
         foreach (var h in d.Header)
         {
-            bool ok = allow.SetLight && h.Text == "type: full -> light"
+            bool ok = allow.NewType == h.Text
                 || allow.MastersRemoved.Any(m => h.Text.Equals("master removed: " + m, StringComparison.OrdinalIgnoreCase))
                 || allow.MastersAdded.Any(m => h.Text.Equals("master added: " + m, StringComparison.OrdinalIgnoreCase))
                 || allow.MasterOrder != null && h.Text.StartsWith("masters reordered: ", StringComparison.Ordinal)
                 || allow.HeaderCounts && !h.Real && (h.Text.StartsWith("HEDR record count: ", StringComparison.Ordinal) || h.Text.StartsWith("HEDR next object ID: ", StringComparison.Ordinal));
             if (!ok) return new("diff", false, $"the header changed in a way the {word}s don't make: {h.Text}");
         }
-        if (allow.SetLight && !d.Header.Any(h => h.Text == "type: full -> light")) return new("diff", false, "the light flag isn't set in the new file");
+        if (allow.NewType is { } type && !d.Header.Any(h => h.Text == type)) return new("diff", false, type == FormIdChange.TypeChange(Style.Light) ? "the light flag isn't set in the new file" : $"the new file's type isn't the one asked for ({type})");
         foreach (var m in allow.MastersRemoved)
             if (!d.Header.Any(h => h.Text.Equals("master removed: " + m, StringComparison.OrdinalIgnoreCase))) return new("diff", false, $"{m} is still a master of the new file");
         foreach (var m in allow.MastersAdded)
@@ -626,7 +631,7 @@ public static class EditProof
             {
                 if (!a[i].Data.AsSpan(0, 4).SequenceEqual(b[i].Data.AsSpan(0, 4))) return "the header's HEDR version changed";
                 uint count = BitConverter.ToUInt32(b[i].Data, 4), items = (uint)Clean.CountItems(newFile, 24 + BitConverter.ToUInt32(newFile, 4));
-                if (count != items) return $"the header's HEDR record count is {count}, but the new file holds {items} records and groups";
+                if (count != items && !(allow.CountKept && count == BitConverter.ToUInt32(a[i].Data, 4) && items == Clean.CountItems(oldFile, 24 + BitConverter.ToUInt32(oldFile, 4)))) return $"the header's HEDR record count is {count}, but the new file holds {items} records and groups";
                 uint on = BitConverter.ToUInt32(a[i].Data, 8), nn = BitConverter.ToUInt32(b[i].Data, 8);
                 if (allow.NextId is { } next)
                 {
@@ -655,7 +660,7 @@ public static class EditProof
             if (a[i].Type == "ONAM")
             {
                 if (a[i].Data.Length != b[i].Data.Length) return "the header's ONAM list has a different length";
-                if (allow.MasterOrder != null)   // a sorted list is sorted again by the new numbers
+                if (allow.MasterOrder != null || allow.OnamRebuilt)   // a sorted list is sorted again by the new numbers
                 {
                     static IEnumerable<RecKey> Named(byte[] d, RecordIndex ix) => Enumerable.Range(0, d.Length / 4).Select(j => ix.KeyOf(BitConverter.ToUInt32(d, j * 4), out _)).OrderBy(k => k.File, StringComparer.Ordinal).ThenBy(k => k.Local);
                     if (!Named(a[i].Data, oldIx).SequenceEqual(Named(b[i].Data, newIx))) return "the header's ONAM names other records in the new file";
@@ -756,6 +761,8 @@ public static class EditProof
                 "Give --out another file name, for example MyMod-fixed.esm.");
         // the game loads an .esl as light with or without the flag (0.28.0 code review round 1)
         bool eslIn = Path.GetExtension(inFull).Equals(".esl", PathCase), eslOut = Path.GetExtension(outName).Equals(".esl", PathCase);
+        if (eslOut && plan.NewStyle is { } type && type != Style.Light)
+            throw new EditRefusedException($"--out {SafeText.OneLine(outName)} ends in .esl, which the game always loads as a light plugin, so the new file can't be a {FormIdChange.Named(type)} one.", "Give --out a name that ends in .esm.");
         // a medium plugin can't take --set-light (Apply refuses it), so only a full one is advised to (round 5)
         bool medium = head.Style == Style.Medium;
         if (eslIn && !eslOut && head.Style != Style.Light && !plan.SetLight)

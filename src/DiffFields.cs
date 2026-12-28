@@ -96,8 +96,7 @@ public static class DiffFields
         {
             foreach (var rec in mod.EnumerateMajorRecords())
             {
-                var k = KeyOf(rec.FormKey, mod.ModKey);
-                if (k.Own) k = k with { Local = ix.OldId(k.Local) };
+                var k = ix.OldKey(KeyOf(rec.FormKey, mod.ModKey));
                 if (wanted.Contains(k)) found.TryAdd(k, rec);   // the first of two with one key, as the index keeps it
             }
         }
@@ -360,9 +359,9 @@ public static class DiffFields
             var keep = new List<ChangedRecord>();
             var oldFile = Stored(d.Old, olds!, d.Changed.Select(c => (c.Key, c.Old)), oldMaster ?? newMaster);
             var newFile = Stored(d.New, news!, d.Changed.Select(c => (c.Key, c.New)), newMaster);
-            // (edit --compact and --renumber) a link to a renumbered record must have its new ID
+            // (edit --compact, --renumber and --change-id) a link to a renumbered record must have its new ID
             var self = ModKey.FromFileName(Path.GetFileName(d.New.Path));
-            var moved = d.New.NewIds?.ToDictionary(p => new FormKey(self, p.Key), p => new FormKey(self, p.Value));
+            var moved = d.New.NewKeys;
             var pair = links ? new DeepCompare.LinkPair(l => l) : null;
             var by = moved != null ? DeepCompare.DiffWith(moved) : otherMasters ? DeepCompare.DiffWith(new Dictionary<FormKey, FormKey>(), pair, true) : null;
             var rules = otherMasters ? DeepCompare.DiffWith(new Dictionary<FormKey, FormKey>(), pair, false) : pair == null ? null : TriageDetail.NoPaddingWith(pair);

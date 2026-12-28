@@ -1,13 +1,13 @@
 # sf-mod-check: instructions for AI assistants
 
-These steps are for an AI assistant (or anyone) helping a Starfield player or mod author use sf-mod-check. The new
-commands of 0.39.0 were run on it before its release (2026-12-26). The [README](README.md) has the full description.
+These steps are for an AI assistant (or anyone) helping a Starfield player or mod author use sf-mod-check. The
+[README](README.md) has the full description.
 Until 0.7.0 the tool was called **sfmodcheck**: the command is now `sf-mod-check` (the exe zip also holds a
 `sfmodcheck.cmd` that runs it under the old name, for one release). Old caches and `SFMODCHECK_*` variables still work.
 
 ## 1. What it is for
 
-sf-mod-check reads one Starfield plugin (`.esm`) and reports problems that would break it in the game: damaged files,
+sf-mod-check reads one Starfield plugin (`.esm`) and reports problems that would or could break it in the game: damaged files,
 bad headers, FormIDs outside the plugin's range, links to records that don't exist, broken conditions (an empty form
 parameter, a function number neither Mutagen nor the official masters know, or an alias number the quest lacks; package
 target-data conditions included) and scenes, repeated EditorIDs, deleted records, "identical to
@@ -19,12 +19,12 @@ lacks a required system (a ship only NPCs fly can ignore it). Since 0.19.0 it wa
 `quest-stage-unset` and `quest-stage-missing`): a stage of a quest the plugin adds that nothing in the plugin sets
 (no start stage, dialogue or scene "set parent quest stage" value, or script `SetStage` call it can read), and a
 script call that sets a stage the quest doesn't have. Both are WARNINGs, never errors; a quest or plugin whose
-scripts can't be fully read gets one `NOTE [quest-stage-unset]` line instead. Since 0.36.0 three more rules can FAIL a
+scripts can't be fully read gets one `NOTE [quest-stage-unset]` line instead. Since 0.36.0 two more rules can FAIL a
 plugin that was OK in 0.35.1, with exit code 1: `quest-fragment-cast` (a stage fragment casts the quest to a script it
 doesn't carry: ERROR; a WARNING when the fragment tests the cast first or never calls through it; a NOTE when a script
-couldn't be read), `topic-info-list` (ERROR: a dialogue topic's list of lines names another topic's lines) and, as a WARNING
-that leaves exit code 0, `topic-group-shared` (a group header with lines of its own still links a master's shared
-line). Since 0.37.0 `script-property` compares the values a record gives its scripts' properties with the compiled
+couldn't be read), `topic-info-list` (ERROR: a dialogue topic's list of lines names another topic's lines). The same release added
+`topic-group-shared`, a WARNING that leaves exit code 0 (a group header with lines of its own still links a master's
+shared line). Since 0.37.0 `script-property` compares the values a record gives its scripts' properties with the compiled
 scripts: a value of the wrong type is an ERROR (a WARNING when the script doesn't use the property), so a plugin that
 was OK in 0.36.1 can FAIL; a value for a property the script doesn't have and an unfilled Mandatory property are
 WARNINGs, and a script that couldn't be read is a NOTE. Since 0.38.0 `partial-quest-property` (a WARNING, exit code 0)
@@ -84,7 +84,7 @@ when the game's or a master's archives hold it, so it no longer reports a false 
         sf-mod-check clean "C:\Downloads\SomeMod-1.2.zip" --preview
         sf-mod-check clean MyMod.esm --restore-deleted --out "C:\Mods\MyMod-fixed"
 
-Its fifth command, `sf-mod-check patch` (0.9.0), builds a local conflict patch from the same analysis as `conflict`:
+Its sixth command, `sf-mod-check patch` (0.9.0), builds a local conflict patch from the same analysis as `conflict`:
 one light plugin, loaded last, that copies each lost Forwardable change forward and keeps the winner's value for
 Choice fields unless the user picks the other. Use it when `conflict` recommends a small local patch, for example
 after adding two mods that touch the same records (`--only` limits it to those mods).
@@ -96,8 +96,8 @@ need a FormKey or want to know who wins a record, instead of writing a throwaway
 installed), and with no record given it lists every record that plugin holds, with each list's entries (conditions
 too) on their own lines.
 
-Don't use any of them to change a load order. None changes an existing file: `patch`, `clean`, `edit`, `copy` and `recipe`
-write new ones (tasks 24, 43, 44, 48 and 50). Don't use `check` on Bethesda's own masters (Starfield.esm needs over 30 GB of memory).
+Don't use any of them to change a load order. None changes an existing file: `patch`, `clean`, `edit`, `copy`, `recipe` and `localize`
+write new ones (tasks 24, 43, 44, 44b, 48 and 50; only `recipe --add` and `--remove` change a file, the recipe you name). Don't use `check` on Bethesda's own masters (Starfield.esm needs over 30 GB of memory).
 
 ## 2. Prerequisites
 
@@ -200,6 +200,16 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
 
        sf-mod-check check MyMod.esm --editorid-prefix Abc --editorid-exceptions keep-names.txt
 
+6b. (0.41.0) Turn a check into a recipe of fixes. `check` never changes the plugin; `--fix-plan` writes a new text file
+    (refused if it exists):
+
+        sf-mod-check check MyMod.esm --fix-plan MyMod-fixes.txt
+        sf-mod-check recipe MyMod-fixes.txt --out MyMod-build
+
+    A `<fill in: ...>` blank is a decision of the user's: ask, fill it in, or delete that line. The recipe is refused
+    while a blank is left. Findings with no fix are listed at the end of the plan. The stderr line starting `fix plan:`
+    says what was written, or why nothing was. The exit code of `check` is unchanged.
+
 7. Check a whole load order for conflicts (Steam, the game's own `%LOCALAPPDATA%\Starfield\Plugins.txt`), then open
    `sf-mod-check-conflict\report.html`:
 
@@ -212,6 +222,18 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
    every differing field as a lost change, as 0.9.1 did:
 
        sf-mod-check conflict --no-priorities
+
+7b. (0.41.0) When the user has looked at a conflict and accepts it, put the report's ready-made line (under
+    "Lines that accept these lost changes") in a text file and give it with `--accept-file` on every later `conflict`
+    run, a check of a patch too. Never add a line on your own judgement. A file that ends in `.modgroups` is also taken.
+    This is not the file of `release --accept-file` (task 13). `patch` doesn't read these files, so it can bring an
+    accepted change back; to keep a record out of a patch, use a `leave-alone` line (task 15).
+
+        sf-mod-check conflict --accept-file accepted.txt
+
+    A line is `<record>:<losing plugin>:<winning plugin>:<field>[,<field>...]`; `#` starts a comment. The RESULT line adds
+    `, <n> accepted entries shown apart`. A line or group that matches nothing gets a WARNING; an unreadable line or a
+    missing file is exit 2.
 
 8. Another load order or install: give the Plugins.txt, the Data folder and a report folder.
 
@@ -418,7 +440,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     NOTE line naming the list and both plugins; the user should check that quest in the game. "Choices" are fields both mods changed. A list there says "merged entry by entry" (both mods' entries are
     kept, so usually nothing to choose; if the user wants one mod's whole list instead, add
     `--pick <FormKey>:<Field>=<plugin>` for it). For any other field the winner's value is kept unless the user wants the other one,
-    then run `patch` again with the `--pick` line the report prints for it, for example
+    then run `patch` again with the `--pick` line the report prints for it (or keep such lines in a file for
+    `--choices <file>`, 0.41.0), for example
     `--pick 0012AB:Starfield.esm:Value=NewModA.esm`. Since 0.13.0 a field pick works on any field: it can also keep
     one plugin's value where the patch would forward another mod's change, or add a record with no lost change (for
     example `--pick 0012AB:Starfield.esm:Water=Starfield.esm` keeps a worldspace's water as the game ships it when a
@@ -433,7 +456,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     (0.36.1) means the patch is good but some records are left for the user to do by hand (`<n> to do by hand`: give them the report's "Not built" list),
     or some plugins couldn't be compared in full (`<n> plugins not fully compared`: a lost change may be missing; give
     them the report's "Not fully compared" list). Other options: `--plugins`, `--mo2`, `--profile`,
-    `--data`, `--extra-data`, `--max-memory`, `--log` as for `conflict`; `--out <folder>` (never the Data folder, the
+    `--data`, `--extra-data` (a folder only, no archive), `--max-memory`, `--log` as for `conflict`; `--out <folder>` (never the Data folder, the
     `--extra-data` folder or an MO2 mod or Overwrite folder; with `--mo2` the user adds the patch in MO2 with Create
     empty mod, as the patch report says); `--name
     <Patch.esm>` (default `ConflictPatch.esm`); since 0.30.0 a `--name` that is another mod in the load order (not an
@@ -446,6 +469,13 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     so ask the user to close the program that has it open or to replace a damaged copy. Run it again after any of the patch's masters is added, removed or
     updated. `--include-official` (off by default; not with `--only`) also restores changes one official plugin loses
     to another; use it only when the user asks, since `conflict` never lists those losses and can't show them restored.
+
+    To keep the user's choices (0.41.0), write them in a text file and give it on every run: `sf-mod-check patch
+    --choices choices.txt`. A line is `<FormKey>=<plugin>`, `<FormKey>:<Field>=<plugin>` or `<FormKey>=leave-alone`
+    (the record stays out of the patch); `#` starts a comment. `--pick` wins over the file. A line that matches nothing
+    gets a WARNING; a line that can't be read, or two lines that decide the same thing, are exit 2 and nothing is
+    written. Add a line only for what the user chose. `patch-decisions.json` in `--out` has a ready-made line for each
+    value the patch didn't take. `patch check` doesn't read the file.
 
 16. Compare two versions of a mod (0.11.0): two downloads, two folders, a download and a folder, or two plugins.
     Give the old version first:
@@ -690,6 +720,10 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
         sf-mod-check ba2 list "C:\Mods\MyMod - Main.ba2" "scripts\*"
         sf-mod-check ba2 extract "C:\Mods\MyMod - Main.ba2" "scripts\mymod\*.pex" --out C:\Work\out
 
+    `ba2 extract --force` writes over files that exist, and `ba2 extract --max-size <GB>` sets the most it may write.
+    Exit codes of `ba2 extract`: 0 = every matching file was written, 1 = some were not, 2 = it could not run or no file
+    matched.
+
     `list` prints each file's unpacked size, how it is stored (`stored`, `zlib`, `lz4`, `texture`) and its name, then
     `RESULT: n of m files listed (GNRL|DX10)`; exit 0, 1 (nothing matched) or 2. `extract` writes the files the pattern
     matches under `--out`, keeping the archive's folders; the pattern is an exact name or a glob (`*` any characters,
@@ -759,13 +793,25 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     - `--add-master <plugin>`, `--sort-masters`: add a master, put the list in order (not your load order).
     - `--compact light|medium`, `--renumber <hex>`: new FormIDs; every link follows. `--compact` sets no flag.
       Saves, other plugins and scripts using an old ID lose the record; NPC face files and icons need renaming.
+    - `--change-id <record>=<new ID>[:<master>]` (0.41.0, repeatable): one record gets a new ID, of the plugin's own or in
+      a master's range (only the plugin's masters are searched for the ID). Every link in the plugin follows. Refused for
+      an override or an ID in use. Saves, scripts and other plugins lose the old ID.
+    - `--set-medium`, `--clear-medium` (0.41.0): the medium flag. A WARNING says that plugins with this one as a master
+      then name other records; tell the user. `--compact medium --set-medium` does both.
+    - `--rebuild-onam` (0.41.0): writes the header's ONAM list again (master-flagged plugins only; refused if right).
     - `--rename-editorids Old_=New_` or `=Prefix_`: the plugin's own records. A prefix also renames records that came
       from another author's mod. Voice folders and terrain files are renamed by hand (a WARNING names each).
     - `--restore-names` (overrides get the master's names back), `--fix-lists` (drop form list entries that don't
       exist; later entries move up a place).
     - `--persistent on|off <ref>`: the flag and the group and cell that go with it.
     - `--redirect <old>=<new>` (change referencing records): only this plugin's records; `copy` brings a master's in
-      first. To replace a record, redirect first, then `--remove` on the new file.
+      first. To replace a record, redirect first, then `--remove` on the new file. Since 0.41.0 `<old>` can also be a
+      record that doesn't exist, by FormKey (`000800` or higher), which repairs broken links to it; a field that says
+      which types it takes is needed. You can't tell what was there, so ask the user for the new record.
+    - `--unlink-injected <plugin>` (0.41.0, once per run): takes out links to records that another plugin injected into
+      one of this plugin's masters. All or nothing: a link in a script property, condition, cell, placed object or
+      dialogue (among others) refuses the run and names it. Run the `copy` command the report gives to keep the records
+      in the other plugin. It goes in one run only with `--set-light` or `--set-medium`.
     - `--remove <record>`, `--with-children`: refused while a record that stays links to a lost one.
     - `--import-text <table>`: a filled translation table (task 44).
 
@@ -773,7 +819,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     `edit`, `record`, `changed` and, by kind, `type`, `editorId`, `oldEditorId`, `newEditorId`, `override`, `field`,
     `links`, `oldTarget`, `newTarget`, `oldName`, `newName`, `master`, `entry`, `persistent`, `oldCell`, `newCell`,
     `newRecord`, `number`, `oldText`, `newText` (the README lists which kind has which). A localized plugin is refused
-    for `--set-text`, `--import-text` and `--restore-names`. `--set` can change its translated texts only with
+    for `--set-text`, `--import-text` and `--restore-names` (run `localize --into-plugin` first). `--set` can change its translated texts only with
     `--as-overrides` (task 48).
 
     `--set-text` takes an INFO's response text (NAM1) or a MESG's description (DESC), named by EditorID, FormKey
@@ -785,7 +831,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     with the reason and the fix): `--out` missing, equal to the input or already existing; input inside a zip (unpack
     it first); a master still used (also by a condition), or a number that may be a link and would change, or one in
     bytes nobody reads (look-alike numbers are left alone and counted in the report), an `--out` named like one
-    of the new file's masters, an `.esl` `--out` for a plugin that isn't light, an `.esm` or `.esp` `--out` for an `.esl` without the light flag; `--set-light` on a
+    of the new file's masters, an `.esl` `--out` for a plugin that isn't light or with `--set-medium` or `--clear-medium`, an `.esm` or `.esp` `--out` for an `.esl` without the light flag; `--set-light` on a
     light or medium plugin or one with own records outside `000800` to `000FFF`; `--set-text` on a localized plugin,
     on a record not found, with a response number out of range, or twice on one record in a run. Proofs, always run before the file is kept: `diff`
     (only the intended changes), `gap` (no new loss) and `check` (no new ERROR); a failed proof deletes the new file
@@ -797,7 +843,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     original is unchanged and the new file is theirs to test, under the original's name (keep a copy of the original):
     the game finds the plugin's archives, and other plugins find their masters, by file name. A plugin made with
     `--as-overrides` is a patch: it keeps its own name and loads after the original. After `--set-light`, a
-    plugin that has this one as a master must be re-saved against the light copy, since Starfield stores links to
+    plugin that has this one as a master must be re-saved against the light copy (the same goes for the medium flag), since Starfield stores links to
     light masters differently.
 
 25. Find the records that more than one mod changes (0.26.0). Read only:
@@ -853,9 +899,10 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     shows: a `not read:` line, in `--json` `componentsNotRead` [{`component`, `plugins`}]. `conflict` doesn't compare
     it: "Tool limits hit" names it when a later mod doesn't have it as an earlier mod does. `text --export` names the
     text fields in it (`notExported`), and `find --stage-checks` lists it as not checked. On such a plugin `edit --restore-names` and
-    `--drop-master` stop with nothing written, as do `edit --renumber`, `--compact`,
+    `--drop-master` stop with nothing written, as do `edit --change-id`, `--clear-medium`, `--renumber`, `--compact`,
     `--add-master` and `--sort-masters` when they would have to change a number in such a record that may be a link and
-    can't be placed. `copy` leaves a record out for that reason, and names it. `edit --redirect` changes the links whose
+    can't be placed. `copy` leaves a record out for that reason, and names it. `edit --as-overrides` stops then, and so does `copy --into`
+    when the record is in the plugin copied into. `edit --redirect` changes the links whose
     place in such a record is sure. A number that may be a link to the old record stays, with a WARNING that names it (read
     the warnings before you call a redirect complete), and the run stops when nothing else would change. `diff --raw` compares such a record without
     mapping its links, and says so. `clean` keeps every master of such a plugin, and `patch` doesn't build such a
@@ -970,7 +1017,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     `patch-sources.json`, the `--manifest` file, the load order's `Plugins.txt` and the `--log` file, with the reason on the
     RESULT line. Since 0.31.0 `--log` also refuses an existing load order (a file whose lines are all plugin names, `*`
     marks and `#` comments, as in `Plugins.txt`) and, for `patch check`, the `--manifest` file and the patch's
-    `patch-sources.json`; since 0.31.1 `check` and `conflict` (and, since 0.36.0, `ba2 find`) also refuse an `--ini` file; every `--log` refusal names its reason on the RESULT line (`CANNOT CHECK (--log names a load
+    `patch-sources.json`; since 0.31.1 `check` and `conflict` (and, since 0.36.0, `ba2 find`) also refuse an `--ini` file; since 0.41.0 `conflict` also refuses an `--accept-file` file and `patch` its `--choices`
+    file; every `--log` refusal names its reason on the RESULT line (`CANNOT CHECK (--log names a load
     order)`). `check` names a master loop in one ERROR: `A.esm and B.esm list each other as masters (a master loop)`,
     `master X.esm lists itself as a master` or `the masters form a loop: A.esm needs B.esm needs C.esm needs A.esm`.
 31. Read the text a player will see in a mod (0.28.0), for example in an audit or evaluation, without the mod's download
@@ -979,6 +1027,9 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
         sf-mod-check text MyMod.esm
         sf-mod-check text "C:\Downloads\SomeMod-1.0.zip" --type BOOK,MESG
         sf-mod-check text MyMod.esm --json --out MyMod-text.json
+
+    Exit codes of `text`: 0 = the strings were listed, 1 = with `--lint-fail` there is a finding, 2 = it could not run or
+    something could not be checked.
 
     The input and masters are as for `summary` (one plugin or archive; `--masters-dir`, then `--data`; refuses
     `--plugin`, `--plugins`, `--mo2`, `--profile` and `--extra-data`). It lists every translated string of the plugin's
@@ -1061,6 +1112,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
 
         sf-mod-check text MyMod.esm --lint --lint-rules words.txt --lint-fail --json
 
+    `--lint-only <rules>` runs only those built-in rules, and `--max <n>` cuts the printed lists (0 prints all).
+
     RESULT `OK` (0), `WARNINGS` (0), `FAIL` (1, only with `--lint-fail`), `NOT ALL CHECKED` (0, or 2 with
     `--lint-fail`), `CANNOT CHECK` (2). JSON: `result`, `rules`, `ownRules`, `strings`, `findings` (`plugin`, `type`,
     `formKey`, `editorId`, `field`, `rule`, `found`, `message`, `at`, `text`), `inMaster`, `otherLanguage`,
@@ -1073,9 +1126,14 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     `<mod>-triage-replaced.json` (`outcome`, `replaced_count`, `not_named_count`, `not_checked_count`, `replaced` with
     `path`, `script`, `game_archive`, `mod_files`, `named`, `line`, `line_text`, and `not_checked`). A script counts as
     named when its bare name is in the text as a word; any other file needs its file name.
+
+    Exit codes of `triage`: 0 = the report was written, 1 = with `--fail-on-replaced` a replaced file is not named or
+    could not be checked, 2 = it could not run.
 41. Read a plugin's header facts and record flags (0.36.1):
 
         sf-mod-check flags MyMod.esm --record MyQuest --json
+
+    `--type <type>` counts and lists only that record type, and `--max <n>` cuts the lists (0 lists all).
 
     Exit 0 = every plugin read, 1 = no plugin has the `--record` asked for, 2 = couldn't run or not everything read
     (RESULT then says `NOT FULLY CHECKED`). JSON: `complete`, `plugins` (`header`, `records`, `groups`,
@@ -1088,6 +1146,10 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     `words`, `hits` (`file`, `place`, `word`, `text`), `allowed`, `unusedAllow`, `notSearched`, `namesOnly`,
     `leftOut`, `searched`. Files that hold no plain text (sounds, meshes, textures, programs, `.swf` menus, `.cdb`
     databases) are searched by name only and listed in `namesOnly`; the result can still be `OK`.
+
+    `--whole-word` finds only whole words, `--match-case` needs the same letter case, and `--max <n>` cuts the printed
+    lists. Exit codes of `forbidden-text`: 0 = none of the words was found, 1 = a word was found, 2 = it could not run or
+    something that could hold a word was not searched.
 
 43. Copy records into a new plugin (0.37.0), as xEdit's "Copy as override" or "Copy as new record" do:
 
@@ -1115,6 +1177,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     make the donor a renamed copy of it, then run `edit --redirect 000803:MyModBuild.esm=000803:MyMod.esm` for each such
     record, and then `edit --drop-master MyModBuild.esm`.
 
+    `--records-from <file>` reads the records to copy from a text file, one FormKey or console FormID on a line.
+
 44. Translate a plugin's text (0.37.0):
 
         sf-mod-check text MyMod.esm --export MyMod.tsv
@@ -1122,8 +1186,30 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
 
     The table has FormKey, Type, EditorID, Field, Number, Original and Translation; fill Translation only. Tell the user
     to take the columns as text in a spreadsheet and save CSV UTF-8 or Unicode Text. A row whose original no longer
-    matches refuses the whole table. Texts are stored as Windows-1252, or all as UTF-8 with a WARNING. A localized plugin
-    is refused both ways. `--export --json` has `export`, `texts`, `records` and `notExported`.
+    matches refuses the whole table. Texts are stored as Windows-1252, or all as UTF-8 with a WARNING. Since 0.41.0
+    `--export` reads a localized plugin too, in one `--language` (`en` default, `de`, `es`, `fr`, `it`, `ja`, `pl`,
+    `ptbr`, `zhhans`; the table gets a Language column); `edit --import-text` refuses it, use `localize --import-text`
+    (task 44b). `--export --json` has `export`, `texts`, `records`, `notExported` and `language` (null if not localized).
+
+44b. Move texts into string files or back (0.41.0), so a game in another language can show other texts:
+
+         sf-mod-check localize MyMod.esm --out MyMod-localized
+         sf-mod-check text MyMod-localized\MyMod.esm --export MyMod.tsv
+         sf-mod-check localize MyMod-localized\MyMod.esm --import-text MyMod.tsv --language de --out MyMod-de
+         sf-mod-check localize MyMod-localized\MyMod.esm --into-plugin --out MyMod-back
+
+    Fill in the Translation column between the second and third command. The third writes only that language's three
+    files in `MyMod-de\Strings`; copy them over those in `MyMod-localized\Strings`. The plugin given is never changed.
+    `--out` must be new or empty and outside the game's Data folder. `--language` takes a comma-separated list without
+    `--into-plugin` or `--import-text`, one code with either (needed with `--import-text`; `--into-plugin` defaults to
+    `en` and drops the other languages, which the report names). `--into-plugin` and `--import-text` don't go together.
+    Other options: `--data`, `--masters-dir`, `--json`, `--quiet`, `--verbose`, `--log`. The plugin keeps its name and
+    needs its `Strings` folder beside it. Exit 0 = kept (two proofs, `texts` and `rest`), 1 = a proof failed (nothing
+    kept), 2 = refused or could not run (`error` and `fix` in `--json`). Always tell the user: The string files that
+    sf-mod-check writes have not yet been tried in the game: look at one of the texts in the game before you share the
+    mod. `copy` and `edit` can't write string files; use `--into-plugin` first.
+
+    Exit codes of `localize`: 0 = the new files were kept, 1 = a proof failed, 2 = refused or could not run.
 
 45. Compare two item lists entry by entry (0.38.1):
 
@@ -1164,6 +1250,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
 
         sf-mod-check spec-check MyMod\MyMod.esm myspec.json --json
 
+    `--max <n>` cuts the lists of matching records and of records outside the spec (0 lists all).
+
     The spec is JSON (`{ "records": [ { "record": "MyMug", "fields": { "Value": 10 } } ] }`) or a tab-separated table whose
     first line is `record`, `field`, `expected`. A record is an EditorID or a FormKey, and a field has the name that
     `find --full` prints. `List[0].Part` or `List[Part=value].Part` picks an entry. A list in the spec is the whole list in its
@@ -1190,7 +1278,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     message gives the number. `--add-to` and `--remove-from` refuse 0, and `--add-to` a bit that the record doesn't show as a flag (an NPC's 0x80). `--where "FormKey = 000800:MyMod.esm"` chooses one record. `--add-to <list>=<record>` and `--remove-from` change `Keywords`, `AttachParentSlots`,
     `ForcedLocations`, `Items` (form list, outfit), `AdditionalRaces` (armor addon), an NPC's `HeadParts` and `Packages`,
     and the `ActorEffect` of an NPC or race. Only records the plugin itself holds change. When one can't be changed
-    safely, nothing is written. They go in one run only with each other and `--set-light`. The record's header flags,
+    safely, nothing is written. They go in one run only with each other and `--set-light` or `--set-medium`. The record's header flags,
     script properties, leveled lists, cells, worldspaces, placed objects and dialogue
     aren't changed. A translated text of a localized plugin, such as a name or a text game setting, needs
     `--as-overrides`; a text the game doesn't translate, such as a keyword's Notes, doesn't. `Name = Big cup` sets
@@ -1212,20 +1300,39 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     in part is named under "Mods not compared with it in full", and the RESULT line has a count of them before
     the report's path (none when there are none); tell the user. A load order none of whose mods was found ends CANNOT CHECK. The exit codes are those of `conflict`.
 
-50. Run a file of edit and copy commands (0.39.0), so the same plugins can be made again:
+50. Run a file of edit, copy, clean and check commands (0.39.0; `clean`, `check`, `start` and the line options since
+    0.41.0), so the same plugins can be made again:
 
         sf-mod-check recipe my-recipe.txt --out my-build
         sf-mod-check recipe my-recipe.txt --check my-build
 
-    Each line is one `edit` or `copy` command without the program's name; `#` lines are comments. A line's `--out` is a
-    file name without a folder, and a later line can read it by that name. Other paths count from the recipe's folder.
+    Each line is one `edit`, `copy`, `clean` or `check` command without the program's name, or `start "<plugin path>"`,
+    after which lines name that plugin without its folder; `#` lines are comments. An `edit` or `clean` line may reuse the name of a file an earlier line made or
+    `start` named, `check` makes no file and its findings don't stop the run, and `<fill in: ...>` anywhere is a blank
+    that refuses the recipe. With a `clean` line, the recipe's `--out` can't be inside the game's Data folder. A line's
+    `--out` is a file name without a folder (for `clean` a folder name), and a later line can read it by that name. Other paths count from the recipe's folder.
     When a line reads an earlier line's file, masters are looked for in the new folder first, then in the line's own
     `--masters-dir` folders, then, for `copy`, in the folders of the plugins it reads, then in Data (`--masters-dir .` is
     the recipe's folder). A line that reads a new file and also an outside file with a new file's name is refused: give
-    the earlier line's `--out` another name. `--json`, `--verbose` and `--log` aren't taken on a line. The folder must
+    the earlier line's `--out` another name. `--json`, `--verbose` and `--log` aren't taken on a line, nor
+    `clean --all`, `clean --preview`, `check --no-hints` and `check --fix-plan`. The folder must
     not exist; one refused or failed line deletes it. `--check` says `UP TO DATE` (exit 0) or `REBUILD` (exit 1). It
     compares whole files, and doesn't look at masters that no line names or at the new files. Exit 0 = kept or unchanged,
     1 = a proof failed or something changed, 2 = refused or could not run.
+
+    Change the lines with these (exit 0 = done, 2 = refused; give exactly one of `--out`, `--check`, `--list`, `--add`,
+    `--remove`):
+
+        sf-mod-check recipe my-recipe.txt --add "edit MyMod.esm --out MyMod.esm --sort-masters"
+        sf-mod-check recipe my-recipe.txt --list --json
+        sf-mod-check recipe my-recipe.txt --remove 5 --stamp 1f2e3d4c5b6a
+
+    `--add` saves one line (a new file if none). It refuses a line with an option its command doesn't take, without a
+    needed one, or reading a file that isn't there; it does not catch every wrong value or a missing folder, master,
+    field or record, which stop the run later. `--list` gives the line numbers (lines of the file), a stamp, and with
+    `--json` `tool`, `version`, `recipe`, `stamp` and `lines` (`number`, `text`, `problem`, `fix`). `--json` goes only
+    with `--list`, `--stamp` only with `--remove`, which needs the stamp `--list` printed and refuses a line a later line
+    needs. List again after each removal. Last lines: `RESULT: LISTED|ADDED|REMOVED (...)`.
 
 51. List what sf-mod-check keeps on the user's disk, and remove it (0.40.0):
 
@@ -1243,6 +1350,23 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     on made-up folders only. Exit 0 = done, 1 = something couldn't be removed, 2 = could not run.
 
 ## 6. Inputs and outputs
+
+These options are taken by many commands. `sf-mod-check <command> --help` says what each does for that command.
+
+| Option | Commands that take it |
+|---|---|
+| `--plugins` | `find`, `cell`, `lines`, `scenes`, `overrides`, `conflict`, `patch`, `patch check`, `clean` and `ba2 find` |
+| `--mo2` | `find`, `cell`, `lines`, `scenes`, `overrides`, `conflict`, `patch`, `clean` and `ba2 find` |
+| `--profile` | `find`, `cell`, `lines`, `scenes`, `overrides`, `conflict`, `patch`, `release`, `clean` and `ba2 find` |
+| `--vortex-loadorder`, `--vortex-modlist`, `--vortex-staging` | `find`, `cell`, `lines`, `scenes`, `overrides`, `conflict`, `patch` and `ba2 find` |
+| `--extra-data` | `find`, `cell`, `lines`, `scenes`, `overrides`, `conflict`, `patch`, `patch check` and `ba2 find` |
+| `--plugin` | `find`, `cell`, `lines`, `scenes` and `overrides` |
+| `--data` | every command but `voice-format`, `forbidden-text`, `triage`, `recipe`, `ba2 list`, `ba2 extract`, `kept-files` and `commands` |
+| `--masters-dir` | `check`, `find`, `cell`, `lines`, `scenes`, `summary`, `flags`, `text`, `overrides`, `voice-lines`, `asset-use`, `spec-check`, `gap`, `release`, `clean`, `edit`, `copy` and `localize` |
+| `--ini` | `check`, `asset-use`, `conflict` and `ba2 find` |
+| `--language` | `check`, `text`, `asset-use`, `conflict`, `localize` and `ba2 find` |
+| `--max-memory` | `conflict` and `patch` |
+| `--quiet`, `--verbose`, `--log` | every command but `kept-files` and `commands` |
 
 - **Input:** one plugin file per run, plus its masters, found in this order: `--masters-dir` folders (or the plugin's
   own folder when none is given), then the Data folder (`--data`, else Steam's usual
@@ -1454,9 +1578,20 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   too), go to stderr with each line starting `mutagen: `, and to the `--log` file; stdout holds only sf-mod-check's own
   lines. sf-mod-check doesn't count these as findings, so scripts should read only the exit code and the `RESULT: `
   line (in `check`, also the `ERROR ` and `WARNING ` lines).
+  Since 0.41.0 conflicts.json always has `recordClasses` (records per class) and `records` (each with `formKey`,
+  `recordType`, `editorID`, `class`, `accepted` and `copies` of `plugin` and `class`). Record classes, the worst last:
+  `only-copy` (`find` only), `same`, `harmless`, `changed`, `unclear`, `clash`, `critical-clash`. Copy classes:
+  `original`, `unchanged`, `harmless`, `replaced`, `kept`, `unclear`, `undoes`, `clash-wins`, `clash-loses`. With
+  `--accept-file <file>` (once per file) it also has `accepted` (shaped like `lost`, each with `acceptedBy`) and
+  `acceptFiles` (`files`, `warnings`, `groups` of `name`, `source`, `leftOut`, `hidden`), and the RESULT line adds
+  `, <n> accepted entry(ies) shown apart`, with `(<n> of them hidden by a group; <n> WARNING about --accept-file)` as
+  far as they apply, before the benign part. `find <record> --versions --json` gives `class` and `recordClass` on each
+  copy.
 - **conflict exit codes:** 0 = report written (whatever it found); 2 = couldn't run (since 0.38.1 a load order whose mods aren't in the folders searched, so none was read; running out of memory included:
   no report); 3 = stopped at `--max-memory` (no report).
-- **patch input:** the same as `conflict`, plus `--only` (plugin file names), `--pick` lines and `--include-official`. **patch output:** in
+- **patch input:** the load order options of `conflict` (not `--candidate`, `--accept-file`, `--ini`, `--language`,
+  `--no-assets`, or `--no-priorities`; `--extra-data` takes a folder, and an archive is refused), plus `--only` (plugin file names),
+  `--pick` lines, since 0.41.0 `--choices <file>` (given once), and `--include-official`. **patch output:** in
   `--out` (default `sf-mod-check-patch`): the patch plugin (light, loads last; `--name`, default
   `ConflictPatch.esm`), `patch-report.md`, `Plugins-with-patch.txt` (the load order with the patch line at the end)
   and `patch-sources.json` (see below); when the load order already holds a plugin of the patch's name, also
@@ -1466,8 +1601,15 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   [{`plugin`, `hash`}]}]; `hash` is 16 hex digits of the editor's copy of the record, or null when it couldn't be
   read; a plugin saved again without changes keeps its hashes; `type` is the record type's class
   name, such as `MiscItem`. A `patch-tmp-` folder in `--out` is the run's work folder; one left by a stopped run is
-  removed by the next run that gets as far as writing (0.37.0). With nothing to patch, no plugin is written and an
-  old one there is removed, with its `Plugins-with-patch.txt` and `patch-sources.json`. On stdout: `ERROR [patch]`
+  removed by the next run that gets as far as writing (0.37.0).
+  Since 0.41.0 it also has `patch-decisions.json` (schema 1: `tool`, `made`, `patch`, `includeOfficial`, `masters`,
+  `counts`, `choicesFile`, `choicesNotUsed`, `records` with `fields` (each with `decision`: `forwarded`, `merged`,
+  `winner-kept`, `picked`, `today` or `taken-along`, `why`, `patchValue` and `values` with `choicesLine`), `leftAlone`,
+  `notBuilt`, `notCompared`, `loadOrderProblems`, `notes`), written whenever `patch-report.md` is. A plugin of the
+  patch's name in `--out` that isn't an older patch is never replaced or deleted: `RESULT: CANNOT BUILD (the plugin
+  <name> in the --out folder isn't a patch made by sf-mod-check)` or `... can't be read)`, exit 2. A record left alone
+  adds `, 1 record left alone` or `, <n> records left alone` to the RESULT line and leaves the exit code as it was. With nothing to patch, no plugin is written and an
+  older patch there is removed, with its `Plugins-with-patch.txt` and `patch-sources.json`. On stdout: `ERROR [patch]`
   lines for read-back differences, then always one last line `RESULT: OK, patch <path>: <n> records, <n> fields
   forwarded, <n> picks used, <n> shared lists merged, <n> choices kept the winner's value, <n> records not built, <n> masters (report: <path>;
   <s> s)` (0.36.0: `<n> records not built (<n> because a partial form holds only part of a field)` when that is why; the
@@ -1485,7 +1627,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
   no record is left, `RESULT: INCOMPLETE, no patch written: ...`; a `--pick` on such a record
   gets a WARNING that names the plugin instead; a run that leaves out
   records to do by hand still writes the patch with the rest and starts with `RESULT: OK`, but since 0.36.1 it says
-  `<n> records not built, <n> to do by hand` and ends with exit code 2; the navmesh info map and a change lost to a
+  `<n> records not built, <n> to do by hand` (`1 record not built` for one) and ends with exit code 2; the navmesh info map and a change lost to a
   BlueprintShips file are not built either, but don't count as to do by hand; the report has each record's name; since 0.36.1 `, <n> plugins not fully compared` (or
   `1 plugin`) follows when a plugin couldn't be opened, lacks a master, or has a copy Mutagen can't read of a record
   another plugin may change too: exit code 2 as well, and the report's "Not fully compared" list has one line per
@@ -1549,7 +1691,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
    and a plugin copy goes with a plugin that the user saved in it.
    `--remove all --yes` also deletes its list `mirror-folders.txt` when no copy is left, and then the caches folder if it is empty.) (`edit`, 0.25.0, writes a
    checked **new** copy to the `--out` path you give; it never overwrites a file and never touches its input, and
-   neither do `copy` and `clean`. `recipe` writes only into a new folder that it makes.) It writes only its
+   neither do `copy` and `clean`. `localize` writes only into a new or empty folder outside the game's Data folder. `recipe` writes only into a new folder that it makes, except `recipe --add` and `--remove`, which change the recipe
+   file you name. `check --fix-plan` writes one new file.) It writes only its
    caches, the `--log` file, (conflict) the `--out` report folder, (patch) its `--out` folder, which may not be the
    Data folder, (triage) its three report files, and (release, triage, and since 0.26.0 find, conflict, lines, scenes, overrides and
    summary given an archive) a temp folder holding the unpacked archive, which it removes at the end. It never changes the zip. Installing a patch is the user's job, with their mod manager.

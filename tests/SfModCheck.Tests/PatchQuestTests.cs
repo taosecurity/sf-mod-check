@@ -1,6 +1,7 @@
 // sf-mod-check patch (0.19.0): a quest's stages, objectives and aliases merge by key, and its condition lists stay one
 // value (StarfieldPluginCheck NOTES.md, "0.19.0 (GapFix)", Step 4, tests 1-9 and 19). Each test builds a tiny game in a
 // sandbox, runs the built program and reads the patch it writes. No game files are needed.
+using System.Text.Json;
 using BuildKit;
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
@@ -161,13 +162,18 @@ public class PatchQuestTests
     public void Two_losers_change_different_script_properties_both_are_kept()
     {
         using var game = new Game(BaseVmad);
-        game.Mod("ModA.esm", q => Prop(q, "MyQuestScript", "Count").Data = 5);
-        game.Mod("ModB.esm", q => Prop(q, "MyQuestScript", "Level").Data = 7);
+        static void Adds(Quest q, string script) => q.VirtualMachineAdapter!.Scripts.Add(new ScriptEntry { Name = script, Properties = [] });
+        game.Mod("ModA.esm", q => { Prop(q, "MyQuestScript", "Count").Data = 5; Adds(q, "ScriptOfA"); });
+        game.Mod("ModB.esm", q => { Prop(q, "MyQuestScript", "Level").Data = 7; Adds(q, "ScriptOfB"); });
         game.Mod("ModC.esm", q => q.Name = "Renamed");
         Ok(game.Patch());
         var quest = game.Quest();
         Assert.Equal("Renamed", quest.Name?.String);
         Assert.Equal((5, 7), (Value(quest, "MyQuestScript", "Count"), Value(quest, "MyQuestScript", "Level")));
+        // merged with no Choice row: the decisions say so all the same (0.41.0)
+        var scripts = PatchChoicesTests.Field(Decisions(game), "000800:Base.esm", "VirtualMachineAdapter");
+        Assert.Equal(("merged", false), (scripts.GetProperty("decision").GetString(), scripts.GetProperty("choice").GetBoolean()));
+        Assert.Matches("ScriptOfA.*ScriptOfB|ScriptOfB.*ScriptOfA", scripts.GetProperty("patchValue").GetString()!);
     }
 
     // ---------- dialogue topics and lines (step 5c, tests 13-18) ----------
@@ -238,6 +244,49 @@ public class PatchQuestTests
         Assert.Contains(plan.NotBuilt, r => r.EditorID == "B_Info1");
         // 0.20.0 F2: the refusal rows list the changed fields (they were empty)
         Assert.All(plan.NotBuilt.Where(r => r.EditorID == "B_Info1"), r => Assert.NotEmpty(r.Fields));
+    }
+
+    static JsonElement Decisions(Game game) => JsonDocument.Parse(File.ReadAllText(Path.Combine(game.Out, "patch-decisions.json"))).RootElement;
+
+    // 0.41.0: a record the choices file leaves alone is not one to do by hand, and a report with nothing to patch names both reasons
+    [Fact]
+    public void A_scene_left_alone_is_not_to_do_by_hand()
+    {
+        static void Has(Quest q, uint flags)
+        {
+            q.Scenes.Clear();
+            q.Scenes.Add(new Scene(new FormKey(q.FormKey.ModKey, 0x801), StarfieldRelease.Starfield) { EditorID = "B_Scene", Quest = q.ToNullableLink<IQuestGetter>(), Flags = (Scene.Flag)flags });
+        }
+        using var game = new Game(q => Has(q, 0));
+        game.Mod("ModA.esm", q => { q.Name = "A name"; Has(q, 1); });
+        game.Mod("ModB.esm", q => { q.Summary = "B summary"; Has(q, 0); });
+        string Leave(params string[] records)
+        {
+            File.WriteAllLines(Path.Combine(game.Dir, "choices.txt"), records.Select(r => r + ":Base.esm=leave-alone"));
+            return Path.Combine(game.Dir, "choices.txt");
+        }
+        const string quest = "000800", scene = "000801";
+
+        var run = game.Patch("--choices", Leave(quest));
+        Assert.True(run.Code == 2, run.Stdout + run.Stderr);
+        Assert.StartsWith("RESULT: OK, nothing to patch: 0 forwardable fields, 1 record not built, 1 to do by hand, 1 record left alone (report: ", ExeTests.ResultLine(run.Stdout));
+        Assert.Contains("Nothing to patch: your choices file leaves out the record under Left alone, the record under Not built could not be built, and this run brings back no other change.", game.Report);
+        var d = Decisions(game);
+        var row = Assert.Single(d.GetProperty("notBuilt").EnumerateArray());
+        Assert.Equal((scene + ":Base.esm", "Scene", "B_Scene", true), (row.GetProperty("formKey").GetString(), row.GetProperty("recordType").GetString(), row.GetProperty("editorID").GetString(), row.GetProperty("toDoByHand").GetBoolean()));
+        Assert.Equal(["Flags"], row.GetProperty("fields").EnumerateArray().Select(f => f.GetString()));
+        Assert.StartsWith("scenes and dialogue branches are not built", row.GetProperty("why").GetString());
+        Assert.Equal((1, 1, 1), (d.GetProperty("counts").GetProperty("recordsNotBuilt").GetInt32(), d.GetProperty("counts").GetProperty("toDoByHand").GetInt32(), d.GetProperty("counts").GetProperty("recordsLeftAlone").GetInt32()));
+
+        // a choice that keeps today's value, beside a record that can't be built
+        run = game.Patch("--pick", quest + ":Base.esm:Name=ModB.esm");
+        Assert.True(run.Code == 2, run.Stdout + run.Stderr);
+        Assert.Contains("Nothing to patch: your choices keep the values the game uses today, the record under Not built could not be built, and this run brings back no other change.", game.Report);
+
+        run = game.Patch("--choices", Leave(scene));
+        Assert.True(run.Code == 0, run.Stdout + run.Stderr);
+        Assert.Contains(", 0 records not built, 1 record left alone, ", ExeTests.ResultLine(run.Stdout));
+        Assert.DoesNotContain("## Not built", game.Report);
     }
 
     [Fact]

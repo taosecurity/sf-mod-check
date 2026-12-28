@@ -279,6 +279,45 @@ public class PatchLinksTests
         Assert.Equal(["B_Misc"], game.Records);
     }
 
+    /// <summary>Review round 2 of 0.41.0: a record can be refused after the choices for it were worked out. Then neither the field's choice nor the whole
+    /// record's was used, and both warnings give the reason the record isn't built, not that one ranks above the other.</summary>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void Choices_for_a_record_that_is_refused_both_say_that_it_isnt_built(bool file, bool navmesh)
+    {
+        using var game = new Game();
+        void Mesh5(Builder b, float x) { var n = b.Navm(); n.NavmeshGeometry = Mesh(((ICellNavmeshParentGetter)n.NavmeshGeometry!.Parent).Parent.FormKey, x); }
+        // a spell with a field that can't be written, or a navmesh whose cell has one
+        game.Mod("Early.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(4);
+            if (navmesh) { Mesh5(b, 5); b.Navm().EditorID = "B_NavmEarly"; }
+            else { var s = b.Top<Spell>("B_Spell"); (s.Name, s.Description) = ("Early", "Early words"); }
+        });
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); if (navmesh) Mesh5(b, 6); else b.Top<Spell>("B_Spell").Name = "Late"; }, null,
+            navmesh ? ("B_Cell", "XTV2", own => Game.ZeroTraversal(own | 0x802)) : ("B_Spell", "MDOB", own => Id(own | 0x800)));
+        string record;
+        using (var g = new GameData(game.Data)) record = g.Open("Base.esm").EnumerateMajorRecords().Single(r => r.EditorID == (navmesh ? "B_Navm" : "B_Spell")).FormKey.ToString();
+        string[] lines = [$"{record}=Early.esm", $"{record}:{(navmesh ? "NNAM" : "Name")}=Late.esm"];
+        var (txt, list) = (Path.Combine(game.Dir, "Plugins.txt"), Path.Combine(game.Dir, "choices.txt"));
+        File.WriteAllLines(txt, ["*Base.esm", "*Early.esm", "*Late.esm"]);
+        File.WriteAllLines(list, lines);
+        var (code, stdout, stderr) = ExeTests.RunSplit(["patch", "--data", game.Data, "--plugins", txt, "--out", game.Out, "--quiet", .. file ? ["--choices", list] : lines.SelectMany(l => new[] { "--pick", l })]);
+        Assert.True(code == 2, stdout + stderr);
+        var warnings = stderr.Split('\n', StringSplitOptions.TrimEntries).Where(l => l.StartsWith("WARNING: ")).ToArray();
+        Assert.Equal(2, warnings.Length);
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.StartsWith($"WARNING: {(file ? $"choices.txt line {i + 1} ({lines[i]})" : "--pick " + lines[i])} was not used: that record isn't built: ", warnings[i]);
+            Assert.Contains($"field {(navmesh ? "XTV2" : "MDOB")} from Late.esm", warnings[i]);
+        }
+        // the choices kept nothing, so the report has no word of them
+        Assert.Contains("Nothing to patch: no lost change could be brought back by a patch built here.", game.Report);
+    }
+
     /// <summary>0.37.0: Mutagen clears flags 1 and 2 of a traversal and makes a light layer 0F a 01, and the patch held those with
     /// RESULT: OK. The values are the winner's, or those of the mod whose change is brought back; the cell is there as a parent.</summary>
     [Theory]
@@ -454,8 +493,28 @@ public class PatchLinksTests
         Assert.Empty(Directory.GetDirectories(game.Out));
     }
 
+    /// <summary>A run that stops after the new patch is in place leaves no old report, decisions or load order beside it: they describe another patch.</summary>
+    [Fact]
+    public void A_run_stopped_after_the_new_patch_leaves_nothing_of_the_old_one_beside_it()
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", PluginStyle.Full, Early);
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 77; });
+        Assert.Equal(0, game.Patch("Base.esm", "Early.esm", "Late.esm").Code);
+        var old = File.ReadAllBytes(game.PatchFile);
+        // the manifest is written right after the patch and its load order: a folder of that name stops the run there
+        File.Delete(Path.Combine(game.Out, "patch-sources.json"));
+        Directory.CreateDirectory(Path.Combine(game.Out, "patch-sources.json"));
+        game.Mod("Late.esm", PluginStyle.Full, b => { b.Fill(4); b.Top<MiscItem>("B_Misc").Value = 78; });
+        var run = game.Patch("Base.esm", "Early.esm", "Late.esm");
+        Assert.True(run.Code == 2, run.Stdout + run.Stderr);
+        Assert.NotEqual(old, File.ReadAllBytes(game.PatchFile));
+        Assert.False(File.Exists(Path.Combine(game.Out, "patch-decisions.json")), "the old decisions are beside the new patch");
+        Assert.False(File.Exists(Path.Combine(game.Out, "patch-report.md")), "the old report is beside the new patch");
+    }
+
     /// <summary>The files a run writes beside the patch, with their text.</summary>
-    static List<string> Beside(Game game) => new[] { "patch-report.md", "Plugins-with-patch.txt", "patch-sources.json" }.Select(f => File.ReadAllText(Path.Combine(game.Out, f))).ToList();
+    static List<string> Beside(Game game) => new[] { "patch-report.md", "patch-decisions.json", "Plugins-with-patch.txt", "patch-sources.json" }.Select(f => File.ReadAllText(Path.Combine(game.Out, f))).ToList();
 
     /// <summary>0.37.1: a patch that reads back differently replaced the last one. Run in this process, because no plugin is known to cause it.</summary>
     [Theory]

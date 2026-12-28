@@ -1,7 +1,7 @@
 // A plugin under another master list, or with new IDs for its own records (0.37.0). Starfield counts full, medium and light masters apart, so a FormID changes when a
 // master of its own kind goes in front of the file it names, or in front of the plugin's own records.
 // RemasteredPlugin gives every number, link, group label and ONAM entry of the plugin its new value, through LinkPlaces. It is
-// what `edit --add-master` and `edit --sort-masters` write (MasterList), `edit --compact` and `edit --renumber` (FormIdChange), and `copy --into` when its new masters move the numbers of the
+// what `edit --add-master` and `edit --sort-masters` write (MasterList), `edit --compact`, `--renumber`, `--change-id` and `--clear-medium` (FormIdChange, ChangeId), and `copy --into` when its new masters move the numbers of the
 // plugin the copies go into (CopyTarget). CopyProof.Renumbered reads the result again.
 // Design: NOTES.md, "0.37.0", "Step 13".
 using System.Text;
@@ -11,7 +11,7 @@ using SfModCheck.Conflict;
 
 namespace SfModCheck;
 
-/// <summary>A plugin that gets another master list, or new IDs for its own records.</summary>
+/// <summary>A plugin that gets another master list, new IDs for its records, or the full type.</summary>
 class RemasteredPlugin
 {
     readonly Dictionary<FormKey, RawRecord> byKey = [];
@@ -29,8 +29,10 @@ class RemasteredPlugin
     public List<string> Masters { get; }
     /// <summary>The master list of the new file.</summary>
     public List<string> NewMasters { get; private set; }
-    /// <summary>The new local IDs of its own records, by their old ones. Those that stay aren't in it.</summary>
-    public IReadOnlyDictionary<uint, uint> NewIds { get; private set; } = new Dictionary<uint, uint>();
+    /// <summary>The new keys of its records, by their old ones: other IDs of its own, or (--change-id) from its own range to a master's or back. Those that stay aren't in it.</summary>
+    public IReadOnlyDictionary<FormKey, FormKey> NewKeys { get; private set; } = new Dictionary<FormKey, FormKey>();
+    /// <summary>(--clear-medium) The form that no number of its own has any more: they get the full one. Null when the type stays.</summary>
+    public Style? LeftForm => now.SelfStyle == Style ? null : Style;
     public List<RawRecord> Records { get; }
     public LinkPlaces.Source Source { get; }
     /// <summary>The links of its records, by their numbers in it; empty when every number stays.</summary>
@@ -42,6 +44,7 @@ class RemasteredPlugin
         (FilePath, Name, Bytes) = (path, Path.GetFileName(path), File.ReadAllBytes(path));
         (Style, Masters, headerSize, Records) = PluginEdit.Layout(Bytes);
         this.find = find;
+        self = ModKey.FromFileName(Name);
         Source = LinkPlaces.Open(path, [Path.GetDirectoryName(path)!, .. folders]);
         OwnForm = Source.OwnRecord is { } own ? Source.Ids.Decode(own).Written : Style;
         foreach (var r in Records) byKey.TryAdd(KeyOf(r), r);
@@ -57,14 +60,18 @@ class RemasteredPlugin
         now = new(Name, Style, masters.Select(m => (m, StyleOf(m))));
     }
 
-    /// <summary>Gives records of its own these new local IDs.</summary>
-    public void SetIds(IReadOnlyDictionary<uint, uint> ids) => NewIds = ids;
+    /// <summary>Gives records these new keys.</summary>
+    public void SetKeys(IReadOnlyDictionary<FormKey, FormKey> keys) => (NewKeys, movedIds) = (keys, keys.Keys.Select(k => k.ID).ToHashSet());
+    HashSet<uint> movedIds = [];   // most numbers can be passed over by their ID alone
+
+    /// <summary>Makes a light or medium plugin a full one.</summary>
+    public void SetFull() => now = new(Name, Style.Full, NewMasters.Select(m => (m, StyleOf(m))));
 
     /// <summary>Whether a new master moves its own records' numbers.</summary>
     public bool Renumbered => Count(OwnForm) != Source.Ids.List(OwnForm).Count;
     /// <summary>Whether a number can change: that of a master's record, or one of its own, which can be in any form (a full plugin that was a
     /// light one before can have links in the light form).</summary>
-    public bool Moves => NewIds.Count > 0 || new[] { Style.Full, Style.Medium, Style.Light }.Any(s =>
+    public bool Moves => NewKeys.Count > 0 || LeftForm != null || new[] { Style.Full, Style.Medium, Style.Light }.Any(s =>
         !Source.Ids.List(s).SequenceEqual(now.List(s).Take(Source.Ids.List(s).Count), StringComparer.OrdinalIgnoreCase)
         || Count(s) != Source.Ids.List(s).Count);
 
@@ -73,15 +80,19 @@ class RemasteredPlugin
     /// <summary>What a number of the new file means.</summary>
     public Func<uint, FormKey> Reader(string outName)
     {
-        var ids = new IdMap(outName, Style, NewMasters.Select(m => (m, StyleOf(m))));
-        return number => ids.DecodeAsRead(number) is var (file, local, _, _) ? new(ModKey.FromFileName(file), IdMap.Mask(local, file == outName ? Style : StyleOf(file))) : default;
+        var ids = new IdMap(outName, now.SelfStyle, NewMasters.Select(m => (m, StyleOf(m))));
+        return number => ids.DecodeAsRead(number) is var (file, local, _, _) ? new(ModKey.FromFileName(file), IdMap.Mask(local, file == outName ? now.SelfStyle : StyleOf(file))) : default;
     }
 
     public FormKey KeyOf(RawRecord r) => KeyOf(r.FormId);
     public FormKey KeyOf(uint number) => Source.Decode(number) is var (file, local) ? new(ModKey.FromFileName(file), local) : default;
     /// <summary>The key a record has in the new file.</summary>
-    public FormKey NewKey(FormKey key) => key.ModKey.FileName == Name && NewIds.TryGetValue(key.ID, out var id) ? new(key.ModKey, id) : key;
+    public FormKey NewKey(FormKey key) => NewKeys.GetValueOrDefault(key, key);
+    /// <summary>Whether a key is in its own range. The file name in a key has its extension in small letters, so it isn't compared with Name.</summary>
+    public bool Own(FormKey key) => key.ModKey == self;
+    readonly ModKey self;
     public bool Holds(FormKey key) => byKey.ContainsKey(key);
+    public RawRecord? Find(FormKey key) => byKey.TryGetValue(key, out var r) ? r : null;
 
     /// <summary>The first number of a file: its style, and its place among the masters of that style.</summary>
     internal static uint First(Style form, int index) => form switch
@@ -91,9 +102,17 @@ class RemasteredPlugin
         _ => (uint)index << 24,
     };
 
-    /// <summary>A number of this plugin as the new file has it. It keeps its form.</summary>
-    public uint Move(uint number) =>
-        Source.Ids.Decode(number) is (string file, var local, var form) ? PluginEdit.Encode(now, file, file == Name ? NewIds.GetValueOrDefault(local, local) : local, form) ?? number : number;
+    /// <summary>A number of this plugin as the new file has it. It keeps its form, unless the record goes to another file's range or the plugin gets another type.</summary>
+    public uint Move(uint number)
+    {
+        if (Source.Ids.Decode(number) is not (string file, var local, var form)) return number;
+        if (movedIds.Contains(local) && new FormKey(ModKey.FromFileName(file), local) is var old && NewKeys.TryGetValue(old, out var key))
+        {
+            if (key.ModKey != old.ModKey) form = Own(key) ? OwnForm : StyleOf(key.ModKey.FileName);
+            (file, local) = (key.ModKey.FileName, key.ID);
+        }
+        return PluginEdit.Encode(now, file, local, file == Name && form == LeftForm ? Style.Full : form) ?? number;
+    }
 
     public string? EditorId(RawRecord r)
     {
@@ -104,7 +123,7 @@ class RemasteredPlugin
     public string Shown(RawRecord r) => CopyRecords.Shown(r.Sig, EditorId(r), KeyOf(r));
 
     /// <summary>A line's voice file number as the new file has it: with the new place of the plugin it names.</summary>
-    uint MoveVoice(uint number) => HiddenNumbers.VoiceOf(number, Source.Ids) is { } file && PluginEdit.Encode(now, file, 0, Style.Full) is { } first ? HiddenNumbers.Voice(number, first) : number;
+    uint MoveVoice(uint number) => (LeftForm == Style.Medium && number >> 24 == 0xFD ? Name : HiddenNumbers.VoiceOf(number, Source.Ids)) is { } file && PluginEdit.Encode(now, file, 0, Style.Full) is { } first ? HiddenNumbers.Voice(number, first) : number;
 
     /// <summary>How many links of its records change, and how many voice file numbers.</summary>
     public (int Links, int Voices) Moved() => Records.SelectMany(MovedLinks).ToLookup(p => p.Place.Voice) is var by ? (by[false].Count(), by[true].Count()) : default;
@@ -185,17 +204,40 @@ class RemasteredPlugin
         return fields;
     }
 
+    /// <summary>The records that go to a master's range or come from one, and belong in the header's ONAM there. Without the master flag the game doesn't need them in it, but gap asks for them.</summary>
+    IEnumerable<RawRecord> InOnam(bool now) => NewKeys.Where(k => k.Key.ModKey != k.Value.ModKey).Select(k => (Rec: byKey[k.Key], In: now ? k.Value : k.Key))
+        .Where(r => !Own(r.In) && Clean.InOnam(r.Rec, StyleOf(r.In.ModKey.FileName))).Select(r => r.Rec);
+
     /// <summary>The header of the new file. With new IDs, the next free one comes after the last.</summary>
     public byte[] Header()
     {
-        var header = Clean.PackHeader(Bytes.AsSpan(0, 24).ToArray(), HeaderFields());
+        var fields = HeaderFields();
+        Clean.TakeOutOfOnam(fields, InOnam(now: false).Select(r => Move(r.FormId)).ToHashSet().Contains);
+        if (InOnam(now: true).Select(r => Move(r.FormId)).ToList() is { Count: > 0 } listed) Clean.AddToOnam(fields, listed);
+        var header = Clean.PackHeader(Bytes.AsSpan(0, 24).ToArray(), fields);
         if (NewNextId is { } next) BitConverter.GetBytes(next).CopyTo(header, 24 + 6 + 8);   // HEDR comes first
         return header;
     }
 
+    /// <summary>(--change-id) The header's record count stays, right or not, unless the number of records and groups changes. Its next free ID is only raised, and only when an own record has it or a later one, so that it never comes back to an ID that was used.
+    /// The Creation Kit's 0 and 000800 stay, as in clean.</summary>
+    public bool KeepsHeaderCounts { get; init; }
+
     /// <summary>The header's next free ID after new IDs, with the top byte it had; null when none are given.</summary>
-    public uint? NewNextId => NewIds.Count == 0 ? null
-        : LinkPlaces.U32(Bytes, 24 + 6 + 8) & 0xFF000000 | Records.Select(KeyOf).Where(k => k.ModKey.FileName == Name).Max(k => NewKey(k).ID) + 1;
+    public uint? NewNextId
+    {
+        get
+        {
+            if (NewKeys.Count == 0) return null;
+            var next = LinkPlaces.U32(Bytes, 24 + 6 + 8);
+            var last = Records.Select(r => NewKey(KeyOf(r))).Where(Own).Select(k => k.ID).DefaultIfEmpty().Max();
+            return KeepsHeaderCounts && (next & 0xFFFFFF) is var low && (low is 0 or LinkPlaces.FirstModId || low > last) ? next : next & 0xFF000000 | last + 1;
+        }
+    }
+
+    /// <summary>(--change-id) Whether a gap warning says that no master holds a record this edit puts into a master's range: that is what it is for.</summary>
+    public bool Intended(string warning) => NewKeys.Any(k => !Own(k.Value) && k.Value.ModKey != k.Key.ModKey
+        && warning.StartsWith($"{byKey[k.Key].Sig} {Move(byKey[k.Key].FormId):X8}: overridden record not found in any master", StringComparison.Ordinal));
 
     /// <summary>Puts the interior cells with a new ID into the block that ID asks for, in the new file's bytes.</summary>
     public byte[] PlaceCells(byte[] output, int start) =>
@@ -210,11 +252,13 @@ class RemasteredPlugin
     public DiffAllowance Allow(DiffAllowance allow)
     {
         allow.MastersAdded.UnionWith(NewMasters.Except(Masters, StringComparer.OrdinalIgnoreCase));
+        allow.OnamAdded.UnionWith(InOnam(now: true).Select(r => PluginEdit.DiffKey(Source.Ids, r.FormId)));
+        allow.OnamRemoved.UnionWith(InOnam(now: false).Select(r => PluginEdit.DiffKey(Source.Ids, r.FormId)));
         // a link Mutagen doesn't know is a number or bytes to it, which rightly differ; a count or a rank it takes for a link into the first master seems to
         // name another record when that master is another one. CopyProof.Renumbered compares these records in the files
         bool otherFirst = !string.Equals(Source.Ids.List(Style.Full).FirstOrDefault(), now.List(Style.Full).FirstOrDefault(), StringComparison.OrdinalIgnoreCase);
         foreach (var rec in Records.Where(r => MovedLinks(r) is { Count: > 0 } moved && (moved.Any(p => p.Place.Unlisted) || otherFirst && (HiddenNumbers.Counts(r.Sig, Source.Records[KeyOf(r)].Fields).Count > 0 || Source.Ranks(Source.Records[KeyOf(r)]).Count > 0))))
-            allow.Changed[KeyOf(rec) is var key && key.ModKey.FileName == Name ? new("", key.ID) : new(key.ModKey.FileName.String.ToLowerInvariant(), key.ID)] = "renumbered in a field Mutagen doesn't read as a link";
+            allow.Changed[KeyOf(rec) is var key && Own(key) ? new("", key.ID) : new(key.ModKey.FileName.String.ToLowerInvariant(), key.ID)] = "renumbered in a field Mutagen doesn't read as a link";
         return allow;
     }
 }
@@ -280,9 +324,11 @@ static class MasterList
         var (links, voices) = plugin.Moved();
         var changes = added.Select(m => new EditChange(Add[2..], null, $"master {m} added")).ToList();
         if (sorted) changes.Add(new(Sort[2..], null, $"masters are now {string.Join(", ", plugin.NewMasters)}"));
-        changes[^1] = changes[^1] with { What = $"{changes[^1].What}; {(records + links == 0 ? "no FormID changes" : $"renumbered {records} record IDs and {links} links")}{(voices == 0 ? "" : $"; {voices} voice file number{(voices == 1 ? " has" : "s have")} the new place of {(voices == 1 ? "its" : "their")} plugin")}" };
+        changes[^1] = changes[^1] with { What = $"{changes[^1].What}; {(records + links == 0 ? "no FormID changes" : $"renumbered {records} record IDs and {links} links")}{Voices(voices)}" };
         return changes;
     }
+
+    internal static string Voices(int voices) => voices == 0 ? "" : $"; {voices} voice file number{(voices == 1 ? " has" : "s have")} the new place of {(voices == 1 ? "its" : "their")} plugin";
 
     /// <summary>The plugin that has `name` as a master: start itself or one of its masters, at any depth. Null when there is none.</summary>
     internal static string? NeededBy(string start, string name, Func<string, string?> find)

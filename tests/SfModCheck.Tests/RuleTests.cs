@@ -125,6 +125,7 @@ public class RuleTests
         Expect.Finding(r, "WARNING", "ids", "1 record has a FormID whose master index is past the end of the plugin's master list (KYWD 05000800)");
         Assert.Contains("of this plugin, as Mutagen reads it;", IdMap.PastEndText(1, ["KYWD 05000800"]));
         Assert.Contains("of this plugin, as Mutagen reads them;", IdMap.PastEndText(2, ["KYWD 05000800", "KYWD 05000801"]));
+        Assert.EndsWith("Renumbering it into the plugin's own range removes the doubt; sf-mod-check can't renumber such a record yet.", IdMap.PastEndText(1, ["KYWD 05000800"]));   // edit --change-id refuses it
         Assert.DoesNotContain(r.Findings, f => f.Severity == "ERROR" && f.Text.Contains("past the end"));
     }
 

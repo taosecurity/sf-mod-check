@@ -207,7 +207,7 @@ public sealed class IdMap
                "and the plugin's own records come right after the last of them. " +
                $"sf-mod-check counts {(one ? "it as a new record" : "them as new records")} of this plugin, " +
                $"as Mutagen reads {(one ? "it" : "them")}; how the game reads {(one ? "it" : "them")} is not proven. Renumbering {(one ? "it" : "them")} " +
-               "into the plugin's own range removes the doubt; sf-mod-check can't give one record a new FormID yet.";
+               "into the plugin's own range removes the doubt; sf-mod-check can't renumber such a record yet.";
     }
 
     /// <summary>Local IDs as Mutagen's FormKey has them: light files keep 12 bits, medium 16, full 24.</summary>

@@ -48,7 +48,11 @@
 2.0	SfModCheck.Tests.DiffFilesTests
 54.2	SfModCheck.Tests.DiffLinksTests
 18.0	SfModCheck.Tests.DiffStoredTests
+0.0	SfModCheck.Tests.DocumentsTests
+6.0	SfModCheck.Tests.EditChangeIdTests
 6.7	SfModCheck.Tests.EditFormIdsTests
+5.1	SfModCheck.Tests.EditHeaderTests
+61.4	SfModCheck.Tests.EditKindsTests
 0.9	SfModCheck.Tests.EditListFixTests
 12.5	SfModCheck.Tests.EditMastersTests
 1.4	SfModCheck.Tests.EditNameRestoreTests
@@ -58,6 +62,7 @@
 2.6	SfModCheck.Tests.EditRemoveTests
 1.4	SfModCheck.Tests.EditRenameTests
 9.6	SfModCheck.Tests.EditTests
+3.2	SfModCheck.Tests.EditUnlinkInjectedTests
 6.4	SfModCheck.Tests.EditorIdPrefixTests
 8.9	SfModCheck.Tests.ExeTests
 1.3	SfModCheck.Tests.FatalTests
@@ -76,6 +81,7 @@
 5.3	SfModCheck.Tests.FindWhere0300RunTests
 0.1	SfModCheck.Tests.FindWhere0300Tests
 5.4	SfModCheck.Tests.FindWhereTests
+7.3	SfModCheck.Tests.FixPlanTests
 0.6	SfModCheck.Tests.FollowUps091Tests
 3.5	SfModCheck.Tests.ForbiddenTextTests
 3.5	SfModCheck.Tests.FullReadTests
@@ -99,6 +105,7 @@
 7.2	SfModCheck.Tests.ListCompareTests
 1.1	SfModCheck.Tests.ListOddsTests
 1.2	SfModCheck.Tests.ListValuesTests
+110.8	SfModCheck.Tests.LocalizeCommandTests
 0.0	SfModCheck.Tests.Maint054Tests
 2.0	SfModCheck.Tests.MeshFilesTests
 114.6	SfModCheck.Tests.MisreadTests
@@ -121,6 +128,7 @@
 6.3	SfModCheck.Tests.PastMasterList0290Tests
 56.0	SfModCheck.Tests.PatchCellsTests
 10.1	SfModCheck.Tests.PatchCheckTests
+120.2	SfModCheck.Tests.PatchChoicesTests
 51.5	SfModCheck.Tests.PatchLinksTests
 52.6	SfModCheck.Tests.PatchPlacesTests
 25.4	SfModCheck.Tests.PatchQuestTests
@@ -156,6 +164,7 @@
 1.2	SfModCheck.Tests.ScriptPropertyTests
 1.0	SfModCheck.Tests.SelfMaster0281Tests
 23.6	SfModCheck.Tests.SharedSetsTests
+0.1	SfModCheck.Tests.ShippedWordTests
 0.1	SfModCheck.Tests.ShipsTests
 0.1	SfModCheck.Tests.SoundBanksTests
 0.2	SfModCheck.Tests.SoundEventsTests

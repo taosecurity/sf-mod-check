@@ -38,6 +38,10 @@ public sealed class VersionInfo
     public List<UnusedValue> Unused = new();
     /// <summary>Earlier mod copies that changed something and whose plugin isn't among this copy's masters.</summary>
     public List<string> MissingMasters = new();
+    /// <summary>(0.41.0) How bad the record's conflict is, and this copy's part in it (ConflictClasses). RecordClass is the
+    /// same in every copy of the record.</summary>
+    public CopyClass Class;
+    public RecordClass RecordClass;
 }
 
 public static class RecordVersions
@@ -97,7 +101,12 @@ public static class RecordVersions
         typesDiffer = false;
         if (n == 0) return infos;
         var recType = versions[0].Rec.GetType();
-        if (versions.Any(v => v.Rec.GetType() != recType)) { typesDiffer = true; return infos; }
+        if (versions.Any(v => v.Rec.GetType() != recType))
+        {
+            typesDiffer = true;
+            for (int i = 0; i < n; i++) (infos[i].RecordClass, infos[i].Class) = (RecordClass.Unclear, i == 0 ? CopyClass.Original : CopyClass.Unclear);
+            return infos;
+        }
 
         // the copy the record starts from: 0, or the BlueprintShips file that adds it when a mod's copy loads before it
         // (ConflictAnalyzer's `origin`, 0.12.0)
@@ -135,6 +144,9 @@ public static class RecordVersions
             return -1;
         }
         var changed = new bool[n];   // the copy changed some field on purpose (not only translations)
+        var meantTo = new bool[n, nf];   // which ones, and what is needed beside them for the classes (0.41.0)
+        var (scripts, unread) = (new QuestChange?[n], new bool[n]);
+        unread[origin] = infos[origin].Unreadable.Count > 0;
         for (int i = 0; i < n; i++)
         {
             if (i == origin) continue;
@@ -150,7 +162,7 @@ public static class RecordVersions
             infos[i].BuiltOn = rb >= 0 ? versions[rb].Plugin.FileName : null;
 
             var detail = new TriageDetail { WholeValues = true, Limit = all ? int.MaxValue : TriageDetail.MaxPerRecord };   // Lines and Json cut the values
-            var meant = quest?.Meant(i, gives => BaseIn(i, gives, masters));   // 0.38.0: what the copy changes in such a quest's script data
+            var meant = scripts[i] = quest?.Meant(i, gives => BaseIn(i, gives, masters));   // 0.38.0: what the copy changes in such a quest's script data
             for (int f = 0; f < nf; f++)
             {
                 var script = fields[f].Name == PartialQuest.Field ? meant : null;
@@ -161,7 +173,7 @@ public static class RecordVersions
                 bool same;
                 try { same = FieldCompare.DeepEq(value, baseVal, 0); }
                 catch (Exception e) when (Fatal.Recoverable(e)) { infos[i].Unreadable.Add($"{Misread.NameOf(fields[f])} (couldn't be compared: {e.GetType().Name})"); continue; }
-                if (!same) changed[i] = true;
+                if (!same) changed[i] = meantTo[i, f] = true;
                 var translations = b >= 0 ? TriageDetail.TranslationKind(Localized(versions[b].Plugin), Localized(versions[i].Plugin)) : null;
                 if (same && translations is null) continue;
                 List<DetailLine> lines;
@@ -177,6 +189,7 @@ public static class RecordVersions
                     infos[i].Changes.Add(new(Misread.NameOf(fields[f]), l.Path, l.Kind, l.Before, l.After, PartialQuest.IsValuePath(l.Path) ? valuesPlugin : basePlugin) { Note = l.Note });
             }
             infos[i].NotShown = detail.NotShown;
+            unread[i] = infos[i].Unreadable.Count > 0;   // before what only the files show, which WithStored rates
             if (stored?.GetValueOrDefault(versions[i].Rec) is { } st)
             {
                 changed[i] |= !st.NotCompared;
@@ -208,6 +221,19 @@ public static class RecordVersions
                     && !masters.Contains(versions[j].Plugin.Mod.ModKey))
                     infos[i].MissingMasters.Add(versions[j].Plugin.FileName);
         }
+        var (table, type) = (FieldPriorityTable.Load(), versions[0].Rec.Registration.ClassType.Name);
+        // as conflict has it: injected when the plugin that owns the FormID holds no copy
+        var (record, classes) = ConflictClasses.Rate(ConflictClasses.Compared(versions.Select(v => v.Plugin).ToList(), fields, vals, prov, origin, MastersOf,
+                (i, f) => meantTo[i, f], unread, quest, scripts),
+            f => table.Of(type, fields[f].Name, injected: firstHasNoBase));
+        for (int i = 0; i < n; i++)
+        {
+            infos[i].Class = classes[i];
+            if (stored?.GetValueOrDefault(versions[i].Rec) is not { } st) continue;
+            infos[i].Class = ConflictClasses.WithStored(classes[i], infos[i].Winner, st.NotCompared);
+            record = ConflictClasses.WithStored(record, infos[i].Class);
+        }
+        foreach (var v in infos) v.RecordClass = record;
         return infos;
     }
 
@@ -283,6 +309,8 @@ public static class RecordVersions
             ["index"] = v.Index,
             ["winner"] = v.Winner,
             ["partial"] = v.Partial,
+            ["class"] = ConflictClasses.Name(v.Class),   // 0.41.0
+            ["recordClass"] = ConflictClasses.Name(v.RecordClass),
             ["role"] = v.Role,
             ["builtOn"] = v.BuiltOn,
             ["noChanges"] = v.NoChanges,

@@ -658,6 +658,7 @@ public static class Assets
         var (scripts, models, missing, inherited) = Find(mod, index, name, masters == null ? null : rec => Resolve(masters, rec), uses,
                                                          masters: masterMods == null ? null : () => masterMods);
         if (inherited > 0) Log.Write($"assets: {inherited} missing path use(s) not reported: the master version of the record already names them");
+        uses.Missing = missing;
         int soundEvents = 0, officialSoundEvents = 0;
         foreach (var m in missing)
         {
@@ -1317,6 +1318,8 @@ public sealed class AssetUses
     /// sound-missing, which runs with --dmmdeps too).</summary>
     public readonly List<string> SoundNotes = new();
     public readonly List<string> Unverified = new();
+    /// <summary>0.41.0: what Check reported missing, with every record that uses it (a finding's text names three).</summary>
+    public List<MissingAsset> Missing = [];
 }
 
 /// <summary>A path no loose file or loaded archive provides. Kind: "script" (an ERROR), "model", "texture",

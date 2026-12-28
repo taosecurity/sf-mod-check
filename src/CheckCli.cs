@@ -14,14 +14,16 @@ public sealed class CheckArgs
 
 public static class CheckCli
 {
+    const string FixPlanOption = "--fix-plan";
+
     /// <summary>The help text of check and of the whole tool.</summary>
     public const string Usage =
         "usage: sf-mod-check check <plugin> [--data <Data folder>] [--masters-dir <folder>]... [--max <lines per check>] [--quiet] [--no-hints]\n" +
         "                                 [--no-assets] [--ini <file>]... [--language <code>] [--verbose] [--log <file>]\n" +
-        "                                 [--editorid-prefix <prefix> [--editorid-exceptions <file>]]\n" +
+        "                                 [--editorid-prefix <prefix> [--editorid-exceptions <file>]] [--fix-plan <new file>]\n" +
         "       sf-mod-check conflict [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]] [--data <Data folder>] [--extra-data <folder or archive>]\n" +
         "                           [--out <folder>] [--max-memory <GB>] [--no-assets] [--no-priorities] [--ini <file>]... [--language <code>]\n" +
-        "                           [--quiet] [--verbose] [--log <file>] [--candidate <mod archive or folder>]\n" +
+        "                           [--quiet] [--verbose] [--log <file>] [--candidate <mod archive or folder>] [--accept-file <file>]...\n" +
         LoadOrderInput.VortexUsage +
         "       sf-mod-check release <zip>... [--profile basic|house|creations] [--dmmdeps <exe>] [...]   (sf-mod-check release --help)\n" +
         "       sf-mod-check forbidden-text <zip | folder | plugin | file> --words <file> [--allow <file>] [--whole-word] [--match-case] [--json] [...]   (sf-mod-check forbidden-text --help)\n" +
@@ -48,14 +50,16 @@ public static class CheckCli
         "       sf-mod-check voice-format <plugin | archive.ba2 | folder>... [--quiet] [--verbose] [--log <file>]   (sf-mod-check voice-format --help)\n" +
         "       sf-mod-check edit <plugin> --out <new plugin> [--drop-master <master>] [--set-light] [--set-text <record> --text \"<text>\"]... [--rename-editorids <old>=<new>] [--json] [...]   (sf-mod-check edit --help)\n" +
         "       sf-mod-check copy <plugin> --record <record>... --out <new plugin> [--records-from <file>] [...]   (sf-mod-check copy --help)\n" +
-        "       sf-mod-check recipe <recipe file> --out <new folder> | --check <folder>   (sf-mod-check recipe --help)\n" +
+        "       sf-mod-check localize <plugin> --out <new folder> [--language <code>,...] | --into-plugin | --import-text <table>   (sf-mod-check localize --help)\n" +
+        "       sf-mod-check recipe <recipe file> --out <new folder> | --check <folder> | --list [--json] | --add \"<line>\" | --remove <line number> --stamp <stamp>   (sf-mod-check recipe --help)\n" +
         "       sf-mod-check kept-files [--remove unused|all [--yes]] [--max <n>]   (sf-mod-check kept-files --help)\n" +
         "       sf-mod-check commands [--json]   (sf-mod-check commands --help)\n" +
         "       sf-mod-check --version";
 
     public static readonly CommandSpec Spec = new("check", "Check one plugin for errors.")
     {
-        Help = "Checks a plugin's structure, FormIDs, links, conditions, scenes, perks, leveled lists and assets, and prints each finding with a hint. It changes nothing.",
+        Help = "Checks a plugin's structure, FormIDs, links, conditions, scenes, perks, leveled lists and assets, and prints each finding with a hint. It changes nothing. " +
+               "With --fix-plan it also writes a recipe of the fixes, which the recipe command runs.",
         Arguments = [new("plugin", "The plugin to check.", Accepts.Plugin) { Required = true }],
         Options =
         [
@@ -71,11 +75,13 @@ public static class CheckCli
                 { What = "the prefix every new record's EditorID starts with" },
             new("--editorid-exceptions", "A text file of EditorIDs that keep a name without the prefix.", Accepts.File)
                 { What = "a text file of EditorIDs that keep their names", Needs = ["--editorid-prefix"] },
+            new(FixPlanOption, "Also write the fixes for what was found into this new file, as a recipe that the recipe command runs. A fix that needs your decision has a blank to fill in.", Accepts.File)
+                { What = "a new text file", Example = "MyMod-fixes.txt", ValueName = "new file", Output = true },
             CommonOptions.Quiet with { Help = "Leave out the tool's name and version line and the summary line." },
             CommonOptions.Verbose,
             CommonOptions.Log,
         ],
-        Returns = [new(OutputKind.Text, "stdout")],
+        Returns = [new(OutputKind.Text, "stdout"), new(OutputKind.Text, FixPlanOption) { With = [FixPlanOption] }],
         ExitCodes =
         [
             new(0, ExitResult.Ok, "The plugin has no errors. It can have warnings."),
@@ -124,6 +130,13 @@ public static class CheckCli
             o.EditorIdExceptions = exceptions;
             return null;
         });
+        string? planFile = null;
+        reader.Value(FixPlanOption, v =>
+        {
+            if (planFile != null) return new($"give {FixPlanOption} once.");
+            planFile = v;
+            return null;
+        });
         reader.Argument(v =>
         {
             if (v.Trim().Length == 0)
@@ -138,6 +151,35 @@ public static class CheckCli
         if (reader.Read(a, out args.Help) is { } problem) return problem;
         if (!args.Help && o.EditorIdExceptions != null && o.EditorIdPrefix == null)
             return new("--editorid-exceptions works only with --editorid-prefix (it lists the records that keep a name without the prefix); add --editorid-prefix <prefix> or leave it out");
+        if (args.Help || planFile == null || args.Plugin == null) return null;
+        const string example = "MyMod-fixes.txt";
+        if ((OutGuard.Problem(planFile, FixPlanOption, "a fix plan", example) ?? (args.LogFile == null ? null : OutGuard.Same(planFile, FixPlanOption, args.LogFile, "the log", example))) is { } bad) return new(bad.Message);
+        var full = Path.GetFullPath(planFile);
+        if (File.Exists(full)) return new($"{FixPlanOption} {SafeText.OneLine(full)} exists already, and a plan is never written over a file. Give a new file name, or move the old file away first.");
+        if (!Directory.Exists(Path.GetDirectoryName(full))) return new($"the folder for {FixPlanOption} {SafeText.OneLine(full)} doesn't exist. Make that folder first, or check the path.");
+        o.FixPlan = new(full, Path.GetFullPath(args.Plugin), args.DataGiven);
         return null;
+    }
+
+    /// <summary>What check's reader of arguments says against a line of a recipe, or null.</summary>
+    internal static string? LineProblem(string[] a, out CheckArgs given) => Parse(a, out given)?.Message ?? (given.Plugin == null ? "check needs a plugin." : null);
+
+    /// <summary>check on a line of a recipe (0.41.0): prints the findings, and returns the plugin's name with their counts.</summary>
+    internal static string OnLine(string[] a, TextWriter stdout)
+    {
+        var problem = LineProblem(a, out var given);
+        var o = given.Options;
+        problem ??= AssetIndex.IniProblem(o.Inis)?.Message ?? o.MastersDirs.Append(o.DataDir).Where(d => !Directory.Exists(d)).Select(d => $"the folder {d} doesn't exist.").FirstOrDefault();
+        if (problem != null) throw new EditRefusedException(problem, "See sf-mod-check check --help.");
+        o.Plugin = given.Plugin!;
+        var r = Checker.Run(o);
+        foreach (var g in r.Findings.GroupBy(f => (f.Severity, f.Check)).OrderBy(g => g.Key.Severity == "ERROR" ? 0 : 1))
+        {
+            foreach (var f in g.Take(o.MaxPerCheck)) stdout.WriteLine($"{f.Severity} [{f.Check}] {SafeText.OneLine(f.Text)}");
+            if (g.Count() > o.MaxPerCheck) stdout.WriteLine($"{g.Key.Severity} [{g.Key.Check}] ... and {g.Count() - o.MaxPerCheck} more");
+        }
+        var counts = $"{r.Errors} errors, {r.Warnings} warnings{(r.CannotCheckLinks ? "; links not checked" : "")}";
+        stdout.WriteLine($"RESULT: {(r.Errors > 0 ? "FAILED" : "OK")}, {counts}");
+        return $"{SafeText.OneLine(Path.GetFileName(given.Plugin!))}: {counts}";
     }
 }

@@ -112,6 +112,7 @@ public static class HtmlReport
         Card(h, a.RecordsOverriddenByMods.ToString(), "records changed by mods");
         Card(h, official.Select(l => l.FormKey).Distinct().Count().ToString(), "records losing an official change", official.Count > 0);
         Card(h, modVsMod.Select(l => l.FormKey).Distinct().Count().ToString(), "records losing a mod's change", modVsMod.Count > 0);
+        if (a.Accepted is { } ac) Card(h, ac.Changes.Count.ToString(), "lost changes you accept (--accept-file)", ac.Warnings.Count > 0);
         if (a.PrioritiesOn) Card(h, a.Benign.Sum(l => l.Fields.Count).ToString(), "benign differences shown apart (field priorities)");
         Card(h, a.Itms.Count.ToString(), "overrides that change nothing (ITM)");
         Card(h, lo.Problems.Count.ToString(), "load-order problems", lo.Problems.Count > 0);
@@ -128,6 +129,11 @@ public static class HtmlReport
             <span class="badge choice">Choice</span>: both plugins changed the same field, so you have to pick one; or
             <span class="badge minor">No effect</span>: the versions differ only in list order, letter case or undocumented fields; or
             <span class="badge minor">Lost</span>: an official BlueprintShips file wins; the game loads it after every mod, so no load order or patch brings the change back.</div>
+            """);
+        if (a.Records.Count > 0)   // 0.41.0
+            h.Append($"<p class=\"muted\">{HtmlEncode(Report.ClassesIntro)}</p><div class=\"scroll\"><table><tr><th>Class</th><th>Records</th><th>Meaning</th></tr>" +
+                     string.Concat(Report.ClassRows(a).Select(c => $"<tr><td>{c.Name}</td><td class=\"num\">{c.Records}</td><td>{HtmlEncode(c.Meaning)}</td></tr>")) + "</table></div>");
+        h.Append("""
             <p><input type="search" id="filter" placeholder="Filter by plugin, record, EditorID or field…" aria-label="Filter"></p>
             """);
 
@@ -223,6 +229,29 @@ public static class HtmlReport
         Groups(h, official, lo, a);
         h.Append("<h2 id=\"mod-vs-mod\">Mod changes lost to other mods</h2><p class=\"muted\">A later mod overrides a record that an earlier mod changed, without having that mod as a master.</p>");
         Groups(h, modVsMod, lo, a);
+
+        if (a.Accepted is { } accepted)
+        {
+            h.Append($"<h2 id=\"accepted\">{HtmlEncode(Report.AcceptedHeading)}</h2><p class=\"muted\">{HtmlEncode(Report.AcceptedIntro)}</p>");
+            if (accepted.Warnings.Count + accepted.GroupLines.Count > 0)
+            {
+                h.Append("<ul class=\"problems\">");
+                foreach (var w in accepted.Warnings) h.Append($"<li class=\"f\"><span class=\"badge p2\">WARNING</span> {HtmlEncode(w)}</li>");
+                foreach (var line in accepted.GroupLines) h.Append($"<li class=\"f\">{HtmlEncode(line)}.</li>");
+                h.Append("</ul>");
+            }
+            if (accepted.Changes.Count == 0) h.Append("<p>None.</p>");
+            else
+            {
+                h.Append("<div class=\"scroll\"><table><tr><th>Record</th><th>Winning plugin</th><th>Loses changes from</th><th>Field</th><th>Kind</th><th>Accepted by</th><th>Lost value</th><th>Winning value</th></tr>");
+                foreach (var x in accepted.Changes)
+                    foreach (var (l, f) in x.Change.Fields.Select(f => (x.Change, f)))
+                        h.Append($"<tr class=\"f\"><td>{HtmlEncode(l.RecordType)} {HtmlEncode(l.EditorID ?? "")} <code>{HtmlEncode(l.FormKey.ToString())}</code></td><td>{HtmlEncode(LoadOrderSetup.Display(l.Winner))}</td>" +
+                                 $"<td>{HtmlEncode(LoadOrderSetup.Display(l.Loser))}</td><td>{HtmlEncode(f.Name)}{(a.CriticalFields.Contains(f) ? " <span class=\"badge p1\">Critical</span>" : "")}</td><td>{KindBadge(Impact.Kind(l, f))}</td>" +
+                                 $"<td>{HtmlEncode(string.Join(", ", x.By))}</td><td class=\"val\">{Value(f.LoserValue)}</td><td class=\"val\">{Value(f.WinnerValue)}</td></tr>");
+                h.Append("</table></div>");
+            }
+        }
 
         if (a.PrioritiesOn)
         {
@@ -355,6 +384,7 @@ public static class HtmlReport
         Item("assets", "Missing assets", a.AssetsChecked ? a.MissingAssets.Count + a.UnreadableArchives.Count + limits : limits + a.UnreadableArchives.Count is var c and > 0 ? c : null); n.Append("</li>");
         Item("official", "Official changes lost", official.Select(l => l.FormKey).Distinct().Count()); Pairs(official); n.Append("</li>");
         Item("mod-vs-mod", "Mod changes lost", modVsMod.Select(l => l.FormKey).Distinct().Count()); Pairs(modVsMod); n.Append("</li>");
+        if (a.Accepted is { } ac) { Item("accepted", "Lost changes you accept", ac.Changes.Count); n.Append("</li>"); }
         if (a.PrioritiesOn) { Item("benign", "Benign differences", a.Benign.Sum(l => l.Fields.Count)); n.Append("</li>"); }
         Item("itm", "ITM records", a.Itms.Count); n.Append("</li>");
         if (a.Unused.Count > 0) { Item("unused", "Values not used", a.Unused.Count); n.Append("</li>"); }
@@ -368,8 +398,10 @@ public static class HtmlReport
         h.Append($"<div class=\"card{(warn ? " warn" : "")}\"><div class=\"n\">{n}</div><div class=\"l\">{HtmlEncode(label)}</div></div>");
 
     // A collapsible, copyable prompt for an AI coding assistant under a recommendation that has one.
-    static string PromptBlock(Recommendation r) => r.Prompt is null ? "" :
-        $"<details class=\"prompt\"><summary>Prompt for an AI assistant</summary><button class=\"copy\" type=\"button\">Copy</button><pre>{HtmlEncode(r.Prompt)}</pre></details>";
+    static string PromptBlock(Recommendation r) => r.Prompt is null ? "" : CopyBlock("Prompt for an AI assistant", r.Prompt);
+
+    static string CopyBlock(string summary, string text) =>
+        $"<details class=\"prompt\"><summary>{summary}</summary><button class=\"copy\" type=\"button\">Copy</button><pre>{HtmlEncode(text)}</pre></details>";
 
     // Readable part plus a short hash of the exact pair, so pairs such as (A-B.esm, C.esm) and (A.esm, B-C.esm) never
     // share an id (0.5.0 code review). The hash is FNV-1a over the lower-case names: stable from run to run.
@@ -432,7 +464,7 @@ public static class HtmlReport
                              ImpactRow(Impact.ForField(l, f), l));
                 h.Append("</tbody>");
             }
-            h.Append("</table></div></details>");
+            h.Append("</table>").Append(CopyBlock("Lines that accept these lost changes (--accept-file)", string.Join("\n", g.Select(AcceptedConflicts.LineFor)))).Append("</div></details>");
         }
     }
 

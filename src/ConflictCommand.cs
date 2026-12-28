@@ -3,7 +3,7 @@
 // it writes only its report folder. Moved in from the author's older private tool on 2026-11-16 (0.5.0).
 //   sfmodcheck conflict [--plugins <Plugins.txt>] [--data <Data folder>] [--extra-data <folder>] [--out <folder>]
 //                       [--max-memory <GB>] [--no-assets] [--no-priorities] [--ini <file>]... [--language <code>]
-//                       [--quiet] [--verbose] [--log <file>]
+//                       [--accept-file <file>]... [--quiet] [--verbose] [--log <file>]
 // Exit 0 = report written, 2 = could not run, 3 = stopped at --max-memory. Every run ends with one RESULT line.
 using System.Diagnostics;
 using System.Globalization;
@@ -17,12 +17,15 @@ public static class ConflictCommand
         "usage: sf-mod-check conflict [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]] [--data <Data folder>]\n" +
         "                           [--extra-data <folder or archive>] [--out <folder>] [--max-memory <GB>] [--no-assets] [--no-priorities]\n" +
         "                           [--ini <file>]... [--language <code>] [--quiet] [--verbose] [--log <file>]\n" +
-        "                           [--candidate <mod archive or folder>]\n" +
+        "                           [--candidate <mod archive or folder>] [--accept-file <file>]...\n" +
         LoadOrderInput.VortexUsage +
         "  --extra-data  a folder, or a mod archive (.zip, .7z or .rar, unpacked to a temporary folder that is deleted afterwards);\n" +
         "                its files win over the Data folder's, and a plugin in it that Plugins.txt doesn't list is read as the last plugin\n" +
         "  --candidate   a mod archive or folder you haven't installed: it is added the same way, and only what involves it is\n" +
-        "                reported: lost changes, missing masters and files, ITMs and type changes (not with --extra-data)";
+        "                reported: lost changes, missing masters and files, ITMs and type changes (not with --extra-data)\n" +
+        "  --accept-file a text file of lost changes you accept, one per line: <record>:<losing plugin>:<winning plugin>:<field>[,<field>...]\n" +
+        "                (the report has a ready-made line for each), or a .modgroups file of plugins that were checked together. The\n" +
+        "                changes stay in the report, marked as accepted, and don't count";
 
     public static readonly CommandSpec Spec = new("conflict", "Report the changes a load order throws away.")
     {
@@ -38,6 +41,8 @@ public static class ConflictCommand
                 { What = "a folder", Example = "conflict-report", Output = true },
             CommonOptions.MaxMemory,
             new("--no-assets", "Skip the check for missing scripts, models, materials, textures and sounds. The archives are still counted.", Accepts.Switch),
+            new("--accept-file", "A text file of lost changes you accept, one per line as the report prints them, or a .modgroups file of plugins that were checked together. They are still listed, marked as accepted, and don't count.", Accepts.File)
+                { What = "a text file of lost changes you accept (one per line), or a .modgroups file", Example = "accepted.txt", Repeatable = true },
             new("--no-priorities", "Count every differing field as a lost change, without the field priorities that show benign ones apart.", Accepts.Switch),
             CommonOptions.Ini,
             CommonOptions.Language,
@@ -211,6 +216,7 @@ public static class ConflictCommand
         double maxGb = 0;
         bool quiet = false, verbose = false, noAssets = false, noPriorities = false;
         var inis = new List<string>();
+        AcceptedConflicts? accepts = null;
         var language = "en";
         using var input = new LoadOrderInput(archives: ArchiveInput.Use.Everything, command: "conflict");
         var reader = new OptionReader(Spec);
@@ -227,6 +233,7 @@ public static class ConflictCommand
         reader.Switch("--no-assets", () => noAssets = true);
         reader.Switch("--no-priorities", () => noPriorities = true);
         reader.Value("--ini", inis.Add);
+        reader.Value("--accept-file", v => (accepts ??= new()).Read(v) is { } bad ? new(bad) : null);
         reader.Value("--language", lang =>
         {
             if (lang.Length is < 2 or > 6 || !lang.All(char.IsAsciiLetter))   // 6: zhhans (code review 2026-11-18)
@@ -241,7 +248,7 @@ public static class ConflictCommand
         if (!quiet) Console.Error.WriteLine(byline);
         if (verbose) Log.ToStderr();
         // 0.31.1 (next step 8): the log never goes over an --ini file the run reads
-        if (logFile != null && Log.ToFile(logFile, Log.KeepInis(inis)) is { } logError) { Console.Error.WriteLine(logError); cantWhy = Log.FailWhy; return 2; }
+        if (logFile != null && Log.ToFile(logFile, [.. Log.KeepInis(inis), .. (accepts?.Files ?? []).Select(f => (f, "the --accept-file file"))]) is { } logError) { Console.Error.WriteLine(logError); cantWhy = Log.FailWhy; return 2; }
         Log.Write($"sf-mod-check {version} conflict on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}, .NET {Environment.Version}");
         Log.Write($"arguments: {string.Join(" ", a.Select(x => x.Contains(' ') ? $"\"{x}\"" : x))}");
         Log.Write($"working folder: {Environment.CurrentDirectory}");
@@ -281,7 +288,7 @@ public static class ConflictCommand
             if (LoadOrderInput.NoneRead(lo, input.Order().Listed, LoadOrderInput.WhereToLook, out var none, candidate: input.CandidatePlugins)) { cantWhy = none; return 2; }
 
             Analysis analysis;
-            try { analysis = Analyzer.Run(lo.Plugins); }
+            try { analysis = Analyzer.Run(lo.Plugins, classes: new(noPriorities ? null : FieldPriorityTable.Load())); }
             catch (MemoryLimitException e)
             {
                 resultPrinted = true;
@@ -290,9 +297,10 @@ public static class ConflictCommand
                 Log.Write($"stopped at the memory limit: {e.Message}");
                 return 3;
             }
-            // Field priorities (0.10.0): here only, never in Analyzer.Run, so patch and triage are unchanged.
+            // Field priorities (0.10.0): the lost changes are split here, never in Analyzer.Run, so patch and triage are unchanged.
             if (noPriorities) Log.Write("field priorities: off (--no-priorities); every differing field counts as a lost change, as in 0.9.1");
             else ApplyPriorities(analysis);
+            accepts?.Apply(analysis, lo.Plugins);   // after the priorities, so what they call benign needs no line
             // the assets check (0.6.0): every active plugin's archives load; each mod plugin's scripts, models, materials,
             // textures and sounds are looked up in them and in loose files (the --extra-data folder first, then Data)
             // the archive counts per registry are made either way (--no-assets reads only each archive's header)
@@ -330,6 +338,16 @@ public static class ConflictCommand
             if (!quiet && Assets.ArchiveLimitNote(analysis) is { } limitNote) Console.Error.WriteLine($"note: {limitNote}");
             var candidate = input.CandidateName is { } named ? new CandidateFilter(named, input.CandidatePlugins) : null;
             candidate?.Apply(lo, analysis, input.Order().Listed);
+            if (accepts != null)
+            {
+                foreach (var w in accepts.Warnings) { Console.Error.WriteLine($"WARNING: {w}"); Log.Write($"accept file: WARNING: {w}"); }
+                foreach (var line in accepts.UsedGroups.SelectMany(g => new[] { accepts.Hiding(g) is { } h ? $"{h}; the report lists them as accepted" : null, accepts.NotHiding(g) }).OfType<string>())
+                {
+                    if (!quiet) Console.Error.WriteLine($"note: {line}");
+                    Log.Write($"accept file: {line}");
+                }
+                foreach (var c in accepts.Changes) Log.Write($"accept file: accepted by {string.Join(" and ", c.By)}: {AcceptedConflicts.LineFor(c.Change)}");
+            }
             Recommend.Candidate = candidate == null ? null : (candidate.Plugins, Path.GetFullPath(input.Candidate!));
             Analyzer.Where = $"writing the report to {outDir}";
             Recommend.ReportDir = outDir;
@@ -378,7 +396,7 @@ public static class ConflictCommand
                 (candidate.NotLoaded(lo).ToList() is { Count: > 0 } skipped ? $" ({string.Join(", ", skipped.Select(SafeText.OneLine))} not loaded, so not compared)" : "") +
                 (candidate.NotCompared.Count is var nc and > 0 ? $", {nc} other active mod{(nc == 1 ? "" : "s")} not compared with it in full (named in the report)" : "");
             Console.WriteLine($"RESULT: OK, {analysis.Lost.Count} lost-change entries ({official} official, {analysis.Lost.Count - official} mod vs mod), " +
-                              BenignPart(analysis) +
+                              (analysis.Accepted?.ResultPart ?? "") + BenignPart(analysis) +
                               $"{analysis.Itms.Count} ITMs, {lo.ProblemCounts}" +
                               $"{(analysis.TypeChanges.Count is var tcn and > 0 ? $", {tcn} override{(tcn == 1 ? "" : "s")} that change{(tcn == 1 ? "s" : "")} a record's type" : "")}" +
                               (analysis.Unused.Count is var un and > 0 ? $", {un} script property value{(un == 1 ? "" : "s")} of partial quests that count{(un == 1 ? "s" : "")} as not used by the game" : "") +

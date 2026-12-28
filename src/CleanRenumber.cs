@@ -3,14 +3,19 @@
 // start the plugin's) gives a body whose FormIDs must be re-encoded for the plugin's master list before it is copied.
 // Fix 2 renumbers only the values Mutagen reads as links of that record; the raw proof accepts only those changes.
 using System.Buffers.Binary;
+using Mutagen.Bethesda.Plugins;
 
 namespace SfModCheck;
 
 /// <summary>Re-encodes FormIDs stored in one file (a master) for another file's master list (the plugin).</summary>
+/// <param name="newKeys">the new keys of records of the file, which can be in another file's range (edit --compact, --renumber and --change-id)</param>
+/// <param name="ownForm">the form of a record that comes from another file's range to the plugin's own</param>
 /// <param name="copies">copy --as-new: the new number of each record (its file in lower case, its local ID) whose copy a link must name</param>
 internal sealed class IdRecode(IdMap from, IdMap to, Func<string, Style> fileStyle, IReadOnlyDictionary<(string File, uint Local), uint>? copies = null,
-    IReadOnlyDictionary<uint, uint>? newIds = null)
+    IReadOnlyDictionary<FormKey, FormKey>? newKeys = null, Style ownForm = Style.Full)
 {
+    readonly HashSet<uint>? newIds = newKeys?.Select(k => k.Key.ID).ToHashSet();   // most numbers can be passed over by their ID alone
+
     /// <summary>The plugin's style list a file is in (null when the plugin doesn't list it). A file in more than one, which only the plugin itself
     /// can be (CopyProof.Renumbered), keeps the form its number is written in.</summary>
     Style? ListOf(string file, Style written)
@@ -38,8 +43,13 @@ internal sealed class IdRecode(IdMap from, IdMap to, Func<string, Style> fileSty
     {
         if (Names(v) is not var (file, local)) return null;
         if (copies != null && copies.TryGetValue((file.ToLowerInvariant(), local), out var copy)) return copy;
-        if (ListOf(file, from.Decode(v).Written) is not { } written) return null;
-        if (newIds != null && file == from.Self) local = newIds.GetValueOrDefault(local, local);
+        var form = from.Decode(v).Written;
+        if (newIds?.Contains(local) == true && new FormKey(ModKey.FromFileName(file), local) is var old && newKeys!.TryGetValue(old, out var key))
+        {
+            if (key.ModKey != old.ModKey && key.ModKey == ModKey.FromFileName(from.Self)) form = ownForm;   // from a master's range to the plugin's own
+            (file, local) = (key.ModKey.FileName, key.ID);
+        }
+        if (ListOf(file, form) is not { } written) return null;
         var list = to.List(written);
         int idx = -1;
         for (int i = 0; i < list.Count; i++)

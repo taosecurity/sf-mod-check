@@ -124,6 +124,18 @@ public class UnknownComponentTests
         Assert.Equal(before, File.ReadAllBytes(g.Ships));
     }
 
+    // 0.41.0: conflict's classes. ModA adds a component that ModB, which loads later, doesn't have. Both rename the ship the
+    // same way: a ModA that differed only in the component would be unclear as a copy that looks identical, too
+    [Fact]
+    public void Conflict_calls_a_copy_whose_unknown_component_is_lost_unclear()
+    {
+        using var g = new Game();
+        static void Rename(GenericBaseForm ship) => ship.Components.OfType<FullNameComponent>().Single().Name = "Renamed ship";
+        Put(g.Override("ModA.esm", Rename), Other, fields: OneField);
+        g.Override("ModB.esm", Rename);
+        Assert.Equal("unclear: original, unclear, kept", ConflictTests.Classes(ConflictTests.ConflictJson(g.Dir, g.Data, "Starfield.esm", "Ships.esm", "ModA.esm", "ModB.esm"), "GenericBaseForm"));
+    }
+
     // A fault inside the ship is found in the marked one too (0.37.1 left the record out and said OK)
     [Fact]
     public void Check_finds_a_broken_link_inside_a_marked_ship()

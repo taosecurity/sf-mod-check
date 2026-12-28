@@ -12,19 +12,24 @@ public static class Hints
             "The file itself is damaged (or a tool wrote it wrongly). sf-mod-check can't repair a damaged file yet. " +
             "Rebuild it from your Creation Kit project, a backup or your builder.",
         ["header"] =
-            "A missing master: install it (sf-mod-check can't remove a master that isn't installed). A master that is " +
-            "installed and not used: `sf-mod-check edit <plugin> --out <new file> --drop-master <master>` removes it, " +
-            "and `sf-mod-check clean <plugin>` drops every unused one. Master order: `sf-mod-check edit <plugin> " +
+            "A missing master: install it (sf-mod-check can't remove a master that isn't installed). A master that " +
+            "is installed and not used: `sf-mod-check edit <plugin> --out <new file> --drop-master <master>` removes " +
+            "it, and `sf-mod-check clean <plugin>` drops every unused one. Master order: `sf-mod-check edit <plugin> " +
             "--out <new file> --sort-masters`. A next FormID that is too low: `sf-mod-check clean <plugin>` raises " +
-            "it. sf-mod-check can't change the ESM, Light or Medium flags to repair these findings yet (--set-light " +
-            "only turns Light on, for a full plugin): in the Creation Kit, File > Convert Active File to... makes a " +
-            "small, medium or full master. It can't repair the other header faults yet.",
+            "it. `edit --set-light` and `--set-medium` set the Light or Medium flag of a full plugin, and " +
+            "`--clear-medium` takes the Medium flag off a medium plugin. A plugin with both flags counts as light, so " +
+            "`--clear-medium` refuses it. sf-mod-check can't change the ESM flag or take the Light flag off yet: in " +
+            "the Creation Kit, File > Convert Active File to... makes a small, medium or full master. It can't repair " +
+            "the other header faults yet.",
         ["ids"] =
-            "Own FormIDs must fit the plugin type (light 000-FFF, medium 0000-FFFF). sf-mod-check can't fix this yet: " +
-            "it takes no Light or Medium flag off, and edit --compact and --renumber refuse a plugin that has records " +
-            "outside its type's range already. In the Creation Kit, File > Compact Active File Form IDs for... fits a " +
-            "plugin into a small or medium master. It also can't give one record another FormID yet, for a duplicate " +
-            "FormID or for a record whose master index is past the master list, which is read as the plugin's own.",
+            "Own FormIDs must fit the plugin type (light 000-FFF, medium 0000-FFFF). Records written medium-style in " +
+            "a full plugin: `sf-mod-check edit <plugin> --out <new file> --set-medium` sets the flag that goes with " +
+            "them, if it is meant to be a medium plugin. sf-mod-check can't fix an ID outside the range yet: it " +
+            "takes no Light flag off, and edit --compact, --renumber, --change-id and --clear-medium refuse a plugin " +
+            "that has records outside its type's range already. In the Creation Kit, File > Compact Active File Form " +
+            "IDs for... fits a plugin into a small or medium master. It also can't give a record with a duplicate " +
+            "FormID another one yet, or a record whose master index is past the master list, which is read as the " +
+            "plugin's own.",
         ["read"] =
             "Mutagen (the library sf-mod-check reads plugins with) can't read this record or a part of it, so the " +
             "game may not either. sf-mod-check can't repair it yet: make the record again in the Creation Kit, or ask " +
@@ -52,19 +57,22 @@ public static class Hints
             "`sf-mod-check edit <plugin> --out <new file> --remove <record>` takes one deleting override out. In the " +
             "Creation Kit, tick Initially Disabled on a vanilla reference instead of deleting it.",
         ["links"] =
-            "A field points at a record that doesn't exist (often a missing master), is the wrong type or is deleted. " +
-            "A form list entry whose record doesn't exist: `sf-mod-check edit <plugin> --out <new file> --fix-lists` " +
-            "takes it out. An entry in a list that edit can change (keywords, form lists and a few more; see edit " +
-            "--help): `--type <type> --remove-from \"<list>=<record>\"`. A link in a field of its own: `--type <type> " +
-            "--where \"EditorID = <name>\" --set \"<field>=<record>\"` names another record (not in cells, worldspaces, " +
-            "placed objects or dialogue). For a link to a deleted record: `--redirect <old>=<new>` points the links " +
-            "to it at another record of the same type and reports the ones it leaves; it refuses a deleted navmesh or " +
-            "dialogue line. Other broken links can't be repaired by sf-mod-check yet. 'Injected record': " +
-            "the plugin adds a record in a master's FormID range, fine only if you meant it. 'Overrides ..., which is " +
-            "a <type>': the record has a master record's FormID but another type. The game keeps whichever record " +
-            "loads first and silently drops the other (armor and armor addon may replace each other). sf-mod-check " +
-            "can't give it a FormID of its own yet; `sf-mod-check edit <plugin> --out <new file> --remove <record>` " +
-            "takes it out.",
+            "A field points at a record that doesn't exist (often a missing master), is the wrong type or is " +
+            "deleted. A form list entry whose record doesn't exist: `sf-mod-check edit <plugin> --out <new file> " +
+            "--fix-lists` takes it out. An entry in a list that edit can change (keywords, form lists and a few " +
+            "more; see edit --help): `--type <type> --remove-from \"<list>=<record>\"`. A link in a field of its own: " +
+            "`--type <type> --where \"EditorID = <name>\" --set \"<field>=<record>\"` names another record (not in " +
+            "cells, worldspaces, placed objects or dialogue). For a link to a deleted record, or to one that doesn't " +
+            "exist (give its FormKey): `--redirect <old>=<new>` points the links to it at another record of the same " +
+            "type and reports the ones it leaves; it refuses a deleted navmesh or dialogue line, and a missing " +
+            "record when none of the links to it says which type it takes. sf-mod-check can't repair every broken " +
+            "link yet. 'Injected record': the plugin adds a record in a master's FormID range, fine only if you " +
+            "meant it. `--change-id <record>=<new ID>` gives it an ID of the plugin's own. Links to a record that " +
+            "another plugin added that way are broken without that plugin: `--unlink-injected <plugin>` takes out " +
+            "the ones in lists and optional fields. 'Overrides ..., which is a <type>': the record has a master " +
+            "record's FormID but another type. The game keeps whichever record loads first and silently drops the " +
+            "other (armor and armor addon may replace each other). sf-mod-check can't give it a FormID of its own " +
+            "yet; `sf-mod-check edit <plugin> --out <new file> --remove <record>` takes it out.",
         ["navi"] =
             "The navmesh info map (NAVI) points at a navmesh that doesn't exist, isn't a navmesh or is deleted. If " +
             "the plugin deletes a navmesh that a master has, `sf-mod-check clean <plugin> --restore-navmesh` brings " +

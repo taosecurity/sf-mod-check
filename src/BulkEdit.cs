@@ -48,6 +48,8 @@ public sealed class BulkPlan
     public bool Overrides;
     /// <summary>The records to change, when they are chosen already (the second half of --as-overrides).</summary>
     internal IReadOnlyCollection<FormKey>? Only;
+    /// <summary>(--unlink-injected) Fields of this type that hold one optional link and no more: Mutagen's name and the field's type. --remove-from takes such a field out.</summary>
+    internal List<(string Name, string Field)> Single = [];
 }
 
 sealed class BulkEdit
@@ -55,13 +57,10 @@ sealed class BulkEdit
     public const string Set = "--set", AddTo = "--add-to", RemoveFrom = "--remove-from", Type = "--type", Where = "--where", Preview = "--preview", Overrides = "--as-overrides";
     /// <summary>The options that make a bulk edit.</summary>
     internal static readonly string[] Options = [Set, AddTo, RemoveFrom];
-    /// <summary>What they don't go with in one run: every other edit but --set-light.</summary>
-    internal static readonly string[] NotWith = ["--drop-master", MasterList.Add, MasterList.Sort, FormIdChange.Compact, FormIdChange.Renumber, "--set-text", TextImport.Option, EditorIdRename.Option,
-        NameRestore.Option, FormListFix.Option, PersistentFlag.Option, LinkRedirect.Option, RecordRemoval.Option];
     internal static string ExampleOf(string option) => option == Set ? "\"Weight=2.5\"" : "\"Keywords=MyMod_Keyword\"";
 
     /// <summary>The types whose records stand in the group of another record, or have such a group that the place in it depends on.</summary>
-    static readonly HashSet<string> InGroups = [.. Clean.RefSigs, "CELL", "WRLD", "NAVM", "NAVI", "DIAL", "INFO", "SCEN", "DLBR"];
+    internal static readonly HashSet<string> InGroups = [.. Clean.RefSigs, "CELL", "WRLD", "NAVM", "NAVI", "DIAL", "INFO", "SCEN", "DLBR"];
 
     /// <summary>A list of links that can be changed, and how it is stored: the list's field, the field with the count right before it, and whether each
     /// entry has a field of its own. Each was compared with Mutagen in every record of Starfield.esm.</summary>
@@ -79,6 +78,9 @@ sealed class BulkEdit
         new("ActorEffect", "SPLO", null, true, "NPC_ RACE"),
         new("Packages", "PKID", null, true, "NPC_"),
     ];
+
+    /// <summary>Whether an entry of this list can be taken out.</summary>
+    internal static bool Shortens(string type, string list) => Lists.Any(l => l.Name == list && l.Types.Split(' ').Contains(type));
 
     /// <summary>One option as read: the field, its list (null for --set, and for a flag to add or take out), and the record a link names.</summary>
     sealed record Item(BulkChange Change, FindWhere.Filter Field, ListField? List)
@@ -199,7 +201,7 @@ sealed class BulkEdit
                 "`sf-mod-check flags` shows them. edit --persistent changes one of them on a placed reference, and edit --remove takes a record out. sf-mod-check can't change the others yet: use the Creation Kit.");
         if (c.Option != Set && (!FindWhere.IsFlags(type) || field.ThroughList))
         {
-            var known = Lists.Where(l => l.Types.Split(' ').Contains(sig)).ToList();
+            var known = Lists.Where(l => l.Types.Split(' ').Contains(sig)).Concat(plan.Single.Select(s => new ListField(s.Name, s.Field, null, true, sig))).ToList();
             return new(c, field, known.Find(l => l.Name == field.Field) ?? throw new EditRefusedException(
                 isList || field.ThroughList ? $"{name} is a list that {c.Option} can't change." : $"{name} is {FindWhere.Kind(type)} and no list.",
                 (known.Count == 0 ? $"{sig} has no list it can change." : $"In {sig} it can change {string.Join(", ", known.Select(l => l.Name).Order(StringComparer.Ordinal))}.") + (isList || field.ThroughList ? " sf-mod-check can't change this one yet: use the Creation Kit." : $" Use {Set} for a single value.")));
@@ -345,7 +347,7 @@ sealed class BulkEdit
         (FindWhere.Values(item.Field, [(new(0, ids.Self, false, [], null!), rec)]) ?? []).OfType<object>().Where(v => v is not (ITranslatedStringGetter { String: null } or IFormLinkGetter { FormKeyNullable: null } or IAssetLinkGetter { GivenPath: null })).ToList();
 
     List<FormKey> EntriesOf(Item item, IMajorRecordGetter rec) =>
-        ValuesOf(item, rec).OfType<System.Collections.IEnumerable>().SelectMany(l => l.Cast<object>()).OfType<IFormLinkGetter>().Select(l => l.FormKey).ToList();
+        ValuesOf(item, rec).SelectMany(l => l is System.Collections.IEnumerable list ? list.Cast<object>() : [l]).OfType<IFormLinkGetter>().Select(l => l.FormKey).ToList();
 
     // ---- the changes
 
@@ -685,7 +687,9 @@ sealed class BulkEdit
         if (at.Count == 0 && FieldCompare.IsPartial(w.Old))
             throw new EditRefusedException($"{w.Shown} is a partial form that leaves {item.Field.Field} to its master, and a list of its own would take the master's place.", $"Leave it out with {Where}.");
 
-        List<uint> now = [.. numbers.Where((_, i) => !places.Contains(i)), .. added.Select(i => i.Target!.Value.Number)];
+        // a form list without an AddToList still has the field, with 0 in it: so do all 1142 lists of Starfield.esm
+        bool zero = sig == FormListFix.List && list.Field == "ANAM";
+        List<uint> now = zero ? [0] : [.. numbers.Where((_, i) => !places.Contains(i)), .. added.Select(i => i.Target!.Value.Number)];
         w.DueLists[item.Top] = (item, now.Select(KeyOf).ToList());
         foreach (var i in its.Where(i => i.Change.Option == RemoveFrom && keys.Contains(i.Target!.Value.Key)))
             Changes.Add(new(RemoveFrom[2..], w.Key.ToString(), $"{w.Shown}: {item.Field.Field}: {i.TargetShown} taken out, {keys.Count - places.Count} left") { Bulk = (sig, w.EditorId, item.Field.Field, i.Target!.Value.Key.ToString(), null) });
@@ -699,7 +703,8 @@ sealed class BulkEdit
         else if (list.OneEach)
         {
             result.InsertRange(at[^1] + 1, Stored(added.Select(i => i.Target!.Value.Number)));
-            result = list.Field == FormListFix.Entry ? FormListFix.Without(result, places) : result.Where((_, i) => !places.Contains(i - at[0])).ToList();
+            result = sig == FormListFix.List && list.Field == FormListFix.Entry ? FormListFix.Without(result, places)
+                : zero ? result.Select((f, i) => i == at[0] ? (f.Type, new byte[4]) : f).ToList() : result.Where((_, i) => !places.Contains(i - at[0])).ToList();
         }
         else
         {

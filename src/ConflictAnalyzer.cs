@@ -121,6 +121,12 @@ public class Analysis
     public bool PrioritiesOn;
     public List<LostChange> Benign { get; } = new();
     public HashSet<LostField> CriticalFields { get; } = new(ReferenceEqualityComparer.Instance);
+    // Conflict classes (0.41.0, conflict only; ConflictClasses.cs): the records mods override that two or more plugins
+    // hold. Empty without Run's `classes`.
+    public List<ClassedRecord> Records { get; } = new();
+    // conflict --accept-file (0.41.0, AcceptedConflicts.cs): the lost changes taken out of Lost because the user accepts
+    // them, and what the files said. Null without the option.
+    public AcceptedConflicts? Accepted;
 }
 
 /// <summary>A missing script or model, and the plugin whose records use it.</summary>
@@ -204,8 +210,10 @@ public static class Analyzer
     /// Null (conflict, triage, a default patch): exactly the 0.9.1 analysis.</param>
     /// <param name="wantTypes">patch (0.13.0): records whose type to note in Analysis.WantedTypes when a mod overrides
     /// them, so a field --pick can add a record that has no lost change. Changes nothing else.</param>
+    /// <param name="classes">conflict (0.41.0): when given, every compared record gets its class in Analysis.Records.
+    /// Changes nothing else, so patch, triage and clean, which leave it out, are as before.</param>
     public static Analysis Run(List<PluginInfo> plugins, ISet<string>? only = null, ISet<FormKey>? onlyRecords = null,
-        Func<Type, bool>? officialTypes = null, ISet<FormKey>? wantTypes = null)
+        Func<Type, bool>? officialTypes = null, ISet<FormKey>? wantTypes = null, ClassRules? classes = null)
     {
         bool withOfficial = officialTypes is not null && only is null;
         var result = new Analysis();
@@ -533,6 +541,7 @@ public static class Analyzer
                 return (skip, middle);
             }
             Where = $"comparing {TypeShort(type)} records";
+            var classedBefore = result.Records.Count;   // this type's records come after these
         foreach (var (formKey, _) in group)
         {
             whereRecord = null;   // a skipped record must not leave the previous one named (code review)
@@ -629,6 +638,7 @@ public static class Analyzer
             var vals = new object?[n, nf];
             var prov = new bool[n, nf];
             var unsure = new bool[n];   // a field couldn't be read or compared: never call this version an ITM (0.5.0)
+            var unknownLost = new bool[n];   // `classes`: a component Mutagen doesn't know isn't as the last version has it
             void Unreadable(IMajorRecordGetter r, string field)
             {
                 recUnreadable.Add($"{r.Registration.ClassType.Name}.{Misread.NameOf(r.GetType(), field)}");
@@ -803,6 +813,7 @@ public static class Analyzer
                                $"and {winner.FileName}, which loads later, doesn't have it as {loser.FileName} does";
                     result.Errors.Add($"{loser.FileName}: {text}");
                     result.NotCompared.Add(new(loser.FileName, text));
+                    unknownLost[i] = true;
                 }
             }
 
@@ -920,6 +931,16 @@ public static class Analyzer
                     }
                 }
 
+            if (classes is not null)
+            {
+                var name = versions[0].Rec.Registration.ClassType.Name;
+                var injectedHere = recLost.Count > 0 && FieldPriorityTable.IsInjected(recLost[0]);   // it ranks lost changes only
+                var (cls, copies) = ConflictClasses.Rate(ConflictClasses.Compared(versions.Select(v => v.Plugin).ToList(), fields, vals, prov, origin, MastersOf,
+                        (i, f) => intended[i].Contains(f), Enumerable.Range(0, n).Select(i => unsure[i] || unknownLost[i]).ToArray(), quest, meant),
+                    f => classes.Priorities?.Of(name, fields[f].Name, injectedHere) ?? FieldPriority.Normal);
+                result.Records.Add(new(formKey, name, EditorIdOf(versions), cls, versions.Select((v, i) => new ClassedCopy(v.Plugin.FileName, copies[i])).ToList()));
+            }
+
             result.Lost.AddRange(recLost);
             allItms.AddRange(recItms);
             result.Unused.AddRange(recUnused);
@@ -959,6 +980,13 @@ public static class Analyzer
                 // record clears it at the top of the loop
             }
         }
+            // A record of this type that several plugins hold and none of the paths above compared (its reason is in Errors or
+            // TypeChanges) is listed as unclear, never left out silently.
+            var classed = result.Records.Skip(classedBefore).Select(r => r.FormKey).ToHashSet();
+            if (classes is not null)
+                foreach (var (fk, _) in group)
+                    if (!classed.Contains(fk) && found.TryGetValue(fk, out var copies) && copies.Count > 1)
+                        result.Records.Add(ConflictClasses.NotCompared(fk, copies[0].Rec.Registration.ClassType.Name, EditorIdOf(copies), copies.Select(c => c.Plugin.FileName)));
             void Counted(string p, string text)
             {
                 result.Errors.Add($"{p}: {text}");
@@ -993,6 +1021,7 @@ public static class Analyzer
             result.Errors.Add($"{c.Of.Plugin}: {Impact.TypeName(c.Of.Copy.Registration.ClassType.Name)} {SafeText.OneLine(c.Of.Copy.EditorID)} [{c.Of.Copy.FormKey}] may be an ITM, but {c.Why}");
         var changedItms = storedChanges.Select(c => c.Of).ToHashSet();
         result.Itms.AddRange(allItms.Where(i => i.Stored == null || !changedItms.Contains(i.Stored)).Select(i => i.Itm));
+        if (classes is not null) StoredClasses(result.Records, storedChanges);
         Where = "sorting the results";   // the command sets the next step
 
         // Records were worked through one type at a time; put the results back in the order the records were found,
@@ -1001,6 +1030,8 @@ public static class Analyzer
         result.Lost.Clear(); result.Lost.AddRange(lostInOrder);
         var itms = result.Itms.OrderBy(t => order[t.FormKey]).ToList();
         result.Itms.Clear(); result.Itms.AddRange(itms);
+        var classedRecords = result.Records.OrderBy(r => order[r.FormKey]).ToList();
+        result.Records.Clear(); result.Records.AddRange(classedRecords);
         var unused = result.Unused.OrderBy(t => order[t.FormKey]).ToList();
         result.Unused.Clear(); result.Unused.AddRange(unused);
         if (result.Changes.Count > 0)
@@ -1013,6 +1044,26 @@ public static class Analyzer
         result.ReorderCost.Clear();
         foreach (var c in costs) result.ReorderCost[c.Key] = c.Entries;
         return result;
+    }
+
+    /// <summary>The EditorID of the last copy that has one that can be read, or null.</summary>
+    static string? EditorIdOf(List<(PluginInfo Plugin, IMajorRecordGetter Rec)> copies) =>
+        SafeText.OneLine(copies.Select(c => CellCommand.EditorIdOf(c.Rec)).LastOrDefault(e => !string.IsNullOrEmpty(e)));
+
+    /// <summary>The classes of the copies that looked identical and differ in a field Mutagen doesn't read (ItmFields).</summary>
+    static void StoredClasses(List<ClassedRecord> records, IEnumerable<ItmFields.Change> changes)
+    {
+        var places = new Dictionary<(FormKey, string), int>();
+        for (int i = 0; i < records.Count; i++) places.TryAdd((records[i].FormKey, records[i].RecordType), i);
+        foreach (var c in changes)
+        {
+            if (!places.TryGetValue((c.Of.Copy.FormKey, c.Of.Copy.Registration.ClassType.Name), out var at)) continue;
+            var (r, copies) = (records[at], records[at].Copies.ToList());
+            var i = copies.FindIndex(x => x.Plugin.Equals(c.Of.Plugin, StringComparison.OrdinalIgnoreCase));
+            if (i < 0) continue;
+            copies[i] = copies[i] with { Class = ConflictClasses.WithStored(copies[i].Class, i == copies.Count - 1, c.NotCompared) };
+            records[at] = r with { Copies = copies, Class = ConflictClasses.WithStored(r.Class, copies[i].Class) };
+        }
     }
 }
 

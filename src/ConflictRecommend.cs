@@ -61,7 +61,8 @@ public static class Recommend
         var fwd = real.Where(x => !x.f.WinnerChangedToo).ToList();
         var choice = real.Where(x => x.f.WinnerChangedToo).ToList();
         var records = real.Select(x => x.l.FormKey).Distinct().Count();
-        void Add(int p, string text, string? prompt = null) => recs.Add(new(p, winner, loser, text, prompt));
+        // 0.41.0: whatever tells the user to run patch says what it does with accepted changes
+        void Add(int p, string text, string? prompt = null) => recs.Add(new(p, winner, loser, text.Contains("sf-mod-check patch") ? text + AcceptedToo(a) : text, prompt));
 
         // 0.12.0: the game loads the official BlueprintShips files after every plugin, so nothing can load after them.
         // The navmesh info map keeps its own rule (each copy lists only its own navmeshes; never patched), so it gets a
@@ -115,6 +116,11 @@ public static class Recommend
 
     const string PatchCan = "A small local patch can restore";
 
+    /// <summary>0.41.0: patch doesn't read --accept-file, so building one undoes what the user decided. "" when it undoes nothing.</summary>
+    static string AcceptedToo(Analysis a) => a.Accepted?.PatchTakesSome == true
+        ? " sf-mod-check patch doesn't read --accept-file: it also brings back forwardable changes you accepted, and it merges most lists that both plugins changed, accepted ones too. " +
+          "To keep an accepted change out of the patch, put <FormKey>=leave-alone in a file for patch --choices: that leaves out the whole record, while an accept line can name single fields." : "";
+
     static string NotByHand(List<(LostChange l, LostField f)> only) =>
         $"Don't copy {Quests(only)} by hand or with an AI coding assistant: a partial copy of it sets script property values that count as not used by the game, and a plugin's whole script data can undo another plugin's change.";
 
@@ -128,7 +134,7 @@ public static class Recommend
         var pairs = items.Select(x => (x.l.Winner, x.l.Loser)).Distinct().Count();
         if (pairs < 2) return null;
         return new(1, "", "", $"Build one local patch that restores all {items.Count} forwardable fields from the {pairs} conflicts below, instead of a patch per conflict."
-            + (only.Count > 0 ? $" Not counted: {Quests(only)}, for sf-mod-check patch only." : ""),
+            + (only.Count > 0 ? $" Not counted: {Quests(only)}, for sf-mod-check patch only." : "") + AcceptedToo(a),
             PatchPrompt(items, "ConflictPatch.esm", only));
     }
 

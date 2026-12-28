@@ -237,7 +237,7 @@ public class BlueprintOrderTests
         var outDir = Path.Combine(game.Dir, "patch");
         var (pcode, pout, _) = ExeTests.RunSplit("patch", "--data", game.Data, "--plugins", txt, "--out", outDir, "--quiet");
         Assert.True(pcode == 0, pout);
-        Assert.Contains("1 records not built (report: ", ExeTests.ResultLine(pout));   // nothing to do by hand, so exit code 0
+        Assert.Contains("1 record not built (report: ", ExeTests.ResultLine(pout));   // nothing to do by hand, so exit code 0
         var preport = File.ReadAllText(Path.Combine(outDir, "patch-report.md"));
         Assert.Contains("the navmesh info map isn't patched", preport);
         Assert.DoesNotContain("this patch too", preport);
@@ -256,7 +256,7 @@ public class BlueprintOrderTests
         Assert.True(code == 0, stdout);
         var result = ExeTests.ResultLine(stdout);
         Assert.StartsWith("RESULT: OK, nothing to patch", result);
-        Assert.Contains("1 records not built", result);
+        Assert.Contains("1 record not built", result);
         Assert.False(File.Exists(Path.Combine(outDir, "ConflictPatch.esm")));
         var report = File.ReadAllText(Path.Combine(outDir, "patch-report.md"));
         Assert.Contains("## Not built (1): no patch can restore these", report);

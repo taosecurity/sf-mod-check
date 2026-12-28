@@ -6,6 +6,7 @@
 // NOTES.md "0.11.0 diff relay" has the design and the CSE check of the key rule.
 using System.Security.Cryptography;
 using System.Text;
+using Mutagen.Bethesda.Plugins;
 
 namespace SfModCheck;
 
@@ -55,14 +56,24 @@ public sealed class RecordIndex
     public int Walked;
     IdMap ids = null!;
     internal IdMap Ids => ids;
-    /// <summary>(edit --compact and --renumber, 0.37.0) The new IDs of the plugin's own records, by those of the version it is compared with.
-    /// The keys then have the old IDs, so the two versions' records pair up.</summary>
-    public IReadOnlyDictionary<uint, uint>? NewIds { get; private init; }
-    Dictionary<uint, uint>? oldIds;
+    /// <summary>(edit --compact, --renumber and --change-id, 0.37.0) The new keys of records, by those of the version it is compared with. A record can
+    /// go to a master's range and back (0.41.0). The keys here are then the old ones, so the two versions' records pair up.</summary>
+    public IReadOnlyDictionary<FormKey, FormKey>? NewKeys { get; private init; }
+    Dictionary<RecKey, RecKey>? oldKeys;
 
-    /// <summary>The ID the older version has for an own record. An ID that went to another record and has no new owner is no record's.</summary>
-    internal uint OldId(uint local) => NewIds == null ? local : (oldIds ??= NewIds.ToDictionary(p => p.Value, p => p.Key)).TryGetValue(local, out var old) ? old
-        : NewIds.ContainsKey(local) ? local | 0x80000000 : local;
+    /// <summary>The key the older version has for a record. A key that went to another record and has no new owner is no record's.</summary>
+    internal RecKey OldKey(RecKey key)
+    {
+        if (NewKeys == null) return key;
+        if (oldKeys == null)
+        {
+            var self = ModKey.FromFileName(System.IO.Path.GetFileName(Path));
+            RecKey Of(FormKey k) => DiffFields.KeyOf(k, self);
+            oldKeys = NewKeys.Keys.Select(Of).ToDictionary(k => k, k => k with { Local = k.Local | 0x80000000 });
+            foreach (var (old, now) in NewKeys) oldKeys[Of(now)] = Of(old);
+        }
+        return oldKeys.GetValueOrDefault(key, key);
+    }
 
     /// <summary>The key of a FormID as this plugin stores it: the master it names in the master list of its style, or
     /// the plugin itself (""). pastEnd: the index names no master, so the key is the stored FormID under "(no ... master)".</summary>
@@ -71,8 +82,8 @@ public sealed class RecordIndex
         var (file, local, written) = ids.Decode(storedFormId);
         pastEnd = file == null;
         if (file == null) return PastEndKey(written, storedFormId);
-        if (file.Length == 0) return new("", OldId(IdMap.Mask(local, Header.Style)));
-        return new(file.ToLowerInvariant(), IdMap.Mask(local, MasterStyles[file]));
+        if (file.Length == 0) return OldKey(new("", IdMap.Mask(local, Header.Style)));
+        return OldKey(new(file.ToLowerInvariant(), IdMap.Mask(local, MasterStyles[file])));
     }
 
     internal static RecKey PastEndKey(Style written, uint storedFormId) => new($"{PastEndFile}{written.ToString().ToLowerInvariant()} master)", storedFormId);
@@ -85,12 +96,12 @@ public sealed class RecordIndex
 
     /// <summary>Indexes one plugin. masterHeader finds a master's header by name (null = not found). Returns null and
     /// the reason when the file can't be read as a plugin.</summary>
-    public static RecordIndex? Build(string path, Func<string, RawHeader?> masterHeader, out string? error, IReadOnlyDictionary<uint, uint>? newIds = null)
+    public static RecordIndex? Build(string path, Func<string, RawHeader?> masterHeader, out string? error, IReadOnlyDictionary<FormKey, FormKey>? newKeys = null)
     {
         error = null;
         var h = RawHeader.Read(path);
         if (h == null) { error = $"{path} is not a plugin: it doesn't start with a TES4 header. Check that it is a Starfield plugin; if it is, the download is damaged, so download that version again."; return null; }
-        var ix = new RecordIndex { Path = path, Header = h, NewIds = newIds is { Count: > 0 } ? newIds : null };
+        var ix = new RecordIndex { Path = path, Header = h, NewKeys = newKeys is { Count: > 0 } ? newKeys : null };
         foreach (var m in h.Masters)
         {
             if (ix.MasterStyles.ContainsKey(m)) continue;

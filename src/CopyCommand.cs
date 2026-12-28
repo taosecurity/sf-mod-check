@@ -97,7 +97,7 @@ static class CopyCommand
         ],
     };
 
-    sealed class Args
+    internal sealed class Args
     {
         public string? Input, Into, Out, RecordsFrom, Prefix, Log;
         public List<string> Records = [], MastersDirs = [];
@@ -105,7 +105,7 @@ static class CopyCommand
         public bool DataGiven, WithChildren, AsNew, Json, Quiet, Verbose;
     }
 
-    static (Args? Args, string? Error, bool Help) Parse(string[] a)
+    internal static (Args? Args, string? Error, bool Help) Parse(string[] a)
     {
         var o = new Args();
         static ArgProblem? Once(ref string? into, string v, string option)

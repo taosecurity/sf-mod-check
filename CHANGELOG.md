@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.41.0 (2026-12-28)
+
+### What's new
+
+`conflict` says how bad each conflict is, and you can list the conflicts you accept. `patch` keeps your choices in a file and writes what it decided as data.
+
+`check` can write the fixes it can make into a recipe, and `recipe` can list, add, and remove lines. `edit` gives one record a new FormID, sets the medium flag, rebuilds the ONAM list, and repairs more broken links.
+
+A new command, `localize`, moves a plugin's texts into string files or back. The string files that it writes have not yet been tried in the game.
+
+### Example
+
+Turn a check into a recipe of fixes, with a made-up plugin name. Fill in any blank in the plan before you run it.
+
+    sf-mod-check check MyMod.esm --fix-plan MyMod-fixes.txt
+    sf-mod-check recipe MyMod-fixes.txt --out MyMod-build
+
+`sf-mod-check localize` on our own Vanguard Simulator Pass 1.0.0:
+
+    > sf-mod-check localize VanguardSimulatorPass.esm --out step1
+    107 texts in 28 records of VanguardSimulatorPass.esm go into string files for 9 languages: en, de, es, fr, it, ja, pl, ptbr, zhhans. Each language has the same texts until you translate them.
+    RESULT: KEPT (107 texts in string files for 9 languages; 2 proofs passed; 2.0 s)
+
+### Added
+
+- **Conflict classes.** `conflicts.json` and `find --versions --json` give each record and each copy a class, from `same` to `critical-clash`. The reports count the records of each class.
+- **`conflict --accept-file`.** A text file of lost changes, or a `.modgroups` file, takes the conflicts you accept out of the count. They stay in the reports. `patch` doesn't read these files. No real mod's `.modgroups` file has been tried.
+- **`patch --choices`.** Your choices come from a file, and a `leave-alone` line keeps a record out of the patch.
+- **`patch-decisions.json`.** `patch` writes, for each record and field, every plugin's value, the value it took, and why.
+- **`check --fix-plan`.** It writes a new recipe with the fixes for what `check` found, with a blank where you must decide.
+- **More in `recipe`.** A recipe takes `clean`, `check`, and `start` lines. `--list`, `--add`, and `--remove` with `--stamp` change its lines.
+- **`edit --change-id`.** It gives one record a new FormID, also in a master's range.
+- **`edit --set-medium`, `--clear-medium`, and `--rebuild-onam`.** They set and clear the medium flag and write the ONAM list again.
+- **`edit --unlink-injected`.** It takes out links to records that another plugin put into a master's range. No installed plugin was found with such a link, so it was proven only on a test file.
+- **`localize`.** It moves texts into string files, back into the plugin, or writes one language's files from a translation table. The string files that it writes have not yet been tried in the game.
+
+### Changed
+
+- **`edit --redirect` also works from a record that doesn't exist.** This repairs the broken links to it, where a field says which types it takes.
+- **`text --export` reads a localized plugin,** in one `--language`.
+- **`recipe` refuses more bad lines before it runs any.** A line with an option that its command doesn't take, or without one that it needs, or that reads a missing file, stops the run at the start.
+
+### Fixed
+
+- **`patch` could replace or delete a plugin of yours.** A plugin with the patch's name in the `--out` folder that your load order didn't list was replaced by the patch, or deleted when there was nothing to patch, and nothing said so. Now `patch` replaces or removes only an older patch. For any other plugin it stops with exit code 2 and leaves the file as it is.
+- **`patch` said `1 records not built`** when there was nothing to patch. It says `1 record not built` now.
+
 ## 0.40.0 (2026-12-28)
 
 ### What's new

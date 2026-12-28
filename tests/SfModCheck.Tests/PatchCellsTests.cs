@@ -1,6 +1,7 @@
 // sf-mod-check patch 0.13.0: cells and worldspaces are built (the record itself only). Each test builds a tiny game in a
 // sandbox: Base.esm with an interior cell and a worldspace holding a persistent cell and one exterior cell, each cell
 // with a placed object, then mods that change them. No game files are needed.
+using System.Text.Json;
 using BuildKit;
 using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
@@ -210,6 +211,11 @@ public class PatchCellsTests
         var report = File.ReadAllText(Path.Combine(game.Out, "patch-report.md"));
         Assert.Contains("the parent of patched navmeshes", report);
         Assert.DoesNotContain("Not built", report);
+        // 0.41.0: the decisions say that the cell is there only as the parent
+        var d = Decisions(game);
+        var parent = d.GetProperty("records").EnumerateArray().Single(r => r.GetProperty("formKey").GetString() == game.Interior.ToString());
+        Assert.Equal((true, true, null, 0), (parent.GetProperty("inPatch").GetBoolean(), parent.GetProperty("parentOnly").GetBoolean(), parent.GetProperty("leaveAloneLine").GetString(), parent.GetProperty("fields").GetArrayLength()));
+        Assert.Contains(d.GetProperty("notes").EnumerateArray(), x => x.GetString()!.Contains("is in the patch as the parent of"));
         game.ConflictIsClean();
         CheckIsClean(game);
         if (Environment.GetEnvironmentVariable("SFMODCHECK_PATCH_NAVMESH_KEEP") is { Length: > 0 } keep)
@@ -218,6 +224,141 @@ public class PatchCellsTests
                 Directory.CreateDirectory(Path.Combine(keep, to));
                 foreach (var f in Directory.GetFiles(from)) File.Copy(f, Path.Combine(keep, to, Path.GetFileName(f)), true);
             }
+    }
+
+    static JsonElement Decisions(Game game) => JsonDocument.Parse(File.ReadAllText(Path.Combine(game.Out, "patch-decisions.json"))).RootElement;
+
+    /// <summary>Runs patch on Base, ModA and ModB with these choices for the navmesh: in a file, or each as a --pick.</summary>
+    static (int Code, string Stdout, string Stderr, string Log) PatchNavmesh(Game game, bool file, params string[] choices)
+    {
+        var (txt, list, log) = (Path.Combine(game.Dir, "Plugins.txt"), Path.Combine(game.Dir, "choices.txt"), Path.Combine(game.Dir, "patch.log"));
+        File.WriteAllLines(txt, ["*Base.esm", "*ModA.esm", "*ModB.esm"]);
+        var lines = choices.Select(c => game.Navmesh + c).ToArray();
+        File.WriteAllLines(list, lines);
+        var (code, stdout, stderr) = ExeTests.RunSplit(["patch", "--data", game.Data, "--plugins", txt, "--out", game.Out, "--quiet", "--log", log, .. file ? ["--choices", list] : lines.SelectMany(l => new[] { "--pick", l })]);
+        return (code, stdout, stderr, File.ReadAllText(log));
+    }
+
+    // 0.41.0: the navmesh rules name a line of the choices file where they name a --pick
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Two_choices_for_one_navmeshs_mesh_stop_the_run(bool file)
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b, c) => Game.NavIn(m, c, game.Navmesh).NavmeshGeometry = Game.Geometry(game.Interior, 5));
+        game.Mod("ModB.esm", (m, b, c) => Game.NavIn(m, c, game.Navmesh).NavmeshGeometry = Game.Geometry(game.Interior, 6));
+        var run = PatchNavmesh(game, file, ":NavmeshGeometry=ModA.esm", ":NNAM=ModB.esm");
+        Assert.Equal((2, $"RESULT: CANNOT BUILD ({(file ? "two choices" : "two --pick options")} name different plugins for one navmesh's mesh)"), (run.Code, ExeTests.ResultLine(run.Stdout)));
+        Assert.Contains((file ? $"choices.txt line 1 ({game.Navmesh}:NavmeshGeometry=ModA.esm) and choices.txt line 2 ({game.Navmesh}:NNAM=ModB.esm)"
+            : $"--pick {game.Navmesh}:NavmeshGeometry=ModA.esm and --pick {game.Navmesh}:NNAM=ModB.esm") + " name two plugins for the mesh of navmesh B_Navm", run.Stderr);
+        Assert.Contains($"keep only the {(file ? "choice" : "--pick")} that names the plugin whose mesh you want", run.Stderr);
+        Assert.False(File.Exists(Path.Combine(game.Out, "ConflictPatch.esm")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_choice_for_a_mesh_field_takes_the_whole_mesh_and_outranks_one_for_the_whole_navmesh(bool file)
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b, c) => Game.NavIn(m, c, game.Navmesh).NavmeshGeometry = Game.Geometry(game.Interior, 5));
+        game.Mod("ModB.esm", (m, b, c) => Game.NavIn(m, c, game.Navmesh).NavmeshGeometry = Game.Geometry(game.Interior, 6));
+        var run = PatchNavmesh(game, file, "=ModB.esm", ":NNAM=ModA.esm");
+        Assert.True(run.Code == 0, run.Stdout + run.Stderr);
+        Assert.Equal(5f, Assert.Single(Assert.Single(Assert.Single(Assert.Single(Assert.Single(game.OpenPatch().Cells).SubBlocks).Cells).NavigationMeshes).NavmeshGeometry!.Vertices).Point.X);
+        Assert.Contains($"WARNING: {(file ? $"choices.txt line 1 ({game.Navmesh}=ModB.esm)" : $"--pick {game.Navmesh}=ModB.esm")} was not used: {(file ? "choices.txt line 2" : "the --pick")} on NNAM (ModA.esm) decides that navmesh's whole mesh, " +
+                        "and a choice for a field ranks above one for the whole record", run.Stderr);
+        var by = file ? "choices.txt line 2" : "--pick";
+        var report = File.ReadAllText(Path.Combine(game.Out, "patch-report.md"));
+        Assert.Contains($"{by}: ModA.esm's whole mesh is used", report);
+        Assert.Contains($"picked with {by} (part of the navmesh's mesh)", report);
+        Assert.Contains($"{by} takes ModA.esm's whole mesh", run.Log);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_choice_for_a_whole_navmesh_whose_mesh_is_no_choice_field_names_the_line_that_takes_it(bool file)
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b, c) => Game.NavIn(m, c, game.Navmesh).NavmeshGeometry = Game.Geometry(game.Interior, 5));
+        game.Mod("ModB.esm", (m, b, c) => Game.NavIn(m, c, game.Navmesh).EditorID = "B_NavmRenamed");
+        var run = PatchNavmesh(game, file, "=ModB.esm");
+        Assert.True(run.Code == 0, run.Stdout + run.Stderr);
+        Assert.Contains($"so a whole-record {(file ? "choice" : "--pick")} leaves it alone; to take ModB.esm's mesh, use {(file ? "the line" : "--pick")} {game.Navmesh}:NavmeshGeometry=ModB.esm", run.Stderr);
+    }
+
+    // review round 2 of 0.41.0: a choice for a field outside the mesh doesn't hide what the mesh's own rules say of a choice for the whole navmesh.
+    // The reasons are 0.40.0's for the same two --pick options (its words for the first: "and a field --pick ranks above a whole-record --pick")
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_choice_for_another_field_of_a_navmesh_doesnt_hide_who_decides_the_mesh(bool file)
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b, c) => { var n = Game.NavIn(m, c, game.Navmesh); (n.EditorID, n.NavmeshGeometry) = ("B_NavmA", Game.Geometry(game.Interior, 5)); });
+        game.Mod("ModB.esm", (m, b, c) => { var n = Game.NavIn(m, c, game.Navmesh); (n.EditorID, n.NavmeshGeometry) = ("B_NavmB", Game.Geometry(game.Interior, 6)); });
+        var run = PatchNavmesh(game, file, "=ModA.esm", ":EditorID=ModA.esm", ":NNAM=ModB.esm");
+        Assert.True(run.Code == 0, run.Stdout + run.Stderr);
+        Assert.Equal([$"WARNING: {(file ? $"choices.txt line 1 ({game.Navmesh}=ModA.esm)" : $"--pick {game.Navmesh}=ModA.esm")} was not used: {(file ? "choices.txt line 3" : "the --pick")} on NNAM (ModB.esm) decides that navmesh's whole mesh, " +
+                      "and a choice for a field ranks above one for the whole record"], Warnings(run.Stderr));
+
+        // a choice for the whole navmesh that names the mesh's plugin got the mesh it asked for
+        run = PatchNavmesh(game, file, "=ModA.esm", ":EditorID=ModB.esm", ":NNAM=ModA.esm");
+        Assert.Equal((0, ""), (run.Code, string.Join(" ", Warnings(run.Stderr))));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_choice_for_another_field_of_a_navmesh_doesnt_hide_the_line_that_takes_the_mesh(bool file)
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b, c) => Game.NavIn(m, c, game.Navmesh).EditorID = "B_NavmA");
+        game.Mod("ModB.esm", (m, b, c) => { var n = Game.NavIn(m, c, game.Navmesh); (n.EditorID, n.NavmeshGeometry) = ("B_NavmB", Game.Geometry(game.Interior, 6)); });
+        var run = PatchNavmesh(game, file, "=ModB.esm", ":EditorID=ModA.esm");
+        Assert.True(run.Code == 0, run.Stdout + run.Stderr);
+        Assert.Equal([$"WARNING: {(file ? $"choices.txt line 1 ({game.Navmesh}=ModB.esm)" : $"--pick {game.Navmesh}=ModB.esm")} was not used: that navmesh's mesh isn't a field the winner and another plugin both changed, " +
+                      $"so a whole-record {(file ? "choice" : "--pick")} leaves it alone; to take ModB.esm's mesh, use {(file ? "the line" : "--pick")} {game.Navmesh}:NavmeshGeometry=ModB.esm"], Warnings(run.Stderr));
+    }
+
+    static string[] Warnings(string stderr) => stderr.Split('\n', StringSplitOptions.TrimEntries).Where(l => l.StartsWith("WARNING: ")).ToArray();
+
+    // review round 2 of 0.41.0: a refused cell can still be in the patch as the parent of patched objects, and no choice for it was used
+    [Fact]
+    public void No_choice_for_a_refused_record_counts_as_used_when_it_is_in_only_as_a_parent()
+    {
+        var plan = new PatchCommand.Plan();
+        var fk = FormKey.Factory("000801:Base.esm");
+        plan.NotBuilt.Add(new(fk, "Cell", "B_Cell", "it could not be built (X: y)", new()));
+        plan.Records.Add(new(fk, "Cell", "B_Cell", new Cell(fk, StarfieldRelease.Starfield), new(), new(), new(), new()) { Parent = true, Versions = [], MadeFrom = null! });
+        plan.Choices.Add(new(fk, "Cell", "B_Cell", "Name", "ModB.esm", "ModA.esm", true, "--pick: ModA.esm's value is used"));
+        List<PatchCommand.Pick> picks = [new(fk, "Name", "ModA.esm") { Used = true }, new(fk, null, "ModB.esm") { Why = "a choice for a field ranks above" }];
+        PatchCommand.UnusePicksOfLeftOut(plan, picks);
+        Assert.All(picks, pk => Assert.Equal((false, null), (pk.Used, pk.Why)));
+        Assert.Empty(plan.Choices);
+    }
+
+    // a partial copy that holds only a part of the mesh can't give it: no ready-made line, and a line for it is not used
+    [Fact]
+    public void A_navmesh_copy_without_its_whole_mesh_gets_no_ready_made_line()
+    {
+        using var game = new Game();
+        game.Mod("ModA.esm", (m, b, c) =>
+        {
+            var n = Game.NavIn(m, c, game.Navmesh);
+            n.MajorRecordFlagsRaw |= FieldCompare.PartialFormFlag;
+            (n.NavmeshGeometry, n.NNAM, n.EditorID) = (null, Nnam(7), "B_NavmA");
+        });
+        game.Mod("ModB.esm", (m, b, c) => { var n = Game.NavIn(m, c, game.Navmesh); (n.NNAM, n.PreCutMapEntries) = (Nnam(9), n.PreCutMapEntries); });
+        var run = PatchNavmesh(game, true, ":NNAM=ModA.esm");
+        Assert.Contains($"WARNING: choices.txt line 1 ({game.Navmesh}:NNAM=ModA.esm) was not used: ModA.esm's copy of that navmesh is partial and doesn't hold its whole mesh", run.Stderr);
+        var values = PatchChoicesTests.Field(Decisions(game), game.Navmesh.ToString(), "NNAM").GetProperty("values").EnumerateArray().ToList();
+        Assert.Equal([$"{game.Navmesh}:NNAM=Base.esm", null, null], values.Select(v => v.GetProperty("choicesLine").GetString()));
+        Assert.Equal("ModA.esm", values[1].GetProperty("plugin").GetString());
+        Assert.NotNull(values[1].GetProperty("value").GetString());
+        Assert.False(values[1].GetProperty("sameAsPatch").GetBoolean());
     }
 
     [Fact]

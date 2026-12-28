@@ -30,6 +30,9 @@ public sealed record CandidateFilter(string Name, IReadOnlyList<string> Plugins)
         bool Others(LostChange l) => !Mine(l.Winner) && !Mine(l.Loser);
         a.Lost.RemoveAll(Others);
         a.Benign.RemoveAll(Others);
+        a.Accepted?.Changes.RemoveAll(c => Others(c.Change));
+        a.Accepted?.OutsideWins.RemoveAll(x => Others(x.Change));
+        a.Records.RemoveAll(r => !r.Copies.Any(c => Mine(c.Plugin)));
         a.Itms.RemoveAll(i => !Mine(i.Plugin));
         a.TypeChanges.RemoveAll(t => !Mine(t.Plugin) && !Mine(t.First));
         a.Unused.RemoveAll(u => !Mine(u.Plugin));
