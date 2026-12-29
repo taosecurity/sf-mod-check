@@ -181,16 +181,15 @@ public class Mo2Tests
     }
 
     // code review round 3 (0.16.0): the top usage, the unexpected-argument errors and a missing --mo2 value didn't
-    // name --mo2
+    // name --mo2. Since 0.42.0 the usage of a command is on its own help page, not on the first page.
     [Fact]
     public void The_usage_and_argument_errors_name_mo2_for_conflict_and_patch()
     {
-        var (_, stdout, stderr) = ExeTests.RunSplit();
-        var usage = stdout + stderr;
-        Assert.Contains("sf-mod-check conflict [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]]", usage);
-        Assert.Contains("sf-mod-check patch [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]]", usage);
         foreach (var cmd in new[] { "conflict", "patch" })
         {
+            var (helpCode, help, _) = ExeTests.RunSplit(cmd, "--help");
+            Assert.Equal(0, helpCode);
+            Assert.StartsWith($"usage: sf-mod-check {cmd} [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]]", help);
             var (code, _, err) = ExeTests.RunSplit(cmd, "C:\\Modding\\MO2");
             Assert.Equal(2, code);
             Assert.Contains("or with MO2 the instance folder with --mo2", err);
