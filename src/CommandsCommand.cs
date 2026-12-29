@@ -25,6 +25,27 @@ public static class CommandsCommand
         ExitCodes = [new(0, ExitResult.Ok, "The commands were listed."), new(2, ExitResult.Failed, "It could not run.")],
     };
 
+    /// <summary>The tool's commands from the command table, one line each.</summary>
+    static IEnumerable<string> Lines
+    {
+        get
+        {
+            var width = CommandTable.All.Max(c => c.Name.Length);
+            return CommandTable.All.Select(c => $"  {c.Name.PadRight(width)}  {c.Summary}");
+        }
+    }
+
+    /// <summary>The first help page (0.42.0): sf-mod-check --help, and a run with no arguments. The program only prints the two links.</summary>
+    public static string FirstPage =>
+        "sf-mod-check finds problems in Starfield plugins before you play or release them.\n" +
+        "It can also look up records, compare mods, and build fixed copies.\n" +
+        "It never changes the plugin you give it. Fixes go into a new file.\n\n" +
+        "Start here:   sf-mod-check check MyMod.esm\n\n" +
+        "Commands:\n" + string.Join('\n', Lines) + "\n\n" +
+        "Help for one command:  sf-mod-check <command> --help\n" +
+        "Documentation:         https://github.com/taosecurity/sf-mod-check#readme\n" +
+        "Guide with examples:   https://taosecurity.github.io/starfield-pmt-guide/";
+
     public static int Run(string[] a, string version)
     {
         bool json = false;
@@ -39,8 +60,7 @@ public static class CommandsCommand
         }
         if (help) { Console.WriteLine(Usage); return 0; }
         if (json) { Console.WriteLine(Json(CommandTable.All, version)); return 0; }
-        var width = CommandTable.All.Max(c => c.Name.Length);
-        foreach (var c in CommandTable.All) Console.WriteLine($"  {c.Name.PadRight(width)}  {c.Summary}");
+        foreach (var line in Lines) Console.WriteLine(line);
         Console.WriteLine($"RESULT: LISTED {CommandTable.All.Length} commands (sf-mod-check <command> --help says more about one)");
         return 0;
     }

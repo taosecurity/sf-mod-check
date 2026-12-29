@@ -6,7 +6,7 @@ static class EditPairs
 {
     const string DropMaster = "--drop-master", SetText = "--set-text", SetLight = "--set-light";
 
-    /// <summary>Every option that makes an edit, and whether a run has it. The three of a bulk edit count only once the edit is whole: Parse asks for what it lacks first.</summary>
+    /// <summary>Every option that makes an edit, and whether a run has it. Those of a bulk edit count only once the edit is whole: Parse asks for what it lacks first.</summary>
     static readonly (string Option, Func<EditPlan, bool> Given)[] All =
     [
         (DropMaster, p => p.DropMaster != null),

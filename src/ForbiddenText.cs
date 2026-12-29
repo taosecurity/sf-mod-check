@@ -383,7 +383,7 @@ public static class ForbiddenText
         /// <summary>A file that holds text this check can't see, by its first bytes: an archive, a document, or a plugin or
         /// script under another name (a .docx is a zip; New.esm.bak is a plugin).</summary>
         static string? Unopened(ReadOnlySpan<byte> b) =>
-            // four plain letters can also start a text ("TES4Edit was used ..."), so those need a zero byte near them
+            // four plain letters can also start a text ("TES4 is the first word ..."), so those need a zero byte near them
             b.StartsWith("PK\u0003\u0004"u8) ? "a zip or an office document" : b.Length > 3 && b[0] == (byte)'7' && b[1] == (byte)'z' && b[2] == 0xBC && b[3] == 0xAF ? "a 7z archive"
             : b.StartsWith("Rar!"u8) && !IsText(b) ? "a rar archive" : b.Length > 2 && b[0] == 0x1F && b[1] == 0x8B && b[2] == 8 ? "a gzip archive"
             : b.StartsWith("%PDF-"u8) ? "a PDF" : b.StartsWith("BTDX"u8) && !IsText(b) ? "a BA2 archive" : b.StartsWith("TES4"u8) && !IsText(b) ? "a plugin"

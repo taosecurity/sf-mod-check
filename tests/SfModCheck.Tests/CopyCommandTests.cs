@@ -454,4 +454,19 @@ public class CopyCommandTests
         }
         finally { EditProof.CorruptForTest = null; }
     }
+
+    /// <summary>A new line under a topic that is copied as it is: the warning's command puts it into the topic's list.</summary>
+    [Fact]
+    public void A_line_that_its_topic_does_not_list_gets_into_the_list()
+    {
+        using var game = Talk();
+        var (code, stdout, stderr) = Copy(game, "--record", "M_Line", "--as-new", "--prefix", "N_");
+        Assert.Contains("add it to the topic's list of lines (TIFL) with `sf-mod-check edit <new file> --out <another file> --type DIAL --where \"FormKey = <topic>\" --add-row TopicInfoList --set \"TopicInfoList[last]=<line>\"`.", stdout + stderr);
+        var next = Path.Combine(game.Dir, "next", "New.esm");
+        Directory.CreateDirectory(Path.GetDirectoryName(next)!);
+        var made = ExeTests.RunSplit(["edit", New(game), "--data", game.Data, "--out", next, "--quiet", "--type", "DIAL", "--where", "EditorID = M_Topic", "--add-row", "TopicInfoList", "--set", "TopicInfoList[last]=N_M_Line"]);
+        Assert.True(code != 1 && made.Code == 0, stdout + stderr + made.Stdout + made.Stderr);
+        var fields = Record(next, "M_Topic").Subrecords().ToList();
+        Assert.Equal((4, Record(next, "N_M_Line").FormId), (BitConverter.ToInt32(fields.Single(f => f.Sig == "TIFC").Data), BitConverter.ToUInt32(fields.Single(f => f.Sig == "TIFL").Data, 12)));
+    }
 }

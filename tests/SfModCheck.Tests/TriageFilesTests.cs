@@ -135,10 +135,10 @@ public class TriageFilesTests
     [InlineData("Foo_v2.esm", "v2")]
     [InlineData("Foo v1.0.3 - Main.ba2", "v1.0.3")]
     [InlineData("Foo_1_2.zip", "1_2")]
-    [InlineData("RoachFollower1.2.esm", "1.2")]
+    [InlineData("MyFollower1.2.esm", "1.2")]
     [InlineData("Foo - Textures01.ba2", null)]
     [InlineData("SFBGS003 - Main01.ba2", null)]
-    [InlineData("GrafsHabs-Nova1x1.esm", null)]
+    [InlineData("MyHabs-Dome1x1.esm", null)]
     [InlineData("sfta01.esm", null)]
     public void Version_numbers_in_names(string name, string? version) => Assert.Equal(version, TriageFiles.VersionIn(name));
 

@@ -230,7 +230,7 @@ public static class Recommend
         return (true, "", jumped.Count > 1 ? $"{winner} or the {jumped.Count - 1} plugin{S(jumped.Count - 1)} in between" : winner, false);
     }
 
-    // "CooldownUniquePatch.esm" vs "uniquePOInames.esm": a patch whose name shares a word with the mod it lost to.
+    // "ShipNamesPatch.esm" vs "MyShipNames.esm": a patch whose name shares a word with the mod it lost to.
     static bool LooksLikePatchFor(string winner, string loser)
     {
         if (!winner.Contains("patch", StringComparison.OrdinalIgnoreCase)) return false;

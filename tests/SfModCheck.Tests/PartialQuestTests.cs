@@ -287,6 +287,27 @@ public class PartialQuestTests
         Assert.True(stderr.Contains(warning), stdout + stderr);
     }
 
+    /// <summary>A pick of a field that its plugin can't supply says why.</summary>
+    [Fact]
+    public void A_field_pick_that_cant_be_used_says_why()
+    {
+        using var game = new PartialQuestGame();
+        game.Mod("ModA.esm", false, q => { q.Name = "A"; });
+        game.Mod("ModB.esm", false, q => { q.Name = "B"; });
+        game.Mod("ModC.esm", true, q => Count(q, 2));
+        game.Write("Other.esm", PluginStyle.Light, "Base.esm", (m, _) => m.Keywords.AddNew("O_Key"));
+        var (_, stdout, stderr) = game.Run("patch", "--out", Path.Combine(game.Dir, "patch"),
+            "--pick", $"{game.Quest}:Name=ModC.esm", "--pick", $"{game.Quest}:VirtualMachineAdapter=ModC.esm", "--pick", $"{game.Quest}:Summary=Other.esm", "--pick", $"{game.Quest}:Sumary=ModA.esm");
+        foreach (var (pick, why) in new[]
+        {
+            ("Name=ModC.esm", "ModC.esm's copy of that record is partial and doesn't set Name"),
+            ("VirtualMachineAdapter=ModC.esm", $"ModC.esm's copy of that record is partial and changes only script property values there, and {SfModCheck.Conflict.PartialQuest.Fact}"),
+            ("Summary=Other.esm", "Other.esm doesn't hold that record"),
+            ("Sumary=ModA.esm", "Quest records have no field Sumary (the patch report and conflict's report name the fields)"),
+        })
+            Assert.True(stderr.Contains($"WARNING: --pick {game.Quest}:{pick} was not used: {why}"), pick + stdout + stderr);
+    }
+
     /// <summary>0.41.0: patch-decisions.json shows a partial copy's script data as the game uses it. This copy leaves the property Key out, and the game keeps it.</summary>
     [Fact]
     public void The_decisions_show_a_partial_quests_scripts_as_the_game_has_them()

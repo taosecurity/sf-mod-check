@@ -1,6 +1,7 @@
 // 0.5.1: how conflict words a difference (Impact), without a load order. Items 2 (unreadable land flags counted),
 // 4 (byte blobs as one value) and 6 (a reordered list is paired by entry, not index by index) of the 0.5.1 to-do list.
 using Loqui;
+using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Binary.Streams;
 using Mutagen.Bethesda.Plugins.Binary.Translations;
 using Mutagen.Bethesda.Starfield;
@@ -34,6 +35,38 @@ public class ImpactTests
         var texts = Diff(new List<string> { "a", "b", "c", "d" }, new List<string> { "b", "c", "d", "X" });
         // (also: "has an extra an entry" before 0.5.1)
         Assert.Equal(new[] { "items is missing an entry (\"a\") in game", "items has an extra entry (\"X\") in game" }, texts);
+    }
+
+    // The navmesh info map: 145,000 record names were looked up to describe lists that show three entries each way.
+    [Fact]
+    public void Only_the_entries_shown_have_their_record_names_looked_up()
+    {
+        var looked = new List<string>();
+        string Name(IFormLinkGetter l) { looked.Add(l.FormKey.ToString()); return l.FormKey.ToString(); }
+        List<Part> Parts(uint from, int count) => Enumerable.Range(0, count).Select(i => new Part { Reference = new FormLink<IKeywordGetter>(new FormKey("TestFull.esm", from + (uint)i)) }).ToList();
+        var texts = Impact.Differences("Items", Parts(0x800, 40), Parts(0x900, 30), Name, null).Select(d => d.Text).ToList();
+        Assert.Equal(3, texts.Count(t => t.Contains("is missing an entry")));
+        Assert.Equal(3, texts.Count(t => t.Contains("has an extra entry")));
+        Assert.Contains(texts, t => t.Contains("000800:TestFull.esm"));
+        Assert.Equal(new[] { "000800:TestFull.esm", "000801:TestFull.esm", "000802:TestFull.esm", "000900:TestFull.esm", "000901:TestFull.esm", "000902:TestFull.esm" }, looked.Distinct().Order());
+    }
+
+    [Fact]
+    public void An_entry_edited_under_the_same_name_or_number_is_described_as_an_edit()
+    {
+        var byName = Diff(new List<Part> { new() { Name = "door", Count = 1 }, new() { Name = "lamp", Count = 1 } }, new List<Part> { new() { Name = "door", Count = 5 } });
+        Assert.Contains(byName, t => t.Contains("\"door\"") && t.Contains("5 in game instead of 1"));
+        Assert.Contains(byName, t => t.Contains("is missing entry \"lamp\""));
+        var byStage = Diff(new List<Part> { new() { Stage = 415, Count = 1 }, new() { Stage = 420, Count = 1 } }, new List<Part> { new() { Stage = 415, Count = 5 } });
+        Assert.Contains(byStage, t => t.Contains("415") && t.Contains("5 in game instead of 1"));
+    }
+
+    public sealed class Part
+    {
+        public string? Name { get; init; }
+        public int? Stage { get; init; }
+        public IFormLinkGetter<IKeywordGetter>? Reference { get; init; }
+        public int Count { get; init; }
     }
 
     [Fact]

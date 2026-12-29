@@ -151,6 +151,9 @@ public static class LinkFields
         t.GetInterfaces().FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IFormLinkOrIndexGetter<>)) is { } i
             ? (i.GetProperty("Link")!, i.GetMethod("UsesLink")!) : null);
 
+    /// <summary>The name that Each gives a field of a record or part of this type.</summary>
+    internal static string NameOf(Type holder, string member) => $"{OwnerName(holder)}.{member}";
+
     /// <summary>The fields of the record that hold a link of this kind to this target, once for each such link.</summary>
     public static List<string> Of(IMajorRecordGetter rec, Type kind, FormKey target)
     {

@@ -2,7 +2,7 @@
 // (EditCommand.cs). Design: NOTES.md, "## 0.25.0 (SmcDialogue)", "Step 1 design".
 //   sf-mod-check edit <plugin> --out <new.esm> [--drop-master <name>] [--add-master <name>]... [--sort-masters] [--compact light|medium] [--renumber <from>] [--change-id <record>=<new ID>]... [--set-light|--set-medium|--clear-medium]
 //                     [--set-text <record> --text "<text>" [--response N]]... [--import-text <table>] [--rename-editorids <old>=<new>] [--restore-names] [--fix-lists] [--rebuild-onam] [--persistent on|off <reference>]... [--redirect <old>=<new>]... [--unlink-injected <plugin>] [--remove <record>]... [--with-children] [--data <dir>] [--masters-dir <dir>]...
-//                     [--type <type> [--where "<filter>"]... [--set "<field>=<value>"]... [--add-to "<list>=<record>"]... [--remove-from "<list>=<record>"]... [--as-overrides] [--preview]]
+//                     [--type <type> [--where "<filter>"]... [--set "<field>=<value>"]... [--set-raw "<subrecord>=<hex>"]... [--clear "<field>"]... [--add-row "<list>"|"<list>=<row>"]... [--remove-row "<list>[<row>]"]... [--move-row "<list>[<row>]=<place>"]... [--copy-field "<field>=<record>"]... [--add-to "<list>=<record>"]... [--remove-from "<list>=<record>"]... [--as-overrides] [--preview]]
 //                     [--json] [--quiet] [--verbose|--log <file>]
 // Exit 0 = kept, 1 = a proof failed (the new file deleted), 2 = refused or couldn't run.
 using System.Globalization;
@@ -35,8 +35,10 @@ public static class EditCommand
         "                         [--set-text <INFO or MESG> --text \"<new text>\" [--response <n>]]... [--import-text <table>]\n" +
         "                         [--rename-editorids <old>=<new>] [--restore-names] [--fix-lists] [--persistent on|off <reference>]...\n" +
         "                         [--redirect <old>=<new>]... [--unlink-injected <plugin>] [--remove <record>]... [--with-children]\n" +
-        "                         [--type <type> [--where \"<filter>\"]... [--set \"<field>=<value>\"]... [--add-to \"<list>=<record>\"]...\n" +
-        "                          [--remove-from \"<list>=<record>\"]... [--as-overrides] [--preview]]\n" +
+        "                         [--type <type> [--where \"<filter>\"]... [--set \"<field>=<value>\"]... [--set-raw \"<subrecord>=<hex>\"]...\n" +
+        "                          [--clear \"<field>\"]... [--add-row \"<list>\" | --add-row \"<list>=<row>\"]... [--remove-row \"<list>[<row>]\"]...\n" +
+        "                          [--move-row \"<list>[<row>]=<place>\"]... [--copy-field \"<field>=<record>\"]...\n" +
+        "                          [--add-to \"<list>=<record>\"]... [--remove-from \"<list>=<record>\"]... [--as-overrides] [--preview]]\n" +
         "                         [--data <Data folder>] [--masters-dir <folder>]... [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "  Makes a few safe changes to a finished plugin and writes them to a NEW file. The plugin itself is never changed.\n" +
         "  The new file is kept only when three proofs pass on it: diff (only the intended changes), gap (no new loss) and\n" +
@@ -134,17 +136,35 @@ public static class EditCommand
         "                 numbers, texts, links to one record, named values (\"SoundLevel=Loud\"), \"true\" or \"false\", file paths\n" +
         "                 (\"Model.File=MyMod\\Cup.nif\", stored as given; the file isn't looked for) and a whole set of flags (\"Flags=0x30\").\n" +
         "                 A named value or a flag can be given as its number. Its name is taken only when it is proven for Starfield;\n" +
-        "                 the refusal of another name gives the number. What is in a list is refused, and so are the record's header\n" +
-        "                 flags (MajorRecordFlagsRaw) and a field that a chosen record doesn't store. A localized plugin's translated\n" +
-        "                 texts can be set only with --as-overrides.\n" +
+        "                 the refusal of another name gives the number. A place takes its numbers with commas (\"Position=1.5, 2, 3\"), a\n" +
+        "                 color red, green and blue (\"Color=255, 128, 0\"), a percentage \"25%\" or \"0.25\", and raw bytes hex (\"01 08\").\n" +
+        "                 In a list, say which row is meant, as find --full counts them: \"Aliases[2].Name=New\", the last one with\n" +
+        "                 \"Aliases[last].Name=New\", or the only one with a value, \"Aliases[Name=Old].Name=New\". A record that doesn't\n" +
+        "                 have the field yet gets it. A localized plugin's translated texts can be set only with --as-overrides.\n" +
+        "                 \"EditorID=MyMod_NewName\" gives one record a new name.\n" +
+        "                 The parts of a condition are Function, First, Second, Third, Value, Operator, RunOn, Reference and Or:\n" +
+        "                 \"Conditions[0].Value=1\", \"Conditions[0].First=alias 3\". Another function takes other parameters, so set them\n" +
+        "                 after it: --set \"Conditions[0].Function=GetIsID\" --set \"Conditions[0].First=MyMod_Cup\"\n" +
+        "                 Packed data (REFL, ReflectionDiff, a component's PCCC or PTCL) goes on by the names that find --full prints:\n" +
+        "                 \"REFL.Entries[0].OverrideMaterialPath=Items\\MyMod\\Blue.mat\". --clear and the options for rows do too.\n" +
+        "                 The packed data that sf-mod-check writes has not yet been tried in the game: look at the changed object in\n" +
+        "                 the game before you share the mod.\n" +
+        "  --set-raw      give one stored subrecord new bytes, in hex: \"MDOB=01 08 00 00\". DNAM[1] is the second DNAM of the record. A\n" +
+        "                 WARNING says that sf-mod-check can't tell what the bytes mean.\n" +
+        "  --clear        take a field out of every chosen record: \"SharedDialog\". A link that must stay is set to none.\n" +
+        "  --add-row      add an empty row to the end of a list, or a copy of a row: \"ConstructableComponents=[0]\"\n" +
+        "  --remove-row   take one row out of a list: \"Entries[3]\"\n" +
+        "  --move-row     move a row of a list to another place, counted from 0, or to last: \"Conditions[3]=0\"\n" +
+        "  --copy-field   give the chosen records a field as another record has it: \"VirtualMachineAdapter=MyMod_Door01\"\n" +
         "  --add-to       add a record to the end of a list in every chosen record: \"Keywords=MyMod_Keyword\". The lists are Keywords,\n" +
         "                 AttachParentSlots, ForcedLocations, AdditionalRaces (ARMA), Items (FLST and OTFT), and an NPC's HeadParts,\n" +
         "                 ActorEffect and Packages; a race has ActorEffect too. A record that has the entry already isn't changed.\n" +
         "                 It also sets one flag and leaves the others as they are: \"Flags=Essential\", or its number, \"Flags=0x2\".\n" +
+        "                 A flag in the record's header: \"MajorRecordFlagsRaw=Initially Disabled\", or its number.\n" +
         "  --remove-from  take a record out of such a list. In a form list, the entry's conditions go with it. Or take out\n" +
         "                 one flag: \"Flags=Essential\".\n" +
-        "  --type         the type of the records these three change, for example MISC. Only records that the plugin itself holds are\n" +
-        "                 changed, new ones and overrides. Cells, worldspaces, placed objects and dialogue can't be chosen.\n" +
+        "  --type         the type of the records these options change, for example MISC. Only records that the plugin itself holds are\n" +
+        "                 changed, new ones and overrides. Navmeshes can't be chosen.\n" +
         "  --where        change only the records that match this filter, for example \"Weight = 0\". It works as in `find`.\n" +
         "                 \"FormKey = 000800:MyMod.esm\" and \"EditorID = MyMod_Cup\" choose one record.\n" +
         "                 Repeat it to narrow the records down.\n" +
@@ -152,8 +172,9 @@ public static class EditCommand
         "                 does. The new plugin gets the masters it needs. From a localized plugin, such as Starfield.esm, it holds the\n" +
         "                 records' English texts itself. A record with a text that isn't in the English string tables is refused.\n" +
         "  --preview      list every record that would change, with its old and new value, and write nothing; --out isn't needed then.\n" +
-        "                 These options go in one run only with --set-light or --set-medium. Repeat --set, --add-to and --remove-from for\n" +
-        "                 more changes.\n" +
+        "                 These options go in one run only with --set-light or --set-medium. Repeat an option for more changes;\n" +
+        "                 they are made in the order of the command line. All --add-to and --remove-from options for one list\n" +
+        "                 are made together, where the first of them stands.\n" +
         "  --data         the game's Data folder, for the masters (default: Steam's usual folder)\n" +
         "  --masters-dir  look for masters here first (default: the plugin's own folder), then in the Data folder\n" +
         "  --json         print one JSON object: the edits, each proof's result, the warnings and whether the new file was kept\n" +
@@ -170,7 +191,7 @@ public static class EditCommand
     public static readonly CommandSpec Spec = new("edit", "Make a few safe changes to a finished plugin, in a new file.")
     {
         Help = "Removes an unused master, adds or sorts masters, gives the plugin's own records new FormIDs, gives one record a new FormID, also in a master's range, sets the light flag, sets or clears the medium flag, replaces the text of dialogue lines and messages, puts in a translation, renames the plugin's own records, gives overrides their master's names again, takes broken entries out of form lists, writes the header's ONAM list again, makes placed references persistent or temporary, redirects links from one record to another, takes out links to records that another plugin put into a master's range, changes a field or a list in many records at once, or removes records. " +
-               "Give at least one of --drop-master, --add-master, --sort-masters, --compact, --renumber, --change-id, --set-light, --set-medium, --clear-medium, --set-text, --import-text, --rename-editorids, --restore-names, --fix-lists, --rebuild-onam, --persistent, --redirect, --unlink-injected, --set, --add-to, --remove-from and --remove. The new file is kept only when three proofs pass on it, and the plugin itself is never changed.",
+               "Give at least one of --drop-master, --add-master, --sort-masters, --compact, --renumber, --change-id, --set-light, --set-medium, --clear-medium, --set-text, --import-text, --rename-editorids, --restore-names, --fix-lists, --rebuild-onam, --persistent, --redirect, --unlink-injected, --set, --set-raw, --clear, --add-row, --remove-row, --move-row, --copy-field, --add-to, --remove-from and --remove. The new file is kept only when three proofs pass on it, and the plugin itself is never changed.",
         Arguments = [new("plugin", "The plugin to read. It is never changed.", Accepts.Plugin) { Required = true }],
         Options =
         [
@@ -250,20 +271,32 @@ public static class EditCommand
                 { What = "a record to remove (EditorID, FormKey or console FormID)", Example = "MyMod_OldSword", Repeatable = true, Excludes = EditPairs.Excludes(RecordRemoval.Option) },
             new(RecordRemoval.WithChildren, "Also remove everything that belongs to a removed cell, worldspace, quest or topic: its placed objects and navmeshes, its cells, its topics, lines, scenes and branches.", Accepts.Switch)
                 { Needs = [RecordRemoval.Option] },
-            new(BulkEdit.Set, "Give this field this value in every chosen record: a number, a text, a link to a record, a named value, true or false, a file's path or a whole set of flags. Fields have the names that --where uses. " +
-                "It is refused when a chosen record doesn't store the field, or when it can't be shown where. --type and --where choose the records.", Accepts.Text)
+            new(BulkEdit.Set, "Give this field this value in every chosen record: a number, a text, a link to a record, a named value, true or false, a file's path or a whole set of flags. Fields have the names that --where uses, and a row of a list is Aliases[2], Aliases[last] or Aliases[Name=MyAlias]. " +
+                "A record that doesn't have the field yet gets it. It is refused when it can't be shown where the record stores the field. --type and --where choose the records.", Accepts.Text)
                 { What = "<field>=<value>", Example = "\"Weight=2.5\"", ValueName = "field=value", Repeatable = true, Needs = [BulkEdit.Type], Excludes = EditPairs.Excludes(BulkEdit.Set) },
+            new(BulkEdit.SetRaw, "Give one stored subrecord of every chosen record these bytes, in hex, whole. DNAM[1] is the second DNAM. A WARNING says that sf-mod-check can't tell what the bytes mean.", Accepts.Text)
+                { What = "<subrecord>=<hex>", Example = BulkEdit.ExampleOf(BulkEdit.SetRaw), ValueName = "subrecord=hex", Repeatable = true, Needs = [BulkEdit.Type], Excludes = EditPairs.Excludes(BulkEdit.SetRaw) },
+            new(ListRows.Clear, "Take this field out of every chosen record. A link that must stay is set to none.", Accepts.Text)
+                { What = "<field>", Example = BulkEdit.ExampleOf(ListRows.Clear), ValueName = "field", Repeatable = true, Needs = [BulkEdit.Type], Excludes = EditPairs.Excludes(ListRows.Clear) },
+            new(ListRows.Add, "Add an empty row to the end of this list in every chosen record, or a copy of a row, such as [0] or [last].", Accepts.Text)
+                { What = "<list> or <list>=<row>", Example = BulkEdit.ExampleOf(ListRows.Add), ValueName = "list", Repeatable = true, Needs = [BulkEdit.Type], Excludes = EditPairs.Excludes(ListRows.Add) },
+            new(ListRows.Remove, "Take this row out of a list in every chosen record. Rows count from 0, as find --full shows them.", Accepts.Text)
+                { What = "<list>[<row>]", Example = BulkEdit.ExampleOf(ListRows.Remove), ValueName = "list[row]", Repeatable = true, Needs = [BulkEdit.Type], Excludes = EditPairs.Excludes(ListRows.Remove) },
+            new(ListRows.Move, "Move this row of a list to another place, counted from 0, in every chosen record.", Accepts.Text)
+                { What = "<list>[<row>]=<place>", Example = BulkEdit.ExampleOf(ListRows.Move), ValueName = "list[row]=place", Repeatable = true, Needs = [BulkEdit.Type], Excludes = EditPairs.Excludes(ListRows.Move) },
+            new(CopyField.Option, "Give every chosen record this field as another record has it.", Accepts.Text)
+                { What = "<field>=<record>", Example = BulkEdit.ExampleOf(CopyField.Option), ValueName = "field=record", Repeatable = true, Needs = [BulkEdit.Type], Excludes = EditPairs.Excludes(CopyField.Option) },
             new(BulkEdit.AddTo, "Add this record to the end of a list in every chosen record, such as Keywords, a form list's Items or an armor addon's AdditionalRaces. Or set one flag of a set, by its name or number. A record that has the entry or the flag already stays as it is.", Accepts.Text)
                 { What = "<list>=<record> or <field>=<flag>", Example = "\"Keywords=MyMod_Keyword\"", ValueName = "list=record", Repeatable = true, Needs = [BulkEdit.Type], Excludes = EditPairs.Excludes(BulkEdit.AddTo) },
             new(BulkEdit.RemoveFrom, "Take this record out of a list in every chosen record. A form list's conditions for the entry go with it. Or take out one flag of a set. A record that doesn't have the entry or the flag stays as it is.", Accepts.Text)
                 { What = "<list>=<record> or <field>=<flag>", Example = "\"Keywords=MyMod_Keyword\"", ValueName = "list=record", Repeatable = true, Needs = [BulkEdit.Type], Excludes = EditPairs.Excludes(BulkEdit.RemoveFrom) },
-            new(BulkEdit.Type, "The type of the records that --set, --add-to and --remove-from change. Only the ones the plugin itself holds are changed, new records and overrides.", Accepts.RecordType)
+            new(BulkEdit.Type, "The type of the records that --set, --add-to, --remove-from and the options for rows and fields change. Only the ones the plugin itself holds are changed, new records and overrides.", Accepts.RecordType)
                 { What = "a four-letter record type", Example = "MISC" },
             new(BulkEdit.Where, "Change only the records that match this filter, as find --where does. Give it again for more filters; a record must match them all.", Accepts.Text)
                 { What = "a filter such as \"Weight = 0\"", Example = "\"Weight = 0\"", ValueName = "filter", Repeatable = true, Needs = [BulkEdit.Type] },
             new(BulkEdit.Overrides, "Write only the records that change, as overrides in a new plugin that has this one as a master. From a localized plugin, such as Starfield.esm, the new one holds the records' English texts itself.", Accepts.Switch)
                 { Needs = [BulkEdit.Type] },
-            new(BulkEdit.Preview, "List each record that --set, --add-to and --remove-from would change, with its old and new value, and write nothing.", Accepts.Switch)
+            new(BulkEdit.Preview, "List each record that would change, with its old and new value, and write nothing.", Accepts.Switch)
                 { Needs = [BulkEdit.Type] },
             CommonOptions.Data with { Help = "The game's Data folder, for the masters. Without it, Steam's usual folder is used, or the plugin's own folder when Steam's has no Starfield.esm." },
             CommonOptions.MastersDir with { Help = "A folder to look for masters in before the Data folder. Without it, the plugin's own folder is searched first." },
@@ -444,7 +477,7 @@ public static class EditCommand
             if (bulk.Changes.Count == 0)
             {
                 var alone = bulk.Type != null ? BulkEdit.Type : bulk.Where.Count > 0 ? BulkEdit.Where : bulk.Overrides ? BulkEdit.Overrides : BulkEdit.Preview;
-                error = $"{alone} goes with {BulkEdit.Set}, {BulkEdit.AddTo} or {BulkEdit.RemoveFrom}: say what to change, for example: {example}";
+                error = $"{alone} goes with {BulkEdit.Set}, {BulkEdit.AddTo} or {BulkEdit.RemoveFrom}, or another option that changes a field or a row: say what to change, for example: {example}";
                 return null;
             }
             if (bulk.Type == null) { error = $"{bulk.Changes[0].Option} needs {BulkEdit.Type}, the type of the records to change, for example: {example}"; return null; }
@@ -661,6 +694,8 @@ public static class EditCommand
         if (o.Preview)
         {
             if (o.Edit.StoredWarning is { } how) sb.AppendLine($"WARNING: {how}");
+            if (o.Edit.Bulk?.RawWarning is { } bytes) sb.AppendLine($"WARNING: {bytes}");
+            foreach (var n in o.Edit.Bulk?.Notes ?? []) sb.AppendLine($"NOTE: {n}");
             sb.Append($"RESULT: PREVIEW ({changed} record{(changed == 1 ? "" : "s")} would change; nothing was written; {seconds:F1} s)");
             return sb.ToString();
         }
@@ -680,12 +715,15 @@ public static class EditCommand
         var needs = o.Edit.Persistent?.Left ?? [];
         LongList.Write(sb, "edit", needs, l => $"WARNING: {l}", l => l.Sig, (type, some) => $"WARNING: {some.Count} {type} link to a reference that is temporary now, for each: {NeedsPersistent.Why}", l => $"{l.Name} ({l.Field})");
         if (o.Edit.StoredWarning is { } stored) sb.AppendLine($"WARNING: {stored}");
+        if (o.Edit.Bulk?.RawWarning is { } raw) sb.AppendLine($"WARNING: {raw}");
+        if (o.Kept && o.Edit.Bulk?.Packed == true) sb.AppendLine($"NOTE: {ReflectionEdit.NotTried}");
+        foreach (var n in o.Edit.Bulk?.Notes ?? []) sb.AppendLine($"NOTE: {n}");
         var placed = o.Edit.Changes.Count(c => c.Placed != null);
         static string Warned(int n, string about) => n == 0 ? "" : $"{n} warning{(n == 1 ? "" : "s")} about {about}; ";
         var warned = (moved.Count == 0 ? "" : $"{moved.Count} record{(moved.Count == 1 ? "" : "s")} renumbered; ") + Warned(o.Edit.IdWarnings.Count, "the old IDs") + Warned(o.Edit.TypeWarning == null ? 0 : 1, "the new type") + (renamed.Count == 0 ? "" : $"{renamed.Count} record{(renamed.Count == 1 ? "" : "s")} renamed; ")
             + (o.Edit.Redirect?.Count is var (links, by) ? $"{links} link{(links == 1 ? "" : "s")} in {by} record{(by == 1 ? "" : "s")} redirected; " : "") + Warned(left.Count, "links that stay")
             + (named.Count == 0 ? "" : $"{named.Count} name{(named.Count == 1 ? "" : "s")} restored; ") + Warned(leftNames.Count, "names that stay")
-            + (translated.Count == 0 ? "" : $"{translated.Count} text{(translated.Count == 1 ? "" : "s")} imported; ") + Warned(o.Edit.StoredWarning == null ? 0 : 1, "how the texts are stored")
+            + (translated.Count == 0 ? "" : $"{translated.Count} text{(translated.Count == 1 ? "" : "s")} imported; ") + Warned(o.Edit.StoredWarning == null ? 0 : 1, "how the texts are stored") + Warned(o.Edit.Bulk?.RawWarning == null ? 0 : 1, "new bytes")
             + (o.Edit.Lists?.Count is var (entries, lists) ? $"{entries} entr{(entries == 1 ? "y" : "ies")} dropped from {lists} list{(lists == 1 ? "" : "s")}; " : "")
             + (placed == 0 ? "" : $"{placed} reference{(placed == 1 ? "" : "s")} changed; ") + Warned(needs.Count, "references that are temporary now")
             + (changed == 0 ? "" : $"{changed} record{(changed == 1 ? "" : "s")} changed; ")
@@ -732,6 +770,7 @@ public static class EditCommand
                 if (c.Dropped is { } d) (edit["type"], edit["editorId"], edit["entry"], edit["oldTarget"]) = ("FLST", d.EditorId, d.Entry, d.Target);
                 if (c.Placed is { } p) (edit["type"], edit["editorId"], edit["persistent"], edit["oldCell"], edit["newCell"]) = (p.Type, p.EditorId, p.Persistent, p.OldCell, p.NewCell);
                 if (c.Bulk is { } b) (edit["type"], edit["editorId"], edit["field"], edit["oldValue"], edit["newValue"]) = (b.Type, b.EditorId, b.Field, b.Old, b.New);
+                if (c.FromParent is { } its) edit["oldValueFromParent"] = its;
                 if (c.Moved is { } m) (edit["type"], edit["editorId"], edit["newRecord"]) = (m.Type, m.EditorId, m.NewRecord);
                 return (JsonNode)edit;
             }).ToArray()),
@@ -740,7 +779,12 @@ public static class EditCommand
             ["kept"] = o.Kept,
             ["result"] = o.Preview ? "preview" : o.Kept ? "kept" : "not kept",
         };
-        if (o.Edit.Bulk is { } bulk) root["alreadySo"] = bulk.Count.Same;
+        if (o.Edit.Bulk is { } bulk)
+        {
+            root["alreadySo"] = bulk.Count.Same;
+            string[] notes = [.. bulk.Notes, .. o.Kept && bulk.Packed ? [ReflectionEdit.NotTried] : Array.Empty<string>()];
+            root["notes"] = new JsonArray(notes.Select(n => (JsonNode?)JsonValue.Create(n)).ToArray());
+        }
         if (o.Overrides is var (records, masters, texts)) root["overrides"] = new JsonObject { ["records"] = records, ["masters"] = new JsonArray(masters.Select(m => (JsonNode?)JsonValue.Create(m)).ToArray()), ["texts"] = texts is { } n ? OwnTexts.Json(n) : null };
         if (!o.Kept && !o.Preview) root["error"] = FailedText(o.Failed);
         return root.ToJsonString(Indented);

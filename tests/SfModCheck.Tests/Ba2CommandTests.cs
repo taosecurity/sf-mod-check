@@ -378,7 +378,6 @@ public class Ba2CommandTests
         Assert.Contains("ba2 extract <archive> <pattern> --out <folder>", h.Stdout);
         Assert.Equal(2, b.Ba2("unpack", b.Archive).Code);
         Assert.Equal(2, b.Ba2("list", b.Archive, "--out", b.Out).Code);   // --out is for extract
-        Assert.Contains("ba2 list", ExeTests.RunSplit(["--help"]).Stdout + ExeTests.RunSplit(["--help"]).Stderr);
     }
 
     [Fact]

@@ -177,12 +177,31 @@ public class EditKindsTests
         Assert.Equal(Stored("M_Full"), Stored("M_Bare"));
     }
 
-    /// <summary>A true that is only the presence of a field has no byte to change.</summary>
+    /// <summary>A true that is only the presence of a field has no byte to change: the field comes and goes.</summary>
     [Fact]
-    public void A_true_that_is_no_value_of_its_own_is_refused()
+    public void A_true_that_is_only_the_presence_of_a_field_comes_and_goes()
     {
-        using var game = Mod(b => b.Mod.Activators.AddNew("M_Act"));
-        No(game, "ACTI M_Act [000801:Mod.esm] doesn't seem to store its InvertFacing (false) as a value of its own", "sf-mod-check can't change it there yet: use the Creation Kit.", "--type", "ACTI", "--set", "InvertFacing=true");
+        using var game = Mod(b => (b.Mod.Activators.AddNew("M_Act").InvertFacing, b.Mod.Activators.AddNew("M_Other").InvertFacing) = (false, true));
+        EditListFixTests.Ok(game, "--type", "ACTI", "--where", "EditorID = M_Act", "--set", "InvertFacing=true");
+        List<string> Stored(string path, string name) => Record(path, name).Subrecords().Where(s => s.Sig != "EDID").Select(s => s.Sig + Convert.ToHexString(s.Data)).ToList();
+        Assert.Equal(Stored(Input(game), "M_Other"), Stored(New(game), "M_Act"));
+        File.Delete(New(game));
+        EditListFixTests.Ok(game, "--type", "ACTI", "--where", "EditorID = M_Other", "--set", "InvertFacing=false");
+        Assert.Equal(Stored(Input(game), "M_Act"), Stored(New(game), "M_Other"));
+    }
+
+    /// <summary>The gap proof warns when an override lacks a field that its master has, and here that is what was asked for.</summary>
+    [Fact]
+    public void A_presence_goes_from_an_override()
+    {
+        using var game = new Game();
+        game.Mod("Master.esm", PluginStyle.Full, b => b.Mod.Activators.AddNew("M_Act").InvertFacing = true);
+        var input = Path.Combine(game.Data, "Master.esm");
+        var (code, o, e) = ExeTests.RunSplit(["edit", input, "--data", game.Data, "--as-overrides", "--out", New(game), "--type", "ACTI", "--set", "InvertFacing=false"]);
+        Assert.True(code == 0, o + e);
+        Assert.Contains("InvertFacing: true -> false", o);
+        Assert.Contains(Record(input, "M_Act").Subrecords(), s => s.Sig == "INAM");
+        Assert.DoesNotContain(Record(New(game), "M_Act").Subrecords(), s => s.Sig == "INAM");
     }
 
     // ---- a file's path
@@ -203,6 +222,49 @@ public class EditKindsTests
         Assert.Equal(path + "\0", System.Text.Encoding.Latin1.GetString(Record(New(game), "M_Cup").Subrecords().Single(s => s.Sig == "MODL").Data));
         Assert.Contains($"Model.File: \"Old\\Cup.nif\" -> \"{path}\"", stdout);
         Assert.Equal(Record(Input(game), "M_Bare").Bytes, Record(New(game), "M_Bare").Bytes);
+    }
+
+    /// <summary>A path with letters that Windows-1252 doesn't have is no text that a player reads, and its warning says what isn't known about a file.</summary>
+    [Fact]
+    public void A_path_that_isnt_in_windows_1252_has_a_warning_of_its_own()
+    {
+        using var game = Mod(b =>
+        {
+            b.Mod.MiscItems.AddNew("M_Cup").Model = new Model { File = @"Old\Cup.nif" };
+            b.Mod.MiscItems.AddNew("M_Bare");
+        });
+        var stdout = EditListFixTests.Ok(game, "--type", "MISC", "--set", "Model.File=łyżka.nif");
+        Assert.Contains("2 of the new file paths are stored as UTF-8, because they have letters that Windows-1252, which the Creation Kit uses, doesn't have. Whether the game finds such a file isn't known: try it in the game first.", stdout);
+        Assert.DoesNotContain("new texts", stdout);
+        File.Delete(New(game));
+        stdout = EditListFixTests.Ok(game, "--type", "MISC", "--where", "EditorID = M_Cup", "--set", "Model.File=łyżka.nif", "--set", "Name=Łyżka");
+        Assert.Contains("1 of the new texts is stored as UTF-8", stdout);
+        Assert.Contains("1 of the new file paths is stored as UTF-8", stdout);
+    }
+
+    /// <summary>Mutagen reads the bytes of a UTF-8 text as Windows-1252. The report shows the new value as it was typed and the old one as it is stored.</summary>
+    [Theory]
+    [InlineData("Model.File", "MyMod\\Ł.nif", "Old\\łyżka.nif")]
+    [InlineData("Model.File", "MyMod\\é.nif", "Old\\é.nif")]            // Windows-1252 has this letter
+    [InlineData("Model.File", "MyMod\\Å‚.nif", @"Old\Cup.nif")]        // it has these two, and their bytes are one letter in UTF-8
+    [InlineData("Name", "Łyżka", "łyżka")]
+    public void The_report_shows_a_text_with_other_letters_as_it_is(string field, string now, string old)
+    {
+        var stored = ForbiddenText.Cp1252.GetString(TextImport.Stored(old, out _).AsSpan(0..^1));
+        using var game = Mod(b =>
+        {
+            var cup = b.Mod.MiscItems.AddNew("M_Cup");
+            if (field == "Name") cup.Name = stored; else cup.Model = new Model { File = stored, Flags = (Model.Flag)1 };
+            b.Mod.MiscItems.AddNew("M_Bare");
+        });
+        var stdout = EditListFixTests.Ok(game, "--type", "MISC", "--set", $"{field}={now}");
+        Assert.Contains($"M_Cup [000801:Mod.esm]: {field}: \"{old}\" -> \"{now}\"", stdout);
+        Assert.Contains($"M_Bare [000802:Mod.esm]: {field}: none -> \"{now}\"", stdout);
+        File.Delete(New(game));
+        using var json = System.Text.Json.JsonDocument.Parse(EditListFixTests.Edit(game, ["--type", "MISC", "--set", $"{field}={now}", "--json"]).Stdout);
+        Assert.Equal([(old, now), (null, now)], json.RootElement.GetProperty("edits").EnumerateArray().Select(e => (e.GetProperty("oldValue").GetString(), e.GetProperty("newValue").GetString())));
+        File.Delete(New(game));
+        Assert.Contains($"M_Cup [000801:Mod.esm]: {field}: \"{old}\" -> none", EditListFixTests.Ok(game, "--type", "MISC", "--clear", field));
     }
 
     // ---- flags
@@ -237,7 +299,7 @@ public class EditKindsTests
         Assert.Equal("ACBS+0", Differs(game, "M_Crew"));
         Assert.Equal(stored, Record(New(game), "M_Crew").Subrecords().Single(s => s.Sig == "ACBS").Data[0]);
         File.Delete(New(game));
-        No(game, "doesn't seem to store its Flags (AutoCalcStats, Unique) as a value of its own that can become", "use the Creation Kit", "--type", "NPC_", "--add-to", "Flags=0x80");
+        No(game, "can't change Flags: Mutagen doesn't write a new value there.", "use the Creation Kit", "--type", "NPC_", "--add-to", "Flags=0x80");
     }
 
     /// <summary>The filter that finds a flag, --remove-from and the filter again: no record has it any more.</summary>
@@ -293,12 +355,15 @@ public class EditKindsTests
         No(game, "NPC_'s Flags has no flag \"Nice\".", "Essential (0x2)", "--type", "NPC_", "--add-to", "Flags=Nice");
         No(game, "NPC_'s Flags has no flag \"0x100000000\".", "Give a number or a name", "--type", "NPC_", "--add-to", "Flags=0x100000000");
         // no name and no number isn't the value 0, which takes every flag out
-        No(game, "NPC_'s Flags has no flag \",\".", "Give a number or a name", "--type", "NPC_", "--set", "Flags=,");
-        No(game, "NPC_'s Flags has no flag \", ,\".", "Give a number or a name", "--type", "NPC_", "--set", "Flags= , , ");
+        No(game, "\",\" has a comma with nothing before it.", "or 0 for none: --set \"Flags=0\".", "--type", "NPC_", "--set", "Flags=,");
+        No(game, "\"Female,\" has a comma with nothing after it.", "with one comma between two of them", "--type", "NPC_", "--set", "Flags=Female,");
+        No(game, "\"Female, , Unique\" has a comma with nothing after it.", "with one comma between two of them", "--type", "NPC_", "--set", "Flags=Female, , Unique");
         No(game, "Essential is named twice for NPC_'s Flags.", "Give each flag once", "--type", "NPC_", "--add-to", "Flags=Essential", "--remove-from", "Flags=0x2");
-        No(game, "--set names Flags twice.", "Give each field once per run.", "--type", "NPC_", "--set", "Flags=0", "--add-to", "Flags=Essential");
+        No(game, "--set and --add-to both name Flags.", "Use one of the two: --set gives a field all of its flags", "--type", "NPC_", "--set", "Flags=0", "--add-to", "Flags=Essential");
+        No(game, "--set and --clear both name Name.", "Use one of the two: --set gives the field a value, and --clear takes it out.", "--type", "NPC_", "--set", "Name=x", "--clear", "Name");
+        No(game, "--set and --copy-field both name HeightMax.", "Use one of the two: --set gives the field a value, and --copy-field gives it the one that another record has.", "--type", "NPC_", "--set", "HeightMax=1", "--copy-field", "HeightMax=B_Npc");
         No(game, "all 3 NPC_ records chosen are so already", "Check the value", "--type", "NPC_", "--remove-from", "Flags=0x8");
-        No(game, "NPC_'s MajorRecordFlagsRaw is the record's flags, which --add-to can't change.", "`sf-mod-check flags` shows them.", "--type", "NPC_", "--add-to", "MajorRecordFlagsRaw=0x4");
+        No(game, "NPC_'s MajorRecordFlagsRaw is the record's flags, which --set can't change.", "`sf-mod-check flags` shows them.", "--type", "NPC_", "--set", "MajorRecordFlagsRaw=0x4");
         No(game, "NPC_'s IsDeleted is one of the record's flags, which --set can't change.", "edit --remove takes a record out", "--type", "NPC_", "--set", "IsDeleted=true");
     }
 

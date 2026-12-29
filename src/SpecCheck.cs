@@ -383,7 +383,7 @@ public static class SpecCheck
         int? From(string field)
         {
             // the record's header is always its own
-            if (props.First(p => Is(p, field.Split('.', '[')[0])) is not { Name: not ("MajorRecordFlagsRaw" or "IsDeleted") } top) return null;
+            if (props.First(p => Misread.Is(p, field.Split('.', '[')[0])) is not { Name: not ("MajorRecordFlagsRaw" or "IsDeleted") } top) return null;
             var at = PartialForm.Value(m.Copies, top).From;
             return FieldCompare.IsPartial(m.Copies[at].Rec) && PartialForm.Holds(m.Copies[at].Rec, top) == true ? at : null;
         }
@@ -395,127 +395,6 @@ public static class SpecCheck
     }
 
     // ---- reaching a field ----
-
-    /// <summary>One part of a path: a member's name, and which entries of its list are meant: Index, or the entries whose
-    /// Member has the value Value. All of them when neither is set.</summary>
-    sealed record Part(string Name, int? Index, string[]? Member, string? Value)
-    {
-        /// <summary>Set by PathOf: the member is a list.</summary>
-        public bool List { get; init; }
-        /// <summary>Set by PathOf: the member is one value, in at least one kind of what holds it.</summary>
-        public bool Single { get; init; }
-        public bool Picks => Index != null || Member != null;
-        /// <summary>The name as the spec has it and the report shows it; Name is Mutagen's once PathOf has read the path (Misread.NameOf).</summary>
-        public string Shown { get; init; } = Name;
-        public string Text => Shown + (Index != null ? $"[{Index}]" : Member != null ? $"[{MemberShown}={Value}]" : "");
-        /// <summary>Member as the report shows it; Member has Mutagen's names once PathOf has read the path.</summary>
-        public string? MemberShown { get; init; } = Member == null ? null : string.Join(".", Member);
-    }
-
-    // a picked value ends at the bracket that ends the part
-    static readonly Regex PartText = new(@"\G(?:^|\.)(?<name>[A-Za-z0-9_]+)(?:\[(?:(?<index>[0-9]{1,6})|(?<member>[A-Za-z0-9_.]+)=(?<value>.*?))\])?(?=\.|\z)", RegexOptions.CultureInvariant | RegexOptions.Singleline);
-
-    /// <summary>Reads a path and checks it against the record's class. Null with the reason when a part of it doesn't
-    /// exist. FindWhere.Check can't do this alone: it doesn't know the parts that only some kinds of an entry have, such as
-    /// the value of a script property.</summary>
-    static List<Part>? PathOf(string path, FindCommand.Match m, out string? why)
-    {
-        var parts = new List<Part>();
-        var end = 0;
-        foreach (Match x in PartText.Matches(path))
-        {
-            parts.Add(new(x.Groups["name"].Value, x.Groups["index"].Success ? int.Parse(x.Groups["index"].Value, CultureInfo.InvariantCulture) : null,
-                x.Groups["member"].Success ? x.Groups["member"].Value.Split('.') : null, x.Groups["value"].Success ? x.Groups["value"].Value : null));
-            end = x.Index + x.Length;
-        }
-        why = parts.Count == 0 || end != path.Length ? $"\"{path}\" isn't a field name: write Field, Field.Part, Field[0].Part or Field[Part=value].Part" : null;
-        if (why != null) return null;
-        var rec = PartialForm.ClassOf(m.Copies);
-        var props = FieldCompare.Fields(rec).Where(p => !DeepCompare.IsPadding(rec, p.Name)).ToList();
-        if (!props.Any(p => Is(p, parts[0].Name)))
-        {
-            var top = new FindWhere.Filter { Text = path, Path = [parts[0].Name], Op = FindWhere.Op.Exists, OpText = "" };
-            why = FindWhere.Check(m.Type, [top], "a spec") ?? $"this kind of {m.Type} record has no {parts[0].Shown}";
-            return null;
-        }
-        for (int i = 0; i < parts.Count; i++)
-        {
-            var here = string.Join(".", parts.Take(i).Select(p => p.Text));
-            if (Step(ref props, parts[i].Name, here, out var list, out var single, ref why) is not { } name) return null;
-            parts[i] = parts[i] with { Name = name.Name, Shown = Misread.NameOf(name), List = list, Single = single };
-            if (!parts[i].Picks) continue;
-            if (!list) { why = $"{(here.Length > 0 ? here + "." : "")}{parts[i].Shown} isn't a list, so \"{parts[i].Text}\" can't pick an entry"; return null; }
-            if (parts[i].Member is not { } member) continue;
-            var inside = props;
-            var shown = new List<string>();
-            for (int k = 0; k < member.Length; k++)
-            {
-                if (Step(ref inside, member[k], string.Join(".", parts.Take(i + 1).Select(p => p.Shown).Concat(shown)), out _, out _, ref why) is not { } known) return null;
-                member[k] = known.Name;
-                shown.Add(Misread.NameOf(known));
-            }
-            parts[i] = parts[i] with { MemberShown = string.Join(".", shown) };
-        }
-        return parts;
-    }
-
-    static bool Is(PropertyInfo p, string name) => Misread.Is(p, name);
-
-    /// <summary>One part down: props becomes the parts of that member, or of its entries when it is a list. Returns the
-    /// member, or null with the reason.</summary>
-    static PropertyInfo? Step(ref List<PropertyInfo> props, string name, string of, out bool list, out bool single, ref string? why)
-    {
-        // several kinds of an entry can have a part of one name (a script property's Data is a number, a text, a list)
-        var hits = props.Where(p => Is(p, name)).ToList();
-        list = hits.Any(p => IsListType(p.PropertyType));
-        single = hits.Any(p => !IsListType(p.PropertyType) && PartsOf(p.PropertyType).Count == 0);
-        if (hits.Count == 0)
-        {
-            why = props.Count == 0 ? $"{of} is a single value and has no parts" : Misread.NoSuchField(props, name)
-                ?? $"{of} has no part \"{name}\". Its parts: {string.Join(", ", props.Select(Misread.NameOf).Distinct().Order(StringComparer.OrdinalIgnoreCase))}";
-            return null;
-        }
-        props = hits.Select(p => p.PropertyType).Select(t => IsListType(t) ? EntryType(t) : t).Distinct().SelectMany(PartsOf).ToList();
-        return hits[0];
-    }
-
-    static Type EntryType(Type declared)
-    {
-        var t = Bare(declared);
-        return (t.IsArray ? t.GetElementType() : t.IsGenericType ? t.GetGenericArguments().LastOrDefault() : null) ?? typeof(object);
-    }
-
-    static readonly Dictionary<Type, List<PropertyInfo>> PartCache = [];
-
-    /// <summary>The parts of a declared type and of every class built on it; none for a single value.</summary>
-    static List<PropertyInfo> PartsOf(Type t)
-    {
-        t = Bare(t);
-        lock (PartCache)
-        {
-            if (PartCache.TryGetValue(t, out var known)) return known;
-            var single = t.IsEnum || t.Namespace?.StartsWith("Mutagen") != true || typeof(ITranslatedStringGetter).IsAssignableFrom(t)
-                || typeof(IFormLinkGetter).IsAssignableFrom(t) || typeof(IAssetLinkGetter).IsAssignableFrom(t) || typeof(IConditionGetter).IsAssignableFrom(t);
-            return PartCache[t] = single ? [] : KindsOf(t).Prepend(t)
-                .SelectMany(x => FieldCompare.NestedProperties(x).Where(p => !DeepCompare.IsPadding(x, p.Name))).DistinctBy(p => (p.Name, p.PropertyType)).ToList();
-        }
-    }
-
-    /// <summary>The classes built on a declared type. Those of an object mod's or a template's property are generic, like the type.</summary>
-    static IEnumerable<Type> KindsOf(Type t)
-    {
-        foreach (var x in t.Assembly.GetTypes().Where(x => x.IsClass && !x.IsAbstract && !x.Name.Contains("BinaryOverlay")))
-        {
-            var kind = x;
-            if (x.IsGenericTypeDefinition)
-            {
-                if (!t.IsGenericType || x.GetGenericArguments().Length != t.GetGenericArguments().Length) continue;
-                try { kind = x.MakeGenericType(t.GetGenericArguments()); }
-                catch (ArgumentException) { continue; }   // a class for other arguments
-            }
-            if (t.IsAssignableFrom(kind)) yield return kind;
-        }
-    }
 
     /// <summary>What a path reaches. Many: a list, so Values are its entries. Lists: more than one list was reached, one in
     /// each entry of a list before it, and Values has the entries of all of them. Stop: why nothing could be reached.
@@ -530,11 +409,6 @@ public static class SpecCheck
     }
 
     static bool IsList(object? v) => FindWhere.IsList(v);
-
-    static Type Bare(Type t) => Nullable.GetUnderlyingType(t) ?? t;
-
-    static bool IsListType(Type declared) => Bare(declared) is var t && t != typeof(string) && typeof(IEnumerable).IsAssignableFrom(t) && !typeof(ITranslatedStringGetter).IsAssignableFrom(t)
-        && !typeof(IAssetLinkGetter).IsAssignableFrom(t) && !typeof(IFormLinkGetter).IsAssignableFrom(t) && !typeof(IEnumerable<byte>).IsAssignableFrom(t);
 
     /// <summary>A list entry; for a list that is looked up by a key (a package's Data), its value.</summary>
     static object? ValueOf(object? entry) =>
@@ -570,7 +444,7 @@ public static class SpecCheck
     /// <summary>Follows the path from the record. Unlike find --where's walk it keeps empty entries, so a list keeps its
     /// order and length, and it lets a read error through, so an unreadable value is never taken for an empty one. A pick is
     /// for a list: where the plugin has one value, there is nothing to pick.</summary>
-    static Reached Reach(List<Part> path, FindCommand.Match m, Func<FormKey, string?> nameOf, bool localized, SpecPlaces places)
+    static Reached Reach(List<PathPart> path, FindCommand.Match m, Func<FormKey, string?> nameOf, bool localized, SpecPlaces places)
     {
         var top = FieldCompare.Fields(PartialForm.ClassOf(m.Copies)).First(p => p.Name == path[0].Name);
         var (value, from) = PartialForm.Value(m.Copies, top);
@@ -588,7 +462,7 @@ public static class SpecCheck
                 v = v == null ? null : n[0] == '[' ? ((IEnumerable)v).Cast<object?>().ElementAt(int.Parse(n[1..^1], CultureInfo.InvariantCulture)) : Get(Member(v, n)!, v, LinksOf(old.From));
             return new(v, list, way, old.From);
         }
-        var now = new List<Node> { Made(value, IsListType(top.PropertyType), top.Name, from) };
+        var now = new List<Node> { Made(value, FieldPath.IsListType(top.PropertyType), top.Name, from) };
         var many = false;
         string? note = null, several = null;
         for (int i = 0; i < path.Count; i++)
@@ -606,8 +480,8 @@ public static class SpecCheck
                 var all = n.Value == null ? [] : ((IEnumerable)n.Value).Cast<object?>().Select((x, k) => Made(LinksOf(n.Copy).Value(ValueOf(x)), false, EntryWay(n, k), n.Copy)).ToList();
                 entries += all.Count;
                 // an entry is picked from each list by itself
-                var mine = path[i].Index is { } at ? all.Skip(at).Take(1).ToList() : path[i].Member != null ? all.Where(x => Picked(x.Value, path[i], nameOf, localized, LinksOf(x.Copy))).ToList() : all;
-                if (path[i].Index != null && mine.Count == 0) lacking++;
+                var mine = path[i].Last ? all.TakeLast(1).ToList() : path[i].Index is { } at ? all.Skip(at).Take(1).ToList() : path[i].Member != null ? all.Where(x => Picked(x.Value, path[i], nameOf, localized, LinksOf(x.Copy))).ToList() : all;
+                if (path[i].Member == null && path[i].Picks && mine.Count == 0) lacking++;
                 open.AddRange(mine);
             }
             open = open.Select(n => n.Value is IConditionGetter c ? n with { Value = new SpecCondition(c, LinksOf(n.Copy)) } : n).ToList();
@@ -627,7 +501,7 @@ public static class SpecCheck
             {
                 var way = $"{n.Way}.{part}";
                 if (n.Value == null) now.Add(Made(null, path[i + 1].List, way, n.Copy));
-                else if (Member(n.Value, part) is { } p) now.Add(Made(Get(p, n.Value, LinksOf(n.Copy)), IsListType(p.PropertyType), way, n.Copy));
+                else if (Member(n.Value, part) is { } p) now.Add(Made(Get(p, n.Value, LinksOf(n.Copy)), FieldPath.IsListType(p.PropertyType), way, n.Copy));
                 else without.Add(n.Value);
             }
             if (without.Count == 0) continue;
@@ -646,7 +520,7 @@ public static class SpecCheck
     /// <summary>A text that is only a number, which no string table has. An empty one is stored as number 0, and Mutagen gives that without a number.</summary>
     static bool NoTable(object? v) => v is ITranslatedStringGetter { String: null } and IOptionalStringsKeyGetter { StringsKey: not null };
 
-    static bool Picked(object? x, Part p, Func<FormKey, string?> nameOf, bool localized, SpecLinks links)
+    static bool Picked(object? x, PathPart p, Func<FormKey, string?> nameOf, bool localized, SpecLinks links)
     {
         foreach (var name in p.Member!)
         {
@@ -663,7 +537,7 @@ public static class SpecCheck
     {
         SpecFieldRow Row(SpecStatus s, string? note, IReadOnlyList<string>? actual = null, IReadOnlyList<string>? notInPlugin = null, IReadOnlyList<string>? notInSpec = null) =>
             new(f.Path, s, f.Holds, f.Values, actual, notInPlugin ?? [], notInSpec ?? [], note);
-        if (PathOf(f.Path, m, out var why) is not { } path) return Row(SpecStatus.SpecError, why);
+        if (FieldPath.Of(f.Path, PartialForm.ClassOf(m.Copies), m.Type, "a spec", out var why) is not { } path) return Row(SpecStatus.SpecError, why);
         try
         {
             var got = Reach(path, m, nameOf, localized, places);
@@ -727,7 +601,7 @@ public static class SpecCheck
     /// <summary>What the spec asks for, in the words of the report.</summary>
     static string Asked(SpecField f) => f.Holds ? "entries that a list must hold" : f.Listed ? $"a list with {S(f.Values.Count, "entry", "entries")}" : "one value";
 
-    static bool IsFlags(Enum e) => e.GetType().IsDefined(typeof(FlagsAttribute), false);
+    static bool IsFlags(Enum e) => FindWhere.IsFlags(e.GetType());
 
     static ulong Bits(Enum e) => FindWhere.Bits(e);
 

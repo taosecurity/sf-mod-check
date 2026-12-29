@@ -147,7 +147,5 @@ public class OverridesTests
         var (code, stdout, _) = s.Run("overrides", "--help");
         Assert.Equal(0, code);
         Assert.Contains("usage: sf-mod-check overrides", stdout);
-        var (_, top, topErr) = s.Run("--help");
-        Assert.Contains("sf-mod-check overrides", top + topErr);
     }
 }

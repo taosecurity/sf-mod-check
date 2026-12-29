@@ -38,9 +38,10 @@ public static class Hints
             "A missing script means the record's script never runs; a missing model shows as an empty or error mesh. " +
             "Pack the file into the mod's own archive (<plugin name> - Main.ba2), install it as a loose file under " +
             "Data, or fix the path in the record: `sf-mod-check edit <plugin> --out <new file> --type <type> --where " +
-            "\"EditorID = <name>\" --set \"<field>=<path>\"` sets a path that the record holds as a field of its own, " +
-            "such as Model.File (`sf-mod-check find <record> --full` shows the names). sf-mod-check can't change a " +
-            "script's name in a record yet, or a path in a list or in a .nif or .mat file. If the file comes from " +
+            "\"EditorID = <name>\" --set \"<field>=<path>\"` sets the path, such as Model.File. `sf-mod-check find " +
+            "<record> --full` shows the names of the fields. In a list, name the row too, counted from 0: " +
+            "`VirtualMachineAdapter.Scripts[0].Name=<script>` names another script. sf-mod-check can't change a path " +
+            "in a .nif or .mat file yet. If the file comes from " +
             "another mod, make that mod a master or a requirement. A folder or file name in the path that ends in a " +
             "dot or a space works only as a loose file on Windows: remove the dot or space in the record. A missing " +
             "material or texture makes a surface look wrong in the game: pack the .mat or .dds file with the mod " +
@@ -59,10 +60,11 @@ public static class Hints
         ["links"] =
             "A field points at a record that doesn't exist (often a missing master), is the wrong type or is " +
             "deleted. A form list entry whose record doesn't exist: `sf-mod-check edit <plugin> --out <new file> " +
-            "--fix-lists` takes it out. An entry in a list that edit can change (keywords, form lists and a few " +
-            "more; see edit --help): `--type <type> --remove-from \"<list>=<record>\"`. A link in a field of its own: " +
-            "`--type <type> --where \"EditorID = <name>\" --set \"<field>=<record>\"` names another record (not in " +
-            "cells, worldspaces, placed objects or dialogue). For a link to a deleted record, or to one that doesn't " +
+            "--fix-lists` takes it out. An entry in a list of keywords, a form list and a few more (see edit " +
+            "--help): `--type <type> --remove-from \"<list>=<record>\"`. A row of another list: `--type <type> --where " +
+            "\"EditorID = <name>\" --remove-row \"<list>[<row>]\"`, with the rows counted from 0. Any other link: " +
+            "`--type <type> --where \"EditorID = <name>\" --set \"<field>=<record>\"` names another record, and " +
+            "`--clear \"<field>\"` takes the link out (neither in a navmesh). For a link to a deleted record, or to one that doesn't " +
             "exist (give its FormKey): `--redirect <old>=<new>` points the links to it at another record of the same " +
             "type and reports the ones it leaves; it refuses a deleted navmesh or dialogue line, and a missing " +
             "record when none of the links to it says which type it takes. sf-mod-check can't repair every broken " +
@@ -81,33 +83,48 @@ public static class Hints
             "navmeshes (NavMesh > Finalize Navmeshes > Loaded Area) and save.",
         ["conditions"] =
             "A condition leaves its form parameter empty, where the game's own uses of that function always fill it, " +
-            "uses a function number the game doesn't have, or names an alias its quest doesn't have. sf-mod-check " +
-            "can't change a condition yet. CK: open the record's condition list, edit the condition and pick the " +
+            "uses a function number the game doesn't have, or names an alias its quest doesn't have. `sf-mod-check " +
+            "find <record> --full` shows the conditions, counted from 0. `sf-mod-check edit <plugin> --out <new file> " +
+            "--type <type> --where \"EditorID = <name>\" --set \"Conditions[0].First=<record>\"` fills parameter 1 " +
+            "(Second is parameter 2; where a parameter is an alias, give the alias's number), `--set \"Conditions[0].Third=<alias>\"` " +
+            "names the alias that the condition runs on, `--set \"Conditions[0].Function=<function>\"` gives another function, and `--remove-row \"Conditions[0]\"` takes the condition out. CK: open the record's condition list, edit the condition and pick the " +
             "form, a real function or one of the quest's aliases (or remove the condition).",
         ["dialogue"] =
-            "A dialogue response has an empty Emotion. sf-mod-check can't set it yet. CK: open the topic info, edit " +
+            "A dialogue response has an empty Emotion. `sf-mod-check edit <plugin> --out <new file> --type INFO " +
+            "--where \"FormKey = <line>\" --set \"Responses[0].Emotion=AnimFaceArchetypeNeutral\"` sets it. The finding " +
+            "counts the responses from 1 and edit counts them from 0, so response 1 is Responses[0]. CK: open the topic info, edit " +
             "the response and set its Emotion Type (Neutral is fine).",
         ["scenes"] =
             "A scene uses a quest alias its quest doesn't have, or has no quest. `sf-mod-check find <record> --full` " +
-            "shows the alias numbers of the scene and of its quest; sf-mod-check can't change a scene yet. CK: open " +
+            "shows the alias numbers of the scene and of its quest, and the rows of its lists, counted from 0. " +
+            "`sf-mod-check edit <plugin> --out <new file> --type SCEN --where \"EditorID = <scene>\" --set " +
+            "\"Actions[Index=<the finding's number>].AliasID=<number>\"` changes the alias of an action, because the finding " +
+            "names an action by its Index and not by its row. `--set \"Actors[0].ID=<number>\"` changes the alias " +
+            "of an actor. sf-mod-check can't give a scene a quest yet. CK: open " +
             "the scene's quest, check the Quest Aliases tab, then fix each scene actor, action and condition that " +
             "names the alias (or set the scene's quest).",
         ["scene-stops-quest"] =
             "The scene stops its whole quest when it ends, and the quest has other scenes. That is right only when no other " +
             "scene or stage of the quest is needed after this one, for example when the quest plays just one of its scenes. " +
+            "`sf-mod-check edit <plugin> --out <new file> --type SCEN --where \"EditorID = <scene>\" --remove-from " +
+            "\"Flags=StopQuestWhenSceneEnds\"` takes the flag out. " +
             "CK: open the quest's Scenes tab, select the scene and clear 'Stop quest on end'. BuildKit 0.6.0 to 0.12.0 set " +
-            "this flag on every plain scene: build the plugin again with 0.12.1 or later. sf-mod-check can't change a scene's flags yet.",
+            "this flag on every plain scene: build the plugin again with 0.12.1 or later.",
         ["perk-tab-count"] =
             "Starfield compares the number of condition tabs a perk effect stores with its own number for that entry point, " +
             "and skips the effect when they differ (read in Starfield.exe 1.16.244), so that part of the perk does nothing. If a program or " +
             "script built the plugin, make it store the number the message names (PerkConditionTabCount in Mutagen). " +
             "The count goes with the entry point: when the entry point is changed, set the count to the new one's. " +
-            "sf-mod-check can't change the count yet.",
+            "`sf-mod-check edit <plugin> --out <new file> --type PERK --where \"EditorID = <perk>\" --set " +
+            "\"Ranks[0].Effects[0].PerkConditionTabCount=<number>\"` sets it. The finding counts ranks and effects from 1 " +
+            "and edit counts them from 0, so this is rank 1, effect 1.",
         ["leveled-list-loop"] =
             "A leveled list has itself among its entries, straight away or through the other lists the message names, so " +
             "the game may go round the list again, without end when the list gives all its entries or has no other entry. What the game " +
             "really does hasn't been tested. Take one of the entries the message names out of its list, or point it at the " +
-            "record you meant. sf-mod-check can't take an entry out of a leveled list yet.",
+            "record you meant. `sf-mod-check edit <plugin> --out <new file> --type LVLI --where \"EditorID = <list>\" " +
+            "--remove-row \"Entries[1]\"` takes entry 2 out, and `--set \"Entries[1].Reference=<record>\"` points it at " +
+            "another record: the finding counts the entries from 1, and edit counts them from 0.",
         ["quest-stage-unset"] =
             "A stage of a quest the plugin adds is never set: no start stage, dialogue response, scene or script " +
             "SetStage call sets it, so its log entry and fragment never run. CK: open the quest's Quest Stages tab, " +
@@ -129,7 +146,17 @@ public static class Hints
         ["script-property"] =
             "A record gives its script a value the script can't use, or leaves out one it needs. The compiled script " +
             "(.pex) decides, so first make sure it is the current one. `sf-mod-check find <record> --full` shows the " +
-            "values; sf-mod-check can't change them yet. CK: open the record's script properties and fill the " +
+            "values. `sf-mod-check edit <plugin> --out <new file> --type <type> --where \"EditorID = <name>\" --set " +
+            "\"VirtualMachineAdapter.Scripts[Name=<script>].Properties[Name=<property>].Object=<record>\"` names another " +
+            "record, and `.Data=` in place of `.Object=` gives a number, a text, true or false. It can't make another " +
+            "kind of property from one. For a property that the finding calls \"with no value\" and `find` doesn't show, use " +
+            "these options in place of that `--set`: `--add-row \"VirtualMachineAdapter.Scripts[Name=<script>].Properties=[<row>]\" " +
+            "--set \"VirtualMachineAdapter.Scripts[Name=<script>].Properties[last].Name=<property>\" --set " +
+            "\"VirtualMachineAdapter.Scripts[Name=<script>].Properties[last].Object=<record>\"`. They copy the script's row <row>, " +
+            "counted from 0, so choose one that has the same kind of value (a record, an alias, a number, a text, or true or false). " +
+            "For an alias, <record> is its quest, and `--set \"VirtualMachineAdapter.Scripts[Name=<script>].Properties[last].Alias=<alias number>\"` " +
+            "goes with them, because the new property has the alias of the copied row until then. " +
+            "If there is no such row, use the CK. CK: open the record's script properties and fill the " +
             "property again with the right kind of form (an alias must exist in the quest). An ERROR means the script " +
             "uses a property that stays empty. A Mandatory property with no value is empty (None, 0 or False) in the " +
             "game. A NOTE names records that weren't fully checked because a script couldn't be found or read.",
@@ -141,16 +168,20 @@ public static class Hints
         ["topic-info-list"] =
             "A topic's list of lines names lines that sit under another topic. This happens when a tool or script " +
             "copies a topic and keeps the original's list. Every topic in Starfield.esm lists only its own lines. If " +
-            "a tool wrote the plugin, make it write each topic's own list. sf-mod-check can't change a topic's list " +
-            "of lines yet.",
+            "a tool wrote the plugin, make it write each topic's own list. `sf-mod-check edit <plugin> --out <new " +
+            "file> --type DIAL --where \"FormKey = <topic>\" --remove-row \"TopicInfoList[0]\"` takes a line out of the " +
+            "list, and `--add-row TopicInfoList --set \"TopicInfoList[last]=<line>\"` puts one in. `sf-mod-check find " +
+            "<topic> --full` shows the rows, counted from 0.",
         ["topic-group-shared"] =
             "The header of a dialogue group has lines of its own but still links a master's shared line, usually " +
             "because it was copied from a header that plays another character's lines. The game may play those lines " +
-            "instead (not proven). sf-mod-check can't remove that link (DNAM) yet. Ignore this if you meant the group " +
+            "instead (not proven). `sf-mod-check edit <plugin> --out <new file> --type INFO --where \"FormKey = " +
+            "<line>\" --clear SharedDialog` takes that link out. Ignore this if you meant the group " +
             "to use the shared line.",
         ["scene-phase-missing"] =
             "A dialogue line starts a scene at a part (phase) name the scene doesn't have (letter case aside), so the " +
-            "jump goes to the wrong place. sf-mod-check can't change it yet. CK: open the topic info and pick the " +
+            "jump goes to the wrong place. `sf-mod-check edit <plugin> --out <new file> --type INFO --where \"FormKey = " +
+            "<line>\" --set \"StartScenePhase=<phase>\"` names another phase. CK: open the topic info and pick the " +
             "scene's real phase in its Start Scene phase field, or rename the scene's phase to match.",
         ["scene-no-exit"] =
             "Every choice in this part of the scene leads back to the same choices, so the player can't leave the " +
@@ -168,13 +199,14 @@ public static class Hints
         ["scene-topic-unused"] =
             "A topic of the Scene category has spoken lines, but no scene action or player choice uses it, so they " +
             "never play. `sf-mod-check edit <plugin> --out <new file> --remove <topic> --with-children` deletes a " +
-            "topic the plugin adds, with its lines. sf-mod-check can't add it to a scene yet. CK: add the topic to a " +
-            "scene's Dialogue or Player Dialogue action.",
+            "topic the plugin adds, with its lines. CK: add the topic to a scene's Dialogue or Player Dialogue action. " +
+            "`edit --add-row \"Actions=[0]\"` copies an action of a scene, but a scene made that way hasn't been tried in " +
+            "the game.",
         ["editorids"] =
             "Give each new record its own Editor ID that no master uses either. `sf-mod-check edit <plugin> --out " +
-            "<new file> --rename-editorids <old>=<new>` renames the plugin's own records: give the whole old name, " +
-            "and note that every own Editor ID that holds it changes. It can't rename just one of two records that " +
-            "share a name yet. CK: open the form and change its ID. This usually comes from duplicating a record or " +
+            "<new file> --type <type> --where \"FormKey = <record>\" --set \"EditorID=<new name>\"` renames one record, " +
+            "also one of two that share a name. `--rename-editorids <old>=<new>` renames many of the plugin's own " +
+            "records: every own Editor ID that holds the old text changes. CK: open the form and change its ID. This usually comes from duplicating a record or " +
             "Copy as New Record.",
         ["editorid-prefix"] =
             "Start every new record's Editor ID with the prefix (so the Object Window filter finds them all). " +

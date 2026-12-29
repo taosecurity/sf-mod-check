@@ -442,7 +442,8 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     `--pick <FormKey>:<Field>=<plugin>` for it). For any other field the winner's value is kept unless the user wants the other one,
     then run `patch` again with the `--pick` line the report prints for it (or keep such lines in a file for
     `--choices <file>`, 0.41.0), for example
-    `--pick 0012AB:Starfield.esm:Value=NewModA.esm`. Since 0.13.0 a field pick works on any field: it can also keep
+    `--pick 0012AB:Starfield.esm:Value=NewModA.esm`. Two picks that name different plugins for the same field or record
+    stop the run (exit 2). Since 0.13.0 a field pick works on any field: it can also keep
     one plugin's value where the patch would forward another mod's change, or add a record with no lost change (for
     example `--pick 0012AB:Starfield.esm:Water=Starfield.esm` keeps a worldspace's water as the game ships it when a
     mod filled it). Use it only when the user asks for that value. "Not built" records (scenes and
@@ -584,6 +585,9 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     `--max` records (default 100, 0 = all) and takes about two minutes in a whole load order. `--versions` and
     `--refs` need a record (exit 2 with the `--plugin` listing). With `--json` each match gains `tree`, `versions`
     or `refs`, only with its flag.
+
+    Since 0.42.0 a block of packed data (`REFL` and the like) prints by name in `find`, and `--where` and `--fields`
+    take its names (task 48b).
 
     Two more (0.22.0), also in a load order and with `--plugin`:
 
@@ -1205,9 +1209,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     `en` and drops the other languages, which the report names). `--into-plugin` and `--import-text` don't go together.
     Other options: `--data`, `--masters-dir`, `--json`, `--quiet`, `--verbose`, `--log`. The plugin keeps its name and
     needs its `Strings` folder beside it. Exit 0 = kept (two proofs, `texts` and `rest`), 1 = a proof failed (nothing
-    kept), 2 = refused or could not run (`error` and `fix` in `--json`). Always tell the user: The string files that
-    sf-mod-check writes have not yet been tried in the game: look at one of the texts in the game before you share the
-    mod. `copy` and `edit` can't write string files; use `--into-plugin` first.
+    kept), 2 = refused or could not run (`error` and `fix` in `--json`). `copy` and `edit` can't write string files; use `--into-plugin` first.
 
     Exit codes of `localize`: 0 = the new files were kept, 1 = a proof failed, 2 = refused or could not run.
 
@@ -1278,15 +1280,73 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     message gives the number. `--add-to` and `--remove-from` refuse 0, and `--add-to` a bit that the record doesn't show as a flag (an NPC's 0x80). `--where "FormKey = 000800:MyMod.esm"` chooses one record. `--add-to <list>=<record>` and `--remove-from` change `Keywords`, `AttachParentSlots`,
     `ForcedLocations`, `Items` (form list, outfit), `AdditionalRaces` (armor addon), an NPC's `HeadParts` and `Packages`,
     and the `ActorEffect` of an NPC or race. Only records the plugin itself holds change. When one can't be changed
-    safely, nothing is written. They go in one run only with each other and `--set-light` or `--set-medium`. The record's header flags,
-    script properties, leveled lists, cells, worldspaces, placed objects and dialogue
-    aren't changed. A translated text of a localized plugin, such as a name or a text game setting, needs
+    safely, nothing is written. They go in one run only with each other and `--set-light` or `--set-medium`. Since 0.42.0
+    `--set` also reaches script properties, leveled list entries, cells, worldspaces, placed objects and dialogue (task
+    48b). A translated text of a localized plugin, such as a name or a text game setting, needs
     `--as-overrides`; a text the game doesn't translate, such as a keyword's Notes, doesn't. `Name = Big cup` sets
     "Big cup". From
     Starfield.esm the new plugin holds the English texts itself; 85 spacesuits and packs are refused because the English
     tables lack a name. `--preview` needs no `--out` and writes nothing. Last line `RESULT: PREVIEW (...)` or
     `RESULT: KEPT (...)`, exit 0. `--json` edits have `type`, `editorId`, `field`, `oldValue`, `newValue`; the object has
-    `alreadySo`, and with `--as-overrides` `overrides` (`records`, `masters`, `texts`).
+    `alreadySo` and `notes` (the NOTE texts, maybe empty), and with `--as-overrides` `overrides` (`records`, `masters`, `texts`).
+
+48b. Edit any field (0.42.0). Run `find <record> --full` first, because its names are the path. Preview, show the
+    user, then run.
+
+        sf-mod-check edit MyMod.esm --type INFO --where "EditorID = MyMod_Greeting" --set "Responses[0].ResponseText=Try it." --preview
+        sf-mod-check edit MyMod.esm --out MyMod-fixed.esm --type SMQN --where "EditorID = MyMod_Node" --set "Conditions[0].RunOn=Reference" --set "Conditions[0].Reference=PlayerRef"
+        sf-mod-check edit MyMod.esm --out MyMod-fixed.esm --type SPEL --where "EditorID = MyMod_Spell" --set-raw "MDOB=01 08 00 00"
+
+    - **Paths.** `Model.File`, `Conditions[2]` (rows count from 0), `Scripts[last]`, `Scripts[Name=MyScript]` (exactly
+      one row must fit). Every record type but NAVM and NAVI. A field the record lacks is added, except in a partial form.
+    - **Values.** As `find` prints them: a point `1.5, 2, 3`, a color `255, 128, 0` (a fourth number is alpha), a share
+      `25%` or `0.25`, a time `05:30`, raw bytes in hex, a link by EditorID or FormKey (`PlayerRef` too). A value that
+      the field can't hold, because it stores it in steps, takes the nearest step (a line's `Flags.ResetHours` is cut down instead), and is reported
+      as stored, with a `NOTE` (in `--json`, `notes`); tell the user.
+    - **Conditions.** Parts `Function`, `First`, `Second`, `Third`, `Value`, `Operator`, `RunOn`, `Reference`, `Or`.
+      A new function may need its parameters after it, or `--clear "Conditions[0].First"`. A condition's text takes only
+      Windows-1252 letters. In a list, `--add-to`/`--remove-from` of a flag need the row (`Aliases[0].Flags`).
+    - **`edit --set-raw "<subrecord>=<hex>"`** (`DNAM[1]` = the second). The WARNING says the bytes aren't understood; pass
+      it on and ask for a game test. Refused for navmeshes (also `NVNM`), `EDID`, unreadable bytes and `--as-overrides`.
+    - **Packed data** (`REFL`, `Reflection`, `ReflectionDiff`, `PTCL`, `PCCC`, `XNSE`): `find` shows the values by
+      name, `edit` changes them by the same path (`REFL.Entries[0].OverrideMaterialPath`; a list needs the row, or
+      `[Key=a.mat]`). `--where`, `--fields`, `--tsv` take `REFL.Entries.Key`; a path behind a text, number or link is
+      refused when a record holds that part. In `find --full --json` such a field is an object. In `edit --json`, `oldValueFromParent` true means that
+      `oldValue` is the parent's. An empty row isn't made where rows hold a named value or several kinds (copy a row; a
+      map takes no copy). Always tell the user: The packed data that sf-mod-check writes has not yet been tried in the game: look at
+      the changed object in the game before you share the mod.
+    - **Refused** (the message says what to do): a field that says how other data is stored, navmeshes, a quest alias's
+      `Collection`, the topics of a package's `OnBegin`, `OnEnd` and `OnChange`, a placed object's `Traversals` and
+      `LightLayerData`, an object mod's `Unknown2`, `DataName`, `MaxRank` and `LevelTierScaledOffset`, another kind of
+      value (a condition's function excepted), and a change that would move a record to another cell, block or quest. The README
+      part "Edit any field" has the whole list.
+
+    - **Rows** (0.42.0): `edit --add-row "<list>"` (empty; fill with `--set "<list>[last].<part>=..."`), `edit --add-row
+      "<list>=[0]"` (a copy), `edit --remove-row "<list>[1]"`, `edit --move-row "<list>[1]=0"`, `edit --clear "<field>"` (on
+      a list, the same as taking out every row). Options run in order, except that all `--add-to`/`--remove-from` of one list are made
+      together. Don't mix them with row options for that list; use two runs. A leveled list holds 255 rows. Some numbers
+      follow a row (stages, form list conditions, perk ranks, template parents, fragment log entries), and some rows and
+      lists are refused: see the two tables in the README, "Rows of a list", and pass the refusal on. A copied row keeps
+      its number (alias ID, stage Index, PerkEntryID), so change it with `--set`. Removing a quest alias that packages or
+      conditions name gives no warning, so look first.
+    - **Record flags:** `--add-to`/`--remove-from "MajorRecordFlagsRaw=<flag>"` (name from `sf-mod-check flags`, or
+      number). Not Deleted, Compressed, Partial Form, or Persistent.
+    - **`edit --copy-field "<field>=<record>"`:** the field as another record has it, scripts included. To check a script copy,
+      run `find <record> --full` on both, not `find --compare`. Refused: packed data of another plugin (any block, and with
+      `--as-overrides` from any plugin), record numbers in plain bytes that would mean other records, a `ReflectionDiff`
+      or `ReflectionParent` alone when the parents would disagree (same plugin: copy both; else the Creation Kit),
+      `Destructible.Data` or `.Stages` with another stage count (copy `Destructible`), one field twice, and a missing
+      master (give `--masters-dir`). `--set "ReflectionParent=..."` alone is refused when the record's difference block
+      names another parent (copy both from a record with that parent; with none, or with `--as-overrides`, the Creation
+      Kit). `--clear "ReflectionParent"` is refused then too (clear `ReflectionDiff` with it). `--set` can't share a field with
+      `--copy-field`, `--clear`, `--add-to` or `--remove-from`. Rows named or counted by number: a form list's `Items` with
+      `ConditionalEntries`, `MarkerParameters` with `MarkerFiles`, and `Properties` with `Properties2` are copied together
+      (one option right after the other, same record). Also refused: a list that a script fragment names (quest `Stages`,
+      perk `Ranks`, `MenuItems`), scripts that name a row the record lacks, a quest's scripts when a script is on an
+      alias or a setting names one of that quest's aliases, a quest's `Aliases` when its own scripts name one that way, a
+      scene's `Actions` (and named `Phases`), and the lists that row options refuse whole. Do what the message says.
+    - **`--set "EditorID=<new name>"`:** renames one own record. Not with `--as-overrides`. A WARNING in the change line
+      (not in `--json`'s `warnings`) means other names need changing too; tell the user.
 
 49. Check a mod before the user installs it (0.39.0). Read only:
 

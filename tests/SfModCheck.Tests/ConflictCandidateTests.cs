@@ -157,7 +157,7 @@ public class ConflictCandidateTests
         var run = g.Conflict("none", "--candidate", g.Candidate);
         Assert.Contains("RESULT: CANNOT CHECK (none of the load order's 2 mods was read)", run.Stdout);
         Assert.Equal(2, run.Code);
-        Assert.Contains("[--candidate <mod archive or folder>]", ExeTests.RunSplit("--help").Stdout);
+        Assert.Contains("[--candidate <mod archive or folder>]", ExeTests.RunSplit("conflict", "--help").Stdout);
     }
 
     [Fact]

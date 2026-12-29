@@ -479,7 +479,7 @@ public static class GapCheck
     }
 
     /// <summary>Total material swap entries over all MOLM fields (each: uint16 count, then 4-byte FormIDs).</summary>
-    static int MolmSwaps(List<(string Type, byte[] Data)> fields) =>
+    internal static int MolmSwaps(List<(string Type, byte[] Data)> fields) =>
         fields.Where(f => f.Type == "MOLM" && f.Data.Length >= 2).Sum(f => (int)BitConverter.ToUInt16(f.Data, 0));
 
     /// <summary>Flag value of each XTV2 traversal entry: 40 bytes, int32 flags at 0x28, a 4-byte FormID unless bit 0x4

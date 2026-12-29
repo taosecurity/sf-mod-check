@@ -247,13 +247,11 @@ public class SummaryTests
     }
 
     [Fact]
-    public void Help_exits_0_and_the_top_level_help_names_summary()
+    public void Help_exits_0()
     {
         using var s = new Set();
         var (code, stdout, _) = s.Run("summary", "--help");
         Assert.Equal(0, code);
         Assert.Contains("usage: sf-mod-check summary", stdout);
-        var (_, top, topErr) = s.Run("--help");
-        Assert.Contains("sf-mod-check summary", top + topErr);
     }
 }

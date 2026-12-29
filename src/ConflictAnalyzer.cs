@@ -387,16 +387,22 @@ public static class Analyzer
         // Keyed on the FormKey's text: FormKeys compare without letter case, but the text keeps each plugin's own spelling.
         var names = new Dictionary<(string, Type), string>();
         var concreteFor = new Dictionary<Type, Type[]>();
+        var inCells = new Lazy<CellRecordNames?>(() => CellRecordNames.Read(plugins));   // read only when a report names such a record
         string Name(IFormLinkGetter link)
         {
             var key = (link.FormKey.ToString(), link.Type);
-            if (names.TryGetValue(key, out var known)) return known;
+            if (names.TryGetValue(key, out var already)) return already;
             string text;
             try
             {
                 // A link to a kind of record (IPlacedGetter) is looked up as each concrete record type it covers, so the
                 // text names the real type ("placed NPC"), as the whole-record lookup did.
-                text = ids.TryResolveIdentifier(link.FormKey, Concrete(link.Type), out var editorId, out var found)
+                var types = Concrete(link.Type);
+                string? editorId; Type? found;
+                bool? known = null;
+                (editorId, found) = (null, null);
+                if (CellRecordNames.Covers(types)) known = inCells.Value?.Find(link.FormKey, types, out editorId, out found);
+                text = known ?? ids.TryResolveIdentifier(link.FormKey, types, out editorId, out found)
                     ? $"{editorId ?? link.FormKey.ToString()} ({Impact.TypeName(RecordName(found ?? link.Type))})"
                     : link.FormKey.ToString();
             }

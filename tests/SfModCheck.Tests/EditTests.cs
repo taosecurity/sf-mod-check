@@ -1303,17 +1303,14 @@ public class EditTests
         Assert.Null(EditCommand.LogProblem(Path.Combine(w.Dir, "edit-log.txt"), full, Path.Combine(w.Dir, "o.esm")));
     }
 
-    // --help: stdout, exit 0, no RESULT line; the main help names edit
+    // --help: stdout, exit 0, no RESULT line
     [Fact]
-    public void Help_ForEditAndInTheMainHelp()
+    public void Help_ForEdit()
     {
         var r = Exe("--help");
         Assert.Equal(0, r.Code);
         Assert.StartsWith("usage: sf-mod-check edit <plugin> --out", r.Stdout);
         Assert.DoesNotContain("RESULT:", r.Stdout);
-        var main = ExeTests.RunSplit("--help");
-        Assert.Equal(0, main.Code);
-        Assert.Contains("sf-mod-check edit <plugin> --out <new plugin>", main.Stdout);
     }
 
     // the parser: --response before or after --text belongs to its --set-text; several --set-text

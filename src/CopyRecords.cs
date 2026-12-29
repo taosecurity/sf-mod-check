@@ -288,7 +288,7 @@ static class CopyRecords
             var missing = lines.Where(l => l.AsNew || !list.Contains(l.Key)).ToList();
             if (missing.Count > 0)
                 yield return $"{topic.Shown} doesn't list {(missing.Count == 1 ? "a line" : $"{missing.Count} lines")} copied under it ({string.Join(", ", missing.Take(3).Select(l => l.Shown))}{(missing.Count > 3 ? " and others" : "")}), because copy leaves that topic as it is, so the game may not play {(missing.Count == 1 ? "it" : "them")}: "
-                    + $"add {(missing.Count == 1 ? "it" : "them")} to the topic's list of lines (TIFL, and the count TIFC); sf-mod-check can't change that list yet.";
+                    + $"add {(missing.Count == 1 ? "it" : "them")} to the topic's list of lines (TIFL) with `sf-mod-check edit <new file> --out <another file> --type DIAL --where \"FormKey = <topic>\" --add-row TopicInfoList --set \"TopicInfoList[last]=<line>\"`{(missing.Count == 1 ? "" : ", once for each line")}.";
         }
     }
 

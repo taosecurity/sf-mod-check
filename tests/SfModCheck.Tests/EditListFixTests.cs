@@ -151,6 +151,9 @@ public class EditListFixTests
     [InlineData("FLST 01000802 (Extra.esm E_List): fields the master has but this plugin lacks: FULL, LNAM", false)]
     [InlineData("FLST 01000803 (Extra.esm E_Other): fields the master has but this plugin lacks: LNAM", false)]
     [InlineData("MISC 01000802 (Extra.esm E_List): fields the master has but this plugin lacks: LNAM", false)]
+    [InlineData("FLST 01000802 (Extra.esm E_List): fields the master has but this plugin lacks: ANAM x2", false)]
+    [InlineData("FLST 01000802 (Extra.esm E_List): fields the master has but this plugin lacks: BNAM x3", true)]
+    [InlineData("FLST 01000802 (Extra.esm E_List): fields the master has but this plugin lacks: BNAM x4", false)]
     public void Only_a_fixed_lists_own_loss_is_meant(string warning, bool meant)
     {
         using var game = Mod(b => List(b, "M_List", ["000900:Mod.esm"]));
@@ -160,7 +163,7 @@ public class EditListFixTests
         var list = records.Single(r => r.Sig == "FLST");
         var fix = FormListFix.Plan(bytes, records, ids, [new(PluginEdit.KeyFor(ids, list.FormId), FormKey.Factory("000900:Mod.esm"))]);
         string At(string w) => w.Replace("01000802", $"{list.FormId:X8}");
-        Assert.Equal(meant, fix.Intended(At(warning), [At("FLST 01000802 (Extra.esm E_List): fields the master has but this plugin lacks: ANAM"), At("FLST 01000803 (Extra.esm E_Other): fields the master has but this plugin lacks: FULL")]));
+        Assert.Equal(meant, fix.Intended(At(warning), [At("FLST 01000802 (Extra.esm E_List): fields the master has but this plugin lacks: ANAM, BNAM x3"), At("FLST 01000803 (Extra.esm E_Other): fields the master has but this plugin lacks: FULL")]));
     }
 
     [Fact]

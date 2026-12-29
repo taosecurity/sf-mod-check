@@ -41,6 +41,9 @@ public sealed class Options
     /// <summary>Skip the assets check (0.6.0; package-check passes it: it checks staged scripts itself, and its
     /// masters folder holds plugins only, not their archives).</summary>
     public bool NoAssets;
+    /// <summary>0.42.0: judge the plugin as one of the user's own even when its file name is an official plugin's, so that what check passes over
+    /// in an official plugin is reported (edit and copy: the new file's name isn't official, and its faults are looked for in the input).</summary>
+    public bool OwnNameIsNotOfficial;
     /// <summary>With NoAssets, where the caller (release, triage) finds compiled scripts, so quest-fragment-cast and script-property still run
     /// (0.36.0): the script, or null with the reason. Null = the check is skipped with the assets.</summary>
     public Func<string, (PexFile? Pex, string? Problem)>? Scripts;
@@ -388,6 +391,7 @@ public static class Checker
     static void LinkPass(Options o, MasterSet game, string self, Dictionary<string, Style> styleOf, Dictionary<string, RawHeader?> headers, Result r, Action<string, string, string> add,
         List<(string Rec, string What, uint Fid, (string, uint)? Key)> navKeys, Dictionary<(string, uint), List<ItemOwner>> owners, Stopwatch sw)
     {
+        bool IsOfficial(string file) => Checker.IsOfficial(file) && !(o.OwnNameIsNotOfficial && file.Equals(self, StringComparison.OrdinalIgnoreCase));
         IModGetter mod;
         // 0.29.0 (PMTW6 step 2): a layout Mutagen can't read (ReadRepair) is read from a repaired copy, with a WARNING,
         // so one such record no longer ends the check as CANNOT CHECK

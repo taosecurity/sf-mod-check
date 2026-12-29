@@ -267,9 +267,10 @@ public class BulkEditTests
             b.Mod.GameSettings.Add(new GameSettingInt(b.Mod.GetNextFormKey(), StarfieldRelease.Starfield) { EditorID = "iTestB", Data = 7 });
             b.Mod.GameSettings.Add(new GameSettingString(b.Mod.GetNextFormKey(), StarfieldRelease.Starfield) { EditorID = "sTestC", Data = "Old" });
             b.Mod.GameSettings.Add(new GameSettingBool(b.Mod.GetNextFormKey(), StarfieldRelease.Starfield) { EditorID = "bTestD", Data = true });
+            b.Mod.GameSettings.Add(new GameSettingUInt(b.Mod.GetNextFormKey(), StarfieldRelease.Starfield) { EditorID = "uTestE", Data = 2 });
         });
         byte[] Data(string name) => Record(New(game), name).Subrecords().Single(s => s.Sig == "DATA").Data;
-        foreach (var (name, value, bytes) in new[] { ("fTestA", "2.5", BitConverter.GetBytes(2.5f)), ("iTestB", "9", BitConverter.GetBytes(9)), ("sTestC", "New text", "New text\0"u8.ToArray()), ("bTestD", "false", new byte[4]) })
+        foreach (var (name, value, bytes) in new[] { ("fTestA", "2.5", BitConverter.GetBytes(2.5f)), ("iTestB", "9", BitConverter.GetBytes(9)), ("sTestC", "New text", "New text\0"u8.ToArray()), ("bTestD", "false", new byte[4]), ("uTestE", "6", BitConverter.GetBytes(6)) })
         {
             Ok(game, "--type", "GMST", "--where", "EditorID = " + name, "--set", "Data=" + value);
             Assert.Equal(bytes, Data(name));
@@ -319,13 +320,15 @@ public class BulkEditTests
         Assert.Equal(2.5f, BitConverter.ToSingle(Record(New(game), "M_One").Subrecords().Single(s => s.Sig == "DATA").Data, 4));
     }
 
-    /// <summary>A link that isn't set isn't stored, and the refusal names the records.</summary>
+    /// <summary>A link that isn't stored yet comes (0.42.0), and the report has the records in the plugin's order, whether they had the field or not.</summary>
     [Fact]
-    public void A_link_that_isnt_stored_is_refused()
+    public void A_field_that_isnt_stored_comes()
     {
         using var game = Mod();
-        No(game, "4 of the 4 records chosen don't store FeaturedItemMessage, so there is nothing to change in them: MISC M_One [000804:Mod.esm], MISC M_Two [000805:Mod.esm], MISC M_Three [000806:Mod.esm] and 1 more.",
-            [.. Misc, "--set", "FeaturedItemMessage=B_Msg"]);
+        Assert.Contains("FeaturedItemMessage: none -> B_Msg [000807:Base.esm]", Ok(game, [.. Misc, "--where", "EditorID = M_One", "--set", "FeaturedItemMessage=B_Msg"]));
+        File.Delete(New(game));
+        var names = Ok(game, [.. Misc, "--set", "Name=Thing"]).Split(Environment.NewLine).Where(l => l.StartsWith("changed ")).Select(l => l.Split(' ')[2] + l[l.IndexOf("Name:", StringComparison.Ordinal)..]);
+        Assert.Equal(["M_OneName: \"One\" -> \"Thing\"", "M_TwoName: \"Two\" -> \"Thing\"", "M_ThreeName: none -> \"Thing\"", "B_MiscName: none -> \"Thing\""], names);
     }
 
     /// <summary>With many changes the report counts records, one line for each entry, and the RESULT line counts a record once.</summary>
@@ -368,14 +371,14 @@ public class BulkEditTests
     [InlineData("MISC's Weight is a number, and \"1,5\" isn't one it can hold.", "MISC", "--set", "Weight=1,5")]
     [InlineData("MISC's Weight is a number, and \"1e60\" isn't one it can hold.", "MISC", "--set", "Weight=1e60")]
     [InlineData("MISC's Value is a whole number, and \"2.5\" isn't one it can hold.", "MISC", "--set", "Value=2.5")]
-    [InlineData("--set doesn't change EditorIDs.", "MISC", "--set", "EditorID=X")]
+    [InlineData("--set \"EditorID=X\" gives one record a name", "MISC", "--set", "EditorID=X")]
     [InlineData("MISC's Keywords is a list, and --set changes one value.", "MISC", "--set", "Keywords=Mod_K1")]
     [InlineData("MISC's Weight is a number and no list.", "MISC", "--add-to", "Weight=Mod_K1")]
     [InlineData("MISC's MajorRecordFlagsRaw is the record's flags, which --set can't change.", "MISC", "--set", "MajorRecordFlagsRaw=4")]
-    [InlineData("2 of the 4 records chosen don't store Name, so there is nothing to change in them: MISC M_Three [000806:Mod.esm], MISC B_Misc [000800:Base.esm].", "MISC", "--set", "Name=Thing")]
     [InlineData("M_One [000804:Mod.esm] is a MISC, and MISC's Keywords doesn't take that type.", "MISC", "--add-to", "Keywords=M_One")]
     [InlineData("neither Mod.esm nor a master of it holds EditorID", "MISC", "--add-to", "Keywords=Nothing")]
-    [InlineData("--type REFR isn't one that --set, --add-to and --remove-from change", "REFR", "--set", "Scale=2")]
+    [InlineData("--type NAVM isn't one that edit changes", "NAVM", "--set", "NavmeshGeometry.Version=2")]
+    [InlineData("--type NAVI isn't one that edit changes", "NAVI", "--set", "NavMapVersion=2")]
     [InlineData("--type XXXX isn't a record type", "XXXX", "--set", "Scale=2")]
     [InlineData("Mod.esm holds no WEAP record.", "WEAP", "--set", "Name=Gun")]
     [InlineData("--set names Weight twice.", "MISC", "--set", "Weight=2", "--set", "weight=3")]

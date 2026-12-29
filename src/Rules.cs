@@ -259,7 +259,7 @@ public static class Rules
             if (d is IUnknownConditionDataGetter)
             {
                 if (!UnknownFunction(d)) return;
-                var text = $"{name}: condition function {fn} isn't one sf-mod-check knows (the {KnownFunctionCount} in Mutagen's list and the ones the official masters use), so it may not be a real condition function. sf-mod-check can't change a condition yet, so check it in the Creation Kit: it can come from a hand edit, from another game, or from a game update newer than this tool";
+                var text = $"{name}: condition function {fn} isn't one sf-mod-check knows (the {KnownFunctionCount} in Mutagen's list and the ones the official masters use), so it may not be a real condition function: it can come from a hand edit, from another game, or from a game update newer than this tool. Check it in the Creation Kit, or give the condition another function with `sf-mod-check edit --set \"Conditions[0].Function=<function>\"`, where [0] is its row";
                 if (!count.TryGetValue(text, out var n)) order.Add(text);
                 count[text] = n + 1;
                 Log.Write($"conditions: {name} uses condition function {fn}, which isn't in Mutagen's list");

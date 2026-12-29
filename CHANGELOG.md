@@ -1,5 +1,61 @@
 # Changelog
 
+## 0.42.0 (2026-12-29)
+
+### What's new
+
+`edit` can change nearly any field, in every record type but navmeshes. That includes rows of a list, conditions, and packed data such as material swaps. `find` now shows packed data by name, and `conflict` is faster.
+
+The packed data that sf-mod-check writes has not yet been tried in the game: look at the changed object in the game before you share the mod.
+
+`edit` also adds, moves, and removes rows of a list, changes the flags in a record's header, copies a field from another record, and renames one record. Old faults of `patch`, `edit`, `copy`, and `spec-check` are fixed too.
+
+### Example
+
+Swap the material of an official outfit swap, as an override in a new plugin.
+
+    > sf-mod-check edit sfta01.esm --out MyMod.esm --type LMSW --where "EditorID = SFTA01_LMS_Outfit_Ranger_TrackersAlliance" --as-overrides --set "REFL.Entries[0].OverrideMaterialPath=Clothes\MyMod\Ranger_LowerBody_Blue.mat"
+    changed LMSW SFTA01_LMS_Outfit_Ranger_TrackersAlliance [0039A2:sfta01.esm]: REFL.Entries[0].OverrideMaterialPath: "Clothes\SFTA01\Outfit_Ranger_01_TrackersAlliance\Outfit_Ranger_LowerBody_M_01_TrackersAlliance.mat" -> "Clothes\MyMod\Ranger_LowerBody_Blue.mat"
+    ...
+    RESULT: KEPT (3 proofs passed; MyMod.esm; 1 record changed; 13.0 s)
+
+### Added
+
+- **`edit --set` takes any path that `find --full` prints.** It reaches a part of a field, a row of a list, and a part of a row. A field that the record doesn't store yet is added.
+- **More record types.** Cells, worldspaces, placed objects, topics, lines, scenes, and dialogue branches can be changed now. Only navmeshes and the navmesh map stay out.
+- **More kinds of value.** A point, a color, a share, a GUID, a time, a code of four letters, and raw bytes are taken.
+- **The parts of a condition.** `Function`, `First`, `Second`, `Third`, `Value`, `Operator`, `RunOn`, `Reference`, and `Or` can be set.
+- **`edit --set-raw`.** It gives one stored subrecord new bytes, with a warning that sf-mod-check can't tell what they mean.
+- **Packed data.** `find` shows the values in `REFL`, `Reflection`, `ReflectionDiff`, `PTCL`, `PCCC`, and `XNSE` by name, and `edit` changes them by the same names. The reader is by Krawphish37, from his fork of Mutagen (GPL-3.0).
+
+- **`edit --add-row`, `--remove-row`, `--move-row`, and `--clear`.** They change the rows of nearly every list and take a field out. Many numbers that name a row, such as the numbers of a destructible object's stages, follow it, and many changes that would break one are refused. Not all are: see Known limits in the README.
+- **Flags of a record.** `--add-to` and `--remove-from "MajorRecordFlagsRaw=<flag>"` change the flags in a record's header, such as Constant.
+- **`edit --copy-field`.** It gives a record a field as another record has it, scripts with their settings included. It refuses a copy when it can't keep the number of a row right, such as a quest's aliases that its scripts name, or scripts that name the aliases of the quest they come from. It refuses some other copies too, such as packed data from another plugin.
+- **`--set "EditorID=<new name>"`.** It renames one record.
+
+### Changed
+
+- **`conflict` is faster.** It looks up only the names that a report shows, and it finds the names of placed objects, placed people, and navmeshes without reading every cell in full. The findings are the same.
+- **`find --full --json` gives a field of packed data as an object,** no longer as a text.
+- **`--add-to` and `--remove-from` change a flag at any path,** such as `Aliases[0].Flags`.
+- **A path of a file that needs UTF-8 has a `WARNING` line of its own.** That line counted it as a text before.
+- **The string files that `localize` writes were read by the game** in a test on 2026-12-28. The note and the words "not yet tried in the game" are gone. `localize --json` no longer has the top-level `note` member, so a program that reads it has to change.
+- **Every finding line of `check` ends with a period,** and the RESULT line says `1 error` and `1 warning`.
+- **`sf-mod-check --help` has a short first page** with the list of commands, and `check --help` has a page of its own.
+- **`patch --help` has an entry for `--pick`.**
+- **`edit --json` gives the notes of a bulk change in one list, `notes`.**
+
+### Fixed
+
+- **`edit` showed some letters of a text garbled in its report.** This happened with letters that Windows-1252 doesn't have. The plugin's bytes were right.
+- **A game setting that is a whole number without a sign can change,** such as `uSecurityMaxKeysAverage`. Up to 0.41.0 it was refused with "its RawData would change too".
+- **A link takes a record of any type that the game's own files use in that field,** as `check` does. Before, `edit` refused a few that `check` accepts, such as an IMAD as a PMFT's ImageSpace.
+- **`--set "Flags=,"` cleared every flag.** It is refused now, and so is a list of flags with a comma and nothing after it. `Flags=0` clears them.
+- **`spec-check` read a spell's `Type` as a set of flags.** It reads it as one named value now.
+
+- **With two `--pick` options for the same field that named different plugins, `patch` reported the last one and built the first one.** Now it refuses the run and names both options. One pick gives the same patch as before.
+- **`edit` and `copy` threw away a good new file for one of Bethesda's own plugins under another name.** This happened when the input had an old fault that `check` passes over in that plugin.
+
 ## 0.41.0 (2026-12-28)
 
 ### What's new

@@ -270,7 +270,12 @@ public class PatchChoicesTests
         Assert.False(o.Repeatable);
         Assert.Contains("<FormKey>=leave-alone", o.Help);
         Assert.Contains(PatchCommand.Spec.Returns, r => r.File == "patch-decisions.json" && r.Kind == OutputKind.Json);
-        Assert.Contains("[--choices <file>]", ExeTests.RunSplit("patch", "--help").Stdout);
+        var help = ExeTests.RunSplit("patch", "--help").Stdout;
+        Assert.Contains("[--choices <file>]", help);
+        // 0.42.0: the table and the help say that two picks must agree
+        const string agree = "Two for the same field, or two for the same whole record, must name the same plugin, or the run stops.";
+        Assert.Matches(@"\n  --pick  .*\r?\n {10}" + agree, help);
+        Assert.EndsWith(agree, PatchCommand.Spec.Option("--pick")!.Help);
     }
 
     [Fact]
@@ -290,6 +295,63 @@ public class PatchChoicesTests
         run = game.Patch([$"{Misc1}:Value=ModB.esm", $"{Misc1}:Weight=ModB.esm", $"{Misc2}=ModA.esm"], ["--pick", $"{Misc1}=ModA.esm", "--pick", $"{Misc2}=ModA.esm"]);
         Assert.Equal(["B_Misc 10/3 B_K1", "B_Misc2 11/4"], game.Items());
         Assert.Equal(2, run.Err.Split("wins over the file").Length - 1);
+    }
+
+    // 0.42.0: the last one was reported and the first one built, in a field that both mods changed
+    [Theory]
+    [InlineData(":Value=ModA.esm", ":Value=ModB.esm", "field")]
+    [InlineData(":Weight=ModB.esm", ":weight=ModA.esm", "field")]
+    [InlineData("=ModA.esm", "=ModB.esm", "record")]
+    public void Two_picks_that_decide_the_same_thing_stop_the_run(string first, string second, string what)
+    {
+        using var game = new Game();
+        var run = game.Patch(extra: ["--pick", Misc1 + first, "--pick", $"{Misc2}=ModA.esm", "--pick", Misc1 + second]);
+        Assert.Equal((2, "RESULT: CANNOT BUILD (bad arguments; see the message above)", $"--pick {Misc1}{first} and --pick {Misc1}{second} name two plugins for the same {what}. Keep one of the two options, and run again."),
+            (run.Code, run.Result, run.Err));
+        Assert.False(Directory.Exists(game.Out));
+    }
+
+    [Fact]
+    public void The_same_pick_twice_is_one_choice()
+    {
+        using var game = new Game();
+        // a field both mods changed, one that only ModA changed, and a whole record
+        string[] once = ["--pick", $"{Misc1}:Value=ModA.esm", "--pick", $"{Misc1}:Weight=ModB.esm", "--pick", $"{Misc2}=ModA.esm"];
+        var one = game.Patch(extra: once);
+        var bytes = File.ReadAllBytes(game.PatchFile);
+        Assert.Equal(["B_Misc 10/1 B_K1+B_K2", "B_Misc2 11/4"], game.Items());
+        var two = game.Patch(extra: [.. once, .. once.Select(o => o.Replace("ModA.esm", "moda.esm"))]);
+        Assert.Equal((0, "", ""), (two.Code, one.Err, two.Err));
+        Assert.Equal(bytes, File.ReadAllBytes(game.PatchFile));
+    }
+
+    /// <summary>A field in another letter case isn't used, as before, and it doesn't take the right one out.</summary>
+    [Theory]
+    [InlineData("value=ModA.esm", "Value=ModA.esm", true)]
+    [InlineData("Value=ModA.esm", "value=ModA.esm", false)]
+    [InlineData("weight=ModB.esm", "Weight=ModB.esm", true)]
+    public void The_same_pick_in_two_spellings_of_the_field_is_the_right_one(string first, string second, bool secondIsRight)
+    {
+        using var game = new Game();
+        var (right, wrong) = secondIsRight ? (second, first) : (first, second);
+        Assert.Equal(0, game.Patch(extra: ["--pick", $"{Misc1}:{right}"]).Code);
+        var alone = File.ReadAllBytes(game.PatchFile);
+        var run = game.Patch(extra: ["--pick", $"{Misc1}:{first}", "--pick", $"{Misc1}:{second}"]);
+        Assert.Equal((0, $"WARNING: --pick {Misc1}:{wrong} was not used: MiscItem records have no field {wrong.Split('=')[0]} (the patch report and conflict's report name the fields)"), (run.Code, run.Err));
+        Assert.Equal(alone, File.ReadAllBytes(game.PatchFile));
+    }
+
+    [Fact]
+    public void A_pick_of_a_field_ranks_above_a_pick_of_its_record_in_either_order()
+    {
+        using var game = new Game();
+        string[] record = ["--pick", $"{Misc1}=ModA.esm"], field = ["--pick", $"{Misc1}:Value=ModB.esm", "--pick", $"{Misc2}:Value=ModA.esm"];   // and the same field of another record
+        foreach (var picks in new[] { [.. record, .. field], field.Concat(record).ToArray() })
+        {
+            var run = game.Patch(extra: picks);
+            Assert.Equal((0, ""), (run.Code, run.Err));
+            Assert.Equal(["B_Misc 20/3 B_K1", "B_Misc2 11/4"], game.Items());
+        }
     }
 
     [Fact]

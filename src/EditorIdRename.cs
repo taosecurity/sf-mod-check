@@ -73,7 +73,8 @@ static class EditorIdRenamer
     /// <summary>The own records whose names change, and the ones among them that something finds by name. Throws
     /// EditRefusedException when nothing changes or a new name is taken.</summary>
     /// <param name="masters">every master's file, of any depth</param>
-    public static (List<RenamedRecord> Renamed, List<NameLink> Links) Plan(byte[] input, string selfName, List<RawRecord> records, IdMap ids, EditorIdRename rename, IEnumerable<string> masters)
+    /// <param name="only">(edit --set "EditorID=...") the one record whose whole name becomes the new text; it may have none yet</param>
+    public static (List<RenamedRecord> Renamed, List<NameLink> Links) Plan(byte[] input, string selfName, List<RawRecord> records, IdMap ids, EditorIdRename rename, IEnumerable<string> masters, RawRecord? only = null)
     {
         // a name's bytes one by one as characters, so a name that isn't UTF-8 keeps the bytes the rename doesn't touch
         static string Raw(string text) => Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(text));
@@ -92,9 +93,9 @@ static class EditorIdRenamer
             var key = PluginEdit.KeyOf(ids, rec.FormId);
             var old = Encoding.Latin1.GetString(fields.Find(f => f.Type == "EDID").Data ?? []).TrimEnd('\0');
             var made = old;
-            if (old.Length > 0 && ids.DecodeAsRead(rec.FormId).File == selfName)
+            if (only is { } one ? rec == one : old.Length > 0 && ids.DecodeAsRead(rec.FormId).File == selfName)
             {
-                made = raw.Apply(old);
+                made = only == null ? raw.Apply(old) : raw.New;
                 otherCase |= rename.Old != "" && old.Contains(raw.Old, StringComparison.OrdinalIgnoreCase);
                 if (made != old && rec.Sig == "GMST")
                 {
@@ -106,7 +107,7 @@ static class EditorIdRenamer
                     throw new EditRefusedException($"{EditorIdRename.Option} {SafeText.OneLine(rename.ToString())} would leave {rec.Sig} {SafeText.OneLine(Shown(old))} [{key}] without a name.", "Give a new text after the =.");
                 if (made != old) renamed.Add(new(rec, key, Shown(old), Shown(made), Encoding.Latin1.GetBytes(made + "\0")));
             }
-            if (old.Length > 0) names.Add((rec, key, Shown(old), Shown(made)));
+            if (made.Length > 0) names.Add((rec, key, Shown(old), Shown(made)));
             if (rec.Sig == "AVMD")
                 byName.AddRange(fields.Where(f => f.Type == "VNAM").Select(f => ($"{SafeText.OneLine(Shown(made))} [{key}]", Encoding.UTF8.GetString(f.Data).TrimEnd('\0'))));
         }

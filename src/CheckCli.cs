@@ -16,45 +16,30 @@ public static class CheckCli
 {
     const string FixPlanOption = "--fix-plan";
 
-    /// <summary>The help text of check and of the whole tool.</summary>
+    /// <summary>The help text of check. The first page of the whole tool is CommandsCommand.FirstPage (0.42.0).</summary>
     public const string Usage =
         "usage: sf-mod-check check <plugin> [--data <Data folder>] [--masters-dir <folder>]... [--max <lines per check>] [--quiet] [--no-hints]\n" +
-        "                                 [--no-assets] [--ini <file>]... [--language <code>] [--verbose] [--log <file>]\n" +
-        "                                 [--editorid-prefix <prefix> [--editorid-exceptions <file>]] [--fix-plan <new file>]\n" +
-        "       sf-mod-check conflict [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]] [--data <Data folder>] [--extra-data <folder or archive>]\n" +
-        "                           [--out <folder>] [--max-memory <GB>] [--no-assets] [--no-priorities] [--ini <file>]... [--language <code>]\n" +
-        "                           [--quiet] [--verbose] [--log <file>] [--candidate <mod archive or folder>] [--accept-file <file>]...\n" +
-        LoadOrderInput.VortexUsage +
-        "       sf-mod-check release <zip>... [--profile basic|house|creations] [--dmmdeps <exe>] [...]   (sf-mod-check release --help)\n" +
-        "       sf-mod-check forbidden-text <zip | folder | plugin | file> --words <file> [--allow <file>] [--whole-word] [--match-case] [--json] [...]   (sf-mod-check forbidden-text --help)\n" +
-        "       sf-mod-check triage <mod.zip | .7z | .rar | folder | plugin> [--game <folder>] [--out <folder>] [...]   (sf-mod-check triage --help)\n" +
-        "       sf-mod-check clean <plugin | mod.zip | folder> [--out <folder>] [--preview] [--restore-deleted] [--restore-navmesh] [--remove-noise] [...]   (sf-mod-check clean --help)\n" +
-        "       sf-mod-check patch [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]] [--only <a.esm>,<b.esm>] [--pick <FormKey>=<plugin>]... [--out <folder>] [...]   (sf-mod-check patch --help)\n" +
-        "       sf-mod-check patch check <patch.esm> [--plugins <Plugins.txt>] [--json <file>] [...]   (sf-mod-check patch check --help)\n" +
-        "       sf-mod-check diff <old> <new> [--data <Data folder>] [--json] [--out <file>] [...]   (sf-mod-check diff --help)\n" +
-        "       sf-mod-check gap <plugin> [--data <Data folder>] [--masters-dir <folder>]... [--quiet] [...]   (sf-mod-check gap --help)\n" +
-        "       sf-mod-check find <EditorID | FormKey | FormID> [--type <SIG>] [--plugins <Plugins.txt> | --mo2 <MO2 folder> [--profile <name>]] [--json] [...]   (sf-mod-check find --help)\n" +
-        "       sf-mod-check find --type <SIG> --where \"<field> <op> [<value>]\"... [--editorid-match <regex>] [--plugins <Plugins.txt> | --plugin <file>] [--max <n>] [--json] [...]   (sf-mod-check find --help)\n" +
-        "       sf-mod-check overrides [--plugins <Plugins.txt> | --mo2 <MO2 folder> | --plugin <plugin or archive>...] [--type <SIG>,...] [--min <n>] [--records <file>] [--json] [...]   (sf-mod-check overrides --help)\n" +
-        "       sf-mod-check summary <plugin or archive> [--data <Data folder>] [--masters-dir <folder>]... [--max <n>] [--json] [...]   (sf-mod-check summary --help)\n" +
-        "       sf-mod-check spec-check <plugin> <spec file> [--max <n>] [--data <Data folder>] [--masters-dir <folder>]... [--json] [...]   (sf-mod-check spec-check --help)\n" +
-        "       sf-mod-check flags <plugin or archive>... [--record <EditorID or FormKey>] [--type <SIG>] [--max <n>] [--json] [...]   (sf-mod-check flags --help)\n" +
-        "       sf-mod-check text <plugin | archive> [--data <Data folder>] [--masters-dir <folder>]... [--type <SIG>,...] [--json] [--out <file>] [...]   (sf-mod-check text --help)\n" +
-        "       sf-mod-check cell <cell> | --ref <reference> | --near <worldspace> <x> <y> <radius> | --near-ref <reference> <radius> [--plugins <Plugins.txt> | --plugin <file>] [--max <n>] [--json] [...]   (sf-mod-check cell --help)\n" +
-        "       sf-mod-check lines <NPC EditorID | FormKey | FormID> [--plugin <plugin file or archive>] [--type <name>] [--json] [...]   (sf-mod-check lines --help)\n" +
-        "       sf-mod-check scenes <NPC | quest> [--plugin <plugin file or archive>] [--out <file.md>] [--json] [--max <n>] [...]   (sf-mod-check scenes --help)\n" +
-        "       sf-mod-check voice-lines <plugin> [--out <file>] [--voice <voice type EditorID>]... [--utf8] [...]   (sf-mod-check voice-lines --help)\n" +
-        "       sf-mod-check asset-use <plugin> [--mod-folder <folder>]... [--max <n>] [--json] [...]   (sf-mod-check asset-use --help)\n" +
-        "       sf-mod-check ba2 list <archive> [<pattern>]   |   ba2 extract <archive> <pattern> --out <folder> [--force] [...]   (sf-mod-check ba2 --help)\n" +
-        "       sf-mod-check ba2 find <pattern> [--plugins <Plugins.txt> | --mo2 <MO2 folder>] [--archives <folder>] [--json] [...]   (sf-mod-check ba2 find --help)\n" +
-        "       sf-mod-check voice-format <plugin | archive.ba2 | folder>... [--quiet] [--verbose] [--log <file>]   (sf-mod-check voice-format --help)\n" +
-        "       sf-mod-check edit <plugin> --out <new plugin> [--drop-master <master>] [--set-light] [--set-text <record> --text \"<text>\"]... [--rename-editorids <old>=<new>] [--json] [...]   (sf-mod-check edit --help)\n" +
-        "       sf-mod-check copy <plugin> --record <record>... --out <new plugin> [--records-from <file>] [...]   (sf-mod-check copy --help)\n" +
-        "       sf-mod-check localize <plugin> --out <new folder> [--language <code>,...] | --into-plugin | --import-text <table>   (sf-mod-check localize --help)\n" +
-        "       sf-mod-check recipe <recipe file> --out <new folder> | --check <folder> | --list [--json] | --add \"<line>\" | --remove <line number> --stamp <stamp>   (sf-mod-check recipe --help)\n" +
-        "       sf-mod-check kept-files [--remove unused|all [--yes]] [--max <n>]   (sf-mod-check kept-files --help)\n" +
-        "       sf-mod-check commands [--json]   (sf-mod-check commands --help)\n" +
-        "       sf-mod-check --version";
+        "                          [--no-assets] [--ini <file>]... [--language <code>] [--verbose] [--log <file>]\n" +
+        "                          [--editorid-prefix <prefix> [--editorid-exceptions <file>]] [--fix-plan <new file>]\n" +
+        "  Checks a plugin's structure, FormIDs, links, conditions, scenes, perks, leveled lists and assets. It prints each\n" +
+        "  finding, a hint for each kind of finding, and one RESULT line. It changes nothing.\n" +
+        "  --data                 the game's Data folder (default: Steam's usual folder, or the plugin's own folder when that\n" +
+        "                         holds Starfield.esm and Steam's doesn't)\n" +
+        "  --masters-dir          look for masters here first (default: the plugin's own folder), then in the Data folder\n" +
+        "  --max                  the most lines printed for each check (default 100). The counts in the RESULT line are\n" +
+        "                         always complete\n" +
+        "  --no-hints             leave out the HINT lines\n" +
+        "  --no-assets            skip the check for missing scripts, models, materials, textures and sounds\n" +
+        "  --ini                  also read this INI's [Archive] lists for the archives the game loads\n" +
+        "  --language             the voice language whose archives count: en (default), de, fr, es, it, ja, pl, ptbr or zhhans\n" +
+        "  --editorid-prefix      report every new record whose EditorID doesn't start with this prefix\n" +
+        "  --editorid-exceptions  a text file of EditorIDs that keep a name without the prefix\n" +
+        "  --fix-plan             also write the fixes for what was found into this new file, as a recipe that the recipe\n" +
+        "                         command runs. A fix that needs your decision has a blank to fill in\n" +
+        "  --quiet                leave out the tool's name and version line and the summary line\n" +
+        "  --verbose              also print the log to stderr\n" +
+        "  --log                  write that log to a file, for a bug report\n" +
+        "Exit 0 = no errors (there can be warnings), 1 = errors, 2 = could not run.";
 
     public static readonly CommandSpec Spec = new("check", "Check one plugin for errors.")
     {
@@ -164,6 +149,16 @@ public static class CheckCli
     /// <summary>What check's reader of arguments says against a line of a recipe, or null.</summary>
     internal static string? LineProblem(string[] a, out CheckArgs given) => Parse(a, out given)?.Message ?? (given.Plugin == null ? "check needs a plugin." : null);
 
+    /// <summary>A finding as check prints it (0.42.0): it ends with a period. Finding.Text has none, because other code compares it and puts it inside sentences.</summary>
+    internal static string Line(Finding f)
+    {
+        var text = SafeText.OneLine(f.Text);
+        return $"{f.Severity} [{f.Check}] {text}{(text.EndsWith('.') || text.EndsWith('!') || text.EndsWith('?') ? "" : ".")}";
+    }
+
+    /// <summary>The counts of check's RESULT line: "1 error, 2 warnings".</summary>
+    internal static string Counts(Result r) => $"{RecipeCommand.Count(r.Errors, "error")}, {RecipeCommand.Count(r.Warnings, "warning")}";
+
     /// <summary>check on a line of a recipe (0.41.0): prints the findings, and returns the plugin's name with their counts.</summary>
     internal static string OnLine(string[] a, TextWriter stdout)
     {
@@ -175,10 +170,10 @@ public static class CheckCli
         var r = Checker.Run(o);
         foreach (var g in r.Findings.GroupBy(f => (f.Severity, f.Check)).OrderBy(g => g.Key.Severity == "ERROR" ? 0 : 1))
         {
-            foreach (var f in g.Take(o.MaxPerCheck)) stdout.WriteLine($"{f.Severity} [{f.Check}] {SafeText.OneLine(f.Text)}");
+            foreach (var f in g.Take(o.MaxPerCheck)) stdout.WriteLine(Line(f));
             if (g.Count() > o.MaxPerCheck) stdout.WriteLine($"{g.Key.Severity} [{g.Key.Check}] ... and {g.Count() - o.MaxPerCheck} more");
         }
-        var counts = $"{r.Errors} errors, {r.Warnings} warnings{(r.CannotCheckLinks ? "; links not checked" : "")}";
+        var counts = $"{Counts(r)}{(r.CannotCheckLinks ? "; links not checked" : "")}";
         stdout.WriteLine($"RESULT: {(r.Errors > 0 ? "FAILED" : "OK")}, {counts}");
         return $"{SafeText.OneLine(Path.GetFileName(given.Plugin!))}: {counts}";
     }

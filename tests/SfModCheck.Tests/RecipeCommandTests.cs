@@ -138,6 +138,19 @@ public class RecipeCommandTests
         Assert.Equal(Style.Light, RawHeader.Read(Path.Combine(output, "Mod.esm"))!.Style);
     }
 
+    /// <summary>A check line prints its findings and counts as the check command does (0.42.0): a period at the end, and "1 error".</summary>
+    [Fact]
+    public void A_check_line_prints_its_findings_as_check_does()
+    {
+        var (game, recipe, output) = Made("start Data/Mod.esm", "edit Mod.esm --out Mod.esm --set-light", "check Mod.esm --data Data --editorid-prefix New_");
+        using var _ = game;
+        game.Mod("Mod.esm", PluginStyle.Full, b => b.Mod.MiscItems.AddNew("M_Sword").Name = "S");
+        var (_, stdout, stderr) = Run(recipe, "--out", output);
+        Assert.Matches(@"(?m)^ *ERROR \[editorid-prefix\] M_Sword .*[^.]\.\r?$", stdout + stderr);
+        Assert.Matches(@"(?m)^ *RESULT: FAILED, 1 error, 0 warnings\r?$", stdout);
+        Assert.Contains("check of Mod.esm: 1 error, 0 warnings; ", ExeTests.ResultLine(stdout));
+    }
+
     [Fact]
     public void An_original_that_is_clean_already_goes_into_the_folder_as_it_is()
     {

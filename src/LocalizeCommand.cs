@@ -14,9 +14,6 @@ static class LocalizeCommand
     public const string Name = "localize", IntoPlugin = "--into-plugin";
     const string Example = "sf-mod-check localize MyMod.esm --out MyMod-localized";
 
-    /// <summary>What every run that writes string files says at its end. When a test in the game has shown that Starfield reads them, take this out: here and in the README.</summary>
-    internal const string NotTried = "The string files that sf-mod-check writes have not yet been tried in the game: look at one of the texts in the game before you share the mod.";
-
     static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
     static readonly string Codes = string.Join(", ", StringFiles.Languages);
 
@@ -48,13 +45,12 @@ static class LocalizeCommand
         "  --verbose      also print the log to stderr\n" +
         "  --log <file>   write that log to a file, for a bug report\n" +
         "The string files are found in the Strings folder beside the plugin, or in an archive there that is named after it.\n" +
-        NotTried + "\n" +
         "Exit 0 = the new files were kept, 1 = a proof failed (nothing kept), 2 = refused or could not run.";
 
     public static readonly CommandSpec Spec = new(Name, "Move a plugin's texts into string files, one set for each language, or back into the plugin.")
     {
         Help = "With --import-text it writes the string files of one language with the translations of a table that text --export wrote. " +
-               "The plugin itself is never changed. The new files are kept only when two proofs pass. " + NotTried,
+               "The plugin itself is never changed. The new files are kept only when two proofs pass.",
         Arguments = [new("plugin", "The plugin whose texts are moved. It is never changed.", Accepts.Plugin) { Required = true }],
         Options =
         [
@@ -221,7 +217,6 @@ static class LocalizeCommand
         };
         if (o.From != null) root["import"] = new JsonObject { ["originals"] = o.From, ["changed"] = o.Changed, ["withoutTranslation"] = o.Empty, ["filledFromOriginals"] = o.Filled };
         (root["proof"], root["warnings"]) = (proof, Array(o.Warnings));
-        if (o.Work != LocalizeWork.IntoPlugin) root["note"] = NotTried;
         (root["kept"], root["result"], root["exitCode"]) = (o.Kept, o.Kept ? "kept" : "not kept", code);
         if (o.Failed is { } f) root["error"] = $"the {f.Name} proof failed: {f.Reason}";
         return root.ToJsonString(Indented);
@@ -263,7 +258,6 @@ static class LocalizeCommand
         var files = string.Join(" and ", new[] { plugin, strings > 0 ? $"{Localize.Count(strings, "string file")} in {StringFiles.Folder}" : "" }.Where(x => x != ""));
         sb.AppendLine($"kept {files}, in {SafeText.OneLine(o.Out)}");
         sb.AppendLine(next);
-        if (strings > 0) sb.AppendLine($"NOTE: {NotTried}");
         return sb.Append($"RESULT: KEPT ({result}; {o.Proof.Count} proofs passed; {seconds:F1} s)").ToString();
     }
 }

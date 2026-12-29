@@ -190,6 +190,16 @@ public class CompareLinksTests
             Assert.Contains(lines, l => l.StartsWith(field) && l.Split(" -> ") is [var from, var to] && from.Contains("00082F:Lib.esm") && to.Contains("00082F:Other.esm"));
     }
 
+    /// <summary>A spline's data is packed: find --versions names the value that changed in it, and the record it links (0.42.0).</summary>
+    [Fact]
+    public void Versions_shows_a_splines_link_inside_its_data()
+    {
+        using var game = Start(0x82F);
+        Mod(game, InOther | 0x82F);
+        var (_, stdout, stderr) = ExeTests.RunSplit("find", "B_Ref", "--plugin", Path.Combine(game.Data, "Mod.esm"), "--data", game.Data, "--versions");
+        Assert.True(stdout.Contains("XNSE.References[0].RefID: changed: 00082F:Lib.esm -> 00082F:Other.esm"), stdout + stderr);
+    }
+
     // ---- the plugin a field of the patch was taken from ----
 
     /// <summary>Lib.esm's quest in a plugin, with conditions on keywords: those of its dialogue, of stage 10, of stage 20 and of its alias, each as "Lib 801" or "own 801".</summary>

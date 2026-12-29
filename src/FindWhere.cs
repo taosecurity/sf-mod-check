@@ -9,6 +9,7 @@
 // 0.31.0: --fields <a,b,...> prints chosen fields (the same names and paths) for every listed record, and with --type
 // alone lists every record of the type; --tsv prints the list as a tab-separated table. A bulk export in one load,
 // instead of one find --full per record.
+// 0.42.0: a path can go on into packed data (PackedData). Those names are in the records and not in Mutagen's class, so they are checked once the records have been read.
 // Exit 0 = at least one match, 1 = no record matched, 2 = could not run.
 using System.Collections;
 using System.Diagnostics;
@@ -54,6 +55,36 @@ internal static class FindWhere
         public bool ThroughList;
         /// <summary>Set by Check: the names of the path as every command shows them (Misread.NameOf); Path has Mutagen's then.</summary>
         public string[]? Names;
+        /// <summary>For a path that goes on into packed data: how many of its parts are known. Check counts those before the packed data, Note each one that a record has.
+        /// 0 for any other path.</summary>
+        public int Met;
+        /// <summary>Set by Check for such a path: how many of its parts stand before the packed data.</summary>
+        public int Inside;
+        /// <summary>What stands in the place of the last known part in the records read so far, when it is no group: "text", "a link".</summary>
+        public string? Single;
+        /// <summary>The names that the records read so far have in the place of the next part.</summary>
+        public SortedSet<string> InPlace = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Notes a group of packed data in the place of part `at`: whether it can have that part, and what the part is called there.</summary>
+        internal void Note(int at, PackedGroup group)
+        {
+            if (at != Met) return;
+            if (group.Names.FirstOrDefault(n => n.Equals(Path[at], StringComparison.OrdinalIgnoreCase)) is { } name)
+            {
+                Names![at] = name;
+                Met++;
+                InPlace.Clear();
+                Single = null;
+            }
+            else InPlace.UnionWith(group.Names);
+        }
+
+        /// <summary>Notes a value that has no parts, where the path goes on with part `at`.</summary>
+        internal void NoteSingle(int at, Type type)
+        {
+            if (at == Met && at < Path.Length) Single = Kind(type);
+        }
+
         public string Field => string.Join(".", Names ?? Path);
     }
 
@@ -256,11 +287,16 @@ internal static class FindWhere
                 (last, f.Path[i], names[i]) = (p, p.Name, Misread.NameOf(p));
                 declared = Unwrap(p.PropertyType);
                 if (i == f.Path.Length - 1) break;
+                if (opt is "--where" or "--fields" && PackedData.IsField(p.Name, declared))
+                {
+                    f.Met = f.Inside = i + 1;
+                    break;
+                }
                 var below = declared;
                 if (ListType(declared, out var entry))
                 {
                     viaList = true;
-                    if (opt is BulkEdit.Set or BulkEdit.AddTo or BulkEdit.RemoveFrom) break;   // 0.40.0: they change nothing inside a list, and find shows parts there that only some entries' classes have
+                    if (opt is BulkEdit.Set or BulkEdit.AddTo or BulkEdit.RemoveFrom) break;   // what is inside a list is SetField's to check (FieldPath.Of), which knows the parts that only some entries' classes have
                     below = Unwrap(entry);
                 }
                 if (LeafType(below))
@@ -271,6 +307,7 @@ internal static class FindWhere
             f.Many = viaList || ListType(declared, out _);
             declared = Misread.Names(last);
             (f.Declared, f.ThroughList) = (declared, viaList);
+            if (f.Met > 0) continue;
             if (Misread.NoSuchName(last, f.Value) is { } gone) return gone;
             string NoFlag(string name) => $"{f.Field} has no flag \"{SafeText.OneLine(name)}\". Its flags: {string.Join(", ", Enum.GetNames(declared))}";
             if (f.Op is Op.Eq or Op.Ne && IsFlags(declared) && BadFlag(declared, f.Value!) is { } item)
@@ -332,6 +369,15 @@ internal static class FindWhere
         return Print(lo, q, version, sw, found);
     }
 
+    /// <summary>The refusal of a name in packed data that none of the records read has; null when each path was met, or no record had packed data there.</summary>
+    static string? NotInPacked(string? sig, IEnumerable<Filter> filters)
+    {
+        if (filters.FirstOrDefault(f => f.InPlace.Count > 0 || f.Single != null) is not { } f) return null;
+        var known = string.Join(".", f.Names![..f.Met]);
+        return f.InPlace.Count > 0 ? $"no {sig} record here has a part \"{SafeText.OneLine(f.Path[f.Met])}\" in {known}. The parts there: {string.Join(", ", f.InPlace.Select(SafeText.OneLine))}"
+            : $"{known} is {f.Single} and has no parts: leave out \".{SafeText.OneLine(string.Join(".", f.Path[f.Met..]))}\"";
+    }
+
     /// <summary>The records that match (also edit's, which changes them). Null, with cantWhy, when the search stopped.</summary>
     internal static Found? Search(LoadOrderSetup lo, Query q, TextWriter stderr, out string cantWhy)
     {
@@ -353,9 +399,11 @@ internal static class FindWhere
         var unread = new List<string>();
         var eids = new Dictionary<(FormKey, bool), string?>();
         Dictionary<FormKey, string>? anyEids = null;
+        var packed = new PackedNames(lo.Plugins);
         static bool AnyType(IFormLinkGetter l) => typeof(IStarfieldMajorRecordGetter).IsAssignableTo(l.Type);
         string? LinkEid(IFormLinkGetter l)
         {
+            if (l is PackedLink) return packed.Name(l.FormKey);
             bool any = AnyType(l);
             if (eids.TryGetValue((l.FormKey, any), out var e)) return e;
             e = null;
@@ -391,7 +439,7 @@ internal static class FindWhere
         }
         // as find prints a link; a link to any record type gets its EditorID only once a filter has read them all
         string Link(IFormLinkGetter l) =>
-            (AnyType(l) && anyEids == null ? null : LinkEid(l)) is { } e ? $"{SafeText.OneLine(e)} [{l.FormKey}]" : $"[{l.FormKey}]";
+            (l is not PackedLink && AnyType(l) && anyEids == null ? null : LinkEid(l)) is { } e ? $"{SafeText.OneLine(e)} [{l.FormKey}]" : $"[{l.FormKey}]";
 
         var hits = new List<Hit>();
         int tested = 0;
@@ -428,6 +476,11 @@ internal static class FindWhere
                     if (q.EditorId != null && !EidMatches(q.EditorId, WinningEditorId(list))) continue;
                     if (q.Filters.All(f => Matches(f, Values(f, list), LinkEid))) hits.Add(hit);
                 }
+                // a name in packed data that no record tested so far has: the others tell whether there is one
+                foreach (var f in q.Filters.Concat(q.Fields).Where(f => f.Met > 0))
+                    foreach (var list in copies.Values)
+                        if (f.Met < f.Path.Length) Values(f, list);
+                        else break;
                 if (deleted > 0) Log.Write($"where: {deleted} record(s) whose winning copy is deleted were left out");
             }
             else
@@ -498,6 +551,12 @@ internal static class FindWhere
             return null;
         }
         foreach (var u in unread) stderr.WriteLine($"note: {u}");
+        if (NotInPacked(q.Type, q.Filters.Concat(q.Fields)) is { } wrong)
+        {
+            stderr.WriteLine(wrong);
+            cantWhy = wrong;
+            return null;
+        }
         if (q.PluginNames is { } onlyList)
         {
             // --plugin: the records the plugin holds, as find's --plugin listing, not its masters' (code review 0.27.0 round 3)
@@ -524,7 +583,8 @@ internal static class FindWhere
         foreach (var h in listed)
         {
             foreach (var f in q.Filters) h.Shown.Add((f.Field, Show(Values(f, h.Copies) ?? [], Link, q.Cut)));
-            foreach (var f in columns) h.Exported.Add((f, Values(f, h.Copies) is { } vals ? ExportTexts(vals, FullLink) : null));
+            if (q.Json || q.Tsv)
+                foreach (var f in columns) h.Exported.Add((f, Values(f, h.Copies) is { } vals ? ExportTexts(vals, FullLink) : null));
         }
         Log.Write($"where: {tested} record(s) tested, {hits.Count} match, {listed.Count} listed{(columns.Count > 0 ? $", {columns.Count} field(s) each" : "")}, {sw.Elapsed.TotalSeconds:F1} s");
 
@@ -668,12 +728,14 @@ internal static class FindWhere
         if (copies.Count > 0 && f.Declared == typeof(FormKey)) return [copies[^1].Rec.FormKey];
         if (copies.Count == 0 || Prop(copies[^1].Rec.GetType(), f.Path[0], true) == null) return null;
         object? top = null;
+        int at = 0;
         var quest = f.Path[0] == PartialQuest.Field ? PartialQuest.Of(copies, PartialQuest.Say) : null;   // 0.38.0
         for (int i = copies.Count - 1; i >= 0; i--)
         {
             var r = copies[i].Rec;
             var p = Prop(r.GetType(), f.Path[0], true);
             if (p == null) break;
+            at = i;
             if (quest != null && FieldCompare.IsPartial(r))
             {
                 top = quest.Used(i);
@@ -684,9 +746,10 @@ internal static class FindWhere
             catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"where: {r.FormKey}'s {Misread.NameOf(p)} in {copies[i].Plugin.FileName} can't be read ({e.GetType().Name})"); top = null; break; }
             top = null;
         }
-        var now = new List<object?> { Misread.Value(null, f.Path[0], top) };
-        foreach (var part in f.Path.Skip(1))
+        var now = new List<object?> { PackedData.OpenField(copies[at], f.Path[0], Misread.Value(null, f.Path[0], top)) };
+        for (int k = 1; k < f.Path.Length; k++)
         {
+            var part = f.Path[k];
             var next = new List<object?>();
             foreach (var v in now)
             {
@@ -694,15 +757,30 @@ internal static class FindWhere
                 IEnumerable<object?> items;
                 try { items = IsList(v) ? ((IEnumerable)v).Cast<object?>().ToList() : [v]; }
                 catch (Exception e) when (Fatal.Recoverable(e)) { continue; }
+                f.Many |= v is PackedList;
                 foreach (var x in items)
                 {
+                    if (x is PackedGroup packed)
+                    {
+                        var its = packed.Part(part);
+                        if (its is { } there) next.Add(there.Value);
+                        f.Note(k, packed);
+                        if (its is { Value: null } && packed.Links.Contains(part, StringComparer.OrdinalIgnoreCase)) f.NoteSingle(k + 1, typeof(PackedLink));   // a link that is none
+                        continue;
+                    }
+                    if (f.Inside > 0 && k >= f.Inside)   // Mutagen's members and .NET's own aren't parts of packed data
+                    {
+                        if (x != null && k > f.Inside) f.NoteSingle(k, x.GetType());   // the first part stands in the block itself, or in the bytes of one that can't be read
+                        continue;
+                    }
                     if (x == null || Prop(x.GetType(), part, false) is not { } p) continue;
-                    try { next.Add(Misread.Get(p, x)); }
+                    try { next.Add(PackedData.Open(x, Misread.Get(p, x))); }
                     catch (Exception e) when (Fatal.Recoverable(e)) { }
                 }
             }
             now = next;
         }
+        f.Many |= now.Any(v => v is PackedList);
         return now;
     }
 

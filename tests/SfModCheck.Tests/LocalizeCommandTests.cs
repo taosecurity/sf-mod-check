@@ -640,21 +640,22 @@ public class LocalizeCommandTests
         finally { SfModCheck.Localize.ChangeForTest = null; }
     }
 
-    /// <summary>Nobody has seen the game read these files yet. The usage and each run that writes string files say so; a run that writes none doesn't.</summary>
+    /// <summary>The game read these files in a test on 2026-12-28, so nothing says any more that they weren't tried (0.42.0).</summary>
     [Fact]
-    public void It_says_that_the_string_files_were_not_tried_in_the_game()
+    public void Nothing_says_that_the_string_files_were_not_tried_in_the_game()
     {
-        const string words = "have not yet been tried in the game";
+        const string words = "tried in the game";
         using var game = Many();
-        Assert.Contains($"NOTE: {LocalizeCommand.NotTried}", Ok(game, Input(game), "out"));
-        Assert.Contains(words, LocalizeCommand.NotTried);
-        Assert.Contains(words, ExeTests.RunSplit("localize", "--help").Stdout);
-        Assert.DoesNotContain(words, Ok(game, Made(game, "out"), "back", "--into-plugin"));
+        var report = Ok(game, Input(game), "out");
+        Assert.DoesNotContain(words, report);
+        Assert.DoesNotContain("NOTE:", report);
+        Assert.DoesNotContain(words, ExeTests.RunSplit("localize", "--help").Stdout);
+        Assert.DoesNotContain(words, LocalizeCommand.Spec.Help);
 
         var (code, stdout, _) = Localize(game, Input(game), "json", "--json");
         Assert.Equal(0, code);
         var o = JsonShape.Exactly(JsonDocument.Parse(stdout).RootElement, "localize", "tool:string", "version:string", "input:string", "out:string", "work:string", "languages:array", "texts:number", "records:number",
-            "files:array", "languagesLeftOut:array", "proof:object", "warnings:array", "note:string", "kept:bool", "result:string", "exitCode:number");
-        Assert.Equal((Texts, 28, LocalizeCommand.NotTried), (o.GetProperty("texts").GetInt32(), o.GetProperty("files").GetArrayLength(), o.GetProperty("note").GetString()));
+            "files:array", "languagesLeftOut:array", "proof:object", "warnings:array", "kept:bool", "result:string", "exitCode:number");
+        Assert.Equal((Texts, 28), (o.GetProperty("texts").GetInt32(), o.GetProperty("files").GetArrayLength()));
     }
 }

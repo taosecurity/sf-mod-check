@@ -4,6 +4,7 @@
 // conditions. So the conditions of a dropped entry go with it, and the places after it move up.
 // Problem is the second reader: it compares the lists raw, and through Mutagen, which knows nothing of the places.
 // Design: NOTES.md, "0.37.0", "Step 16 (b)".
+using System.Text.RegularExpressions;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Binary.Parameters;
 using Mutagen.Bethesda.Plugins.Records;
@@ -110,14 +111,22 @@ sealed class FormListFix
     /// <summary>The fields of a list's entries.</summary>
     internal static readonly HashSet<string> OfEntry = [Entry, Place, .. OfPlace];
 
-    /// <summary>Whether a gap warning only says that a record has fewer of some fields than its master's (also for edit's --remove-from).</summary>
+    /// <summary>The field of a model's material swaps. Losing some of them is an error of its own to gap, with their number.</summary>
+    internal const string Swaps = "MOLM";
+    static readonly Regex SwapsLost = new($@"^(.*): (\d+) {Swaps} material swap\(s\) dropped \(", RegexOptions.CultureInvariant);
+
+    /// <summary>Whether a gap warning only says that a record has fewer of some fields than its master's (also for edit's --remove-from), or no fewer than the input had.</summary>
+    /// <param name="warning">also the error for a loss of material swaps</param>
     /// <param name="fewer">the fields a record may have fewer of, by how the warning names it; none for a record the edit doesn't change</param>
     internal static bool OnlyLacks(string warning, IEnumerable<string> before, Func<string, IReadOnlySet<string>> fewer)
     {
-        static (string Where, string[] Fields) Parts(string w) => w.Split(": fields the master has but this plugin lacks: ") is [var where, var fields] ? (where, fields.Split(", ")) : (w, []);
+        static (string Where, (string Type, int Count)[] Fields) Parts(string w) => w.Split(": fields the master has but this plugin lacks: ") is [var where, var fields]
+            ? (where, [.. fields.Split(", ").Select(f => f.Split(" x") is [var type, var n] ? (type, int.Parse(n, System.Globalization.CultureInfo.InvariantCulture)) : (f, 1))])
+            : SwapsLost.Match(w) is { Success: true } m ? (m.Groups[1].Value, [(Swaps, int.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture))]) : (w, []);
         var (list, lacks) = Parts(warning);
-        return lacks.Length > 0 && fewer(list) is { Count: > 0 } those
-            && lacks.Except(before.Select(Parts).Where(b => b.Where == list).SelectMany(b => b.Fields)).All(f => those.Contains(f.Split(' ')[0]));
+        var had = before.Select(Parts).Where(b => b.Where == list).SelectMany(b => b.Fields).ToList();
+        var those = fewer(list);
+        return lacks.Length > 0 && lacks.All(f => those.Contains(f.Type) || had.Any(h => h.Type == f.Type && h.Count >= f.Count));
     }
 
     /// <summary>What is wrong with the new file's lists, or null.</summary>

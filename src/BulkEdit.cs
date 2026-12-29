@@ -6,7 +6,8 @@
 // Mutagen says what a field holds but not where. So the place of a value is found by trying: in a small plugin made of the
 // records, the bytes that equal the old value are changed, and the place is right when Mutagen then reads just that field
 // with just that change. A list is one of a few whose fields are known (Lists). What can't be shown to be right is refused.
-// Problem is the second reader for the new file.
+// Since 0.42.0 every other change goes through Mutagen's own copy of the record and Carry.cs (FieldChange).
+// The options work in the order they are given in. Problem is the second reader for the new file.
 using System.Globalization;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Assets;
@@ -21,18 +22,26 @@ namespace SfModCheck;
 /// <summary>One --set, --add-to or --remove-from: the field as named, and the value or record.</summary>
 public sealed record BulkChange(string Option, string Field, string Value)
 {
-    /// <summary>Splits "field=value" at the first =. Null, with why, when it isn't one.</summary>
+    /// <summary>The field as a path (FieldPath.Read).</summary>
+    internal List<PathPart> Path => FieldPath.Read(Field, out _) ?? [];
+
+    /// <summary>Splits "field=value" at the first = outside brackets, or takes the whole text as the path for an option without a value. Null, with why, when it isn't one.</summary>
     public static BulkChange? Parse(string option, string text, out string why)
     {
         why = "";
-        var at = text.IndexOf('=');
-        var example = BulkEdit.ExampleOf(option);
-        var field = at < 0 ? "" : text[..at].Trim();
-        if (at < 0 || !FindWhere.FieldWord.IsMatch(field)) why = $"{option} needs <{(option == BulkEdit.Set ? "field>=<value" : "list>=<record or flag")}>, for example {option} {example}, not \"{SafeText.OneLine(text)}\".";
-        else if (text[(at + 1)..].Trim().Length == 0) why = $"{option} \"{SafeText.OneLine(text)}\" has nothing after the =. {(option == BulkEdit.Set ? "A value can't be emptied" : "Name the record or the flag")}, for example: {option} {example}.";
+        var (form, needs, row) = BulkEdit.FormOf(option);
+        var at = FieldPath.EndOf(text);
+        var example = $"{option} {BulkEdit.ExampleOf(option)}";
+        var field = (at < 0 ? text : text[..at]).Trim();
+        var said = SafeText.OneLine(text);
+        var path = FieldPath.Read(field, out _);
+        if (path == null || at < 0 && needs == true || at >= 0 && needs == false || row is { } picks && path[^1].Picks != picks || option == BulkEdit.SetRaw && path is not [{ Name.Length: 4, Member: null, Last: false }])
+            why = $"{option} needs {form}, for example {example}, not \"{said}\".";
+        else if (at >= 0 && text[(at + 1)..].Trim().Length == 0)
+            why = $"{option} \"{said}\" has nothing after the =. {(option == BulkEdit.Set ? "A value can't be emptied" : option is BulkEdit.AddTo or BulkEdit.RemoveFrom ? "Name the record or the flag" : $"It needs {form}")}, for example: {example}.";
         if (why != "") return null;
-        var value = text[(at + 1)..];
-        return new(option, field, text[at - 1] == ' ' && value[0] == ' ' ? value[1..] : value);   // "Name = Big cup", as in --where
+        var value = at < 0 ? "" : text[(at + 1)..];
+        return new(option, field, at > 0 && text[at - 1] == ' ' && value[0] == ' ' ? value[1..] : value);   // "Name = Big cup", as in --where
     }
 }
 
@@ -54,13 +63,39 @@ public sealed class BulkPlan
 
 sealed class BulkEdit
 {
-    public const string Set = "--set", AddTo = "--add-to", RemoveFrom = "--remove-from", Type = "--type", Where = "--where", Preview = "--preview", Overrides = "--as-overrides";
+    public const string Set = "--set", SetRaw = "--set-raw", AddTo = "--add-to", RemoveFrom = "--remove-from", Type = "--type", Where = "--where", Preview = "--preview", Overrides = "--as-overrides";
     /// <summary>The options that make a bulk edit.</summary>
-    internal static readonly string[] Options = [Set, AddTo, RemoveFrom];
-    internal static string ExampleOf(string option) => option == Set ? "\"Weight=2.5\"" : "\"Keywords=MyMod_Keyword\"";
+    internal static readonly string[] Options = [Set, SetRaw, .. ListRows.Options, CopyField.Option, AddTo, RemoveFrom];
+    internal static string ExampleOf(string option) => option switch
+    {
+        Set => "\"Weight=2.5\"",
+        SetRaw => "\"MDOB=01 08 00 00\"",
+        ListRows.Clear => "\"SharedDialog\"",
+        ListRows.Add => "\"ConstructableComponents=[last]\"",
+        ListRows.Remove => "\"Entries[3]\"",
+        ListRows.Move => "\"Conditions[3]=0\"",
+        CopyField.Option => "\"VirtualMachineAdapter=MyMod_Door01\"",
+        _ => "\"Keywords=MyMod_Keyword\"",
+    };
+    /// <summary>How an option is written, whether it needs an = (null: with or without), and whether its path must end in a row (null: either way).</summary>
+    internal static (string Form, bool? NeedsValue, bool? Row) FormOf(string option) => option switch
+    {
+        Set => ("<field>=<value>", true, null),
+        SetRaw => ("<subrecord>=<hex>", true, null),
+        ListRows.Clear => ("<field>", false, false),
+        ListRows.Add => ("<list> or <list>=<row>", null, false),
+        ListRows.Remove => ("<list>[<row>]", false, true),
+        ListRows.Move => ("<list>[<row>]=<place>", true, true),
+        CopyField.Option => ("<field>=<record>", true, null),
+        _ => ("<list>=<record or flag>", true, null),
+    };
 
-    /// <summary>The types whose records stand in the group of another record, or have such a group that the place in it depends on.</summary>
+    /// <summary>The types whose records stand in the group of another record, or have such a group that the place in it depends on. A plugin with one group
+    /// can't hold them, so Mutagen reads each alone (ReadBack), and --unlink-injected leaves them as they are.</summary>
     internal static readonly HashSet<string> InGroups = [.. Clean.RefSigs, "CELL", "WRLD", "NAVM", "NAVI", "DIAL", "INFO", "SCEN", "DLBR"];
+
+    /// <summary>The types of two groups: the outdoor cells of a sub-block, and the temporary objects of a cell.</summary>
+    const int ExteriorSubBlock = 5, TemporaryGroup = 9;
 
     /// <summary>A list of links that can be changed, and how it is stored: the list's field, the field with the count right before it, and whether each
     /// entry has a field of its own. Each was compared with Mutagen in every record of Starfield.esm.</summary>
@@ -82,9 +117,15 @@ sealed class BulkEdit
     /// <summary>Whether an entry of this list can be taken out.</summary>
     internal static bool Shortens(string type, string list) => Lists.Any(l => l.Name == list && l.Types.Split(' ').Contains(type));
 
+    /// <summary>The stored field that holds the entries of this list, or null.</summary>
+    internal static string? StoredIn(string type, string list) => Lists.FirstOrDefault(l => l.Name == list && l.Types.Split(' ').Contains(type))?.Field;
+
     /// <summary>One option as read: the field, its list (null for --set, and for a flag to add or take out), and the record a link names.</summary>
     sealed record Item(BulkChange Change, FindWhere.Filter Field, ListField? List)
     {
+        /// <summary>For a change that goes through Carry; Field has only the name then.</summary>
+        public FieldChange? By { get; init; }
+        public static Item Of(FieldChange by) => new(by.Asked, new() { Text = by.Shown, Path = [by.Shown], Op = FindWhere.Op.Exists, OpText = "" }, null) { By = by };
         public (FormKey Key, string? Sig, string? EditorId, uint Number)? Target { get; set; }
         public string Top => Field.Path[0];
         public string TargetShown => Target is { } t ? $"{(t.EditorId is { } name ? SafeText.OneLine(name) + " " : "")}[{SafeText.OneLine(t.Key.ToString())}]" : "";
@@ -98,13 +139,26 @@ sealed class BulkEdit
     {
         public RawRecord Rec => rec;
         public FormKey Key => key;
-        public List<(string Type, byte[] Data)> Fields => fields;
-        public IMajorRecordGetter Old => old;
+        /// <summary>The record's fields after the options so far, and what Mutagen reads in them.</summary>
+        public List<(string Type, byte[] Data)> Fields { get; set; } = fields;
+        public IMajorRecordGetter Old { get; set; } = old;
+        /// <summary>The fields after the option that is being made, until Settle takes them.</summary>
+        public List<(string Type, byte[] Data)>? Next { get; set; }
+        /// <summary>Whether an option changed it. Its bytes can be new where Mutagen reads the same (--set-raw).</summary>
+        public bool Changed => Due.Count + DueLists.Count + Carried.Count > 0 || Fields != fields;
+        /// <summary>What Mutagen reads in the input.</summary>
+        public IMajorRecordGetter First => old;
         public string? EditorId => editorId;
         public string Shown => CopyRecords.Shown(rec.Sig, EditorId, key);
+        /// <summary>The flags in the record's header.</summary>
+        public uint Flags { get; set; } = rec.Flags;
         /// <summary>--set: what each field reads after it.</summary>
         public List<(Item Item, object Value)> Due { get; } = [];
         public List<Write> Writes { get; } = [];
+        /// <summary>The fields that a FieldChange may have changed, by Mutagen's names.</summary>
+        public HashSet<string> Carried { get; } = [];
+        /// <summary>The types of stored fields that the record may have fewer of than before.</summary>
+        public HashSet<string> Fewer { get; } = [];
         /// <summary>--add-to and --remove-from: each list's entries after it.</summary>
         public Dictionary<string, (Item Item, List<FormKey> Entries)> DueLists { get; } = [];
         /// <summary>The whole record after the edits; null when nothing changes.</summary>
@@ -127,19 +181,33 @@ sealed class BulkEdit
     readonly List<Item> items = [];
     readonly List<Work> work = [];
     readonly Dictionary<long, Work> changed = [];
+    readonly EditRun run;
 
     public List<EditChange> Changes { get; } = [];
     /// <summary>How many records change, and how many were chosen and have it so already.</summary>
     public (int Changed, int Same) Count => (changed.Count, work.Count - changed.Count);
     public IEnumerable<FormKey> ChangedKeys => changed.Values.Select(w => w.Key);
     /// <summary>The files that hold the records new links name.</summary>
-    public IEnumerable<(string File, string Option)> Needs => items.Where(i => i.Target?.Sig != null).Select(i => (i.Target!.Value.Key.ModKey.FileName.String, i.Change.Option));
+    public IEnumerable<(string File, string Option)> Needs => items.Where(i => i.Target?.Sig != null).Select(i => (i.Target!.Value.Key.ModKey.FileName.String, i.Change.Option))
+        .Concat(items.Where(i => i.By != null).SelectMany(i => i.By!.Named.Select(k => (k.ModKey.FileName.String, i.Change.Option))));
     /// <summary>The same options with each record named by its FormKey, which means the same in every plugin.</summary>
-    public List<BulkChange> ByFormKey => items.Select(i => i.Target is { } t ? i.Change with { Value = t.Key.ToString() } : i.Change).ToList();
+    public List<BulkChange> ByFormKey => items.Select(i => i.By?.ByFormKey ?? (i.Target is { } t ? i.Change with { Value = t.Key.ToString() } : i.Change)).ToList();
+    /// <summary>Whether a block of packed data changed.</summary>
+    public bool Packed => items.Any(i => i.By is SetPacked { Changed: true });
     /// <summary>How many texts that the game translates --set puts in place of another one.</summary>
     public int TextsReplaced { get; private set; }
     /// <summary>How many of the new texts Windows-1252 can't hold.</summary>
     public int AsUtf8 { get; private set; }
+    /// <summary>The same for the paths of files.</summary>
+    public int PathsAsUtf8 { get; private set; }
+
+    /// <summary>What the fields hold where that isn't quite what was typed, one line for each option.</summary>
+    public List<string> Notes { get; } = [];
+    void Note(Said said) { if (said.Note is { } note && !Notes.Contains(note)) Notes.Add(note); }
+
+    /// <summary>What --set-raw can't promise; null when the run has none.</summary>
+    public string? RawWarning => Changes.Where(c => "--" + c.Edit == SetRaw).Select(c => c.Bulk!.Value.Field).Distinct().ToList() is { Count: > 0 } its
+        ? $"sf-mod-check can't tell what the bytes that {SetRaw} put into {string.Join(", ", its)} mean. Look at the record with `sf-mod-check find <record> --full` and test the plugin in the game." : null;
 
     string Self => SafeText.OneLine(ids.Self);
 
@@ -149,6 +217,7 @@ sealed class BulkEdit
         sig = plan.Type!.Trim().ToUpperInvariant();
         withTexts = plan.Overrides && OwnTexts.Needed(input);
         read = new() { MasterFlagsLookup = PluginEdit.MutagenStyles(masters, masterStyle) };
+        run = new(sig, new(ids, masters, masterStyle, records), input, records, ids, masterPath, masterStyle, withTexts ? null : refuseLocalized) { Asked = plan.Changes, Overrides = plan.Overrides };
     }
 
     /// <summary>Finds the records and what changes in each. Throws EditRefusedException when a part of it can't be done.</summary>
@@ -159,7 +228,9 @@ sealed class BulkEdit
         Func<string, string?> masterPath, Func<string, Style?> masterStyle, IReadOnlyList<string> folders)
     {
         var bulk = new BulkEdit(input, headerSize, masters, ids, plan, records, refuseLocalized, masterPath, masterStyle);
+        bulk.run.InputPath = inputPath;
         var filters = bulk.ReadOptions();
+        ListRows.RefuseBetween(bulk.run);
         MasterList.RefuseUnreadable(bulk.Self, masters, masterPath, "its records can't be read in full");
         foreach (var i in bulk.items) bulk.FindTarget(i);
         bulk.Choose(plan.Only ?? bulk.Search(filters, inputPath, folders[^1]), inputPath);
@@ -174,21 +245,36 @@ sealed class BulkEdit
     {
         if (!FindWhere.Types.Value.ContainsKey(sig))
             throw new EditRefusedException($"{Type} {SafeText.OneLine(sig)} isn't a record type whose fields can be read.", "Give a four-letter record type, for example MISC.");
-        if (InGroups.Contains(sig))
-            throw new EditRefusedException($"{Type} {sig} isn't one that {Set}, {AddTo} and {RemoveFrom} change: cells, worldspaces, what is placed in them, and dialogue are left out.",
-                "A line's text can be changed with --set-text, and a placed reference's Persistent flag with --persistent. sf-mod-check can't change their other fields yet: use the Creation Kit.");
+        if (sig is "NAVM" or "NAVI")
+            throw new EditRefusedException($"{Type} {sig} isn't one that edit changes: a navmesh and the game's map of them fit together, and a change to one field can break that.", "Change navmeshes in the Creation Kit, which makes both.");
         var filters = new List<FindWhere.Filter>();
         foreach (var w in plan.Where)
             filters.Add(FindWhere.Parse(w, out var wrong) ?? throw new EditRefusedException(wrong! + ".", $"The filters are the ones of `sf-mod-check find {Type} {sig} {Where}`."));
         if (FindWhere.Check(sig, filters) is { } why) throw new EditRefusedException(why + ".", $"The filters are the ones of `sf-mod-check find {Type} {sig} {Where}`.");
         foreach (var c in plan.Changes) items.Add(ReadOption(c));
-        foreach (var g in items.GroupBy(i => i.Field.Field, StringComparer.Ordinal).Where(g => g.Count() > 1 && g.Any(i => i.Change.Option == Set)))
-            throw new EditRefusedException($"{Set} names {g.Key} twice.", "Give each field once per run.");
+        // a row's place can be another one after each option
+        foreach (var g in items.Where(i => i.By?.Moves != true).GroupBy(i => (Raw: i.Change.Option == SetRaw, Name: i.Field.Field)).Where(g => g.Count() > 1 && g.Any(i => i.Change.Option is Set or SetRaw)))
+            throw g.All(i => i.Change.Option is Set or SetRaw) ? new EditRefusedException($"{g.First().Change.Option} names {g.Key.Name} twice.", "Give each field once per run.")
+                : BothName(g.First(i => i.Change.Option != Set).Change.Option, g.Key.Name);
         return filters;
     }
 
+    /// <summary>The refusal of --set and another option for one field, with what each of the two does.</summary>
+    static EditRefusedException BothName(string other, string field) => new($"{Set} and {other} both name {field}.", "Use one of the two: " + other switch
+    {
+        ListRows.Clear => $"{Set} gives the field a value, and {other} takes it out.",
+        CopyField.Option => $"{Set} gives the field a value, and {other} gives it the one that another record has.",
+        _ => $"{Set} gives a field all of its flags, and {AddTo} and {RemoveFrom} change one flag each.",
+    });
+
     Item ReadOption(BulkChange c)
     {
+        if (SetPacked.Read(c, sig) is { } packed) return Item.Of(packed);
+        if (c.Option is Set or ListRows.Clear && SetCondition.Read(c, sig) is { } part) return Item.Of(part);
+        if (ListRows.Options.Contains(c.Option)) return Item.Of(ListRows.Read(c, sig));
+        if (c.Option == CopyField.Option) return Item.Of(CopyField.Read(c, sig));
+        if (c.Option == SetRaw) return Item.Of(SetBytes.Read(c, sig, plan.Overrides));
+        if (c.Path.Any(p => p.Picks)) return Item.Of(SetField.Read(c, sig));
         if (c.Field.Split('.')[0].Equals("QuestSubGroupTriggerSpecs", StringComparison.OrdinalIgnoreCase))
             throw new EditRefusedException($"{SafeText.OneLine(c.Field)} isn't stored in the record.", "It is a note of the library that reads the plugin, on where the quest's own records begin.");
         var field = FindWhere.ParseFields([c.Field], out _)![0];
@@ -197,27 +283,24 @@ sealed class BulkEdit
         var type = field.Declared!;
         var isList = !field.ThroughList && FindWhere.ListType(type, out _);
         if (field.Path is ["MajorRecordFlagsRaw"] or ["IsDeleted"])
-            throw new EditRefusedException($"{name} is {(field.Path[0] == "IsDeleted" ? "one of the record's flags" : "the record's flags")}, which {c.Option} can't change.",
-                "`sf-mod-check flags` shows them. edit --persistent changes one of them on a placed reference, and edit --remove takes a record out. sf-mod-check can't change the others yet: use the Creation Kit.");
+            return Item.Of(HeaderFlags.Read(c, sig, name, field.Path[0] == "IsDeleted"));
+        var rec = FindWhere.Types.Value[sig].Class;
+        if (c.Option != Set && field.ThroughList && FieldPath.Of(c.Field, rec, sig, c.Option, out _) is { } deep && FieldPath.TypesAt(rec, deep).Any(FindWhere.IsFlags))
+            return Item.Of(SetField.Read(c, sig));   // a flag of a list's rows: it says that one row must be named
         if (c.Option != Set && (!FindWhere.IsFlags(type) || field.ThroughList))
         {
             var known = Lists.Where(l => l.Types.Split(' ').Contains(sig)).Concat(plan.Single.Select(s => new ListField(s.Name, s.Field, null, true, sig))).ToList();
             return new(c, field, known.Find(l => l.Name == field.Field) ?? throw new EditRefusedException(
                 isList || field.ThroughList ? $"{name} is a list that {c.Option} can't change." : $"{name} is {FindWhere.Kind(type)} and no list.",
-                (known.Count == 0 ? $"{sig} has no list it can change." : $"In {sig} it can change {string.Join(", ", known.Select(l => l.Name).Order(StringComparer.Ordinal))}.") + (isList || field.ThroughList ? " sf-mod-check can't change this one yet: use the Creation Kit." : $" Use {Set} for a single value.")));
+                (known.Count == 0 ? $"{sig} has no list it can change." : $"In {sig} it can change {string.Join(", ", known.Select(l => l.Name).Order(StringComparer.Ordinal))}.") + (!isList && !field.ThroughList ? $" Use {Set} for a single value."
+                    : RowChange.ListOf(c, sig) is { } rows ? $" The rows of this one change with {ListRows.Add} \"{rows}=[0]\", {ListRows.Remove} \"{rows}[0]\" and {ListRows.Move} \"{rows}[0]=last\"." : " This one changes in the Creation Kit.")));
         }
-        if (field.Field == "EditorID") throw new EditRefusedException($"{Set} doesn't change EditorIDs.", $"Use {EditorIdRename.Option}.");
+        if (field.Field == "EditorID") return Item.Of(CopyField.ReadName(c, sig));
         if (isList && Lists.Any(l => l.Name == field.Field && l.Types.Split(' ').Contains(sig)))
             throw new EditRefusedException($"{name} is a list, and {Set} changes one value.", $"Use {AddTo} or {RemoveFrom}.");
-        const string Kinds = $"{Set} changes a number, a text, a named value, true or false, a set of flags, a file's path or a link to one record. sf-mod-check can't change this one yet: use the Creation Kit.";
-        if (isList || field.ThroughList) throw new EditRefusedException($"{name} is {(isList ? "a list" : "in a list, where a record can have several")}, and {Set} changes one value of a record.", Kinds);
         // a game setting's Data has another type in each kind of setting, so it is looked at in each record
-        if (sig != "GMST" && KindOf(type) == null) throw new EditRefusedException($"{name} is {FindWhere.Kind(type)}, which {Set} can't change.", Kinds);
-        // Mutagen's own notes on which parts a record has (VersioningBreaks, DNAMDataType) aren't in the file
-        if (field.Path[0] is "VirtualMachineAdapter" or "NavmeshGeometry" || field.Path[^1] == "DESTCount" || type.IsEnum && (type.Name == "VersioningBreaks" || type.Name.EndsWith("DataType", StringComparison.Ordinal)))
-            throw new EditRefusedException($"{name} says how other data in the record is stored.", $"Leave it as it is: {c.Option} would make that data unreadable.");
-        if (sig == "PACK" && field.Path[^1] == nameof(ILocationTargetRadiusGetter.Radius))
-            throw new EditRefusedException($"{name} is a whole number in some packages and one with decimals in others, and nothing says which.", "Change it in the Creation Kit.");
+        if (isList || field.ThroughList || sig != "GMST" && KindOf(type) == null) return Item.Of(SetField.Read(c, sig));
+        SetField.RefuseFixed(sig, field.Path, type, name, c.Option);
         // only the texts the game translates are in the string files (a keyword's Notes is in the plugin). NewValue asks for a game setting
         if (sig != "GMST" && typeof(ITranslatedStringGetter).IsAssignableFrom(type) && !withTexts) refuseLocalized();
         return new(c, field, null);
@@ -233,12 +316,13 @@ sealed class BulkEdit
     /// <summary>Finds the record that a link is to name. An entry to take out of a list can name one that doesn't exist any more.</summary>
     void FindTarget(Item item)
     {
-        if (item.List == null && KindOf(item.Field.Declared!) != typeof(IFormLinkGetter)) return;
+        if (item.By != null) item.By.Ready(run);
+        if (item.By != null || item.List == null && KindOf(item.Field.Declared!) != typeof(IFormLinkGetter)) return;
         var name = item.Change.Value.Trim();
         if (item.Change.Option == RemoveFrom && FormKey.TryFactory(name, out var key)) item.Target = (key, null, null, 0);
         else
         {
-            var its = LinkRedirect.NewTarget(input, records, ids, name, item.Change.Option, masterPath, masterStyle);
+            var its = run.Target(name, item.Change.Option);
             item.Target = (its.Key, its.Sig, its.EditorId, its.Number);
         }
     }
@@ -331,6 +415,8 @@ sealed class BulkEdit
     /// <summary>What Mutagen reads in such a plugin, without the components it doesn't know (0.38.0), which stay as they are. A record it can't read is left out.</summary>
     Dictionary<FormKey, IMajorRecordGetter> ReadBack(IReadOnlyCollection<(RawRecord Rec, byte[] Body)> of)
     {
+        // a climate's PhaseLength isn't in the file: the overlay takes it from the byte behind the record, and at the end of a plugin there is none
+        if (InGroups.Contains(sig) || sig == "CLMT") return ReadAlone(of);
         try
         {
             var mod = StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(ReadRepair.PluginWithoutUnknown(Small(of)), writable: false), StarfieldRelease.Starfield, ModKey.FromFileName(ids.Self), read);
@@ -340,6 +426,16 @@ sealed class BulkEdit
         {
             return of.Count == 1 ? [] : of.SelectMany(r => ReadBack([r])).ToDictionary();
         }
+    }
+
+    /// <summary>The same for a type that such a plugin can't hold, or that it reads wrongly.</summary>
+    Dictionary<FormKey, IMajorRecordGetter> ReadAlone(IReadOnlyCollection<(RawRecord Rec, byte[] Body)> of)
+    {
+        var read = new Dictionary<FormKey, IMajorRecordGetter>();
+        foreach (var (rec, body) in of)
+            try { read[PluginEdit.KeyFor(ids, rec.FormId)] = run.Carry.Read(sig, input.AsSpan((int)rec.Offset, 24), Subrecords.Parse(body, out _)); }
+            catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"edit: bulk: {sig} {rec.FormId:X8} can't be read: {(e.InnerException ?? e).Message}"); }
+        return read;
     }
 
     /// <summary>The values of an item's field in one copy of a record; empty when the record doesn't store it.</summary>
@@ -353,25 +449,103 @@ sealed class BulkEdit
 
     void Make()
     {
-        foreach (var g in items.Where(i => i.List == null).GroupBy(i => i.Field.Field, StringComparer.Ordinal)) MakeSet(g.ToList());
-        var lists = items.Where(i => i.List != null).GroupBy(i => i.List!).Select(g => g.ToList()).ToList();
-        lists.ForEach(CheckEntries);
-        foreach (var w in work)
+        run.Chosen = work.Count;
+        // the flags of one field, and the entries of one list, change together, where the first of them stands
+        var steps = items.GroupBy(i => (object?)i.By ?? (object?)i.List ?? i.Field.Field).Select(g => g.ToList()).ToList();
+        foreach (var its in steps.Where(s => s[0].List != null)) CheckEntries(its);
+        foreach (var its in steps)
         {
-            var fields = w.Fields;
-            foreach (var x in w.Writes) fields = With(fields, x.Field, x.At, x.Bytes);
-            foreach (var its in lists) fields = Relist(w, fields, its);
-            if (w.Writes.Count == 0 && w.DueLists.Count == 0) continue;
-            w.Body = PluginEdit.PackFields(fields);
+            if (its[0].By is { } by) foreach (var w in work) MakeCarried(by, w);
+            else if (its[0].List == null) MakeSet(its);
+            else foreach (var w in work) w.Next = Relist(w, w.Fields, its);
+            Settle();
+        }
+        foreach (var w in work.Where(w => w.Changed))
+        {
+            if (Elsewhere(w) is { } why)
+                throw new EditRefusedException($"{w.Shown} can't get this change: {why}. A plugin keeps such a record in the group of the place it belongs to, and edit doesn't move it to another one.",
+                    $"Leave it out with {Where}. Make this change in the Creation Kit, which moves the record too.");
+            w.Body = PluginEdit.PackFields(w.Fields);
             changed[w.Rec.Offset] = w;
         }
         if (changed.Count == 0)
             throw new EditRefusedException($"{(work.Count == 1 ? $"{work[0].Shown} is so already" : $"all {FormIdChange.Many(work.Count)} {sig} records chosen are so already")}: {string.Join(" and ", items.Select(i => $"{i.Change.Option} {i.Field.Field}"))} would change nothing.",
-                "Check the value, or choose other records.");
-        var after = ReadBack(changed.Values.Select(w => (w.Rec, w.Body!)).ToList());
-        foreach (var w in changed.Values)
-            if (Wrong(w, after) is { } why) throw new EditRefusedException($"{w.Shown} can't be changed safely: {why}.", LeaveOut);
+                string.Join(" ", [.. Notes, "Check the value, or choose other records."]));
         Log.Write($"edit: bulk: {changed.Count} of {work.Count} records change");
+    }
+
+    Clean.PlaceInfo? places;
+
+    /// <summary>Why the record would stand in the wrong group of the plugin with its new fields, or null. In Starfield.esm an outdoor cell is in the block of its 32 by 32
+    /// squares and the sub-block of its 8 by 8, and a temporary object outside is under the cell at its position (--persistent has the same rule).</summary>
+    string? Elsewhere(Work w)
+    {
+        static FormKey? QuestOf(IMajorRecordGetter r) => r switch { ISceneGetter s => s.Quest.FormKeyNullable, IDialogTopicGetter t => t.Quest.FormKeyNullable, IDialogBranchGetter b => b.Quest.FormKeyNullable, _ => null };
+        if (QuestOf(w.First) != QuestOf(w.Old)) return "its new Quest is another one than the quest it stands with";
+        if (!Clean.RefSigs.Contains(sig) && sig != "CELL") return null;
+        var (cell, group, world) = (places ??= Clean.Places(input, headerSize)).Records[w.Rec.Offset];
+        var before = Subrecords.Parse(PluginEdit.Body(input, w.Rec), out _);
+        if (sig == "CELL")
+        {
+            static bool Inside(IMajorRecordGetter r) => (((ICellGetter)r).Flags ?? 0).HasFlag(Cell.Flag.IsInteriorCell);
+            static (int, int)? Part((int X, int Y)? at) => at is var (x, y) ? (x >> 3, y >> 3) : null;   // a block is 4 by 4 of these
+            return Inside(w.First) != Inside(w.Old) ? $"it is an {(Inside(w.First) ? "indoor cell and would be an outdoor one" : "outdoor cell and would be an indoor one")}"
+                : group == ExteriorSubBlock && Part(PersistentFlag.GridOf(before)) != Part(PersistentFlag.GridOf(w.Fields)) ? "its new Grid is in another sub-block of the world" : null;
+        }
+        if (group != TemporaryGroup || world == null || PersistentFlag.Square(w.Fields) is not { } now || now == PersistentFlag.Square(before)) return null;
+        var home = records.Where(r => r.Sig == "CELL" && r.FormId == cell).Select(r => PersistentFlag.GridOf(Subrecords.Parse(PluginEdit.Body(input, r), out _))).FirstOrDefault();
+        return now == home ? null : $"its new Position is in the outdoor cell at {now.X}, {now.Y}, and it stands under the one at {home?.X}, {home?.Y}";
+    }
+
+    /// <summary>Takes the new fields of records, once Mutagen reads what was asked for in them.</summary>
+    void Settle()
+    {
+        var next = work.Where(w => w.Next != null && w.Next != w.Fields).ToList();
+        if (next.Count == 0) return;
+        var after = ReadBack(next.Select(w => (w.Rec, PluginEdit.PackFields(w.Next!))).ToList());
+        foreach (var w in next)
+        {
+            if (Wrong(w, after) is { } why) throw new EditRefusedException($"{w.Shown} can't be changed safely: {why}.", LeaveOut);
+            (w.Fields, w.Old, w.Next) = (w.Next!, after[w.Key], null);
+        }
+    }
+
+    ChosenRecord Chosen(Work w)
+    {
+        var head = input.AsSpan((int)w.Rec.Offset, 24).ToArray();
+        BitConverter.GetBytes(w.Flags).CopyTo(head, 8);
+        return new(w.Rec, w.Key, w.EditorId, w.Shown, head);
+    }
+
+    static EditRefusedException Cannot(Work w, FieldChange by, Said said) => new($"{w.Shown}: {by.Asked.Option} can't change {by.Shown}: {said.Refusal}.", said.Fix ?? LeaveOut);
+
+    /// <summary>One option that goes through Carry, in one record.</summary>
+    /// <param name="report">what else to do than to report the one option</param>
+    void MakeCarried(FieldChange by, Work w, Action? report = null)
+    {
+        var its = by.Apply(run, Chosen(w), w.Fields);
+        if (its.Said.Refusal != null) throw Cannot(w, by, its.Said);
+        Note(its.Said);
+        if (its.Said.Same) return;
+        // what earlier options were asked for in these fields doesn't count any more
+        var tops = its.Tops ?? by.Tops.ToHashSet();
+        w.Due.RemoveAll(d => tops.Contains(d.Item.Top));
+        foreach (var top in tops) w.DueLists.Remove(top);
+        w.Carried.UnionWith(tops);
+        w.Fewer.UnionWith(its.Fewer);
+        w.Flags = its.Flags ?? w.Flags;
+        w.Next = its.Fields!;
+        if (its.Said is { Text: not null, Translated: true, Old.Length: > 0 }) TextsReplaced++;
+        CountUtf8(its.Said.Text, its.Said.Path);
+        if (report != null) report();
+        else Changes.Add(new(by.Asked.Option[2..], w.Key.ToString(), $"{w.Shown}: {by.Shown}: {its.Said.What}") { Bulk = (sig, w.EditorId, by.Shown, its.Said.Old, its.Said.New), FromParent = its.Said.FromParent });
+    }
+
+    void CountUtf8(string? text, bool path)
+    {
+        if (text == null || TextImport.Fits(text)) return;
+        if (path) PathsAsUtf8++;
+        else AsUtf8++;
     }
 
     /// <summary>What is wrong with a changed record as Mutagen reads it, or null: each field must have the value asked for, and no other may differ.</summary>
@@ -382,9 +556,9 @@ sealed class BulkEdit
             if (ValuesOf(item, now) is not [var its] || !Same(its, value)) return $"its {item.Field.Field} doesn't read {Text(value)} then";
         foreach (var (item, entries) in w.DueLists.Values)
             if (!EntriesOf(item, now).SequenceEqual(entries)) return $"its {item.Field.Field} doesn't read as it should then";
-        var asked = w.Due.Select(d => d.Item.Top).Concat(w.DueLists.Keys).ToHashSet();
+        var asked = w.Due.Select(d => d.Item.Top).Concat(w.DueLists.Keys).Concat(w.Carried).ToHashSet();
         if (sig == FormListFix.List && w.DueLists.Count > 0) asked.Add(nameof(IFormListGetter.ConditionalEntries));   // an entry's conditions go with it
-        return DiffFields.Differ(w.Old, now).Where(f => !asked.Contains(f)).ToList() is { Count: > 0 } other ? $"its {string.Join(", ", other.Select(f => Misread.NameOf(sig, f)))} would change too" : null;
+        return DiffFields.Differ(w.First, now).Where(f => !asked.Contains(f)).ToList() is { Count: > 0 } other ? $"its {string.Join(", ", other.Select(f => Misread.NameOf(sig, f)))} would change too" : null;
     }
 
     static bool Same(object a, object b) => (a, b) switch
@@ -412,12 +586,19 @@ sealed class BulkEdit
         _ => null,
     };
 
-    static string Text(object value) => value switch
+    /// <summary>An old value for the report. Mutagen reads the bytes of a plugin's text as Windows-1252, also when they are UTF-8.</summary>
+    internal static object AsStored(object value) =>
+        (value is ITranslatedStringGetter t ? t.String : value is IAssetLinkGetter path ? path.GivenPath : value as string) is { } read && ForbiddenText.Cp1252.GetBytes(read) is var bytes
+        && ForbiddenText.Cp1252.GetString(bytes) == read ? TextPlaces.Decode(bytes) : value;   // a text of a string file can have any letter
+
+    internal static string Text(object? value) => value switch
     {
+        null => "none",
         IFormLinkGetter l => l.IsNull ? "none" : $"[{SafeText.OneLine(l.FormKey.ToString())}]",
         ITranslatedStringGetter t => $"\"{SafeText.OneLine(t.String)}\"",
         IAssetLinkGetter path => $"\"{SafeText.OneLine(path.GivenPath)}\"",
         string s => $"\"{SafeText.OneLine(s)}\"",
+        IEnumerable<byte> bytes when bytes.Count() is > 32 and var n => $"{Plain(bytes.Take(32))} ... ({n} bytes)",
         _ => SafeText.OneLine(Plain(value)),
     };
 
@@ -431,77 +612,114 @@ sealed class BulkEdit
         var bits = isSet ? [] : its.Select(FlagOf).ToList();
         if (its.Zip(bits).FirstOrDefault(p => its.Zip(bits).Any(q => q.First != p.First && (FindWhere.Bits(q.Second) & FindWhere.Bits(p.Second)) != 0)) is { First: { } twice })
             throw new EditRefusedException($"{SafeText.OneLine(twice.Change.Value.Trim())} is named twice for {sig}'s {item.Field.Field}.", $"Give each flag once, with {AddTo} or {RemoveFrom}.");
-        var missing = new List<Work>();
-        var todo = new List<(Work Work, object Old, object New)>();
+        var by = SetField.Read(item.Change, sig, isSet ? null : old => WithFlags((Enum)old, its, bits));
+        by.Ready(run);
+        var there = new Dictionary<Work, (object Old, object New)>();
+        foreach (var w in work)
+            if (ValuesOf(item, w.Old) is [var old]) there[w] = (old, isSet ? NewValue(item, w, old) : WithFlags((Enum)old, its, bits));
+        var todo = there.Where(t => !Same(t.Value.Old, t.Value.New)).Select(t => (t.Key, t.Value.Old, t.Value.New)).ToList();
+        FindPlaces(item, todo);
         foreach (var w in work)
         {
-            if (ValuesOf(item, w.Old) is not [var old]) { missing.Add(w); continue; }
-            var now = isSet ? NewValue(item, w, old) : WithFlags((Enum)old, its, bits);
-            if (!Same(old, now)) todo.Add((w, old, now));
-        }
-        if (missing.Count > 0)
-            throw new EditRefusedException($"{missing.Count} of the {work.Count} records chosen {(missing.Count == 1 ? "doesn't" : "don't")} store {item.Field.Field}, so there is nothing to change in {(missing.Count == 1 ? "it" : "them")}: {Some(missing)}.",
-                $"Leave {(missing.Count == 1 ? "it" : "them")} out with {Where}, for example {Where} \"{item.Field.Field} exists\"{(KindOf(item.Field.Declared!) is { IsValueType: true } kind ? $", which also leaves out a {(kind == typeof(bool) ? "false" : "0")}" : "")}.");
-        FindPlaces(item, todo);
-        foreach (var (w, old, now) in todo)
-        {
-            w.Due.Add((item, now));
-            if (old is ITranslatedStringGetter && Plain(old) != "") TextsReplaced++;
-            if (!isSet)
+            if (!there.TryGetValue(w, out var values))   // the record doesn't store it yet
             {
-                foreach (var (i, flag) in its.Zip(bits).Where(p => !Same(old, WithFlags((Enum)old, [p.First], [p.Second]))))
-                {
-                    var (add, name) = (i.Change.Option == AddTo, FindWhere.EnumText(flag));
-                    Changes.Add(new(i.Change.Option[2..], w.Key.ToString(), $"{w.Shown}: {item.Field.Field}: {name} {(add ? "added" : "taken out")}, now {Text(now)}") { Bulk = (sig, w.EditorId, item.Field.Field, add ? null : name, add ? name : null) });
-                }
+                MakeCarried(by, w, isSet ? null : () => ReportFlags(w, (Enum)Enum.ToObject(bits[0].GetType(), 0)));
                 continue;
             }
+            var (old, now) = values;
+            if (Same(old, now)) continue;
+            // the place found by trying and the change through Mutagen are two answers to one question
+            var carried = by.Apply(run, Chosen(w), w.Fields);
+            var tried = w.Writes.Count == 0 ? null : w.Writes.Aggregate(w.Fields, (f, x) => With(f, x.Field, x.At, x.Bytes));
+            w.Writes.Clear();
+            if (carried.Said.Refusal == null) Note(carried.Said);
+            if (carried.Said.Same) continue;
+            now = carried.Said.Held ?? now;
+            if (carried.Fields is not { } next) throw Cannot(w, by, carried.Said);
+            if (tried != null) RefuseTwoAnswers(next, tried, w.Shown, item.Field.Field, item.Change.Option);
+            w.Next = next;
+            w.Fewer.UnionWith(carried.Fewer);   // a true can be the presence of a field
+            w.Due.Add((item, now));
+            if (old is ITranslatedStringGetter && Plain(old) != "") TextsReplaced++;
+            CountUtf8(now is string ? item.Change.Value : null, old is IAssetLinkGetter);
+            if (!isSet)
+            {
+                ReportFlags(w, (Enum)old);
+                continue;
+            }
+            (old, now) = (AsStored(old), now is string ? item.Change.Value : now);
             var shown = item.Target != null ? item.TargetShown : Text(now);
             Changes.Add(new(Set[2..], w.Key.ToString(), $"{w.Shown}: {item.Field.Field}: {Text(old)} -> {shown}") { Bulk = (sig, w.EditorId, item.Field.Field, Plain(old), item.Target?.Key.ToString() ?? Plain(now)) });
         }
+
+        // each option by itself
+        void ReportFlags(Work w, Enum old)
+        {
+            var now = Text(WithFlags(old, its, bits));
+            foreach (var (i, flag) in its.Zip(bits).Where(p => !Same(old, WithFlags(old, [p.First], [p.Second]))))
+            {
+                var (add, name) = (i.Change.Option == AddTo, FindWhere.EnumText(flag));
+                Changes.Add(new(i.Change.Option[2..], w.Key.ToString(), $"{w.Shown}: {item.Field.Field}: {name} {(add ? "added" : "taken out")}, now {now}") { Bulk = (sig, w.EditorId, item.Field.Field, add ? null : name, add ? name : null) });
+            }
+        }
     }
 
-    const string LeaveOut = $"Leave it out with {Where}. sf-mod-check can't change it there yet: use the Creation Kit.";
+    /// <summary>Refuses when Mutagen's way and the place found by trying give a record different fields.</summary>
+    internal static void RefuseTwoAnswers(List<(string Type, byte[] Data)> carried, List<(string Type, byte[] Data)> tried, string shown, string field, string option)
+    {
+        if (!PluginEdit.PackFields(tried).AsSpan().SequenceEqual(PluginEdit.PackFields(carried)))
+            throw new EditRefusedException($"{shown}: sf-mod-check finds {field} in two ways, and they don't agree on where it is stored, so {option} can't change it.", LeaveOut);
+    }
 
-    static string Some(List<Work> of) => string.Join(", ", of.Take(3).Select(w => w.Shown)) + (of.Count > 3 ? $" and {of.Count - 3} more" : "");
+    internal const string LeaveOut = $"Leave it out with {Where}. sf-mod-check can't change it there yet: use the Creation Kit.";
+
+    Enum FlagOf(Item item) => FlagOf(sig, item.Change, item.Field.Field, item.Field.Declared!);
 
     /// <summary>The flag that --add-to or --remove-from names.</summary>
-    Enum FlagOf(Item item)
+    static Enum FlagOf(string sig, BulkChange change, string field, System.Type names)
     {
-        if (item.Change.Value.Contains(',')) throw new EditRefusedException($"{item.Change.Option} \"{SafeText.OneLine(item.Change.Value.Trim())}\" names more than one flag.", $"Give {item.Change.Option} once for each flag.");
-        var flag = Named(item, item.Field.Declared!);
-        return FindWhere.Bits(flag) != 0 ? flag : throw new EditRefusedException($"{SafeText.OneLine(item.Change.Value.Trim())} is no flag.", $"{Set} \"{item.Field.Field}=0\" takes them all out.");
+        var said = SafeText.OneLine(change.Value.Trim());
+        if (said.Contains(',')) throw new EditRefusedException($"{change.Option} \"{said}\" names more than one flag.", $"Give {change.Option} once for each flag.");
+        var flag = Named(sig, change, field, names);
+        return FindWhere.Bits(flag) != 0 ? flag : throw new EditRefusedException($"{said} is no flag.", $"{Set} \"{field}=0\" takes them all out.");
     }
 
-    static Enum WithFlags(Enum old, List<Item> its, List<Enum> flags)
-    {
-        var bits = FindWhere.Bits(old);
-        foreach (var (i, flag) in its.Zip(flags)) bits = i.Change.Option == AddTo ? bits | FindWhere.Bits(flag) : bits & ~FindWhere.Bits(flag);
-        return (Enum)Enum.ToObject(old.GetType(), bits);
-    }
+    /// <summary>These flags with one more, or without one.</summary>
+    internal static Enum WithFlag(string sig, BulkChange change, string field, Enum old) => WithFlag(old, change.Option, FlagOf(sig, change, field, old.GetType()));
+
+    static Enum WithFlag(Enum old, string option, Enum flag) => (Enum)Enum.ToObject(old.GetType(), option == AddTo ? FindWhere.Bits(old) | FindWhere.Bits(flag) : FindWhere.Bits(old) & ~FindWhere.Bits(flag));
+
+    static Enum WithFlags(Enum old, List<Item> its, List<Enum> flags) => its.Zip(flags).Aggregate(old, (now, p) => WithFlag(now, p.First.Change.Option, p.Second));
+
+    Enum Named(Item item, System.Type names) => Named(sig, item.Change, item.Field.Field, names);
 
     /// <summary>The value of this set that an option gives, by a proven name (Misread.ProvenNames) or by its number.</summary>
-    Enum Named(Item item, System.Type names)
+    internal static Enum Named(string sig, BulkChange change, string field, System.Type names)
     {
-        var (text, field, flags) = (item.Change.Value.Trim(), item.Field.Field, FindWhere.IsFlags(names));
+        var (text, flags) = (change.Value.Trim(), FindWhere.IsFlags(names));
         var (name, what) = ($"{sig}'s {field}", flags ? "flag" : "value");
         string Number(string of) => (Enum)Enum.Parse(names, of) is var e && flags ? $"0x{FindWhere.Bits(e):X}" : e.ToString("D");
         var known = Misread.ProvenNames(names).ToList();
-        foreach (var word in text.Split(',', StringSplitOptions.TrimEntries))
+        var words = text.Split(',', StringSplitOptions.TrimEntries);
+        if (words.Length > 1 && words.Contains(""))
+            throw new EditRefusedException($"\"{SafeText.OneLine(text)}\" has a comma with nothing {(words[0] == "" ? "before" : "after")} it.", flags ? $"Give the flags with one comma between two of them, or 0 for none: {Set} \"{field}=0\"." : "Give one value.");
+        foreach (var word in words)
             if (Enum.GetNames(names).FirstOrDefault(n => n.Equals(word, StringComparison.OrdinalIgnoreCase)) is { } open && !known.Contains(open))
-                throw new EditRefusedException($"{name} shows {Number(open)} as {open}, but that name isn't proven for Starfield, so {item.Change.Option} doesn't take it.", $"Give the number if it is the {what} you want: {item.Change.Option} \"{field}={Number(open)}\".");
+                throw new EditRefusedException($"{name} shows {Number(open)} as {open}, but that name isn't proven for Starfield, so {change.Option} doesn't take it.", $"Give the number if it is the {what} you want: {change.Option} \"{field}={Number(open)}\".");
         return FindWhere.EnumOf(text, names) ?? throw new EditRefusedException(Misread.NoSuchName(names, text) is { } gone ? gone + "." : $"{name} has no {what} \"{SafeText.OneLine(text)}\".",
-            $"Give a number{(known.Count == 0 ? $". `sf-mod-check find {Type} {sig} --fields {field}` shows what other records have" : $" or a name: {string.Join(", ", known.Select(n => $"{n} ({Number(n)})"))}")}.");
+            $"Give a number{(known.Count == 0 ? field.Contains('[') ? ". `sf-mod-check find <record> --full` shows what a record has there" : $". `sf-mod-check find {Type} {sig} --fields {field}` shows what other records have" : $" or a name: {string.Join(", ", known.Select(n => $"{n} ({Number(n)})"))}")}.");
     }
 
-    /// <summary>A value for --json: a text as it is, a link's FormKey, a number, a name as find shows it.</summary>
-    static string Plain(object value) => value switch
+    /// <summary>A value for --json: a text as it is, a link's FormKey, a number, a name as find shows it, bytes in hex.</summary>
+    internal static string Plain(object value) => value switch
     {
         IFormLinkGetter l => l.FormKey.ToString(),
         ITranslatedStringGetter t => t.String ?? "",
         IAssetLinkGetter path => path.GivenPath,
         Enum named => FindWhere.EnumText(named),
         bool yes => yes ? "true" : "false",
+        Noggog.Percent share => (share.Value * 100).ToString("0.####", CultureInfo.InvariantCulture) + "%",   // Mutagen shows a whole number, also for 12.5
+        IEnumerable<byte> bytes => string.Join(" ", bytes.Select(b => b.ToString("X2", CultureInfo.InvariantCulture))),
         _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? "",
     };
 
@@ -538,7 +756,8 @@ sealed class BulkEdit
         throw new EditRefusedException($"{w.Shown}'s {item.Field.Field} is {FindWhere.Kind(old.GetType())}, which {Set} can't change.", LeaveOut);
     }
 
-    /// <summary>Finds where each record stores the field, and notes the new bytes. A place that is right in one record is tried first in the others.</summary>
+    /// <summary>Finds where each record stores the field, and notes the new bytes. A place that is right in one record is tried first in the others.
+    /// Records in which it finds none get no Writes.</summary>
     void FindPlaces(Item item, List<(Work Work, object Old, object New)> todo)
     {
         var known = new List<(string Type, int Nth, int At)>();
@@ -578,11 +797,9 @@ sealed class BulkEdit
                 }
                 break;
             }
-            if (left.ContainsKey(w))
-                throw new EditRefusedException($"{w.Shown} doesn't seem to store its {item.Field.Field} ({Text(left[w].Old)}) as a value of its own{(left[w].New is Enum big ? $" that can become {Text(big)}" : "")}, so {item.Change.Option} can't change it.", LeaveOut);
+            if (left.ContainsKey(w)) break;   // it isn't stored as a value of its own; the others are most likely the same
         }
-        if (todo.Count > 0 && todo[0].New is string && !TextImport.Fits(item.Change.Value)) AsUtf8 += todo.Count;
-        Log.Write($"edit: set {item.Field.Field}: {todo.Count} records, stored in {string.Join(", ", known.Select(k => $"{k.Type} #{k.Nth + 1} at byte {k.At}"))}");
+        Log.Write($"edit: set {item.Field.Field}: {todo.Count - left.Count} of {todo.Count} records, stored in {string.Join(", ", known.Select(k => $"{k.Type} #{k.Nth + 1} at byte {k.At}"))}");
     }
 
     static List<(string Type, byte[] Data)> With(List<(string Type, byte[] Data)> fields, int field, int? at, byte[] bytes)
@@ -659,9 +876,16 @@ sealed class BulkEdit
     /// <summary>Refuses a record of a type that the link can't name. The answer is check's own: Mutagen's list of the types a link takes misses some that the game's files use.</summary>
     void RefuseWrongType(System.Type link, Item item)
     {
-        var its = item.Target!.Value.Sig!;
-        if (Checker.AllowedSigs(link) is { } fit && !fit.Contains(its) && Checker.Judge(link, item.Field.Field, its) == "ERROR")
-            throw new EditRefusedException($"{item.TargetShown} is a {its}, and {sig}'s {item.Field.Field} doesn't take that type.", $"Name a record of a type it takes: {string.Join(", ", fit.Order(StringComparer.Ordinal).Take(8))}{(fit.Count > 8 ? " and others" : "")}.");
+        var path = item.Field.Path;
+        var holder = path.Length == 1 ? null : FieldPath.TypesAt(FindWhere.Types.Value[sig].Class, path[..^1].Select(p => new PathPart(p, null, null, null)).ToList()).First();
+        RefuseWrongType(sig, link, holder == null ? $"{sig}.{path[0]}" : LinkFields.NameOf(holder, path[^1]), item.Field.Field, item.Target!.Value.Sig!, item.TargetShown);
+    }
+
+    /// <param name="name">the field as LinkFields names it, by the part that holds it</param>
+    internal static void RefuseWrongType(string sig, System.Type link, string name, string field, string its, string shown)
+    {
+        if (Checker.AllowedSigs(link) is { } fit && !fit.Contains(its) && Checker.Judge(link, name, its) == "ERROR")
+            throw new EditRefusedException($"{shown} is a {its}, and {sig}'s {field} doesn't take that type.", $"Name a record of a type it takes: {string.Join(", ", fit.Order(StringComparer.Ordinal).Take(8))}{(fit.Count > 8 ? " and others" : "")}.");
     }
 
     /// <summary>The record's fields with the entries of one list added and taken out.</summary>
@@ -691,6 +915,7 @@ sealed class BulkEdit
         bool zero = sig == FormListFix.List && list.Field == "ANAM";
         List<uint> now = zero ? [0] : [.. numbers.Where((_, i) => !places.Contains(i)), .. added.Select(i => i.Target!.Value.Number)];
         w.DueLists[item.Top] = (item, now.Select(KeyOf).ToList());
+        w.Fewer.UnionWith(new[] { list.Field, list.Count }.OfType<string>().Concat(sig == FormListFix.List ? FormListFix.OfEntry : []));
         foreach (var i in its.Where(i => i.Change.Option == RemoveFrom && keys.Contains(i.Target!.Value.Key)))
             Changes.Add(new(RemoveFrom[2..], w.Key.ToString(), $"{w.Shown}: {item.Field.Field}: {i.TargetShown} taken out, {keys.Count - places.Count} left") { Bulk = (sig, w.EditorId, item.Field.Field, i.Target!.Value.Key.ToString(), null) });
         foreach (var i in added)
@@ -769,7 +994,7 @@ sealed class BulkEdit
     // ---- the new file
 
     /// <summary>The record with its new values; null for one that keeps all it has.</summary>
-    public PluginEdit.RecordChange? Change(RawRecord rec) => changed.TryGetValue(rec.Offset, out var w) ? new(rec.FormId, _ => w.Body!) : null;
+    public PluginEdit.RecordChange? Change(RawRecord rec) => changed.TryGetValue(rec.Offset, out var w) ? new(rec.FormId, _ => w.Body!) { Flags = w.Flags } : null;
 
     /// <summary>Tells the diff proof which records change. Problem then reads them again.</summary>
     public DiffAllowance Allow(DiffAllowance allow)
@@ -782,7 +1007,7 @@ sealed class BulkEdit
     /// <param name="before">the input's warnings: what a record lacked already is named in the new warning again</param>
     public bool Intended(string warning, IEnumerable<string> before) =>
         FormListFix.OnlyLacks(warning, before, where => changed.Values.FirstOrDefault(w => where.StartsWith($"{sig} {w.Rec.FormId:X8} (", StringComparison.Ordinal)) is { } w
-            ? w.DueLists.Values.SelectMany(d => new[] { d.Item.List!.Field, d.Item.List.Count }.OfType<string>().Concat(sig == FormListFix.List ? FormListFix.OfEntry : [])).ToHashSet() : []);
+            ? w.Fewer : new HashSet<string>());
 
     /// <summary>What is wrong with the changed records of the new file, or null.</summary>
     /// <param name="file">the new file, under the input's name</param>
@@ -791,18 +1016,21 @@ sealed class BulkEdit
         var now = File.ReadAllBytes(file);
         var made = PluginEdit.Layout(now).Records.Where(r => r.Sig == sig).ToLookup(r => r.FormId);
         var bodies = new List<(RawRecord Rec, byte[] Body)>();
-        foreach (var w in changed.Values)
+        // each record that the report names, and not only the ones that were written
+        var reported = Changes.Select(c => c.Record).ToHashSet();
+        var its = work.Where(w => reported.Contains(w.Key.ToString())).Union(changed.Values).ToList();
+        foreach (var w in its)
         {
             if (made[w.Rec.FormId].ToList() is not [var r]) return $"{w.Shown} isn't in the new file once";
-            if (!input.AsSpan((int)w.Rec.Offset + 8, 16).SequenceEqual(now.AsSpan((int)r.Offset + 8, 16))) return $"{w.Shown}'s record header changed";
+            if (r.Flags != w.Flags || !input.AsSpan((int)w.Rec.Offset + 12, 12).SequenceEqual(now.AsSpan((int)r.Offset + 12, 12))) return $"{w.Shown}'s record header changed";
             var body = PluginEdit.Body(now, r);
-            if (!body.AsSpan().SequenceEqual(w.Body)) return $"{w.Shown} differs in more than its new values";
+            if (!body.AsSpan().SequenceEqual(PluginEdit.PackFields(w.Fields))) return $"{w.Shown} differs in more than its new values";
             bodies.Add((w.Rec, body));
         }
         var after = ReadBack(bodies);
-        foreach (var w in changed.Values)
+        foreach (var w in its)
             if (Wrong(w, after) is { } why) return $"{w.Shown}: {why}";
-        Log.Write($"edit: bulk: second reader: {changed.Count} records of the new file are right");
+        Log.Write($"edit: bulk: second reader: {its.Count} records of the new file are right");
         return null;
     }
 }

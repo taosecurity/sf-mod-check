@@ -245,7 +245,7 @@ public class FixPlanTests
         var left = second == "000123:Mod.esm";
         Assert.StartsWith($"{lines} step{(lines == 1 ? "" : "s")} for {(left ? 1 : 2)} of 2 findings", said);
         Assert.Equal(left, File.ReadAllText(Plan(game)).Contains("Not in this plan: 1 finding"));
-        Assert.Contains($"RESULT: {(left ? "FAILED, 1 errors," : "OK, 0 errors,")}", Fixed(game, "B_Misc"));
+        Assert.Contains($"RESULT: {(left ? "FAILED, 1 error," : "OK, 0 errors,")}", Fixed(game, "B_Misc"));
     }
 
     /// <summary>A plugin that lost its medium flag gets it back, when a medium plugin can hold all its records.</summary>

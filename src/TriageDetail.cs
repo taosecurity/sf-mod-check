@@ -67,6 +67,9 @@ public sealed class TriageDetail
     /// <summary>The note on a field's one line when only padding differs.</summary>
     public const string PaddingOnly = " (only padding differs: Mutagen's Unused members, which the game doesn't read)";
 
+    /// <summary>(0.42.0, find --versions) Shows what differs inside packed data, not the bytes of the whole block.</summary>
+    internal bool Packed { get; init; }
+
     DeepCompare cmp => Rules ?? (ByNumber ? NoPaddingByNumber : NoPadding);
     /// <summary>(0.38.1, diff) Rules that also know the links Mutagen doesn't give as such (rule 11), which then get a line that names the records.</summary>
     internal DeepCompare? Rules { get; init; }
@@ -205,12 +208,15 @@ public sealed class TriageDetail
                     || SfModCheck.Overrides.BlobEq(a, b) is not null || depth > DeepCompare.MaxDepth
                     // a list of any kind (a plain List<T> too) is walked; other values only when they are Mutagen's
                     || (a is not IEnumerable && t.Namespace?.StartsWith("Mutagen", StringComparison.Ordinal) != true);
-        if (!leaf && a is IEnumerable ea && b is IEnumerable eb) Lists(path, ea.Cast<object?>().ToList(), eb.Cast<object?>().ToList(), equal, depth);
+        if (a is PackedGroup pa && b is PackedGroup pb)
+            foreach (var name in pa.Parts.Concat(pb.Parts).Select(p => p.Name).Distinct().ToList()) Walk($"{path}.{name}", pa.Part(name)?.Value, pb.Part(name)?.Value, depth + 1, inner);
+        else if (!leaf && a is IEnumerable ea && b is IEnumerable eb) Lists(path, ea.Cast<object?>().ToList(), eb.Cast<object?>().ToList(), equal, depth);
         else if (!leaf && !t.IsValueType)
         {
             foreach (var p in cmp.Properties(t))
             {
                 var (va, vb) = ByNumber ? (Misread.Get(p, a), Misread.Get(p, b)) : HiddenCompare.Shown(p, a, b);
+                if (Packed) (va, vb) = PackedData.OpenBoth(va, vb, x => PackedData.Open(a, x), x => PackedData.Open(b, x));
                 if (equal || !Linked($"{path}.{Misread.NameOf(p)}", a, b, p.Name, va, vb)) Walk($"{path}.{Misread.NameOf(p)}", va, vb, depth + 1, inner);
             }
             foreach (var f in cmp.Fields(t)) Walk($"{path}.{f.Name}", f.GetValue(a), f.GetValue(b), depth + 1, inner);

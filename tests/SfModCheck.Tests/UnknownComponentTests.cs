@@ -160,7 +160,7 @@ public class UnknownComponentTests
         Put(g.Ships, name, fields: field ? OneField : []);
         var r = Check(g, g.Ships);
         Assert.Equal(0, r.Code);
-        Assert.StartsWith("RESULT: OK, 0 errors, 1 warnings (Ships.esm: 3 records, 3 links", r.Result);
+        Assert.StartsWith("RESULT: OK, 0 errors, 1 warning (Ships.esm: 3 records, 3 links", r.Result);
         var w = Assert.Single(r.Findings, f => f.StartsWith("WARNING "));
         Assert.StartsWith("WARNING [read] 1 record (GBFM ", w);
         Assert.Contains($" M_Ship) has the component {name}, which Mutagen doesn't know", w);

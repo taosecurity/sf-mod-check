@@ -76,7 +76,8 @@ public static class FindCommand
         "  --full    print every nested value of the winning copy as an indented tree (zeros included) instead of the\n" +
         "            main fields; a field that a partial form leaves out comes from the newest earlier copy that holds\n" +
         "            it, and a partial quest's script property values, which count as not used by the game (README,\n" +
-        "            Traps, \"Partial forms\"), are named above it.\n" +
+        "            Traps, \"Partial forms\"), are named above it. Packed data (REFL, Reflection, ReflectionDiff, PTCL,\n" +
+        "            PCCC, XNSE) prints as the values in it, by name, the empty ones too.\n" +
         "            --json adds it as \"tree\". On a dialogue topic (DIAL) it also lists the topic's lines\n" +
         "            (INFOs): each one's winner and each response's number, text, emotion and face fields (\"infos\").\n" +
         "            A sound GUID (SoundReference, WWED) also prints in the form a Wwise bank manifest uses\n" +
@@ -157,6 +158,7 @@ public static class FindCommand
         "            The field is a name from find's fields block; a dotted path goes one level down per part\n" +
         "            (Factions.Faction = MyFaction), and a list on the way matches when any entry does. Letter case is\n" +
         "            ignored. Several --where are all required. An unknown field is refused with the type's field list.\n" +
+        "            A path can go on into packed data by the names --full shows (REFL.Entries.Key ~ glass).\n" +
         "            \"FormKey = 000800:MyMod.esm\" chooses one record by its FormKey; only = and != work with it.\n" +
         "  --editorid-match  keep only records whose EditorID matches this .NET regular expression (letter case ignored);\n" +
         "            without --type it searches every record type. --max limits the list (default 100; 0 lists them all).\n" +
@@ -202,7 +204,7 @@ public static class FindCommand
                 { What = "a regular expression", ValueName = "regular expression", Excludes = NotWithAList.Where(o => o != "--full").ToArray() },
             new("--fields", "Print these fields of every listed record. Without a filter it lists every record of the type.", Accepts.Text)
                 { What = "field names separated by commas, such as \"Name,Keywords\"", Repeatable = true, Separator = ',', ValueName = "field names", Needs = ["--type"], Excludes = NotWithAList },
-            new("--full", "Print every value of the winning copy as a tree. A field that a partial form leaves out comes from the earlier copy. For a dialogue topic it also lists the lines.", Accepts.Switch) { Needs = ["record", "--plugin", "--from", "--editorid-match"] },
+            new("--full", "Print every value of the winning copy as a tree. A field that a partial form leaves out comes from the earlier copy. Packed data prints as the values in it. For a dialogue topic it also lists the lines.", Accepts.Switch) { Needs = ["record", "--plugin", "--from", "--editorid-match"] },
             new("--versions", "List every copy of the record and what each one changes.", Accepts.Switch) { Needs = ["record"] },
             new("--compare", "Compare the record's list with this record's, entry by entry. Both must be form lists, containers, leveled lists or outfits, in any mix; for other records name a list with --field. Give the file name of a plugin in the load order instead to compare the list in that plugin's copy with the winning one.", Accepts.Record, Accepts.Text)
                 { What = "a record, or a plugin's file name", Example = "MyMod_LootList", Needs = ["record"], Excludes = NotWithCompare },
@@ -935,7 +937,8 @@ public static class FindCommand
         List<(int From, int To)>? effectRanges = null, Func<string, (PexFile? Pex, string? Problem)>? stageScripts = null)
     {
         var idCache = lo.Plugins.Select(p => (IStarfieldModGetter)p.Mod).ToImmutableLinkCache<IStarfieldMod, IStarfieldModGetter>(LinkCachePreferences.OnlyIdentifiers());
-        string Link(IFormLinkGetter link) => LinkText(link, idCache);
+        var packed = new PackedNames(lo.Plugins);
+        string Link(IFormLinkGetter link) => link is PackedLink ? packed.Text(link.FormKey) : LinkText(link, idCache);
         var unknown = UnknownComponents(lo.Plugins);
         return m =>
         {
@@ -974,7 +977,7 @@ public static class FindCommand
             // 0.20.0: --full, every nested value as a tree (FindTree.cs)
             var sw = Stopwatch.StartNew();
             Analyzer.Where = $"building the --full tree of {m.Key} from {m.Winner.Plugin.FileName}";
-            (m.Tree, m.TreeNotShown) = FindTree.Build(m.Winner.Rec, Link, p => GameValue(m.Copies, p, null), m.TreeCut);
+            (m.Tree, m.TreeNotShown) = FindTree.Build(m.Winner.Rec, Link, p => PackedValue(m.Copies, p), m.TreeCut);
             foreach (var h in m.InPart)
                 foreach (var path in h.LeftOut)
                     FindTree.MarkLeftOut(m.Tree, path, $"(left out by the partial form in {SafeText.OneLine(m.Copies[h.At].Plugin.FileName)}; {SafeText.OneLine(m.Copies[h.From].Plugin.FileName)}'s copy has it)");
@@ -1635,6 +1638,14 @@ public static class FindCommand
         }
         from?.Add(copies.Count - 1);
         return Misread.Own(winner, p.Name, FieldCompare.Get(p, winner));
+    }
+
+    /// <summary>GameValue with its packed data as plain values (0.42.0).</summary>
+    static object? PackedValue(List<(PluginInfo Plugin, IMajorRecordGetter Rec)> copies, System.Reflection.PropertyInfo p)
+    {
+        var from = new HashSet<int>();
+        var value = GameValue(copies, p, from);
+        return PackedData.OpenField(copies[from.Max()], p.Name, value);
     }
 
     /// <summary>0.32.0: the record's name as the game shows it: the newest copy's that has one, back to the newest

@@ -122,15 +122,22 @@ sealed class PersistentFlag
             });
     }
 
+    /// <summary>The square of the grid that a reference's position is in; null when it has none.</summary>
+    internal static (int X, int Y)? Square(List<(string Type, byte[] Data)> fields) =>
+        fields.Find(f => f.Type == "DATA").Data is { Length: >= 24 } at ? ((int)MathF.Floor(BitConverter.ToSingle(at, 0) / GridSize), (int)MathF.Floor(BitConverter.ToSingle(at, 4) / GridSize)) : null;
+
+    /// <summary>The square that a cell outside is; null when it has none.</summary>
+    internal static (int X, int Y)? GridOf(List<(string Type, byte[] Data)> fields) =>
+        fields.Find(f => f.Type == "XCLC").Data is { Length: >= 8 } grid ? (BitConverter.ToInt32(grid, 0), BitConverter.ToInt32(grid, 4)) : null;
+
     /// <summary>The cell of the grid that a reference outside stands in by its position.</summary>
     uint GridCell(RawRecord rec, uint world)
     {
         var shown = Shown(rec.Sig, rec.FormId);
-        if (Subrecords.Parse(PluginEdit.Body(input, rec), out _).Find(f => f.Type == "DATA").Data is not { Length: >= 24 } at)
+        if (Square(Subrecords.Parse(PluginEdit.Body(input, rec), out _)) is not var (x, y))
             throw new EditRefusedException($"{shown} has no position, so it can't be told which cell it goes to.", "Look at the reference in the Creation Kit.");
-        var (x, y) = ((int)MathF.Floor(BitConverter.ToSingle(at, 0) / GridSize), (int)MathF.Floor(BitConverter.ToSingle(at, 4) / GridSize));
         foreach (var r in records.Where(r => r.Sig == "CELL" && places.Records[r.Offset] is { GroupType: 5 } p && p.World == world))
-            if (Subrecords.Parse(PluginEdit.Body(input, r), out _).Find(f => f.Type == "XCLC").Data is { Length: >= 8 } grid && BitConverter.ToInt32(grid, 0) == x && BitConverter.ToInt32(grid, 4) == y)
+            if (GridOf(Subrecords.Parse(PluginEdit.Body(input, r), out _)) == (x, y))
                 return r.FormId;
         throw new EditRefusedException($"{shown} stands in the cell at {x}, {y} of {Shown("WRLD", world)}, and {Self} doesn't have that cell, so there is no place for it as a temporary reference.",
             "The cell has to be in the plugin as an override first: `sf-mod-check copy` brings a master's record into a plugin with --into.");

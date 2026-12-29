@@ -47,7 +47,7 @@ public class EditPersistentTests
     }
 
     /// <summary>Three rooms: one with both kinds of references, one with only a temporary one and one with only a persistent one.</summary>
-    static Game Rooms(PluginStyle style = PluginStyle.Full) => Mod(b =>
+    internal static Game Rooms(PluginStyle style = PluginStyle.Full) => Mod(b =>
     {
         var m = b.Mod;
         Inside(m, Room(m, "M_Both", [Ref(m, "M_P1", persistent: true), Ref(m, "M_P2", persistent: true)], [Ref(m, "M_T1"), Ref(m, "M_T2"), new PlacedNpc(m) { EditorID = "M_Actor", Position = new P3Float(1, 2, 3) }]),
@@ -55,7 +55,7 @@ public class EditPersistentTests
     }, style);
 
     /// <summary>A world with its persistent cell and four cells of the grid, one of them with negative coordinates. The first has the x of the second.</summary>
-    static Game Outdoors(bool top = true) => Mod(b => Lands(b.Mod, top));
+    internal static Game Outdoors(bool top = true) => Mod(b => Lands(b.Mod, top));
 
     static void Lands(StarfieldMod m, bool top, string p = "M")
     {

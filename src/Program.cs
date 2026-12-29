@@ -186,6 +186,7 @@ int Dispatch(string[] args)
     if (args.Length > 0 && args[0] == "clean") return CleanCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.34.0
     if (args.Length > 0 && args[0] == "kept-files") return KeptFilesCommand.Run(args.Skip(1).ToArray(), Version);   // 0.40.0
     if (args.Length > 0 && args[0] == "commands") return CommandsCommand.Run(args.Skip(1).ToArray(), Version);   // 0.36.0
+    if (args is ["--help" or "-h", ..]) { Console.WriteLine(CommandsCommand.FirstPage); return 0; }   // 0.42.0
     var rest = args.Length > 0 && args[0] == "check" ? args.Skip(1).ToArray() : args;
     return Check(rest);
 }
@@ -229,7 +230,7 @@ int CheckLogged(string[] a, out bool resultPrinted, out string cantWhy)
     var logFile = given.LogFile;
     if (plugin == null)
     {
-        Console.Error.WriteLine(CheckCli.Usage);
+        Console.Error.WriteLine(args.Length == 0 ? CommandsCommand.FirstPage : CheckCli.Usage);
         if (a.Length == 0) Console.Error.WriteLine("To check a plugin, drag its .esm file onto sf-mod-check.exe, or run: sf-mod-check check MyMod.esm");
         return 2;
     }
@@ -350,7 +351,7 @@ int CheckLogged(string[] a, out bool resultPrinted, out string cantWhy)
     for (int gi = 0; gi < groups.Count; gi++)
     {
         var g = groups[gi];
-        foreach (var f in g.Take(o.MaxPerCheck)) Console.WriteLine($"{f.Severity} [{f.Check}] {SafeText.OneLine(f.Text)}");
+        foreach (var f in g.Take(o.MaxPerCheck)) Console.WriteLine(CheckCli.Line(f));
         if (g.Count() > o.MaxPerCheck) Console.WriteLine($"{g.Key.Severity} [{g.Key.Check}] ... and {g.Count() - o.MaxPerCheck} more");
         // The hint comes once, after the check's last group (a check can have an ERROR group and a WARNING group).
         // A [read] NOTE names what was read past, not a fault (0.38.0), so it has nothing to fix.
@@ -363,7 +364,7 @@ int CheckLogged(string[] a, out bool resultPrinted, out string cantWhy)
     var note = r.CannotCheckLinks ? "; links not checked" : "";
     if (r.ScenesNotChecked > 0) note += $"; {r.ScenesNotChecked} official scene{(r.ScenesNotChecked == 1 ? "" : "s")} not checked ({r.ScenesNotCheckedWhy})";
     var verdict = r.Errors > 0 ? "FAILED" : "OK";
-    Console.WriteLine($"RESULT: {verdict}, {r.Errors} errors, {r.Warnings} warnings{note} ({SafeText.OneLine(Path.GetFileName(plugin))}: {r.Records} records, {r.LinksText}; {r.Elapsed.TotalSeconds:F1} s)");
+    Console.WriteLine($"RESULT: {verdict}, {CheckCli.Counts(r)}{note} ({SafeText.OneLine(Path.GetFileName(plugin))}: {r.Records} records, {r.LinksText}; {r.Elapsed.TotalSeconds:F1} s)");
     if (Log.On)
     {
         foreach (var g in r.Findings.GroupBy(f => (f.Severity, f.Check)).OrderBy(g => g.Key.Check))

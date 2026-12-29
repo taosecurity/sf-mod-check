@@ -867,7 +867,7 @@ public class PatchCellsTests
         if (more) w.WaterEnvironmentMap = "modo.dds";
     }
 
-    // The forwarded field (Paradiso): ModO's water is a lost change the winner ModW left alone, so patch forwards it; a
+    // The forwarded field: ModO's water is a lost change the winner ModW left alone, so patch forwards it; a
     // pick of the winner keeps the winner's (empty) value instead, and the report names the change it drops.
     [Fact]
     public void A_field_pick_keeps_the_winners_value_on_a_forwarded_field()

@@ -117,25 +117,46 @@ public class CommandsCommandTests
     /// <summary>The options a help text names. --help isn't in the list: every tool has it.</summary>
     static IEnumerable<string> OptionsIn(string text) => Regex.Matches(text, @"(?<![\w-])--[a-z][a-z0-9-]*").Select(m => m.Value).Where(o => o != "--help").Distinct().Order(StringComparer.Ordinal);
 
-    /// <summary>The commands with their options, as the main help's usage lines show them. A line can show two commands
-    /// ("ba2 list ...   |   ba2 extract ..."), and one command can have several lines.</summary>
-    static List<(string Name, string Line)> MainHelp() => CheckCli.Usage.Replace("usage: ", "       ").Split('\n')
-        .Aggregate(new List<string>(), (lines, l) => { if (l.StartsWith("       sf-mod-check ")) lines.Add(l[20..]); else lines[^1] += l; return lines; })
-        .SelectMany(l => l.Split("   |   "))
-        .Select(l => (Regex.Match(l, @"^[a-z][a-z0-9-]*( [a-z][a-z0-9-]*)*").Value, Regex.Replace(l, @"   \(sf-mod-check .* --help\)$", "")))
-        .Where(l => l.Item1 != "").ToList();
-
+    /// <summary>The first page (0.42.0): --help prints it on stdout; a run with no arguments prints it on stderr and still ends with 2.</summary>
     [Fact]
-    public void The_main_help_and_the_list_name_the_same_commands()
+    public void The_first_help_page_names_every_command_and_where_the_documents_are()
     {
-        var help = MainHelp();
-        Assert.Equal(CommandTable.All.Select(c => c.Name).Order(), help.Select(h => h.Name).Distinct().Order());
-        Assert.All(help, h => Assert.Subset(CommandTable.All.Single(c => c.Name == h.Name).Options.Select(o => o.Name).ToHashSet(), OptionsIn(h.Line).ToHashSet()));
-        // every option of conflict is on its line
-        Assert.Equal(ConflictCommand.Spec.Options.Select(o => o.Name).Order(StringComparer.Ordinal), OptionsIn(help.Single(h => h.Name == "conflict").Line));
-        // every way to use recipe is on its line
-        Assert.Equal(RecipeCommand.Spec.Options.Select(o => o.Name).Except(["--quiet", "--verbose", "--log"]).Order(StringComparer.Ordinal), OptionsIn(help.Single(h => h.Name == "recipe").Line));
-        Assert.Equal(["--import-text", "--into-plugin", "--language", "--out"], OptionsIn(help.Single(h => h.Name == "localize").Line));
+        var (code, page, stderr) = ExeTests.RunSplit("--help");
+        page = page.ReplaceLineEndings("\n");
+        Assert.Equal((0, "", CommandsCommand.FirstPage), (code, stderr, page.TrimEnd('\n')));
+        Assert.StartsWith("sf-mod-check finds problems in Starfield plugins before you play or release them.\n" +
+            "It can also look up records, compare mods, and build fixed copies.\n" +
+            "It never changes the plugin you give it. Fixes go into a new file.\n\n" +
+            "Start here:   sf-mod-check check MyMod.esm\n\nCommands:\n  check           Check one plugin for errors.\n", page);
+        var listed = page.Split("Commands:\n")[1].Split("\n\n")[0].Split('\n');
+        Assert.Equal(CommandTable.All.Select(c => (c.Name, c.Summary)), listed.Select(l => (l[2..16].TrimEnd(), l[18..])));
+        Assert.EndsWith("Help for one command:  sf-mod-check <command> --help\n" +
+            "Documentation:         https://github.com/taosecurity/sf-mod-check#readme\n" +
+            "Guide with examples:   https://taosecurity.github.io/starfield-pmt-guide/\n", page);
+        Assert.Equal(page, ExeTests.RunSplit("-h").Stdout.ReplaceLineEndings("\n"));
+
+        var none = ExeTests.RunSplit();
+        Assert.Equal((2, "RESULT: CANNOT CHECK (bad arguments; see the message above)"), (none.Code, none.Stdout.Trim()));
+        Assert.StartsWith(page, none.Stderr.ReplaceLineEndings("\n"));
+    }
+
+    /// <summary>check --help is a page of its own (0.42.0), with an entry for each option. conflict's options were on the old first page too; its own page names them all.</summary>
+    [Fact]
+    public void Checks_help_page_has_an_entry_for_each_option()
+    {
+        var (code, page, stderr) = ExeTests.RunSplit("check", "--help");
+        Assert.Equal((0, "", CheckCli.Usage), (code, stderr, page.ReplaceLineEndings("\n").TrimEnd('\n')));
+        Assert.StartsWith("usage: sf-mod-check check <plugin> ", page);
+        static IEnumerable<string> Names(CommandSpec c) => c.Options.Select(o => o.Name).Order(StringComparer.Ordinal);
+        Assert.Equal(Names(CheckCli.Spec), Regex.Matches(page, "(?m)^  (--[a-z-]+) ").Select(m => m.Groups[1].Value).Order(StringComparer.Ordinal));
+        Assert.Equal(Names(CheckCli.Spec), OptionsIn(page.Split("\n  Checks")[0]));
+        Assert.Equal(Names(ConflictCommand.Spec), OptionsIn(ConflictCommand.Usage));
+        // every way to use recipe and localize is on their pages
+        Assert.Equal(Names(RecipeCommand.Spec), OptionsIn(RecipeCommand.Usage).Intersect(Names(RecipeCommand.Spec)));
+        Assert.Equal(Names(LocalizeCommand.Spec), OptionsIn(LocalizeCommand.Usage).Intersect(Names(LocalizeCommand.Spec)));
+        // a run with no plugin, and one with a wrong option, print it too
+        Assert.StartsWith("usage: sf-mod-check check <plugin> ", ExeTests.RunSplit("check").Stderr);
+        Assert.Contains("usage: sf-mod-check check <plugin> ", ExeTests.RunSplit("--nope").Stderr);
     }
 
     /// <summary>Where edit's help says which options one goes with, it names each of them and no other.</summary>

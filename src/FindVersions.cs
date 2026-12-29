@@ -161,7 +161,8 @@ public static class RecordVersions
                 if (masters.Contains(versions[j].Plugin.Mod.ModKey)) rb = j;
             infos[i].BuiltOn = rb >= 0 ? versions[rb].Plugin.FileName : null;
 
-            var detail = new TriageDetail { WholeValues = true, Limit = all ? int.MaxValue : TriageDetail.MaxPerRecord };   // Lines and Json cut the values
+            var detail = new TriageDetail { WholeValues = true, Limit = all ? int.MaxValue : TriageDetail.MaxPerRecord, Packed = true };   // Lines and Json cut the values
+            var opened = false;   // whether the values in its REFL are shown (0.42.0)
             var meant = scripts[i] = quest?.Meant(i, gives => BaseIn(i, gives, masters));   // 0.38.0: what the copy changes in such a quest's script data
             for (int f = 0; f < nf; f++)
             {
@@ -170,6 +171,16 @@ public static class RecordVersions
                 int b = script?.Base ?? BaseAt(i, f, masters);
                 var baseVal = script != null ? script.Before : b >= 0 ? vals[b, f] : null;
                 var value = script != null ? script.After : vals[i, f];
+                if (PackedData.IsField(fields[f].Name, fields[f].PropertyType))
+                {
+                    object? Stored(int j, object? v) => v is HiddenCompare.Named ? fields[f].GetValue(versions[j].Rec) : v;
+                    var (x, y) = PackedData.OpenBoth(Stored(b, baseVal), Stored(i, value), v => PackedData.OpenField(versions[b], fields[f].Name, v), v => PackedData.OpenField(versions[i], fields[f].Name, v));
+                    if (x is PackedGroup || y is PackedGroup)
+                    {
+                        (baseVal, value) = (x, y);
+                        opened = true;
+                    }
+                }
                 bool same;
                 try { same = FieldCompare.DeepEq(value, baseVal, 0); }
                 catch (Exception e) when (Fatal.Recoverable(e)) { infos[i].Unreadable.Add($"{Misread.NameOf(fields[f])} (couldn't be compared: {e.GetType().Name})"); continue; }
@@ -195,7 +206,7 @@ public static class RecordVersions
                 changed[i] |= !st.NotCompared;
                 if (st.NotCompared) infos[i].Unreadable.Add(st.Why);
                 if (st.Fields.Any(f => f.Sig == "REFL")) infos[i].Changes.RemoveAll(c => ItmFields.ShownEmpty(new(c.Path, c.Kind, c.Before, c.After)));
-                infos[i].Changes.AddRange(st.Fields.Select(f => (f.Sig, Line: ItmFields.Line(f)))
+                infos[i].Changes.AddRange(st.Fields.Where(f => !(opened && f.Sig == "REFL")).Select(f => (f.Sig, Line: ItmFields.Line(f)))
                     .Select(f => new VersionChange(f.Sig, f.Line.Path, f.Line.Kind, f.Line.Before, f.Line.After, infos[i].BuiltOn ?? "")));
             }
             if (meant != null) infos[i].Unused.AddRange(quest!.ChangedUnused(meant));

@@ -94,7 +94,7 @@ public static class EditorIds
                 var s = body.Slice(i + 6, (int)size);
                 var z = s.IndexOf((byte)0);
                 if (z >= 0) s = s[..z];
-                return s.Length == 0 ? null : Encoding.UTF8.GetString(s).ToLowerInvariant();   // UTF-8, as Mutagen and RawName read EditorIDs (Latin1 before 0.4.1)
+                return s.Length == 0 ? null : Encoding.UTF8.GetString(s).ToLowerInvariant();   // UTF-8, as Rules.RawName reads it (Latin1 before 0.4.1). Mutagen reads an EditorID as Windows-1252: the same for ASCII names
             }
             i += 6 + (int)size;
         }

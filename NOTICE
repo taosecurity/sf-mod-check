@@ -32,6 +32,12 @@ Names, type lists and record layouts in src
     Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/). sfmodcheck states them in its own code and holds no
     xEdit code.
 
+src/Reflection/ReflectionData.cs
+    The reader of Starfield's packed data (the reflection blocks in REFL, RDIF, PTCL, PSDF, PCCC and XNSE) is by
+    Krawphish37 (https://github.com/Krawphish37/Mutagen, commit 833df69f7, file Mutagen.Bethesda.Starfield/Records/
+    Common Subrecords/ReflectionData.cs), a fork of Mutagen, under GPL-3.0. The head of the file lists what
+    sfmodcheck changed in it. The other files in src/Reflection, which show and write the data, are sfmodcheck's own.
+
 Libraries (not included in the source; downloaded from nuget.org at build time)
     Mutagen.Bethesda.Starfield and its Mutagen dependencies, by Noggog and the Mutagen contributors, GPL-3.0
         (https://github.com/Mutagen-Modding/Mutagen).

@@ -49,7 +49,12 @@ public static class PatchCommand
         "                          [--name <Patch.esm>] [--only <a.esm>[,<b.esm>...]]... [--pick <FormKey>[:<Field>]=<plugin>]...\n" +
         "                          [--choices <file>] [--include-official] [--max-memory <GB>] [--quiet] [--verbose] [--log <file>]\n" +
         LoadOrderInput.VortexUsage +
-        "       sf-mod-check patch check <patch.esm> [...]   (is a patch still up to date? sf-mod-check patch check --help)";
+        "       sf-mod-check patch check <patch.esm> [...]   (is a patch still up to date? sf-mod-check patch check --help)\n" +
+        "  --pick  take one plugin's value, for a record's choices or for one field.\n" +
+        "          " + PicksAgree;
+
+    /// <summary>What the help says about two --pick options (0.42.0).</summary>
+    const string PicksAgree = "Two for the same field, or two for the same whole record, must name the same plugin, or the run stops.";
 
     public const string DefaultName = "ConflictPatch.esm";
 
@@ -67,7 +72,7 @@ public static class PatchCommand
             new("--only", "Patch only the changes of these active plugins, given by file name with commas between them.", Accepts.Text)
                 { What = "plugin file names, separated by commas", ValueName = "plugin file names", Separator = ',', Repeatable = true },
             new("--pick", "Take one plugin's value: <FormKey>=<plugin> for a record's choices, or <FormKey>:<Field>=<plugin> for one field, " +
-                          "for example 064F3C:Starfield.esm:Value=ModA.esm.", Accepts.Text)
+                          "for example 064F3C:Starfield.esm:Value=ModA.esm. " + PicksAgree, Accepts.Text)
                 { What = "<FormKey>=<plugin> or <FormKey>:<Field>=<plugin>", ValueName = "FormKey=plugin", Repeatable = true },
             new("--choices", "A text file with your choices, one on each line: what --pick takes, or <FormKey>=" + PatchChoices.LeaveAloneWord + " to leave that record out of the patch. " +
                              "Lines that start with # are skipped. A --pick wins over the file.", Accepts.File)
@@ -110,8 +115,6 @@ public static class PatchCommand
         public string? Typed { get; } = Field;
         public string? Field { get; set; } = Field;
         public bool Used { get; set; }
-        /// <summary>Why a pick that was looked at gave way after all (a later --pick on the same field decides).</summary>
-        public string? Overruled { get; set; }
         /// <summary>Why a pick could not be used (its "was not used" warning says this instead of the general text).</summary>
         public string? Why { get; set; }
         /// <summary>The line of the --choices file it comes from ("choices.txt line 3"), null for a --pick (0.41.0).</summary>
@@ -127,7 +130,7 @@ public static class PatchCommand
     /// <summary>The "was not used" warning for a pick nothing took.</summary>
     internal static string NotUsedWarning(Pick pk) => $"WARNING: {pk.Label} was not used: {NotUsedWhy(pk)}";
 
-    internal static string NotUsedWhy(Pick pk) => pk.Overruled ?? pk.Why ?? (pk.Field is null
+    internal static string NotUsedWhy(Pick pk) => pk.Why ?? (pk.Field is null
         ? $"that record has no Choice field that {pk.Plugin} supplies, or the record isn't patched"
         : $"that record has no field {pk.Typed} that {pk.Plugin} supplies, or the record isn't patched");
 
@@ -302,7 +305,12 @@ public static class PatchCommand
             if (ParsePick(pk) is not { } pick)
                 return new($"--pick needs <FormKey>=<plugin> or <FormKey>:<Field>=<plugin>, for example --pick 064F3C:Starfield.esm=ModA.esm " +
                            $"or --pick 064F3C:Starfield.esm:Value=ModA.esm (the patch report prints ready-made lines), not \"{SafeText.OneLine(pk)}\"");
-            picks.Add(pick);
+            // 0.42.0: as two lines of the choices file that decide the same thing; the same option twice is one choice
+            var same = picks.FindAll(p => p.FormKey == pick.FormKey && string.Equals(p.Field, pick.Field, StringComparison.OrdinalIgnoreCase));
+            if (same.Find(p => !p.Plugin.Equals(pick.Plugin, StringComparison.OrdinalIgnoreCase)) is { } before)
+                return new($"{SafeText.OneLine(before.Label)} and {SafeText.OneLine(pick.Label)} name two plugins for the same {(pick.Field is null ? "record" : "field")}. Keep one of the two options, and run again.");
+            // the build uses only a field's exact name, which isn't known here, so another spelling stays: the right one works and the other gets its WARNING
+            if (!same.Exists(p => p.Field == pick.Field)) picks.Add(pick);
             return null;
         });
         reader.Value("--choices", v => { choicesFile = v; return null; }, () => choicesFile == null ? null : new("--choices is given twice: put every choice in one file."));
@@ -556,7 +564,7 @@ public static class PatchCommand
             unused.AddRange(choices.LeaveAlone.Where(l => !plan.NotBuilt.Any(n => n.FormKey == l.Key))
                 .Select(l => new UnusedChoice(l.Value, PatchChoices.LeaveAloneLine(l.Key), "this patch changes nothing in that record, so there is nothing to leave out")));
             foreach (var u in unused) Console.Error.WriteLine($"WARNING: {u.Source} ({SafeText.OneLine(u.Line)}) was not used: {u.Why}");
-            var idle = picks.Where(pk => !pk.Used || pk.Overruled is not null).ToList();
+            var idle = picks.Where(pk => !pk.Used).ToList();
             foreach (var pk in idle) Console.Error.WriteLine(NotUsedWarning(pk));
             foreach (var line in plan.NotKept) Console.WriteLine($"NOT KEPT: {line}");
 
@@ -965,7 +973,7 @@ public static class PatchCommand
                 }
             if (whyNot is null) continue;
             // nothing of this record was built, so none of its picks was used
-            foreach (var pk in picks.Where(pk => pk.FormKey == fk && pk.Field is not null)) { pk.Used = false; pk.Overruled = null; pk.Why = whyNot; }
+            foreach (var pk in picks.Where(pk => pk.FormKey == fk && pk.Field is not null)) { pk.Used = false; pk.Why = whyNot; }
             Log.Write($"patch: --pick on {fk}: {whyNot}");
         }
 
@@ -1112,7 +1120,6 @@ public static class PatchCommand
         foreach (var pk in picks.Where(pk => (pk.Used || pk.Field is null) && leftOut.Contains(pk.FormKey)))
         {
             pk.Used = false;
-            pk.Overruled = null;
             pk.Why = null;
         }
     }
@@ -2175,7 +2182,7 @@ public static class PatchCommand
                     && ((c.Picked && !c.Merged) || c.Other.Equals(l.Loser, StringComparison.OrdinalIgnoreCase)
                         // 0.38.0: such a quest's script data can be lost to two plugins, a part to each
                         && (copies.Quest is null || !IsVmad(f.Field) || c.Winner.Equals(l.Winner, StringComparison.OrdinalIgnoreCase))))) continue;
-                // a field pick wins over a whole-record pick; the last one given wins among equals
+                // a field pick wins over a whole-record pick
                 if (!byName.TryGetValue(f.Field, out var field)) { Log.Write($"patch: {fk} field {Shown(f.Field)} is not stored in the record; not copied"); continue; }
                 var pick = MeshField(f.Field) ? null : picks.Where(pk => pk.FormKey == fk && (pk.Field is null || pk.Field == f.Field))
                     .Where(pk => IndexOf(pk.Plugin) is var pi && pi >= 0 && Gives(pi, field))
@@ -2222,27 +2229,22 @@ public static class PatchCommand
         // 0.13.0: a field --pick the loops above didn't take keeps the named plugin's value on any field: one a loser's
         // change was forwarded into, one nobody lost, or one of a record only the pick names. This is how a patch keeps a
         // field as the game ships it when the winner took another mod's value there (a mod that filled three city
-        // worldspaces' empty water field). Among picks on one field the last one given decides. A navmesh's mesh fields
-        // keep their own rule below.
-        foreach (var byField in picks.Where(pk => pk.FormKey == fk && pk.Field is not null && !pk.Used && pk.Why is null
-                     && !(isNavmesh && NavmeshUnit.Contains(pk.Field))).GroupBy(pk => pk.Field!).ToList())
+        // worldspaces' empty water field). A navmesh's mesh fields keep their own rule below.
+        foreach (var pick in picks.Where(pk => pk.FormKey == fk && pk.Field is not null && !pk.Used && pk.Why is null
+                     && !(isNavmesh && NavmeshUnit.Contains(pk.Field))).ToList())
         {
-            var field = byField.Key;
+            var field = pick.Field!;
             if (!byName.TryGetValue(field, out var fp))
             {
-                foreach (var pk in byField) pk.Why = $"{first.RecordType} records have no field {field} (the patch report and conflict's report name the fields)";
+                pick.Why = $"{first.RecordType} records have no field {field} (the patch report and conflict's report name the fields)";
                 continue;
             }
-            foreach (var pk in byField)
-                pk.Why = IndexOf(pk.Plugin) is var pi && pi < 0 ? $"{pk.Plugin} doesn't hold that record"
-                    : !Gives(pi, fp) && copies.Quest is { } partly && field == PartialQuest.Field && partly.Unused(pi).Count > 0
-                        ? $"{pk.Plugin}'s copy of that record is partial and changes only script property values there, and {PartialQuest.Fact}"
-                    : !Gives(pi, fp) ? $"{pk.Plugin}'s copy of that record is partial and doesn't set {Shown(field)}" : null;
-            var usable = byField.Where(pk => pk.Why is null).ToList();
-            if (usable.Count == 0) continue;
-            var pick = usable[^1];
-            foreach (var earlier in usable.SkipLast(1)) { earlier.Used = true; earlier.Overruled = $"a later --pick on the same field names {pick.Plugin}"; }
             var pIdx = IndexOf(pick.Plugin);
+            pick.Why = pIdx < 0 ? $"{pick.Plugin} doesn't hold that record"
+                : !Gives(pIdx, fp) && copies.Quest is { } partly && field == PartialQuest.Field && partly.Unused(pIdx).Count > 0
+                    ? $"{pick.Plugin}'s copy of that record is partial and changes only script property values there, and {PartialQuest.Fact}"
+                : !Gives(pIdx, fp) ? $"{pick.Plugin}'s copy of that record is partial and doesn't set {Shown(field)}" : null;
+            if (pick.Why is not null) continue;
             pick.Used = true;
             var winner = vs[^1].Plugin.FileName;
             var rowsGone = plan.Choices.Where(c => c.FormKey == fk && c.Field == field && !c.Picked).ToList();
@@ -2391,7 +2393,7 @@ public static class PatchCommand
         // read is said so and never stops the record, which didn't need it.
         List<PatchDecisions.Field> DecidedFields()
         {
-            var picked = picks.Where(pk => pk.FormKey == fk && pk.Used && pk.Overruled is null && pk.Field is not null).Select(pk => pk.Field!).ToHashSet();
+            var picked = picks.Where(pk => pk.FormKey == fk && pk.Used && pk.Field is not null).Select(pk => pk.Field!).ToHashSet();
             var decided = forwarded.Select(f => f.Field).Concat(plan.Choices.Where(c => c.FormKey == fk).Select(c => c.Field)).Concat(picked).ToHashSet();
             var fields = new List<PatchDecisions.Field>();
             foreach (var p in getterFields)
@@ -2630,7 +2632,7 @@ public static class PatchCommand
         var more = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int round = 1; round <= 20; round++)
         {
-            foreach (var pk in picks) { pk.Used = false; pk.Overruled = null; pk.Why = null; }
+            foreach (var pk in picks) { pk.Used = false; pk.Why = null; }
             Analyzer.Where = "working out the patch";
             var plan = build();
             // a number that may be a link stays as it is, and Mutagen can read it as another plugin's record under each list, so that the list never settles

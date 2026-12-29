@@ -56,11 +56,11 @@ static class CopyProof
         {
             List<string> Before()
             {
-                var before = EditProof.CheckErrors(donorPath, dataDir, masterDirs, dataIsOwnFolder);
+                var before = EditProof.CheckErrors(donorPath, dataDir, masterDirs, dataIsOwnFolder, outName);
                 return [.. before, .. before.Select(Renamed).Except(before)];
             }
             return EditProof.CheckProof(Before, tmp, dataDir, dataIsOwnFolder, masterDirs, name, outName, Remap,
-                target == null ? null : InTarget(EditProof.CheckErrors(target.FilePath, dataDir, masterDirs, dataIsOwnFolder)));
+                target == null ? null : InTarget(EditProof.CheckErrors(target.FilePath, dataDir, masterDirs, dataIsOwnFolder, outName)));
         }));
         uint NewId(CopiedRecord c) => (c.AsNew ? recodes.Value.ToCopies : recodes.Value.Plain).Recode(c.Rec.FormId)!.Value;
         Func<string, bool> InTarget(List<string> messages) => EditProof.KnownIn(messages, target!.Name, outName, target.Move);

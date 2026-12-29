@@ -80,7 +80,7 @@ sealed class FixPlan
         new("links", $"{Record} links to {To}, which doesn't exist \\(expects ", FixLists, (p, m) => Sig(m) == FormListFix.List && p.In(m, Target(m), list: true).Any() ? [[]] : null),
         new("links", $"{Record} links to {To}, which doesn't exist \\(expects ", TakeOut, (p, m) => p.TakeFrom(m)),
         new("links", $"{Record} links to {To}, which doesn't exist \\(expects (?<kind>[A-Za-z]+)", SetLink, (p, m) => p.SetTo(m)),
-        new("links", $"{Record} links to {To}, which doesn't exist \\(expects (?<kind>[A-Za-z]+)", Repair, (p, m) => p.RedirectFrom(m)),   // a link in a place that --set doesn't change
+        new("links", $"{Record} links to {To}, which doesn't exist \\(expects (?<kind>[A-Za-z]+)", Repair, (p, m) => p.RedirectFrom(m)),   // a link that SetTo doesn't find, such as one in a row of a list
         new("links", $"{Record} links to {To}, an? [A-Z0-9_]{{4}}, where it expects (?<kind>[A-Za-z]+)", SetLink, (p, m) => p.SetTo(m)),
         new("links", $"{Record} links to {To} \\((?<target>[A-Z0-9_]{{4}})\\), which is deleted", Redirect,
             (_, m) => m.Groups["target"].Value is "NAVM" or "INFO" ? null : [[LinkRedirect.Option, $"{Target(m)}={Ask($"another {m.Groups["target"].Value} record, as its EditorID or FormKey")}"]]),
@@ -203,7 +203,7 @@ sealed class FixPlan
         if (partly.Count > 0)
         {
             body.Append(Environment.NewLine);
-            Comment("Not in this plan: these records use a missing file of a step above too, but edit can't change the path in them.");
+            Comment("Not in this plan: these records use a missing file of a step above too, but the plan has no line for them. `find <record> --full` shows where the path is, for edit --set.");
             foreach (var file in partly) Comment($"  {file}");
         }
 

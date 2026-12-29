@@ -3,7 +3,8 @@
 // What prints: every member except null objects, null links, empty strings, empty lists and empty byte arrays; numbers,
 // enums and booleans print even when 0 or false. Mutagen's padding members (Unused, Unused2, a condition's CTDA padding)
 // are left out. Links print as "EditorID [FormKey]", conditions as one line each, byte arrays as their length and up to
-// 64 bytes in hex. Caps: 12 levels deep, 20,000 nodes per record (JSON), 2,000 text lines per record; --max 0 lifts them (0.37.1).
+// 64 bytes in hex. Packed data (0.42.0) prints as the values in it (PackedData), the empty ones too: only the data has their names.
+// Caps: 12 levels deep, 20,000 nodes per record (JSON), 2,000 text lines per record; --max 0 lifts them (0.37.1).
 using System.Collections;
 using System.Globalization;
 using System.Text.Json.Nodes;
@@ -39,7 +40,7 @@ internal static class FindTree
     /// <summary>The record's tree: its top-level fields (as find's fields block, EditorID and Name in the heading, child
     /// records left out) and everything below them. NotShown counts the nodes past the node cap. 0.32.0 (partial-winner
     /// guard): get reads a top-level field (find passes FindCommand.GameValue, so a partial winning copy's left-out
-    /// fields come from the earlier copy); without it, the record's own value. cut: counts the values cut short.</summary>
+    /// fields come from the earlier copy, and packed data opened with that copy's masters); without it, the record's own value. cut: counts the values cut short.</summary>
     public static (List<TreeNode> Nodes, int NotShown) Build(IMajorRecordGetter rec, Func<IFormLinkGetter, string> link,
                                                              Func<System.Reflection.PropertyInfo, object?>? get = null, CutShort? cut = null)
     {
@@ -116,11 +117,13 @@ internal static class FindTree
             return Counted(1 + made);
         }
         var t = v!.GetType();
-        foreach (var p in FieldCompare.NestedProperties(t))
+        if (v is PackedGroup packed)
+            foreach (var (part, value) in packed.Parts) made += Walk(SafeText.OneLine(part), value, link, depth + 1, true, b, kids);
+        else foreach (var p in FieldCompare.NestedProperties(t))
         {
             if (DeepCompare.IsPadding(t, p.Name)) continue;
             object? pv;
-            try { pv = Misread.Get(p, v); }
+            try { pv = PackedData.Open(v, Misread.Get(p, v)); }
             catch (Exception x) when (Fatal.Recoverable(x)) { made += Add(kids, new TreeNode { Name = Misread.NameOf(p), Text = $"(unreadable: {x.GetType().Name})" }, b); continue; }
             made += Walk(Misread.NameOf(p), pv, link, depth + 1, false, b, kids);
         }
@@ -158,7 +161,7 @@ internal static class FindTree
             case IFormLinkGetter fl:
                 if (fl.IsNull) { skip = true; return null; }
                 return link?.Invoke(fl) ?? "";
-            case FormKey key: return key.ToString();   // the record's own, with --where "FormKey = ..."
+            case FormKey key: return SafeText.OneLine(key.ToString());   // the record's own, with --where "FormKey = ..."
             case string s:
                 if (s.Length == 0) { skip = true; return null; }
                 return cut.Quoted(SafeText.OneLine(s), maxText);
@@ -178,6 +181,7 @@ internal static class FindTree
             case IEnumerable list:
                 if (!list.Cast<object?>().Any()) skip = true;
                 return null;
+            case PackedGroup: return null;
         }
         var t = v.GetType();
         if (v is Enum named) return FindWhere.EnumText(named);   // 0.40.0: a set with a bit that has no name was one number here, and names in find --where

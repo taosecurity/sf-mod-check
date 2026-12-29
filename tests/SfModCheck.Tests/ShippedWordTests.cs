@@ -9,7 +9,7 @@ namespace SfModCheck.Tests;
 
 public class ShippedWordTests
 {
-    static readonly Regex Word = new("xedit|sf1edit|tes5edit|fo4edit|sseedit", RegexOptions.IgnoreCase);
+    static readonly Regex Word = new("xedit|sf1edit|tes[45]edit|fo4edit|sseedit", RegexOptions.IgnoreCase);
 
     static readonly string[] Tables = ["data/engine-forms.txt", "data/field-priorities.txt"];
 

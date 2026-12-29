@@ -288,7 +288,7 @@ public static class ListCompare
     }
 
     /// <summary>Whether a value has a text of a localized plugin that none of its string files has.</summary>
-    static bool TextMissing(object? v, int depth = 0)
+    internal static bool TextMissing(object? v, int depth = 0)
     {
         if (v is ITranslatedStringGetter ts) return ts.String == null && ts is TranslatedString { StringsKey: > 0 };   // number 0 means no text
         if (v is null or string or IFormLinkGetter or IAssetLinkGetter or IEnumerable<byte> || depth > DeepCompare.MaxDepth) return false;

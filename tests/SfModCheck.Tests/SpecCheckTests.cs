@@ -46,6 +46,7 @@ public sealed class SpecGame : Sandbox
             part.Name = null;
             part.WorldLocationRadius = 9;
             part.MajorRecordFlagsRaw |= 0x4000;
+            m.Spells.AddNew("SP_Spell").Type = Spell.SpellType.Ability;
             var npc = m.Npcs.AddNew("SP_Npc");
             npc.Flags = Npc.Flag.Unique | Npc.Flag.Essential;
             var msg = m.Messages.AddNew("SP_Menu");
@@ -147,15 +148,15 @@ public class SpecCheckTests(SpecGame game) : IClassFixture<SpecGame>
             """);
         Assert.Equal([SpecStatus.Matching, SpecStatus.Different, SpecStatus.Missing, SpecStatus.Matching], r.Records.Select(x => x.Status));
         Assert.Equal(1, r.ExitCode);
-        Assert.Equal(["CELL SP_Cell", "FLST SP_Twin", "GLOB ", "GLOB SP_Twin", "LAYR SP_Layer", "LCTN SP_Place", "LVLB SP_Loot", "PACK SP_Package", "QUST SP_Quest", "REFR SP_Door", "WTHR SP_Weather"], r.Others.Select(o => $"{o.Type} {o.EditorId}"));   // the deleted one has no EditorID
-        Assert.Equal("4 records in the spec: 2 matching, 1 different, 1 missing; 11 other records in the plugin", SpecCheck.Summary(r));
+        Assert.Equal(["CELL SP_Cell", "FLST SP_Twin", "GLOB ", "GLOB SP_Twin", "LAYR SP_Layer", "LCTN SP_Place", "LVLB SP_Loot", "PACK SP_Package", "QUST SP_Quest", "REFR SP_Door", "SPEL SP_Spell", "WTHR SP_Weather"], r.Others.Select(o => $"{o.Type} {o.EditorId}"));   // the deleted one has no EditorID
+        Assert.Equal("4 records in the spec: 2 matching, 1 different, 1 missing; 12 other records in the plugin", SpecCheck.Summary(r));
         var text = Report(r);
         Assert.Contains("MISSING: SP_KeyA: the plugin has no record with this EditorID", text);
         Assert.Contains("DIFFERENT: NPC_ SP_Npc [", text);
         Assert.Contains("  Flags:\n    spec:   Unique\n    plugin: Essential, Unique\n  1 other field matches", text);
         Assert.Contains("SP_Menu [", text);
         Assert.Contains("the plugin has it, and the spec names no field", text);
-        Assert.Contains("... and 10 more (--max 0 lists them all)", Report(r, 1));
+        Assert.Contains("... and 11 more (--max 0 lists them all)", Report(r, 1));
         Assert.Equal(0, Run(One("SP_Coin", "Value", "10")).ExitCode);
     }
 
@@ -290,6 +291,8 @@ public class SpecCheckTests(SpecGame game) : IClassFixture<SpecGame>
     {
         Is(SpecStatus.Matching, "SP_Quest", "VirtualMachineAdapter.Scripts.Properties[0].Data", "[1, 30]");
         Is(SpecStatus.Different, "SP_Quest", "VirtualMachineAdapter.Scripts.Properties[1].Name", "[\"Chance\"]");   // the first script has one property
+        Is(SpecStatus.Matching, "SP_Quest", "VirtualMachineAdapter.Scripts[last].Properties[0].Data", "30");
+        Assert.Contains("there is no VirtualMachineAdapter.Scripts[last]", Field("SP_Npc", "VirtualMachineAdapter.Scripts[last].Name", "null").Note);
     }
 
     [Fact]
@@ -304,6 +307,15 @@ public class SpecCheckTests(SpecGame game) : IClassFixture<SpecGame>
         Is(SpecStatus.Different, "SP_Layer", "LodBehavior", "-2");
         // one name, never a set of them: these would add up to the -1
         Is(SpecStatus.Different, "SP_Layer", "LodBehavior", "\"-1, 1\"");
+    }
+
+    /// <summary>A spell's type is one of several, although Mutagen has its names as flags.</summary>
+    [Fact]
+    public void A_spells_type_is_one_value()
+    {
+        Is(SpecStatus.Matching, "SP_Spell", "Type", "\"Ability\"");
+        Is(SpecStatus.Different, "SP_Spell", "Type", "\"Spell, Ability\"");
+        Is(SpecStatus.Different, "SP_Spell", "Type", """ ["Spell", "Ability"] """);
     }
 
     [Fact]

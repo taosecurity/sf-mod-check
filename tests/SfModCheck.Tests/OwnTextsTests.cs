@@ -206,6 +206,19 @@ public class OwnTextsTests
         Refused(game, "Mod.esm is localized: its text lives in Strings", "--type", "SPEL", "--set", "Name=New");
     }
 
+    /// <summary>The same for a text in a list, which --set changes through Mutagen's copy of the record.</summary>
+    [Fact]
+    public void The_edit_can_set_a_text_in_a_list()
+    {
+        using var game = Mod(Tables("en"), also: b => b.Mod.Messages.AddNew("M_Msg").MenuButtons.Add(new MessageButton { Text = "x" }), more: [("M_Msg", "ITXT", _ => Id(Shared)), ("M_Msg", "DESC", _ => Id(Words))]);
+        string[] args = ["--type", "MESG", "--set", "MenuButtons[0].Text=New"];
+        Refused(game, "Mod.esm is localized: its text lives in Strings", args);
+        var stdout = EditListFixTests.Ok(game, [.. args, "--as-overrides"]);
+        Assert.Contains("MenuButtons[0].Text: \"en shared\" -> \"New\"", stdout);
+        Assert.Equal("New\0"u8.ToArray(), Field(game, "M_Msg", "ITXT"));
+        Assert.Contains("texts: 1 English text of Mod.esm is in the new plugin itself", stdout);   // its description
+    }
+
     /// <summary>A text game setting of a localized plugin holds the text's number: only --as-overrides can set it. A number setting beside it is no text.</summary>
     [Fact]
     public void A_text_game_setting_of_a_localized_plugin_needs_overrides()

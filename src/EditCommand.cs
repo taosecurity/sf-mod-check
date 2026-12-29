@@ -33,7 +33,7 @@ public sealed class EditOutcome
     public List<string> Warnings { get; init; } = [];
     /// <summary>Every warning of the run.</summary>
     public IEnumerable<string> AllWarnings =>
-        [.. Warnings, .. Edit.Links.Select(l => l.ToString()), .. Edit.IdWarnings, .. Edit.TypeWarning is { } type ? [type] : Array.Empty<string>(), .. Edit.Removal?.LossWarning() is { } loss ? [loss] : Array.Empty<string>(), .. Edit.Removal?.Unread.Select(u => u.ToString()) ?? [], .. Edit.Redirect?.Left.Select(l => l.ToString()) ?? [], .. Edit.Names?.Left.Select(l => l.ToString()) ?? [], .. Edit.Persistent?.Left.Select(l => l.ToString()) ?? [], .. Edit.StoredWarning is { } stored ? [stored] : Array.Empty<string>()];
+        [.. Warnings, .. Edit.Links.Select(l => l.ToString()), .. Edit.IdWarnings, .. Edit.TypeWarning is { } type ? [type] : Array.Empty<string>(), .. Edit.Removal?.LossWarning() is { } loss ? [loss] : Array.Empty<string>(), .. Edit.Removal?.Unread.Select(u => u.ToString()) ?? [], .. Edit.Redirect?.Left.Select(l => l.ToString()) ?? [], .. Edit.Names?.Left.Select(l => l.ToString()) ?? [], .. Edit.Persistent?.Left.Select(l => l.ToString()) ?? [], .. Edit.StoredWarning is { } stored ? [stored] : Array.Empty<string>(), .. Edit.Bulk?.RawWarning is { } raw ? [raw] : Array.Empty<string>()];
     /// <summary>The first proof that failed, or null.</summary>
     public ProofResult? Failed => Proof.FirstOrDefault(p => !p.Passed);
 }
@@ -234,7 +234,7 @@ public static class EditProof
         Style? StyleOf(string master) => find(master) is { } p ? RawHeader.Read(p)?.Style : null;
         // check searches these before the Data folder (it adds the Data folder itself)
         var masterOnly = mastersDirs.Count > 0 ? mastersDirs.Select(Path.GetFullPath).ToList() : [Path.GetDirectoryName(readFrom)!];
-        var found = plan.FixLists ? CheckRun(readFrom, dataDir, masterOnly, dataIsOwnFolder) : null;
+        var found = plan.FixLists ? CheckRun(readFrom, dataDir, masterOnly, dataIsOwnFolder, outName) : null;
         if (found?.CannotCheckLinks == true)
             throw new EditRefusedException($"{SafeText.OneLine(name)}'s links can't be checked, so its broken list entries aren't known: {found.Findings.Last(f => f.Severity == "ERROR").Text}.", "Give the folder that holds its masters with --masters-dir, or --data for the game's Data folder.");
         // --set-light is for the new file: with --as-overrides that is the plugin of overrides
@@ -249,7 +249,7 @@ public static class EditProof
         {
             throw new EditRefusedException($"The proof can't run: {e.Message}.", "Give the folder that holds it with --masters-dir, or --data for the game's Data folder.");
         }
-        var checkIn = found != null ? ErrorsOf(found) : CheckErrors(readFrom, dataDir, masterOnly, dataIsOwnFolder);
+        var checkIn = found != null ? ErrorsOf(found) : CheckErrors(readFrom, dataDir, masterOnly, dataIsOwnFolder, outName);
 
         var written = CorruptForTest?.Invoke((byte[])result.Output.Clone()) ?? result.Output;
         var outcome = new EditOutcome { Input = inFull, Out = outFull, Edit = result, Warnings = NameWarnings(readFrom, outName) };
@@ -278,7 +278,7 @@ public static class EditProof
                 try { return Diff(asInput); }
                 finally { PluginEdit.DeleteTemp(asInput); }
             }));
-            outcome.Proof.Add(Guard("gap", () => GapProof(() => gapIn, tmp, dirs, name, outName, result.Remap, result.Lists is { } lists ? w => lists.Intended(w, gapIn.Warnings) : result.Bulk is { } bulk ? w => bulk.Intended(w, gapIn.Warnings) : result.Masters is { } moved ? moved.Intended : null, newNames: result.NewNames, compareWith: result.Masters?.Masters)));
+            outcome.Proof.Add(Guard("gap", () => GapProof(() => gapIn, tmp, dirs, name, outName, result.Remap, result.Lists is { } lists ? w => lists.Intended(w, gapIn.Warnings) : result.Bulk is { } bulk ? w => bulk.Intended(w, [.. gapIn.Errors, .. gapIn.Warnings]) : result.Masters is { } moved ? moved.Intended : null, newNames: result.NewNames, compareWith: result.Masters?.Masters)));
             outcome.Proof.Add(Guard("check", () => CheckProof(() => checkIn, tmp, dataDir, dataIsOwnFolder, masterOnly, name, outName, result.Remap, newNames: result.NewNames)));
             foreach (var p in outcome.Proof) Log.Write($"edit: proof {p.Name}: {(p.Passed ? "passed" : "FAILED")}: {p.Reason}");
             if (outcome.Failed == null)
@@ -774,7 +774,7 @@ public static class EditProof
     }
 
     /// <summary>gap: no gap error or warning the input doesn't have. allowedWarning (clean, fix 2) names a new warning
-    /// that is an intended loss, and alsoKnown (copy --into) the messages of a second input. compareWith (edit with a changed master list): the
+    /// (edit: also the error for material swaps) that is an intended loss, and alsoKnown (copy --into) the messages of a second input. compareWith (edit with a changed master list): the
     /// input's masters, so that both files are held against the same copies.</summary>
     /// <param name="before">the input's messages, asked for only when the new file has one (copy: the input can be Starfield.esm, which takes minutes)</param>
     internal static ProofResult GapProof(Func<GapCheck.Result> before, string tmp, IReadOnlyList<string> dirs, string name, string outName, Func<uint, uint>? remap, Func<string, bool>? allowedWarning = null, Func<string, bool>? alsoKnown = null, Func<string, string>? newNames = null, IReadOnlyList<string>? compareWith = null)
@@ -789,17 +789,20 @@ public static class EditProof
         foreach (var (sev, m) in after.Errors.Select(e => ("E", e)).Concat(after.Warnings.Select(w => ("W", w))))
         {
             if (known.Value(sev + " " + m) || alsoKnown?.Invoke(sev + " " + m) == true) continue;
-            if (sev == "W" && allowedWarning?.Invoke(m) == true) { intended++; continue; }
+            if (allowedWarning?.Invoke(m) == true) { intended++; continue; }
             return new("gap", false, $"a new gap {(sev == "E" ? "error" : "warning")}: {SafeText.OneLine(m)}");
         }
         return new("gap", true, $"no new loss ({after.Errors.Count} error(s) and {after.Warnings.Count} warning(s), " +
                                 (intended > 0 ? $"all in the input too but {intended} the fixes make on purpose)" : "all in the input too)"));
     }
 
-    internal static List<string> CheckErrors(string plugin, string dataDir, List<string> mastersDirs, bool own) => ErrorsOf(CheckRun(plugin, dataDir, mastersDirs, own));
+    /// <param name="outName">for an input: the new file's name. check passes over some faults in an official plugin, which it knows by its name, so
+    /// when this name isn't official the input is read without that, or its old faults would count as new ones (0.42.0)</param>
+    internal static List<string> CheckErrors(string plugin, string dataDir, List<string> mastersDirs, bool own, string? outName = null) => ErrorsOf(CheckRun(plugin, dataDir, mastersDirs, own, outName));
 
-    static Result CheckRun(string plugin, string dataDir, List<string> mastersDirs, bool own) =>
-        Checker.Run(new Options { Plugin = plugin, DataDir = dataDir, DataIsOwnFolder = own, MastersDirs = mastersDirs, NoAssets = true, MaxPerCheck = int.MaxValue });
+    static Result CheckRun(string plugin, string dataDir, List<string> mastersDirs, bool own, string? outName) =>
+        Checker.Run(new Options { Plugin = plugin, DataDir = dataDir, DataIsOwnFolder = own, MastersDirs = mastersDirs, NoAssets = true, MaxPerCheck = int.MaxValue,
+            OwnNameIsNotOfficial = outName != null && !Checker.IsOfficial(outName) });
 
     static List<string> ErrorsOf(Result r) => r.Findings.Where(f => f.Severity == "ERROR").Select(f => f.Check + ": " + f.Text).ToList();
 

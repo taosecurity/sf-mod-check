@@ -93,7 +93,19 @@ public class ExeTests
         Assert.Contains("ERROR [header] both the Light and the Medium flag are set", output);
         // (Mutagen can't read a plugin with both flags either, so there's a [read] error too and the links aren't checked)
         Assert.StartsWith("RESULT: FAILED, 2 errors, 0 warnings; links not checked (Solo.esm: ", ResultLine(output));
+        // 0.42.0: every finding ends with a period, whatever its text ends with
+        var findings = Lines(output).Where(l => l.StartsWith("ERROR [")).ToList();
+        Assert.Equal(2, findings.Count);
+        Assert.All(findings, l => Assert.Matches(@"[^.]\.$", l));
     }
+
+    // 0.42.0 (the user's test of 0.41.0)
+    [Theory]
+    [InlineData("it has no name", "ERROR [links] it has no name.")]
+    [InlineData("Give it a name.", "ERROR [links] Give it a name.")]
+    [InlineData("Give it a name!", "ERROR [links] Give it a name!")]
+    [InlineData("Is that its name?", "ERROR [links] Is that its name?")]
+    public void A_finding_is_printed_with_one_mark_at_its_end(string text, string line) => Assert.Equal(line, CheckCli.Line(new("ERROR", "links", text)));
 
     [Fact]
     public void Missing_plugin_exits_2()
@@ -390,7 +402,28 @@ public class ExeTests
     [InlineData("ids", "It also can't give a record with a duplicate FormID another one yet, or a record whose master index is past the master list, which is read as the plugin's own.")]
     [InlineData("links", "For a link to a deleted record, or to one that doesn't exist (give its FormKey): `--redirect <old>=<new>` points the links to it at another record of the same type and reports the ones it leaves; it refuses a deleted navmesh or dialogue line, and a missing record when none of the links to it says which type it takes. sf-mod-check can't repair every broken link yet.")]
     [InlineData("links", "the plugin adds a record in a master's FormID range, fine only if you meant it. `--change-id <record>=<new ID>` gives it an ID of the plugin's own. Links to a record that another plugin added that way are broken without that plugin: `--unlink-injected <plugin>` takes out the ones in lists and optional fields.")]
+    // 0.42.0
+    [InlineData("assets", "In a list, name the row too, counted from 0: `VirtualMachineAdapter.Scripts[0].Name=<script>` names another script. sf-mod-check can't change a path in a .nif or .mat file yet.")]
+    [InlineData("links", "A row of another list: `--type <type> --where \"EditorID = <name>\" --remove-row \"<list>[<row>]\"`, with the rows counted from 0. Any other link: `--type <type> --where \"EditorID = <name>\" --set \"<field>=<record>\"` names another record, and `--clear \"<field>\"` takes the link out (neither in a navmesh).")]
+    [InlineData("conditions", "--set \"Conditions[0].First=<record>\"` fills parameter 1 (Second is parameter 2; where a parameter is an alias, give the alias's number), `--set \"Conditions[0].Third=<alias>\"` names the alias that the condition runs on, `--set \"Conditions[0].Function=<function>\"` gives another function, and `--remove-row \"Conditions[0]\"` takes the condition out.")]
+    [InlineData("dialogue", "--type INFO --where \"FormKey = <line>\" --set \"Responses[0].Emotion=AnimFaceArchetypeNeutral\"` sets it.")]
+    [InlineData("scenes", "--set \"Actions[Index=<the finding's number>].AliasID=<number>\"` changes the alias of an action, because the finding names an action by its Index and not by its row. `--set \"Actors[0].ID=<number>\"` changes the alias of an actor.")]
+    [InlineData("scene-stops-quest", "--remove-from \"Flags=StopQuestWhenSceneEnds\"` takes the flag out.")]
+    [InlineData("perk-tab-count", "The finding counts ranks and effects from 1 and edit counts them from 0, so this is rank 1, effect 1.")]
+    [InlineData("leveled-list-loop", "--remove-row \"Entries[1]\"` takes entry 2 out, and `--set \"Entries[1].Reference=<record>\"` points it at another record: the finding counts the entries from 1, and edit counts them from 0.")]
+    [InlineData("script-property", "--set \"VirtualMachineAdapter.Scripts[Name=<script>].Properties[Name=<property>].Object=<record>\"` names another record, and `.Data=` in place of `.Object=` gives a number, a text, true or false.")]
+    [InlineData("script-property", "`--add-row \"VirtualMachineAdapter.Scripts[Name=<script>].Properties=[<row>]\" --set \"VirtualMachineAdapter.Scripts[Name=<script>].Properties[last].Name=<property>\" --set \"VirtualMachineAdapter.Scripts[Name=<script>].Properties[last].Object=<record>\"`. They copy the script's row <row>, counted from 0, so choose one that has the same kind of value")]
+    [InlineData("script-property", "For an alias, <record> is its quest, and `--set \"VirtualMachineAdapter.Scripts[Name=<script>].Properties[last].Alias=<alias number>\"` goes with them, because the new property has the alias of the copied row until then.")]
+    [InlineData("topic-info-list", "--remove-row \"TopicInfoList[0]\"` takes a line out of the list, and `--add-row TopicInfoList --set \"TopicInfoList[last]=<line>\"` puts one in.")]
+    [InlineData("topic-group-shared", "--clear SharedDialog` takes that link out.")]
+    [InlineData("editorids", "--type <type> --where \"FormKey = <record>\" --set \"EditorID=<new name>\"` renames one record, also one of two that share a name.")]
+    [InlineData("scene-phase-missing", "--set \"StartScenePhase=<phase>\"` names another phase.")]
     public void A_hint_names_the_edit_option_that_repairs_the_fault(string check, string sentence) => Assert.Contains(sentence, Hints.ByCheck[check]);
+
+    /// <summary>0.42.0 changes conditions, scenes, script properties, topics' lists and the rows of leveled lists, so no hint may say that it can't.</summary>
+    [Fact]
+    public void No_hint_says_that_edit_cant_do_what_it_does_now() => Assert.All(["conditions", "dialogue", "scene-stops-quest", "perk-tab-count", "leveled-list-loop", "script-property",
+        "topic-info-list", "topic-group-shared", "scene-phase-missing", "scene-topic-unused", "editorids"], check => Assert.DoesNotContain("sf-mod-check can't", Hints.ByCheck[check]));
 
     // ---- 0.4.1 (review fixes, 2026-11-16) ----
 

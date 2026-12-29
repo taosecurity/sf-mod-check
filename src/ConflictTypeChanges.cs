@@ -52,10 +52,7 @@ public static class TypeChanges
             modKeys[p.FileName] = p.Mod.ModKey;
             try
             {
-                var style = ((Mutagen.Bethesda.Plugins.Records.IModMasterStyledGetter)p.Mod).MasterStyle switch
-                {
-                    MasterStyle.Small => Style.Light, MasterStyle.Medium => Style.Medium, _ => Style.Full,
-                };
+                var style = StyleOf(p);
                 var ms = p.Mod.MasterReferences.Select(m => m.Master.FileName.String).ToList();
                 styleOf[p.FileName] = style;   // both or neither (code review 0.5.3)
                 masters[p.FileName] = ms;
@@ -88,7 +85,7 @@ public static class TypeChanges
                         if (!sigs.TryGetValue(rec.Sig, out var sig)) sigs[rec.Sig] = sig = rec.Sig;
                         if (!first.TryGetValue(fk, out var had)) { first[fk] = (p, sig); return; }
                         if (ReferenceEquals(had.Plugin, p) || had.Sig == sig || p.Official || ArmorPair(had.Sig, sig)) return;
-                        changes.Add(new(fk, had.Plugin.FileName, had.Sig, p.FileName, sig, EditorId(f, rec)));
+                        changes.Add(new(fk, had.Plugin.FileName, had.Sig, p.FileName, sig, EditorIdAt(f, rec.Offset, System.Text.Encoding.UTF8) is { } id ? SafeText.OneLine(id) : null));
                     },
                 };
                 w.Walk();
@@ -104,24 +101,31 @@ public static class TypeChanges
         return changes;
     }
 
+    internal static Style StyleOf(PluginInfo p) => ((Mutagen.Bethesda.Plugins.Records.IModMasterStyledGetter)p.Mod).MasterStyle switch
+    {
+        MasterStyle.Small => Style.Light, MasterStyle.Medium => Style.Medium, _ => Style.Full,
+    };
+
     /// <summary>Armor (ARMO) and armor addon (ARMA) records may replace each other in the game, so a mod that swaps one
     /// for the other isn't dropped and isn't listed (code review: the finding said "dropped" next to a hint saying not).</summary>
     public static bool ArmorPair(string a, string b) => (a, b) is ("ARMO", "ARMA") or ("ARMA", "ARMO");
 
-    /// <summary>A record's EditorID read from its EDID field, or null (none, or the record can't be read).</summary>
-    static string? EditorId(RawFile f, RawRecord rec)
+    /// <summary>The EditorID in the EDID field of the record that starts here in the file, as the plugin has it, or null
+    /// (none, or the record can't be read).</summary>
+    internal static string? EditorIdAt(RawFile f, long offset, System.Text.Encoding encoding)
     {
         try
         {
-            if (rec.Size > 64 * 1024 * 1024) return null;
-            ReadOnlySpan<byte> body = f.Span(rec.Offset + 24, (int)rec.Size);
-            if ((rec.Flags & Flags.Compressed) != 0)
+            var size = f.U32(offset + 4);
+            if (size > 64 * 1024 * 1024) return null;
+            ReadOnlySpan<byte> body = f.Span(offset + 24, (int)size);
+            if ((f.U32(offset + 8) & Flags.Compressed) != 0)
             {
                 if (Subrecords.Decompress(body, out _) is not { } d) return null;
                 body = d;
             }
             foreach (var (type, data) in Subrecords.Parse(body, out _))
-                if (type == "EDID") return SafeText.OneLine(System.Text.Encoding.UTF8.GetString(data).TrimEnd('\0'));
+                if (type == "EDID") return encoding.GetString(data).TrimEnd('\0');
             return null;
         }
         catch (Exception e) when (Fatal.Recoverable(e)) { return null; }

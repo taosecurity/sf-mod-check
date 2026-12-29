@@ -374,13 +374,15 @@ public static class Impact
             }
             // An entry removed and re-added under the same name (stage 415, a script) was edited: describe the edit.
             // Extra entries' names are worked out once (they were recomputed for every missing entry before).
-            var extraNames = extra.Select(x => ItemName(x, -1, name)).ToList();
+            // Only an entry with a name of its own is paired (OwnName), so no linked record's name is looked up here: on the
+            // navmesh info map that was 145,000 lookups, and a search of the whole list for each missing entry.
+            var extraNames = extra.Select(x => OwnName(x, out _)).ToList();
             foreach (var m in missing.ToList())
             {
-                var key = ItemName(m, -1, name);
+                if (OwnName(m, out _) is not { } key) continue;
                 var at = extraNames.IndexOf(key);
                 var twin = at < 0 ? null : extra[at];
-                if (twin is null || key.StartsWith('(')) continue;
+                if (twin is null) continue;
                 missing.Remove(m);
                 var gone = extra.IndexOf(twin);  // List.Remove's choice (first Equals match), as before
                 extra.RemoveAt(gone); extraNames.RemoveAt(gone);
@@ -547,18 +549,31 @@ public static class Impact
     static string ItemName(object? item, int index, Func<IFormLinkGetter, string> name)
     {
         if (item is null) return index >= 0 ? $"#{index + 1}" : "(empty)";
-        foreach (var prop in new[] { "Name", "EditorID", "Stage", "Index", "ScriptName", "Actor", "Ref", "Reference", "Marker", "Target", "Item", "Keyword" })
-        {
-            var p = item.GetType().GetProperty(prop);
-            object? v;
-            try { v = p?.GetValue(item); } catch (Exception e) when (Fatal.Recoverable(e)) { continue; }
-            if (v is string s && s.Length > 0) return $"\"{SafeText.OneLine(s)}\"";
-            if (v is IFormLinkGetter fl && !fl.IsNull) return $"({Words(Misread.NameOf(p!))} {SafeText.OneLine(name(fl))})";
-            if (v is not null && v.GetType().IsPrimitive) return $"{Misread.NameOf(p!)} {v}";
-        }
+        if (OwnName(item, out var link) is { } own) return own;
+        if (link is var (at, target)) return $"({Words(Misread.NameOf(at))} {SafeText.OneLine(name(target))})";
         var d = Describe(item, name, 1);
         return d.Length > 120 ? $"({d[..120]}…)" : $"({d})";
     }
+
+    // An entry's own name (text or a number it holds), or null when it has none. Then `link` is the link that names it
+    // instead, if there is one. Entries are paired by their own name only.
+    static string? OwnName(object? item, out (PropertyInfo At, IFormLinkGetter Target)? link)
+    {
+        link = null;
+        if (item is null) return null;
+        foreach (var p in NameProperties.GetOrAdd(item.GetType(), t => NamedBy.Select(n => t.GetProperty(n)).OfType<PropertyInfo>().ToArray()))
+        {
+            object? v;
+            try { v = p.GetValue(item); } catch (Exception e) when (Fatal.Recoverable(e)) { continue; }
+            if (v is string s && s.Length > 0) return $"\"{SafeText.OneLine(s)}\"";
+            if (v is IFormLinkGetter fl && !fl.IsNull) { link = (p, fl); return null; }
+            if (v is not null && v.GetType().IsPrimitive) return $"{Misread.NameOf(p)} {v}";
+        }
+        return null;
+    }
+
+    static readonly string[] NamedBy = ["Name", "EditorID", "Stage", "Index", "ScriptName", "Actor", "Ref", "Reference", "Marker", "Target", "Item", "Keyword"];
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, PropertyInfo[]> NameProperties = new();
 
     // Text from a plugin stays on one line in the reports, so a crafted value can't start a new Markdown line or list
     // item (0.5.0 security review): SafeText.OneLine (since 0.13.0 control, line-break and format characters are

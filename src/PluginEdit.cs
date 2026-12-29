@@ -65,7 +65,7 @@ public sealed class EditPlan
     public List<PersistentEdit> Persistent = new();
     /// <summary>`--import-text <table>` (0.37.0; TextImport.cs), or null.</summary>
     public string? ImportText;
-    /// <summary>`--set`, `--add-to` and `--remove-from` (BulkEdit.cs), or null.</summary>
+    /// <summary>The options that change fields and rows (BulkEdit.Options), or null.</summary>
     public BulkPlan? Bulk;
     /// <summary>For FixPlan.cs, which asks whether edit takes a change: stop before anything is written.</summary>
     public bool OnlyAsk;
@@ -94,6 +94,8 @@ public sealed record EditChange(string Edit, string? Record, string What)
     /// <summary>--set, --add-to and --remove-from: the record's type and name, the field, and its two values. An entry of a list is New when it is added and Old
     /// when it is taken out, and the other one is null.</summary>
     public (string Type, string? EditorId, string Field, string? Old, string? New)? Bulk { get; init; }
+    /// <summary>For a value in packed data: whether Old is the one of the record's parent.</summary>
+    public bool? FromParent { get; init; }
 }
 
 /// <summary>One --set-text or new EditorID as made, for the proof: the record's stored FormID in the output, its type, the
@@ -384,8 +386,12 @@ public static class PluginEdit
         if (remastered != null) changes.InsertRange(0, plan.ClearMedium ? [FormIdChange.ChangeToFull(remastered)] : newIds ? FormIdChange.Changes(remastered, idOption!, plan.Compact, plan.NewStyle != null) : MasterList.Changes(remastered, plan.SortMasters));
         var newNames = EditorIdRenamer.InMessages(renamed);
         if (newIds) newNames = FormIdChange.InMessages(remastered!) is var withIds && newNames is { } renames ? m => renames(withIds(m)) : withIds;
-        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], TypeWarning = plan.NewStyle is { } now && now != Style.Light ? FormIdChange.TypeWarning(SafeText.OneLine(selfName), h.Style, now) : null, Removal = removal, Masters = remastered, Redirect = redirect, Lists = lists, Names = names, Persistent = persistent, Import = import, Bulk = bulk, Onam = onam, StoredWarning = import?.Warning ?? ((asUtf8 += bulk?.AsUtf8 ?? 0) > 0 ? TextImport.SomeAsUtf8(asUtf8) : null), HiddenLinks = drop?.Hidden ?? [] };
+        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], TypeWarning = plan.NewStyle is { } now && now != Style.Light ? FormIdChange.TypeWarning(SafeText.OneLine(selfName), h.Style, now) : null, Removal = removal, Masters = remastered, Redirect = redirect, Lists = lists, Names = names, Persistent = persistent, Import = import, Bulk = bulk, Onam = onam, StoredWarning = import?.Warning ?? AsUtf8(asUtf8 + (bulk?.AsUtf8 ?? 0), bulk?.PathsAsUtf8 ?? 0), HiddenLinks = drop?.Hidden ?? [] };
     }
+
+    /// <summary>The warning about texts and file paths that the Creation Kit would have stored in another way; null when there are none.</summary>
+    static string? AsUtf8(int texts, int paths) =>
+        string.Join(" ", new[] { texts > 0 ? TextImport.SomeAsUtf8(texts) : null, paths > 0 ? TextImport.PathsAsUtf8(paths) : null }.OfType<string>()) is { Length: > 0 } warning ? warning : null;
 
     /// <summary>Refuses an edit of text in a localized plugin.</summary>
     static void RefuseLocalized(Header h, string selfName, string what)

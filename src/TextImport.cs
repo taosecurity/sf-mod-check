@@ -116,8 +116,13 @@ sealed class TextImport
         $"the new texts are stored as UTF-8, because {count} of them ha{(count == 1 ? "s" : "ve")} letters that Windows-1252, which the Creation Kit uses, doesn't have. " + LookFirst;
 
     /// <summary>The warning when only the texts with such a letter are stored so (--set-text).</summary>
-    public static string SomeAsUtf8(int count) =>
-        $"{count} of the new texts {(count == 1 ? "is" : "are")} stored as UTF-8, because {(count == 1 ? "it has" : "they have")} letters that Windows-1252, which the Creation Kit uses, doesn't have. " + LookFirst;
+    public static string SomeAsUtf8(int count) => Some(count, "texts") + LookFirst;
+
+    /// <summary>The same for the paths of files, which no player reads.</summary>
+    public static string PathsAsUtf8(int count) => Some(count, "file paths") + "Whether the game finds such a file isn't known: try it in the game first.";
+
+    static string Some(int count, string what) =>
+        $"{count} of the new {what} {(count == 1 ? "is" : "are")} stored as UTF-8, because {(count == 1 ? "it has" : "they have")} letters that Windows-1252, which the Creation Kit uses, doesn't have. ";
 
     const string LookFirst = "Whether the game shows them right in a plugin without string files isn't known: look at one in the game first.";
 
