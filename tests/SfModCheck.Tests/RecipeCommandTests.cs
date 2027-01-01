@@ -265,7 +265,7 @@ public class RecipeCommandTests
 
         var (game, recipe, _) = Made();
         using var _ = game;
-        foreach (var (line, reason) in new[] { ("edit Data/Mod.esm --out New.esm --max 3", "unknown option --max"), ("copy Data/Mod.esm --record M_Sword --as-new --out New.esm", "--as-new needs --prefix"),
+        foreach (var (line, reason) in new[] { ("edit Data/Mod.esm --out New.esm --most 3", "unknown option --most"), ("copy Data/Mod.esm --record M_Sword --as-new --out New.esm", "--as-new needs --prefix"),
             ("edit Data/Mod.esm --out New.esm --import-text none.tsv", "there is no file ") })
         {
             File.WriteAllText(recipe, "");

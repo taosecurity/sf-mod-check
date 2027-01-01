@@ -20,10 +20,21 @@ namespace SfModCheck;
 /// <param name="along">whether it is only here as the parent of a chosen record</param>
 /// <param name="edid">its EditorID in the donor, null for none</param>
 /// <param name="prefix">--as-new: what its new EditorID starts with; null for an override, which a parent brought along always is</param>
-/// <param name="held">whether it is such a parent and the --into plugin holds it: that one stays, and this copy is never written</param>
-sealed class CopiedRecord(FormKey key, RawRecord rec, string shown, CopiedRecord? parent, bool along, string? edid, string? prefix, bool held)
+/// <param name="inTarget">whether the --into plugin holds the record</param>
+sealed class CopiedRecord(FormKey key, RawRecord rec, string shown, CopiedRecord? parent, bool along, string? edid, string? prefix, bool inTarget)
 {
-    public bool Held => held;
+    /// <summary>A parent that the --into plugin holds: that one stays, and this copy is never written.</summary>
+    public bool Held => along && inTarget;
+    /// <summary>A chosen override of a record that the --into plugin holds: with --overwrite the copy takes its place.</summary>
+    public bool Replaces => !along && prefix == null && inTarget;
+    /// <summary>--overwrite: the groups it is in, from the inside out, when it replaces a record.</summary>
+    public List<(int Type, uint Label)> Groups { get; set; } = [];
+    /// <summary>--overwrite: the fields that differ from the replaced version's, as `diff` names them; null when they can't be compared.</summary>
+    public List<string>? Changes { get; set; }
+    /// <summary>--overwrite: the --into plugin's records that belong to the replaced one and stay.</summary>
+    public List<RawRecord> Staying { get; } = [];
+    /// <summary>--overwrite: the --into plugin's records that name a part of the replaced one by a number that isn't right any more.</summary>
+    public List<LostParts> Lost { get; } = [];
     public FormKey Key => key;
     public RawRecord Rec => rec;
     public string Shown => shown;
@@ -58,6 +69,8 @@ sealed class CopyOutcome
     public List<CopiedRecord> Held { get; set; } = [];
     /// <summary>--into: what the new file's other name loses (archives).</summary>
     public List<string> Warnings { get; init; } = [];
+    /// <summary>--as-new: the lines whose dialogue group isn't copied into their new topic, with that group, and whether copying it too would keep it (CopiedGroups.cs).</summary>
+    public Dictionary<CopiedRecord, (FormKey Group, bool Held)> Ungrouped { get; } = [];
     /// <summary>The chosen records that can't be written whole, and why.</summary>
     public List<(CopiedRecord Record, string Why)> LeftOut { get; } = [];
     /// <summary>The new plugin's masters, and why each is there (empty for one the --into plugin has).</summary>
@@ -123,7 +136,8 @@ static class CopyRecords
     /// <param name="prefix">--as-new: the copies are new records, whose EditorIDs start with this; null for overrides</param>
     /// <param name="into">--into: the plugin the new one starts from; null for an empty one</param>
     /// <param name="alsoNeeded">masters the new plugin must have besides those its records need, each with why (edit --as-overrides)</param>
-    public static CopyOutcome Run(string input, string? outPath, IReadOnlyList<string> records, bool withChildren, string? prefix, string? into, string dataDir, IReadOnlyList<string> mastersDirs, bool dataIsOwnFolder, IReadOnlyDictionary<string, string>? alsoNeeded = null)
+    /// <param name="overwrite">--overwrite: a named record that the --into plugin holds is replaced there</param>
+    public static CopyOutcome Run(string input, string? outPath, IReadOnlyList<string> records, bool withChildren, string? prefix, string? into, string dataDir, IReadOnlyList<string> mastersDirs, bool dataIsOwnFolder, IReadOnlyDictionary<string, string>? alsoNeeded = null, bool overwrite = false)
     {
         var inFull = EditProof.CheckInput(input, "copy");
         var outFull = EditProof.CheckOut(outPath, inFull, "copy");
@@ -154,9 +168,10 @@ static class CopyRecords
 
         var donor = LinkPlaces.Open(readFrom, folders);
         var chosen = Choose(readFrom, bytes, donor, all, records, withChildren, prefix, target);
-        if (chosen.Where(r => !r.Along && !r.AsNew && r.Rec.Sig != "NAVI" && target?.Holds(r.Key) == true).ToList() is { Count: > 0 } twice)
-            throw new EditRefusedException($"{SafeText.OneLine(target!.Name)} already holds {(twice.Count == 1 ? "" : $"{twice.Count} of the records: ")}{string.Join(", ", twice.Take(3).Select(r => r.Shown))}{(twice.Count > 3 ? " and others" : "")}, and copy never replaces a record.",
-                "Name only records it doesn't hold, or leave out --into to get them in a plugin of their own.");
+        var replacing = chosen.Where(r => r.Replaces && r.Rec.Sig != "NAVI").ToList();
+        if (!overwrite && replacing is { Count: > 0 } twice)
+            throw new EditRefusedException($"{SafeText.OneLine(target!.Name)} already holds {(twice.Count == 1 ? "" : $"{twice.Count} of the records: ")}{string.Join(", ", twice.Take(3).Select(r => r.Shown))}{(twice.Count > 3 ? " and others" : "")}.",
+                CopyReplace.Advice(twice, donor, target, find));
         Log.Write($"copy: {chosen.Count(r => !r.Along)} of {donorName}'s {all.Count} records chosen, {chosen.Count(r => r.Along)} brought along");
         var leftOut = new HashSet<CopiedRecord>();
         void LeaveOut(CopiedRecord r, string why)
@@ -186,6 +201,8 @@ static class CopyRecords
                 LeaveOut(r, "it is the game's navmesh map, which no copy can keep right; the Creation Kit makes the map when it saves a navmesh");
             foreach (var r in chosen.Where(r => r.AsNew && !leftOut.Contains(r)))
                 if (NotAsNew(r) is { } why) LeaveOut(r, why);
+            if (replacing.Count > 0)
+                foreach (var (r, why) in CopyReplace.CantReplace(replacing, donor, target!, find)) LeaveOut(r, why);
             Settle();
             donor.Load(outcome.Copied.Select(r => r.Key).ToList());
             var texts = outcome.Texts = !OwnTexts.Needed(bytes) ? null
@@ -221,6 +238,7 @@ static class CopyRecords
             {
                 GiveIds(outcome.Copied.Where(r => r.AsNew).ToList(), target);
                 foreach (var topic in outcome.Copied.Where(r => r.NewTopic)) ListOwnLines(links[topic.Key].Links, donor.Records[topic.Key], outcome.Copied);
+                CopiedGroups.Leave(outcome, donor, links, all);
                 outcome.Masters = MastersOf(masters, donorName, outcome.Copied, links, target, alsoNeeded);
                 (header, var stored) = PatchCommand.Quietly(() => Header(outName, outcome.Masters.Select(m => m.Name).ToList(), folders, Path.Combine(work, "header")));
                 numbers = new(outName, target == null ? stored : (file, local) => file == outName ? target.Own(local) : stored(file, local), outcome.Copied);
@@ -240,12 +258,14 @@ static class CopyRecords
                 RefuseTaken(outcome.Copied, ((string[])[readFrom, .. target == null ? Array.Empty<string>() : [target.FilePath]])
                     .Concat(PluginEdit.AllMasters(masters.Concat(target?.Masters ?? []), find)));
             target?.FindLinks(folders, Path.Combine(work, "into"));
-            outcome.Warnings.AddRange(UnlistedLines(outcome.Copied, bytes, donor, target));
+            if (outcome.Copied.Where(r => r.Replaces).ToList() is { Count: > 0 } replaced) CopyReplace.CountStaying(target!, replaced);
+            outcome.Warnings.AddRange(UnlistedLines(outcome.Copied, bytes, donor, target, outName));
 
             var output = Write(bytes, header, donor, prefix, outcome, links, numbers);
             output = EditProof.CorruptForTest?.Invoke(output) ?? output;
             tmp = PluginEdit.WriteTemp(outFull, outName, output);
             CopyProof.Prove(outcome, readFrom, tmp, donor, folders, dataDir, dataIsOwnFolder);
+            if (target != null) outcome.Warnings.AddRange(CopyReplace.LostWarnings(outcome.Copied, SafeText.OneLine(donorName), SafeText.OneLine(target.Name)));
             foreach (var p in outcome.Proof) Log.Write($"copy: proof {p.Name}: {(p.Passed ? "passed" : "FAILED")}: {p.Reason}");
             if (outcome.Failed == null)
             {
@@ -275,19 +295,21 @@ static class CopyRecords
         foreach (var p in links.Where(p => InLineList(p, topic)).OrderBy(p => p.At).ToList()) links[links.IndexOf(p)] = p with { At = 4 * n++ };
     }
 
-    /// <summary>The warnings about lines that end up under a topic that stays as it is and doesn't list them: new ones, and any under a topic of the
-    /// --into plugin. Every line in the official plugins is in its topic's list (TIFL).</summary>
-    static IEnumerable<string> UnlistedLines(List<CopiedRecord> copied, byte[] bytes, LinkPlaces.Source donor, CopyTarget? target)
+    /// <summary>The warnings about lines that end up under a topic that doesn't list them: new ones, any under a topic of the --into plugin, and that plugin's
+    /// own lines under a topic that is replaced. Every line in the official plugins is in its topic's list (TIFL). Each line has its name in the new
+    /// file, which the command in the warning takes.</summary>
+    static IEnumerable<string> UnlistedLines(List<CopiedRecord> copied, byte[] bytes, LinkPlaces.Source donor, CopyTarget? target, string outName)
     {
-        foreach (var lines in copied.Where(r => r.Rec.Sig == "INFO" && r.Parent is { AsNew: false }).GroupBy(r => r.Parent!))
+        var under = copied.Where(r => r.Rec.Sig == "INFO" && r.Parent is { AsNew: false }).ToLookup(r => r.Parent!);
+        foreach (var topic in under.Select(g => g.Key).Union(copied.Where(r => r.Replaces && r.Rec.Sig == RecordRemoval.Topics)))
         {
-            var topic = lines.Key;
             var list = topic.Held ? target!.LineList(topic.Key)
-                : LineList(PluginEdit.Body(bytes, topic.Rec), number => donor.Decode(number) is var (file, local) ? new(ModKey.FromFileName(file), local) : default);
+                : LineList(PluginEdit.Body(bytes, topic.Rec), number => PluginEdit.KeyFor(donor.Ids, number));
             if (list == null) continue;   // it has no list at all
-            var missing = lines.Where(l => l.AsNew || !list.Contains(l.Key)).ToList();
+            var staying = topic.Staying.Where(r => !list.Contains(target!.KeyOf(r))).Select(r => Shown(r.Sig, target!.EditorId(r), CopyReplace.InNew(target.KeyOf(r), target.Name, outName))).ToList();
+            var missing = under[topic].Where(l => l.AsNew || !list.Contains(l.Key)).Select(l => Shown(l.Rec.Sig, l.NewEditorId ?? l.EditorId, CopyProof.NewKey(l, outName))).Concat(staying).ToList();
             if (missing.Count > 0)
-                yield return $"{topic.Shown} doesn't list {(missing.Count == 1 ? "a line" : $"{missing.Count} lines")} copied under it ({string.Join(", ", missing.Take(3).Select(l => l.Shown))}{(missing.Count > 3 ? " and others" : "")}), because copy leaves that topic as it is, so the game may not play {(missing.Count == 1 ? "it" : "them")}: "
+                yield return $"{topic.Shown} doesn't list {(missing.Count == 1 ? "a line" : $"{missing.Count} lines")} {(staying.Count == 0 ? "copied" : staying.Count == missing.Count ? $"of {SafeText.OneLine(target!.Name)}" : "copied or left")} under it ({string.Join(", ", missing.Take(3))}{(missing.Count > 3 ? " and others" : "")}), because copy leaves {(topic.Replaces ? "its list as the other plugin has it" : "that topic as it is")}, so the game may not play {(missing.Count == 1 ? "it" : "them")}: "
                     + $"add {(missing.Count == 1 ? "it" : "them")} to the topic's list of lines (TIFL) with `sf-mod-check edit <new file> --out <another file> --type DIAL --where \"FormKey = <topic>\" --add-row TopicInfoList --set \"TopicInfoList[last]=<line>\"`{(missing.Count == 1 ? "" : ", once for each line")}.";
         }
     }
@@ -398,7 +420,7 @@ static class CopyRecords
             string? edid = null;
             try { edid = RecordIndex.EditorId(PluginEdit.Body(bytes, rec)); }
             catch (Exception e) when (Fatal.Recoverable(e)) { }   // a damaged record is left out later, and named by its key
-            return made[rec.Offset] = new(key, rec, Shown(rec.Sig, edid, key), parent, along, string.IsNullOrEmpty(edid) ? null : edid, along ? null : prefix, along && into?.Holds(key) == true);
+            return made[rec.Offset] = new(key, rec, Shown(rec.Sig, edid, key), parent, along, string.IsNullOrEmpty(edid) ? null : edid, along ? null : prefix, into?.Holds(key) == true);
         }
         using var f = new RawFile(path);
         var walker = new RawWalker(f, deep: false, (_, _, _) => { });
@@ -411,7 +433,8 @@ static class CopyRecords
             foreach (var p in Enumerable.Reverse(above))
                 parent = Made(p ?? throw new EditRefusedException($"{SafeText.OneLine(self)} holds {Made(r, null, false).Shown} in a group without the cell, worldspace, topic or quest it belongs to.",
                     $"Run `sf-mod-check check` on {SafeText.OneLine(self)}: the plugin's groups are damaged."), parent, along: true);
-            Made(r, parent, along: false);
+            var its = Made(r, parent, along: false);
+            if (its.Replaces) its.Groups = walker.CurrentGroups.Select(g => (g.Type, g.Label)).ToList();
         };
         walker.Walk();
         return made.OrderBy(c => c.Key).Select(c => c.Value).ToList();
@@ -462,7 +485,7 @@ static class CopyRecords
             r.Renumbered = moved.Count(p => !p.Place.Voice && !numbers.Follows(r, p.Place.File, p.Place.Local));
             r.Unlisted = moved.Any(p => p.Place.Unlisted);
             if (moved.Count > 0) Log.Write($"copy: {r.Shown}: {moved.Count(p => !p.Place.Voice)} link(s) and {moved.Count(p => p.Place.Voice)} voice file number(s) renumbered");
-            var without = LeftOutOf(rec.Sig);
+            var without = LeftOutOf(rec.Sig) ?? (outcome.Ungrouped.ContainsKey(r) ? CopiedGroups.Field : null);
             var lines = r.NewTopic ? r.Links.Where(p => InLineList(p, donor.Records[r.Key])).OrderBy(p => p.At).Select(p => p.Number).ToArray() : null;
             byte[] Texts(byte[] body) => outcome.Texts?.In(r.Key, body) ?? body;
             return new(id, moved.Count == 0 && without == null && r.NewEditorId == null && lines == null ? outcome.Texts == null ? null : Texts
@@ -476,7 +499,7 @@ static class CopyRecords
         var output = PluginEdit.Rewrite(donorBytes, header, (rec, _) => Change(rec), Label, dropEmptyGroups: true);
         if (made.Where(r => r.Rec.Sig == "CELL").ToDictionary(numbers.Of, r => r.NewId) is { Count: > 0 } cells) output = PlaceCells(output, header.Length, cells);
         if (into != null)
-            output = CopyMerge.Merge(into.Rewritten(header), output, header.Length, into.Reader(Path.GetFileName(outcome.Out)), donorBytes);
+            output = CopyMerge.Merge(into.Rewritten(header), output, header.Length, into.Reader(Path.GetFileName(outcome.Out)), donorBytes, copied.Where(r => r.Replaces).Select(r => r.Key).ToHashSet());
         // the header's first field is HEDR: its version, the number of records and groups, the next free ID
         BinaryPrimitives.WriteInt32LittleEndian(output.AsSpan(24 + 6 + 4), Clean.CountItems(output, header.Length));
         if (into == null && made.Count > 0) BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan(24 + 6 + 8), made.Max(r => r.NewId) + 1);
@@ -529,11 +552,16 @@ static class CopyRecords
         var there = fields.Where(f => f.Type == "ONAM").SelectMany(f => Enumerable.Range(0, f.Data.Length / 4).Select(i => LinkPlaces.U32(f.Data, i * 4))).ToHashSet();
         var onam = copied.Select(r => (r.Rec, r.AsNew, Id: number(r))).Where(r => !r.AsNew && Clean.InOnam(r.Rec, StyleOf(r.Id)) && !there.Contains(r.Id)).Select(r => r.Id).ToList();
         if (onam.Count > 0) Clean.AddToOnam(fields, onam);
-        var interiors = others + copied.Count(r => r.Rec.Sig == "CELL" && r.Parent == null);
-        if (fields.FindIndex(f => f.Type == "INCC") is >= 0 and var incc) fields[incc] = ("INCC", BitConverter.GetBytes((uint)interiors));
+        // one that is persistent now
+        if (copied.Where(r => r.Replaces && !Clean.InOnam(r.Rec, StyleOf(number(r)))).Select(number).ToHashSet() is { Count: > 0 } not) Clean.TakeOutOfOnam(fields, not.Contains);
+        var interiors = others + copied.Count(r => !r.Replaces && r.Rec.Sig == "CELL" && r.Parent == null);
+        if (AddsRecords(copied) && fields.FindIndex(f => f.Type == "INCC") is >= 0 and var incc) fields[incc] = ("INCC", BitConverter.GetBytes((uint)interiors));
         Log.Write($"copy: header: {onam.Count} record(s) added to ONAM, {interiors} interior cell(s)");
         return Clean.PackHeader(header, fields);
     }
+
+    /// <summary>Whether the --into plugin gets a record more. Replacing records changes no count in its header, not even a wrong one.</summary>
+    internal static bool AddsRecords(List<CopiedRecord> copied) => copied.Exists(r => !r.Replaces);
 
     /// <summary>The style of the file a stored FormID belongs to.</summary>
     internal static Style StyleOf(uint id) => (id >> 24) switch { 0xFE => Style.Light, 0xFD => Style.Medium, _ => Style.Full };

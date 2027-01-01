@@ -25,6 +25,11 @@ public class FixPlanTests
         ["a deleted navmesh"] = (b => b.Navm().IsDeleted = true, "1 deleted NAVM record(s)", "clean Mod.esm --out restored-navmesh --restore-navmesh" + Yes),
         ["another deleted record"] = (b => b.Top<Hazard>("B_Hazard").IsDeleted = true, "1 deleted HAZD record(s)", "clean Mod.esm --out restored --restore-deleted" + Yes),
         ["a broken form list entry"] = (b => b.Mod.FormLists.AddNew("M_List").Items.Add(Key("000900:Mod.esm").ToLink<IStarfieldMajorRecordGetter>()), "links to 000900:Mod.esm, which doesn't exist", "edit Mod.esm --out Mod.esm --fix-lists"),
+        ["a broken leveled list entry"] = (b => b.Mod.LeveledNpcs.AddNew("M_Crowd").Entries = [new LeveledNpcEntry { Reference = Key("000906:Mod.esm").ToLink<INpcSpawnGetter>(), Level = 1, Count = 1 }],
+            "links to 000906:Mod.esm, which doesn't exist", "edit Mod.esm --out Mod.esm --fix-lists"),
+        ["a broken item of a container"] = (b => b.Mod.Containers.AddNew("M_Box").Items = [new ContainerEntry { Item = new ContainerItem { Item = Key("000907:Mod.esm").ToLink<IItemGetter>(), Count = 1 } }],
+            "links to 000907:Mod.esm, which doesn't exist", "edit Mod.esm --out Mod.esm --fix-lists"),
+        ["a broken link of a script"] = (b => b.Mod.MiscItems.AddNew("M_Item").VirtualMachineAdapter = Script("000908:Mod.esm"), "links to 000908:Mod.esm, which doesn't exist", "edit Mod.esm --out Mod.esm --fix-lists"),
         ["a broken keyword"] = (b => b.Mod.MiscItems.AddNew("M_Item").Keywords = [Key("000901:Mod.esm").ToLink<IKeywordGetter>()], "links to 000901:Mod.esm, which doesn't exist",
             "edit Mod.esm --out Mod.esm --type MISC --where \"FormKey = 000805:Mod.esm\" --remove-from Keywords=000901:Mod.esm"),
         ["a broken link of a field"] = (b => b.Mod.ConstructibleObjects.AddNew("M_Recipe").WorkbenchKeyword.SetTo(Key("000902:Mod.esm")), "links to 000902:Mod.esm, which doesn't exist",
@@ -57,6 +62,11 @@ public class FixPlanTests
             "edit Mod.esm --out Mod.esm --change-id \"000ABC:Base.esm=<fill in: an ID of the plugin's own that no record has, such as 000900>\" => 000900"),
         ["a missing model"] = (b => b.Mod.MiscItems.AddNew("M_Item").Model = new Model { File = @"Mod\Missing.nif" }, @"model meshes\mod\missing.nif is in no loose file",
             "edit Mod.esm --out Mod.esm --type MISC --where \"FormKey = 000805:Mod.esm\" --set \"Model.File=<fill in: the path of a model, without meshes\\ in front, such as MyMod\\Cup.nif>\" => Mod\\There.nif"),
+    };
+
+    static VirtualMachineAdapter Script(string key) => new()
+    {
+        Scripts = { new ScriptEntry { Name = "M:Script", Properties = { new ScriptObjectProperty { Name = "It", Flags = ScriptProperty.Flag.Edited, Object = Key(key).ToLink<IStarfieldMajorRecordGetter>(), Alias = -1 } } } },
     };
 
     public static TheoryData<string> Names => [.. Faults.Keys];
@@ -119,6 +129,67 @@ public class FixPlanTests
         }
         Assert.DoesNotContain(finding, Fixed(game, parts[^1]));
         Assert.Equal(original, File.ReadAllBytes(Path.Combine(game.Data, "Mod.esm")));
+    }
+
+    /// <summary>--fix-lists puts right only what it can. Another field that names the missing record keeps its own line, which still works after it, and one in the same record isn't said to be fixed.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_missing_record_in_a_script_and_in_a_field(bool same)
+    {
+        using var game = new Game();
+        game.Mod("Mod.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(5);
+            var r = b.Ref();
+            r.Base.SetTo(Key("000903:Mod.esm"));
+            if (same) r.VirtualMachineAdapter = Script("000903:Mod.esm");
+            else b.Mod.MiscItems.AddNew("M_Item").VirtualMachineAdapter = Script("000903:Mod.esm");
+        });
+        var (_, said) = Check(game);
+        Assert.StartsWith(same ? "1 step for 1 of 3 findings" : "2 steps for 2 of 3 findings", said);   // the third is the missing script
+        if (same) return;
+        Assert.Equal(["edit Mod.esm --out Mod.esm --fix-lists --data Data", "edit Mod.esm --out Mod.esm --redirect \"000903:Mod.esm=<fill in: another PlaceableObject record, as its EditorID or FormKey>\" --data Data"],
+            Lines(game).Where(l => l.StartsWith("edit ")));
+        Assert.DoesNotContain("which doesn't exist", Fixed(game, "B_Misc"));
+    }
+
+    /// <summary>What the comment of the --fix-lists step advises, each part as edit does it: --redirect refuses a record that only form lists or scripts name.</summary>
+    [Fact]
+    public void The_advice_beside_fix_lists_is_what_edit_takes()
+    {
+        using var game = new Game();
+        // with a filled form list, as the real one has many: edit learns from it where an empty list gets its first entry
+        game.Mod("Starfield.esm", PluginStyle.Full, b => { b.Fill(1); b.Mod.FormLists.AddNew("S_List").Items.Add(Key("000800:Starfield.esm").ToLink<IStarfieldMajorRecordGetter>()); });
+        ContainerEntry Item(string key) => new() { Item = new ContainerItem { Item = Key(key).ToLink<IItemGetter>(), Count = 1 } };
+        game.Mod("Mod.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(5);
+            b.Mod.LeveledNpcs.AddNew("M_Other");
+            b.Mod.LeveledNpcs.AddNew("M_Crowd").Entries = [new LeveledNpcEntry { Reference = Key("000906:Mod.esm").ToLink<INpcSpawnGetter>(), Level = 1, Count = 1 }];
+            b.Mod.Containers.AddNew("M_Box").Items = [Item("000907:Mod.esm")];
+            b.Mod.Npcs.AddNew("M_Npc").Items = [Item("000909:Mod.esm")];
+            b.Mod.FormLists.AddNew("M_List").Items.Add(Key("000900:Mod.esm").ToLink<IStarfieldMajorRecordGetter>());
+            b.Mod.MiscItems.AddNew("M_Item").VirtualMachineAdapter = Script("000908:Mod.esm");
+        }, ["Starfield.esm"]);
+        Check(game);
+        // the comment stands on several lines
+        Assert.Contains("In the properties of scripts such an entry becomes none. To point an entry of a leveled list, a container or an NPC's items at another record instead, " +
+            "delete this line and use edit --redirect. That doesn't work for an entry of a form list or a script's property: a form list takes another entry with edit --add-to after this step, and a script's property is set in the Creation Kit.",
+            Regex.Replace(File.ReadAllText(Plan(game)), @"\r?\n# ", " "));
+
+        var n = 0;
+        (int Code, string Stdout, string Stderr) Edit(string plugin, params string[] what) => ExeTests.RunSplit(["edit", plugin, "--out", Path.Combine(Directory.CreateDirectory(Path.Combine(game.Dir, $"e{n++}")).FullName, "Mod.esm"), "--data", game.Data, .. what]);
+        var mod = Path.Combine(game.Data, "Mod.esm");
+        foreach (var to in new[] { "000906:Mod.esm=M_Other", "000907:Mod.esm=B_Misc", "000909:Mod.esm=B_Misc" })
+        {
+            var (code, stdout, stderr) = Edit(mod, "--redirect", to);
+            Assert.True(code == 0, stdout + stderr);
+        }
+        foreach (var to in new[] { "000900:Mod.esm=B_Misc", "000908:Mod.esm=B_Misc" }) Assert.Contains("says which type it had", Edit(mod, "--redirect", to).Stdout);
+        Assert.Equal(0, Edit(mod, "--fix-lists").Code);
+        var after = Edit(Path.Combine(game.Dir, "e5", "Mod.esm"), "--type", "FLST", "--where", "EditorID = M_List", "--add-to", "Items=B_Misc");
+        Assert.True(after.Code == 0, after.Stdout + after.Stderr);
     }
 
     /// <summary>A plan with several steps: a new version under the same name after each, and any one of them can be deleted.</summary>
@@ -236,9 +307,9 @@ public class FixPlanTests
             b.Fill(3);
             b.Ref().Base.SetTo(Key("000903:Mod.esm"));
             // a link of another kind, in a record that names a keyword too
-            var box = b.Mod.Containers.AddNew("A_Box");
-            box.Keywords = [Key("000801:Base.esm").ToLink<IKeywordGetter>()];
-            box.Items = [new ContainerEntry { Item = new ContainerItem { Item = Key(second).ToLink<IItemGetter>(), Count = 1 } }];
+            var recipe = b.Mod.ConstructibleObjects.AddNew("A_Recipe");
+            recipe.WorkbenchKeyword.SetTo(Key("000801:Base.esm"));
+            recipe.ConstructableComponents = [new ConstructibleObjectComponent { Component = Key(second).ToLink<IItemGetter>(), RequiredCount = 1 }];
         });
         var (_, said) = Check(game);
         Assert.Equal(lines, Lines(game).Count(l => l.Contains(" --redirect ")));

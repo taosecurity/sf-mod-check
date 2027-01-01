@@ -322,7 +322,7 @@ public class EditRedirectTests
     /// <summary>The fields that name a missing record say which type it had: another one is refused, and so is a guess.</summary>
     [Theory]
     [InlineData("000999:Mod.esm=B_Misc", "M_Sword links to the missing record [000999:Mod.esm] in the field MISC.Keywords, which doesn't take a MISC, and MISC B_Misc [000800:Base.esm] is one.", "Name a new record of a type it takes: KYWD.")]
-    [InlineData("000998:Mod.esm=Mod_K0", "no field that names the missing record [000998:Mod.esm] says which type it had", "In a form list, --fix-lists takes out every entry that doesn't exist, and --add-to adds another one.")]
+    [InlineData("000998:Mod.esm=Mod_K0", "no field that names the missing record [000998:Mod.esm] says which type it had", "In a form list, --fix-lists takes out every entry that doesn't exist, and --add-to adds another one. In a script's property, --fix-lists makes such an entry none.")]
     [InlineData("000997:Mod.esm=Mod_K0", "nothing in Mod.esm links to the missing record [000997:Mod.esm].", "`sf-mod-check check` lists each link of the plugin to a record that doesn't exist.")]
     [InlineData("000123:Base.esm=Mod_K0", "neither Mod.esm nor a master of it holds record 000123:Base.esm", "named by its FormKey, as `sf-mod-check check` shows it.")]
     [InlineData("000996:Mod.esm=M_Self", "Mod.esm has no link to the missing record [000996:Mod.esm] that can be redirected: FLST M_Self", "Leave out this --redirect.")]

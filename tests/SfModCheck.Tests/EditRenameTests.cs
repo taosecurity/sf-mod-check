@@ -200,6 +200,14 @@ public class EditRenameTests
         Assert.Contains(@"Terrain\<EditorID>.btd", One("WRLD New_World ["));
         Assert.Contains("it keeps its name", One("GMST fSFM_Setting ["));
         Assert.Contains("these still have the old name SFM_Colors: New_User [", One("AVMD New_Colors ["));
+        Assert.DoesNotContain("Creation Kit", One("AVMD New_Colors ["));
+        Assert.Contains("link to it by its EditorID (in VNAM), so change it there too", One("AVMD New_Colors ["));
+        const string Advice = "--type AVMD --where \"Entries.Value = SFM_Colors\" --set \"Entries[Value=sfm_colors].Value=New_Colors\"`";
+        Assert.EndsWith("On the new file: `sf-mod-check edit <new plugin> --out <another new plugin> " + Advice, One("AVMD New_Colors ["));
+        var (then, said, error) = Edit(w, Path.Combine(w.Dir, "links-out.esm"), "links-then.esm", "--type", "AVMD", "--where", "Entries.Value = SFM_Colors", "--set", "Entries[Value=sfm_colors].Value=New_Colors");
+        Assert.True(then == 0, said + error);
+        Assert.Contains("changed AVMD New_User [", said);
+        Assert.Contains(": \"sfm_colors\" -> \"New_Colors\"", said);
         Assert.EndsWith("none in this plugin has the old name SFM_Alone", One("AVMD New_Alone ["));
         Assert.Equal(6, warnings.Count);
         Assert.Contains("6 warnings about records found by their EditorID; ", stdout.TrimEnd().Split('\n')[^1]);
@@ -211,6 +219,23 @@ public class EditRenameTests
         (code, stdout, _) = Edit(w, input, "links-none.esm", "--rename-editorids", "fSFM_=fNew_");
         Assert.Equal(2, code);
         Assert.Contains("REFUSED (Only game settings have fSFM_ in their EditorID", stdout);
+    }
+
+    /// <summary>A command for the user to run holds no name that a shell would read as more than a name.</summary>
+    [Fact]
+    public void A_name_with_other_signs_comes_without_a_command()
+    {
+        using var w = new World();
+        var input = w.Build("signs", mod =>
+        {
+            mod.ActorValueModulations.AddNew("SFM_$(Colors)");
+            AddVnam(mod.ActorValueModulations.AddNew("SFM_User"), "SFM_$(Colors)");
+        });
+        var (code, stdout, stderr) = Edit(w, input, "signs-out.esm", "--rename-editorids", "SFM_=New_");
+        Assert.True(code == 0, stdout + stderr);
+        var warning = Assert.Single(stdout.Split('\n'), l => l.StartsWith("WARNING: AVMD New_$(Colors) ["));
+        Assert.Contains("these still have the old name SFM_$(Colors): New_User [", warning);
+        Assert.DoesNotContain("sf-mod-check edit", warning);
     }
 
     static void AddVnam(ActorValueModulation user, string name) => (user.Entries ??= []).Add(new ActorValueModulationEntry { Name = "Main", Value = name });

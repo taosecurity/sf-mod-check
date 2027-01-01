@@ -604,10 +604,9 @@ public static class TextCommand
         // in signature order, each type's records in the plugin's own order
         var order = news.Concat(overrides).Select((r, i) => (r.FormKey, i)).ToDictionary(x => x.FormKey, x => x.i);
         pt.Records = listed.OrderBy(kv => kv.Value.Type, StringComparer.Ordinal).ThenBy(kv => order[kv.Key]).Select(kv => kv.Value).ToList();
-        if (pt.Localized && seenStrings > 0 && nonEmpty == 0)
-            pt.Warning = $"{t.FileName} is localized but every one of its {Plural(seenStrings, "string", "strings")} reads as empty: its string files weren't found. " +
-                         $"They belong in Strings\\{Path.GetFileNameWithoutExtension(t.FileName)}_en.STRINGS (and .DLSTRINGS, .ILSTRINGS) next to the plugin, or in its Main BA2.";
-        var missing = masterCounts.Where(kv => kv.Value.Seen > 0 && kv.Value.NonEmpty == 0).ToDictionary(kv => kv.Key, kv => kv.Value.Seen);
+        if (pt.Localized && MissingTexts.Missing(seenStrings, nonEmpty))
+            pt.Warning = $"{t.FileName} is localized but every one of its {Plural(seenStrings, "string", "strings")} reads as empty: {MissingTexts.NotFound(t.FileName)}.";
+        var missing = masterCounts.Where(kv => MissingTexts.Missing(kv.Value.Seen, kv.Value.NonEmpty)).ToDictionary(kv => kv.Key, kv => kv.Value.Seen);
         if (missing.Count > 0)
         {
             var names = lo.Plugins.Where(p => missing.ContainsKey(p.Mod.ModKey)).Select(p => p.FileName).ToList();

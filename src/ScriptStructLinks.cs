@@ -18,6 +18,18 @@ static class ScriptStructLinks
     public static IEnumerable<IFormLinkGetter> OfAttached(IQuestAdapterGetter vm) =>
         vm.Scripts.SelectMany(s => s.EnumerateFormLinks().Where(l => !l.IsNull).Concat(InScript(s)));
 
+    /// <summary>The records that a script's object properties hold, by property name (0.43.0). A property that holds an alias isn't among them.</summary>
+    internal static Dictionary<string, FormKey> Filled(IScriptEntryGetter entry)
+    {
+        var filled = new Dictionary<string, FormKey>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in entry.Properties.OfType<IScriptObjectPropertyGetter>().Where(p => p.Alias < 0 && !p.Object.IsNull)) filled[p.Name] = p.Object.FormKey;
+        return filled;
+    }
+
+    /// <summary>The record in the auto property that a variable of the script belongs to, or null (0.43.0).</summary>
+    internal static FormKey? Held(PexObject o, string variable, Dictionary<string, FormKey> filled) =>
+        o.Properties.FirstOrDefault(p => p.AutoVar?.Equals(variable, StringComparison.OrdinalIgnoreCase) == true) is { } auto && filled.TryGetValue(auto.Name, out var fk) ? fk : null;
+
     /// <summary>Every script of a record with where it is: "" for an attached one, "fragments", or "alias 5".</summary>
     public static IEnumerable<(IScriptEntryGetter Entry, string Place)> Entries(IMajorRecordGetter rec)
     {

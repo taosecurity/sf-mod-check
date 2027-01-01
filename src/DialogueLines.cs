@@ -251,7 +251,7 @@ internal sealed class DialogueIndex
     /// topics and scenes name; quests and form lists are still read from every plugin.</summary>
     /// <summary>A later copy wins, except a partial form (flag 0x4000) over a full copy: a partial form holds only some
     /// fields, so the full copy before it (as Rules.FullQuest picks for `check`) is what the tree reads.</summary>
-    static void KeepFull<T>(Dictionary<FormKey, T> d, T rec) where T : IMajorRecordGetter
+    internal static void KeepFull<T>(Dictionary<FormKey, T> d, T rec) where T : IMajorRecordGetter
     {
         if (Rules.IsPartial(rec) && d.TryGetValue(rec.FormKey, out var earlier) && !Rules.IsPartial(earlier)) return;
         d[rec.FormKey] = rec;

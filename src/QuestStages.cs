@@ -7,7 +7,8 @@
 // Scripts are read with the Pex reader: loose files first, then the plugin's own archives, then its masters' archives
 // (the game's scripts are in "Starfield - Misc.ba2"). A call's target quest is resolved when it is the script's own
 // quest (self, in a script on the quest), GetOwningQuest() (followed through assign and cast), or an object property
-// the record's script data fills in. Quiet rules, from the vanilla survey (StarfieldPluginCheck NOTES, "0.19.0"):
+// the record's script data fills in. A global function that gets the quest and the number as its parameters counts where it
+// is called, with what that call passes (the game's default scripts set their stages this way, 0.43.0). Quiet rules, from the vanilla survey (StarfieldPluginCheck NOTES, "0.19.0"):
 // a quest with a call whose stage number can't be told gets one NOTE instead of warnings; a stage whose number a call
 // with an unknown target uses counts as set; when any attached script can't be found or read, the unset rule turns into
 // one NOTE for the plugin. A script property's default value counts as set but never raises quest-stage-missing (the
@@ -104,8 +105,13 @@ public static class QuestStages
     }
 
     // What a variable in a function holds, as far as one pass over the code can tell.
-    enum OriginKind { Unknown, Self, Owning, Prop, Const, Param }
-    readonly record struct Origin(OriginKind Kind, string Name = "", int Value = 0);
+    internal enum OriginKind { Unknown, Self, Owning, Prop, Const, Param }
+    /// <param name="Name">the property's or parameter's name; for Owning, the property that is used instead when the record
+    /// fills it ("" = none)</param>
+    internal readonly record struct Origin(OriginKind Kind, string Name = "", int Value = 0);
+
+    /// <summary>One call in a function that sets a stage: the function called, the quest it is set on and the number.</summary>
+    internal readonly record struct StageCall(string Fn, Origin Quest, Origin Stage);
 
     /// <summary>One script attached to a record: its name, the record's property values (none for fragment script
     /// names given without an entry), the quest it belongs to, and whether "self" is that quest.</summary>
@@ -124,7 +130,12 @@ public static class QuestStages
         public readonly HashSet<int> UnknownTargetStages = new();
         public readonly SortedDictionary<string, string> Unreadable = new(StringComparer.OrdinalIgnoreCase);
         public readonly List<(string Script, FormKey Quest, int Stage)> Calls = new();
+        /// <summary>Unreadable has a script that isn't attached: its global functions weren't followed to the end.</summary>
+        public bool TooDeep;
         public int CallCount, AttachedCount;
+        /// <summary>The stage-setting calls of each global function called ("script.function"), read once.</summary>
+        internal readonly Dictionary<PexFunction, List<StageCall>> Functions = new(ReferenceEqualityComparer.Instance);   // by function, for a script that stands on many records
+        internal readonly Dictionary<string, List<StageCall>> Globals = new(StringComparer.OrdinalIgnoreCase);
 
         public void Mark(FormKey q, int stage, string how)
         {
@@ -270,7 +281,7 @@ public static class QuestStages
         if (unsetQuests.Count > 0 && st.Unreadable.Count > 0)
         {
             var (first, why) = st.Unreadable.First();
-            add("NOTE", "quest-stage-unset", $"{st.Unreadable.Count} attached script(s) couldn't be found or read (e.g. {SafeText.OneLine(first)}: {SafeText.OneLine(why)}), so stages that nothing sets " +
+            add("NOTE", "quest-stage-unset", $"{st.Unreadable.Count} {(st.TooDeep ? "" : "attached ")}script(s) couldn't be found or read{(st.TooDeep ? " to the end" : "")} (e.g. {SafeText.OneLine(first)}: {SafeText.OneLine(why)}), so stages that nothing sets " +
                                $"weren't checked in {unsetQuests.Count} quest(s)");
         }
         else
@@ -341,110 +352,149 @@ public static class QuestStages
         }
 
         foreach (var f in functions)
-        {
-            var origin = new Dictionary<string, Origin>(StringComparer.OrdinalIgnoreCase);
-            Origin Of(PexValue v)
+            foreach (var (fn, quest, arg) in CallsIn(f, scripts, st))
             {
-                if (v.Kind == PexValueKind.Int) return new(OriginKind.Const, Value: v.Int);
-                if (!v.IsIdent) return default;
-                if (string.Equals(v.Text, "self", StringComparison.OrdinalIgnoreCase)) return new(OriginKind.Self);
-                if (origin.TryGetValue(v.Text, out var o)) return o;
-                if (v.Text.StartsWith("::", StringComparison.Ordinal) && v.Text.EndsWith("_var", StringComparison.OrdinalIgnoreCase)) return new(OriginKind.Prop, v.Text[2..^4]);
-                var k = f.Params.FindIndex(p => p.Name.Equals(v.Text, StringComparison.OrdinalIgnoreCase));
-                return k >= 0 ? new(OriginKind.Param, v.Text, k) : default;
-            }
-            foreach (var i in f.Code)
-            {
-                switch (i.Name)
+                st.CallCount++;
+                var target = quest switch
                 {
-                    case "assign" or "cast":
-                        origin[i.Args[0].Text] = Of(i.Args[1]);
-                        break;
-                    case "propget":
-                        origin[i.Args[2].Text] = Of(i.Args[1]).Kind == OriginKind.Self ? new(OriginKind.Prop, i.Args[0].Text) : default;
-                        break;
-                    case "callmethod":
+                    { Kind: OriginKind.Self } when a.SelfIsQuest => a.Owner,
+                    { Kind: OriginKind.Owning } o => objProps.TryGetValue(o.Name, out var filled) ? filled : a.Owner,
+                    { Kind: OriginKind.Prop } p when objProps.TryGetValue(p.Name, out var fk) => fk,
+                    _ => (FormKey?)null,
+                };
+                // the stage numbers this call can set, and whether each may raise quest-stage-missing
+                var numbers = new List<(int Stage, bool Firm)>();
+                bool known = true;
+                switch (arg.Kind)
+                {
+                    case OriginKind.Const: numbers.Add((arg.Value, true)); break;
+                    case OriginKind.Prop when intProps.TryGetValue(arg.Name, out var iv): numbers.Add((iv, true)); break;
+                    case OriginKind.Prop when defaults.TryGetValue("::" + arg.Name + "_var", out var dv) || defaults.TryGetValue(arg.Name, out dv): numbers.Add((dv, false)); break;
+                    case OriginKind.Param:
                     {
-                        var fn = i.Args[0].Text;
-                        // only the script's own GetOwningQuest is its owner quest; one called on a property or another
-                        // value (an alias of some other quest) has a quest that can't be told
-                        if (fn.Equals("GetOwningQuest", StringComparison.OrdinalIgnoreCase))
-                        {
-                            origin[i.Args[2].Text] = Of(i.Args[1]).Kind == OriginKind.Self ? new(OriginKind.Owning) : default;
-                            break;
-                        }
-                        if (i.Args[2].IsIdent) origin[i.Args[2].Text] = default;
-                        if (!fn.Equals("SetStage", StringComparison.OrdinalIgnoreCase) && !fn.Equals("SetStageNoWait", StringComparison.OrdinalIgnoreCase)) break;
-                        if (i.Extra.Count == 0) break;
-                        st.CallCount++;
-                        var target = Of(i.Args[1]) switch
-                        {
-                            { Kind: OriginKind.Self } when a.SelfIsQuest => a.Owner,
-                            { Kind: OriginKind.Owning } => a.Owner,
-                            { Kind: OriginKind.Prop } p when objProps.TryGetValue(p.Name, out var fk) => fk,
-                            _ => (FormKey?)null,
-                        };
-                        // the stage numbers this call can set, and whether each may raise quest-stage-missing
-                        var numbers = new List<(int Stage, bool Firm)>();
-                        var arg = Of(i.Extra[0]);
-                        bool known = true;
-                        switch (arg.Kind)
-                        {
-                            case OriginKind.Const: numbers.Add((arg.Value, true)); break;
-                            case OriginKind.Prop when intProps.TryGetValue(arg.Name, out var iv): numbers.Add((iv, true)); break;
-                            case OriginKind.Prop when defaults.TryGetValue("::" + arg.Name + "_var", out var dv) || defaults.TryGetValue(arg.Name, out dv): numbers.Add((dv, false)); break;
-                            case OriginKind.Param:
-                            {
-                                // a helper function: the constants every call to it in this script passes (calls on
-                                // self only; a same-named function of another object is another function)
-                                var passed = functions.SelectMany(g => g.Code)
-                                    .Where(c => c.Name == "callmethod" && c.Args[0].Text.Equals(f.Name, StringComparison.OrdinalIgnoreCase)
-                                        && c.Args[1].IsIdent && string.Equals(c.Args[1].Text, "self", StringComparison.OrdinalIgnoreCase) && c.Extra.Count > arg.Value)
-                                    .Select(c => c.Extra[arg.Value]).ToList();
-                                if (passed.Count > 0 && passed.All(c => c.Kind == PexValueKind.Int)) numbers.AddRange(passed.Select(c => (c.Int, true)));
-                                else known = false;
-                                break;
-                            }
-                            default: known = false; break;
-                        }
-                        if (target is not { } t)
-                        {
-                            foreach (var (n, _) in numbers) st.UnknownTargetStages.Add(n);
-                            Log.Write($"quest stages: {a.Script} ({a.Where}): a {fn} call's quest can't be told{(numbers.Count > 0 ? $" (stage {string.Join(", ", numbers.Select(x => x.Stage))})" : "")}");
-                            break;
-                        }
-                        if (!known)
-                        {
-                            st.Dynamic[t] = st.Dynamic.GetValueOrDefault(t) + 1;
-                            Log.Write($"quest stages: {a.Script} ({a.Where}): a {fn} call on {t} takes its stage number from a value worked out while the game runs");
-                            break;
-                        }
-                        foreach (var (n, firm) in numbers)
-                        {
-                            // a negative number is a "none" placeholder (stages are 0 to 65535); the game's own
-                            // generic scripts pass -1 from a property this way (step 3 vanilla run)
-                            if (n < 0) { Log.Write($"quest stages: {a.Script} ({a.Where}): a {fn} call on {t} with stage {n} (a placeholder), ignored"); continue; }
-                            st.Mark(t, n, $"script {a.Script} ({a.Where})");
-                            if (firm) st.Calls.Add((a.Script, t, n));
-                        }
+                        // a helper function: the constants every call to it in this script passes (calls on
+                        // self only; a same-named function of another object is another function)
+                        var passed = functions.SelectMany(g => g.Code)
+                            .Where(c => c.Name == "callmethod" && c.Args[0].Text.Equals(f.Name, StringComparison.OrdinalIgnoreCase)
+                                && c.Args[1].IsIdent && string.Equals(c.Args[1].Text, "self", StringComparison.OrdinalIgnoreCase) && c.Extra.Count > arg.Value)
+                            .Select(c => c.Extra[arg.Value]).ToList();
+                        if (passed.Count > 0 && passed.All(c => c.Kind == PexValueKind.Int)) numbers.AddRange(passed.Select(c => (c.Int, true)));
+                        else known = false;
                         break;
                     }
-                    case "callstatic":
-                        // (object, function, result): the result is unknown
-                        if (i.Args.Count > 2 && i.Args[2].IsIdent) origin.Remove(i.Args[2].Text);
-                        break;
-                    case "callparent":
-                        // (function, result)
-                        if (i.Args.Count > 1 && i.Args[1].IsIdent) origin.Remove(i.Args[1].Text);
-                        break;
-                    default:
-                        // any other instruction that writes its first argument leaves it unknown
-                        if (i.Args.Count > 0 && i.Args[0].IsIdent && i.Name is not ("jmp" or "jmpt" or "jmpf" or "return" or "propset" or "array_setelement" or "struct_set"))
-                            origin.Remove(i.Args[0].Text);
-                        break;
+                    default: known = false; break;
+                }
+                if (target is not { } t)
+                {
+                    foreach (var (n, _) in numbers) st.UnknownTargetStages.Add(n);
+                    Log.Write($"quest stages: {a.Script} ({a.Where}): a {fn} call's quest can't be told{(numbers.Count > 0 ? $" (stage {string.Join(", ", numbers.Select(x => x.Stage))})" : "")}");
+                    continue;
+                }
+                if (!known)
+                {
+                    st.Dynamic[t] = st.Dynamic.GetValueOrDefault(t) + 1;
+                    Log.Write($"quest stages: {a.Script} ({a.Where}): a {fn} call on {t} takes its stage number from a value worked out while the game runs");
+                    continue;
+                }
+                foreach (var (n, firm) in numbers)
+                {
+                    // a negative number is a "none" placeholder (stages are 0 to 65535); the game's own
+                    // generic scripts pass -1 from a property this way (step 3 vanilla run)
+                    if (n < 0) { Log.Write($"quest stages: {a.Script} ({a.Where}): a {fn} call on {t} with stage {n} (a placeholder), ignored"); continue; }
+                    st.Mark(t, n, $"script {a.Script} ({a.Where})");
+                    if (firm) st.Calls.Add((a.Script, t, n));
                 }
             }
+    }
+
+    /// <summary>The calls in one function that set a stage: SetStage and SetStageNoWait, and each call of a global function
+    /// that does so, with what this function passes in place of that function's parameters.</summary>
+    /// <param name="depth">how many global functions lead here</param>
+    static List<StageCall> CallsIn(PexFunction f, Func<string, (PexFile? Pex, string? Problem)> scripts, State st, int depth = 0)
+    {
+        if (st.Functions.TryGetValue(f, out var calls)) return calls;
+        calls = [];
+        var passed = new HashSet<StageCall>();
+        var origin = new Dictionary<string, Origin>(StringComparer.OrdinalIgnoreCase);
+        Origin Of(PexValue v)
+        {
+            if (v.Kind == PexValueKind.Int) return new(OriginKind.Const, Value: v.Int);
+            if (!v.IsIdent) return default;
+            if (string.Equals(v.Text, "self", StringComparison.OrdinalIgnoreCase)) return new(OriginKind.Self);
+            if (origin.TryGetValue(v.Text, out var o)) return o;
+            if (v.Text.StartsWith("::", StringComparison.Ordinal) && v.Text.EndsWith("_var", StringComparison.OrdinalIgnoreCase)) return new(OriginKind.Prop, v.Text[2..^4]);
+            var k = f.Params.FindIndex(p => p.Name.Equals(v.Text, StringComparison.OrdinalIgnoreCase));
+            return k >= 0 ? new(OriginKind.Param, v.Text, k) : default;
         }
+        for (int at = 0; at < f.Code.Count; at++)
+        {
+            var i = f.Code[at];
+            switch (i.Name)
+            {
+                case "assign" or "cast":
+                    origin[i.Args[0].Text] = Of(i.Args[1]);
+                    break;
+                case "propget":
+                    origin[i.Args[2].Text] = Of(i.Args[1]).Kind == OriginKind.Self ? new(OriginKind.Prop, i.Args[0].Text) : default;
+                    break;
+                case "callmethod":
+                {
+                    var fn = i.Args[0].Text;
+                    // only the script's own GetOwningQuest is its owner quest; one called on a property or another
+                    // value (an alias of some other quest) has a quest that can't be told
+                    if (fn.Equals("GetOwningQuest", StringComparison.OrdinalIgnoreCase))
+                    {
+                        origin[i.Args[2].Text] = Of(i.Args[1]).Kind == OriginKind.Self ? new(OriginKind.Owning, InsteadOfNone(at)) : default;
+                        break;
+                    }
+                    if (i.Args[2].IsIdent) origin[i.Args[2].Text] = default;
+                    if (!fn.Equals("SetStage", StringComparison.OrdinalIgnoreCase) && !fn.Equals("SetStageNoWait", StringComparison.OrdinalIgnoreCase)) break;
+                    if (i.Extra.Count > 0) calls.Add(new(fn, Of(i.Args[1]), Of(i.Extra[0])));
+                    break;
+                }
+                case "callstatic":
+                {
+                    // (object, function, result): the result is unknown
+                    Origin Passed(Origin o) => o.Kind != OriginKind.Param ? o : o.Value < i.Extra.Count ? Of(i.Extra[o.Value]) : default;
+                    foreach (var c in GlobalCalls(i.Args[0].Text, i.Args[1].Text, scripts, st, depth + 1))
+                        if (new StageCall($"{i.Args[0].Text}.{i.Args[1].Text}", Passed(c.Quest), Passed(c.Stage)) is var call && passed.Add(call)) calls.Add(call);
+                    if (i.Args[2].IsIdent) origin[i.Args[2].Text] = default;
+                    break;
+                }
+                default:
+                    // what any other instruction writes is unknown, a parameter or a property's variable too
+                    if (FindStages.Writes(i) is { } w) origin[w] = default;
+                    break;
+            }
+        }
+        return st.Functions[f] = calls;
+
+        // "quest = property, and if that is None, GetOwningQuest()": the property's name when the result of the call at
+        // this place goes to a variable that holds a property and was compared with None just before; "" otherwise
+        string InsteadOfNone(int at) =>
+            at >= 2 && f.Code[at - 1] is { Name: "jmpf" } jump && f.Code[at - 2] is { Name: "cmp_eq" } test
+            && test.Args[0].Text == jump.Args[0].Text && test.Args[1].Text == f.Code[at].Args[2].Text && test.Args[2].Kind == PexValueKind.None
+            && Of(test.Args[1]) is { Kind: OriginKind.Prop } p ? p.Name : "";
+    }
+
+    /// <summary>How many global functions are followed, each called by the one before. Real scripts stay far below it.</summary>
+    internal const int MaxGlobals = 16;
+
+    /// <summary>The stage-setting calls of a global function, none when its script can't be read. Past MaxGlobals the script counts as one that couldn't be read.</summary>
+    internal static List<StageCall> GlobalCalls(string script, string function, Func<string, (PexFile? Pex, string? Problem)> scripts, State st, int depth)
+    {
+        var key = script + "." + function;
+        if (st.Globals.TryGetValue(key, out var calls)) return calls;
+        if (depth > MaxGlobals)
+        {
+            st.TooDeep |= st.Unreadable.TryAdd(script, $"more than {MaxGlobals} global functions, each called by the one before");
+            return [];
+        }
+        st.Globals[key] = calls = [];   // a function that calls itself adds nothing
+        var f = scripts(script).Pex?.Objects.SelectMany(o => o.Functions())
+            .FirstOrDefault(x => x.IsGlobal && x.Name.Equals(function, StringComparison.OrdinalIgnoreCase));
+        if (f != null) calls.AddRange(CallsIn(f, scripts, st, depth));
+        return calls;
     }
 
     // Script entries anywhere in a record's script data, and fragment script names given as FileName or ScriptName

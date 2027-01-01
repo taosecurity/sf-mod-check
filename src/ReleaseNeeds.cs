@@ -298,7 +298,7 @@ public static class ReleaseNeeds
 
     /// <summary>Master styles for reading a plugin whose masters aren't all installed: the opened ones as they are, a
     /// missing one as a full master (its FormIDs may then be placed wrong, which the script names don't care about).</summary>
-    static LoadOrder<IModMasterStyledGetter> StandIns(MasterSet game, string path)
+    internal static LoadOrder<IModMasterStyledGetter> StandIns(MasterSet game, string path)
     {
         var opened = game.LoadOrder.ToDictionary(m => m.ModKey.FileName.String, m => (IModMasterStyledGetter)m, StringComparer.OrdinalIgnoreCase);
         var list = new List<IModMasterStyledGetter>(game.LoadOrder);
@@ -317,7 +317,7 @@ public static class ReleaseNeeds
         m.Console == null ? $"{Zips(c)} loose files or archives" : $"{Zips(c)} loose files or PC archives ({m.Console})";
 
     /// <summary>The folders holding the zips' plugins, each once, in zip order.</summary>
-    static List<string> PluginDirs(ReleaseContext c) =>
+    internal static List<string> PluginDirs(ReleaseContext c) =>
         c.Packages.SelectMany(p => p.Plugins).Select(p => Path.GetDirectoryName(Path.GetFullPath(p))!)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 

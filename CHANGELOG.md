@@ -1,5 +1,89 @@
 # Changelog
 
+## 0.43.0 (2027-01-01)
+
+### What's new
+
+`check` has six new rules for faults of dialogue, quests, scripts, and scenes, and for old values that put back a game update's change. `release --profile creations` has one more rule. `conflict`, `patch`, and `triage` no longer take a missing text for an empty one. `copy --as-new` no longer writes a dialogue line with another topic's dialogue group.
+
+The new command `skips` is for a mod that sets or skips the game's quest stages. It lists what those stages do and what the player misses.
+
+`edit` can work a new value out from the old one, read a table that you changed in a spreadsheet, and take out every record that a filter chooses.
+
+`copy --into` can now replace records, with `--overwrite`: when two plugins change the same record, one run writes a new copy of one of them with the other's version. `copy` also takes climates now.
+
+`find` can compare every field of two records, and list why a plugin needs a master. `check` no longer calls a quest stage unset that the game's default scripts set. Two sets of flag names were one bit off and are corrected.
+
+`new` starts a plugin with nothing in it, and `edit --new-record` makes simple records from nothing. Nobody has yet tried such a record in the game: look at it in the game before you share the mod. `edit` can also take the light flag off, set or clear the master flag, and change the author and the description.
+
+### Example
+
+Your mod, here called `MyMod.esm`, and the game change the same record, and you want the game's version in a new copy of your mod. Not every line is shown, and `--data` is left out.
+
+    > sf-mod-check copy Starfield.esm --record COM_Event_Action_Arrival --into MyMod.esm --overwrite --out MyPatch.esm
+    replaced AFFE COM_Event_Action_Arrival [00E382:Starfield.esm]: field that changed: ActorReactions
+    from MyMod.esm: 1053 other records
+    RESULT: KEPT (1 record copied, 1 of them in place of MyMod.esm's; 4 proofs passed; MyPatch.esm; 34.3 s)
+
+### Added
+
+- **`copy --into --overwrite` replaces records.** A record that you name and that the `--into` plugin changes too gets the version of the plugin you copy from, in a new file. The report names each replaced record and the fields that differ, and counts what stays under it. `--with-children` also replaces what both plugins hold under it.
+- **`copy --overwrite` warns when records of the `--into` plugin name an alias, stage, phase, action, or rank that the new version doesn't have, or has for another part.** It doesn't look at numbers in scripts, at the rank in a `GetPerkRank` condition or a research project, or at another quest's alias in a collection alias.
+- **The command `new` writes a new plugin with nothing in it:** full, light, or medium, with no records and no masters.
+- **`edit --new-record` makes a message, form list, global, keyword, recipe, misc item, leveled item list, or material swap from nothing.**
+- **`edit --clear-light` makes a light plugin a full one,** and dialogue lines keep their voice files.
+- **`edit --set-esm` and `--clear-esm` set and clear the master flag, and bring the header's ONAM list up to date.** `--clear-esm` keeps the list, and nobody has tested for sf-mod-check how the game loads a plugin without the flag.
+- **`edit --set-author` and `--set-description` change the texts in the plugin's header.** An empty text takes the old one out.
+- **`edit --json` has new kinds of edit.** A `new-record` entry has `type` and `editorId`. The `record` of `clear-light`, `set-esm`, `clear-esm`, `set-author`, and `set-description` is null.
+- **`find --compare --every-field` compares every field of two records of one type,** or of a plugin's copy and the winning one. Each value that differs is one line, and what couldn't be read is listed as not checked. `--json` has `compare.fields`, beside `compared`, `complete`, and `equal`.
+- **`find --plugin <plugin> --needs <master>` lists why a plugin needs a master:** the records it overrides, each field that links to one, and apart from those the numbers that may be links. `--json` has `plugin` and `needs`.
+- **`clean` names `find --needs` in its report when every master is still used,** and so does `edit --drop-master` when it refuses because of something that `--needs` lists.
+- **`find` shows the name of a planet, a star, a material type, a movement type, a collision layer, and a reference group.**
+- **The command `skips` lists what the quest stages that a mod sets or skips do.** It takes a plugin, a folder, or a release zip, and it changes nothing.
+- **An answers file holds your reason for each effect of `skips`.** With `--strict`, exit code 1 means that a lasting effect has no answer.
+- **`skips --like` compares the mod with a quest that does such a skip itself,** such as `MQ401`.
+- **`skips` says what it couldn't read.** Its last line counts those things, also when every effect has an answer, and `--json` gives the number as `notReadCount`.
+- **`check` reports a dialogue line whose dialogue group belongs to another topic.** The rule is `line-group`, an ERROR, so a plugin that was OK in 0.42.0 can now FAIL.
+- **`check` warns when your copy of a game record puts back a value that a later update of the game changed.** The rule is `undoes-official`.
+- **`check` warns about four faults of quests, scripts, and scenes.** `listens-after-end` is a script that keeps an event it no longer needs. `waits-for-alias` is a quest that starts with the game and needs an alias that may be empty. `never-completed` is a script that asks whether a quest is completed when nothing completes it. `scene-no-ending` is a scene with no ending for a value that a script sets.
+- **`release` runs the six new rules of `check`.**
+- **`release --profile creations` warns about a message that sends the player to the Papyrus log or the console,** a box or a notification. A message that says it is for PC passes. The rule is `console-log-text`.
+- **`edit --set` can work a new value out from the old one,** as in `--set "Value*=1.25"`, with `--round`, `--min`, and `--max`.
+- **`find --export` writes a table to a new file, and `edit --import-table` reads it back after changes.** `--export` writes the file itself, with every letter. A table that goes through a console with `--tsv` and `>` can lose letters.
+- **`edit --remove-chosen` takes out every record that `--type` and `--where` choose,** navmeshes too. It doesn't take out the navmesh map.
+- **`edit --fix-lists` also repairs leveled lists, containers, the items of NPCs, and the properties of scripts.** The plan of `check --fix-plan` uses it for them too.
+
+### Changed
+
+- **`--copy-field` of only the script, or only the fragments, of a quest, perk, terminal menu, or scene is refused when the two would not fit.**
+- **The names of a scene actor's flags and of a key's flags are corrected.** A scene actor's 0x4 is `CanBeRemoved` (was `RunOnlyScenePackages`), 0x8 is `RunOnlyScenePackages` (was `NoCommandState`), and 0x10 is `NoCommandState` (had no name). A key's 0x1 is `AllowQuestItemCrafting` (was `NonInstancedKey`), and 0x2 is `NonInstancedKey` (had no name). **A saved `find --where` filter or a spec that uses one of these names now means another bit.** A number means the same as before. `edit` takes the two names of a key and `RunOnlyScenePackages` now; 0.42.0 refused them all. For `CanBeRemoved` and `NoCommandState` it still asks for the number.
+- **`find --full` shows the key and value of each entry of a package's data and of a race's body slots,** also in `--json`.
+- **A text that isn't in the plugin's string files shows in `find --full` as `(a text that isn't in the plugin's string files)`,** no longer as empty.
+- **`check` prints no HINT line for a check that has only NOTEs.** A NOTE isn't a fault, so there is nothing to fix.
+- **The note that packed data hasn't been tried in the game is gone.** Packed data that `edit` wrote passed a test in the game on 2026-12-29.
+- **An archive that an INI lists under a network path isn't opened any more.** A `note` names it.
+- **The RESULT line of `conflict` counts the plugins whose texts weren't compared apart from read problems.**
+- **`copy --json` has `withoutGroup`.** It lists the new lines that got no dialogue group.
+- **Each `copied` entry of `copy --json` has `replaces`, `changedFields`, `staysUnderIt`, and `namedByNumber`.**
+- **The refusal of a record that the `--into` plugin holds now names `--overwrite`,** when it can replace that record.
+- **`diff` and `find --full` no longer show a climate's phase length.** Starfield stores none.
+- **A `fix-lists` edit in `--json` has the record's `type`, and an edit of a script has `property`.**
+- **In the tables of `find --tsv`, a share has up to four decimals:** `24.6094%`, no longer `25%`. A share of nothing is `0%`, no longer an empty cell.
+- **After `--rename-editorids` of an AVMD record that other AVMD records name, the WARNING gives the `edit` options that give them the new name,** when the names are made of letters, digits, and `_`.
+
+### Fixed
+
+- **`edit --set` could give a quest's stage, a perk's effect, or a menu's item another number and leave its script fragment with the old one.** It is refused now unless both change.
+- **With `--as-overrides`, the count of texts was of the record before the change.**
+- **`check` said that nothing sets a quest stage that one of the game's default scripts sets from its `StageToSet` property.** It follows that call now. It can also report a few more `quest-stage-missing` warnings, for stages that such a script sets on a quest that doesn't have them.
+- **`find --full` didn't show the values of a package's data and of a race's body slots.**
+- **`conflict`, `patch`, `triage`, and `find --versions` compared empty texts when a localized plugin's string files were missing.** They leave those texts out of the compare now, and they say so. `find --versions` can still list a text inside a larger value.
+- **`copy --as-new` could give a line in a new topic the dialogue group of another topic.** The line gets no group now, and a NOTE says so and names the group.
+- **`patch` called missing string files a fault of its own** when it couldn't copy a plugin's texts. It names the plugin now.
+- **`copy --into` didn't keep a copy that lacked fields which a later master's version has.** It keeps it now, and a `WARNING` names the record and the fields.
+- **`copy` refused climates,** even the game's own: its proof compared a phase length that Starfield doesn't store. `edit --as-overrides` takes them now too.
+- **The warning about a line that its topic doesn't list named the line as the plugin it came from had it,** so the command in the warning could be refused. It names the line as the new file has it now.
+
 ## 0.42.0 (2026-12-29)
 
 ### What's new

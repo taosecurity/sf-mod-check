@@ -33,7 +33,9 @@ public sealed class EditOutcome
     public List<string> Warnings { get; init; } = [];
     /// <summary>Every warning of the run.</summary>
     public IEnumerable<string> AllWarnings =>
-        [.. Warnings, .. Edit.Links.Select(l => l.ToString()), .. Edit.IdWarnings, .. Edit.TypeWarning is { } type ? [type] : Array.Empty<string>(), .. Edit.Removal?.LossWarning() is { } loss ? [loss] : Array.Empty<string>(), .. Edit.Removal?.Unread.Select(u => u.ToString()) ?? [], .. Edit.Redirect?.Left.Select(l => l.ToString()) ?? [], .. Edit.Names?.Left.Select(l => l.ToString()) ?? [], .. Edit.Persistent?.Left.Select(l => l.ToString()) ?? [], .. Edit.StoredWarning is { } stored ? [stored] : Array.Empty<string>(), .. Edit.Bulk?.RawWarning is { } raw ? [raw] : Array.Empty<string>()];
+        [.. Warnings, .. Edit.Links.Select(l => l.ToString()), .. Edit.IdWarnings, .. Edit.TypeWarning is { } type ? [type] : Array.Empty<string>(), .. Edit.Header?.Warnings ?? [], .. Edit.Removal?.LossWarning() is { } loss ? [loss] : Array.Empty<string>(), .. Edit.Removal?.Unread.Select(u => u.ToString()) ?? [], .. Edit.Redirect?.Left.Select(l => l.ToString()) ?? [], .. Edit.Names?.Left.Select(l => l.ToString()) ?? [], .. Edit.Persistent?.Left.Select(l => l.ToString()) ?? [], .. Edit.StoredWarning is { } stored ? [stored] : Array.Empty<string>(), .. Edit.Bulk?.RawWarning is { } raw ? [raw] : Array.Empty<string>()];
+    /// <summary>Every NOTE of the run.</summary>
+    public IEnumerable<string> Notes => [.. Edit.New?.Notes(Kept) ?? [], .. Edit.Bulk?.Notes ?? [], .. Edit.Chosen?.Notes ?? []];
     /// <summary>The first proof that failed, or null.</summary>
     public ProofResult? Failed => Proof.FirstOrDefault(p => !p.Passed);
 }
@@ -64,6 +66,10 @@ public sealed class DiffAllowance
     public HashSet<RecKey> Added { get; } = [];
     /// <summary>edit --set-text, --import-text, --rename-editorids and --restore-names: the records whose text field, EditorID or name changes, as written.</summary>
     public IReadOnlyList<TextTarget> Texts { get; init; } = [];
+    /// <summary>(edit --set-esm and --clear-esm) Whether the new file has the master flag; required when set.</summary>
+    public bool? MasterFlag { get; set; }
+    /// <summary>(edit --set-author and --set-description) The header's fields that change, by type, each with the bytes the new file must have there (null: no such field).</summary>
+    public Dictionary<string, byte[]?> HeaderTexts { get; } = [];
     /// <summary>Records removed, each with why (clean: "ITM", edit: "--remove"). The records the new file lacks must be exactly these.</summary>
     public Dictionary<RecKey, string> Removed { get; } = [];
     /// <summary>(edit --remove) Interior cells are among the removed records, so INCC must count those left.</summary>
@@ -106,12 +112,14 @@ public sealed class DiffAllowance
     /// <summary>edit's rules: --set-light, --drop-master, the --set-text targets, the new EditorIDs, the records of --remove, the new master list, the new IDs, the links of --redirect, the lists of --fix-lists, the references of --persistent and the records of --set, --add-to and --remove-from.</summary>
     public static DiffAllowance ForEdit(EditPlan plan, EditResult result, Func<string, Style?> masterStyle)
     {
-        var a = new DiffAllowance { Texts = result.Texts, HeaderCounts = result.Removal != null || result.Masters?.NewNextId != null || result.Persistent != null, NewKeys = result.Masters?.NewKeys, CountKept = result.Masters?.KeepsHeaderCounts == true, NewType = plan.NewStyle is { } type ? FormIdChange.TypeChange(type) : null, OnamRebuilt = result.Onam != null, NextId = result.Masters?.NewNextId, InteriorsRemoved = result.Removal?.TakesInteriors == true,
+        var a = new DiffAllowance { Texts = result.Texts, HeaderCounts = result.Removal != null || result.Masters?.NewNextId != null || result.Persistent != null || result.New != null, NewKeys = result.Masters?.NewKeys, CountKept = result.Masters?.KeepsHeaderCounts == true, NewType = plan.ClearLight ? HeaderEdit.TypeFromLight : plan.NewStyle is { } type ? FormIdChange.TypeChange(type) : null, OnamRebuilt = result.Onam != null, NextId = result.Masters?.NewNextId, InteriorsRemoved = result.Removal?.TakesInteriors == true,
             NumbersMoved = result.Masters?.Moves == true, MasterOrder = result.Masters?.NewMasters, ReproveChanged = result.Redirect is { } redirect ? (_, file, _) => redirect.Problem(file, result.Texts) : result.Lists is { } lists ? (_, file, _) => lists.Problem(file, result.Texts, masterStyle) : result.Bulk is { } bulk ? (_, file, _) => bulk.Problem(file) : result.Masters == null && result.Persistent == null ? null : (_, _, _) => null };   // Diff in EditProof.Run looks at those two again
         foreach (var r in result.Removal?.Removed ?? []) a.Removed[result.Removal!.DiffKey(r.Rec)] = RecordRemoval.Option;
         if (plan.DropMaster != null) a.MastersRemoved.Add(plan.DropMaster);
         a.HiddenLinks.UnionWith(result.HiddenLinks);
-        return result.Masters?.Allow(a) ?? result.Redirect?.Allow(a) ?? result.Lists?.Allow(a) ?? result.Persistent?.Allow(a) ?? result.Bulk?.Allow(a) ?? result.Onam?.Allow(a) ?? a;
+        a = result.Masters?.Allow(a) ?? result.Redirect?.Allow(a) ?? result.Lists?.Allow(a) ?? result.Persistent?.Allow(a) ?? result.Bulk?.Allow(a) ?? result.Onam?.Allow(a) ?? a;
+        a = result.Header?.Allow(a) ?? a;
+        return result.New?.Allow(a) ?? a;
     }
 }
 
@@ -215,7 +223,8 @@ public static class EditProof
 
     /// <summary>Refuses or applies the plan, writes the result to a temporary file, proves it and keeps it at --out only
     /// when every proof passes. Throws EditRefusedException for a refusal (nothing is written then).</summary>
-    public static EditOutcome Run(string input, string? outPath, EditPlan plan, string dataDir, IReadOnlyList<string> mastersDirs, bool dataIsOwnFolder = false)
+    /// <param name="broken">the plugin's broken links, from a check that the caller has made; without it --fix-lists makes one</param>
+    public static EditOutcome Run(string input, string? outPath, EditPlan plan, string dataDir, IReadOnlyList<string> mastersDirs, bool dataIsOwnFolder = false, IReadOnlyList<BrokenLink>? broken = null)
     {
         var inFull = CheckInput(input);
         var (preview, overrides) = (plan.OnlyAsk || plan.Bulk?.Preview == true, plan.Bulk?.Overrides == true);
@@ -234,11 +243,22 @@ public static class EditProof
         Style? StyleOf(string master) => find(master) is { } p ? RawHeader.Read(p)?.Style : null;
         // check searches these before the Data folder (it adds the Data folder itself)
         var masterOnly = mastersDirs.Count > 0 ? mastersDirs.Select(Path.GetFullPath).ToList() : [Path.GetDirectoryName(readFrom)!];
-        var found = plan.FixLists ? CheckRun(readFrom, dataDir, masterOnly, dataIsOwnFolder, outName) : null;
+        var found = plan.FixLists && broken == null ? CheckRun(readFrom, dataDir, masterOnly, dataIsOwnFolder, outName) : null;
         if (found?.CannotCheckLinks == true)
             throw new EditRefusedException($"{SafeText.OneLine(name)}'s links can't be checked, so its broken list entries aren't known: {found.Findings.Last(f => f.Severity == "ERROR").Text}.", "Give the folder that holds its masters with --masters-dir, or --data for the game's Data folder.");
-        // --set-light is for the new file: with --as-overrides that is the plugin of overrides
-        var result = PluginEdit.Apply(bytes, name, StyleOf, overrides ? new() { Bulk = plan.Bulk } : plan, readFrom, find, dirs, found?.BrokenLinks);
+        // a plugin whose reading stopped has no links, broken or not
+        if (found is { BrokenLinks.Count: 0 } && found.Findings.FirstOrDefault(f => f is { Severity: "ERROR", Check: "read" }) is { } unread)
+            throw new EditRefusedException($"{SafeText.OneLine(name)} can't be read in full, so its broken list entries aren't known: {unread.Text}", $"Make the record it names right first, or leave out {FormListFix.Option}.");
+        // the new records first: every other edit is made in the plugin that has them
+        using var made = plan.NewRecords.Count == 0 ? null : NewRecord.Make(bytes, readFrom, plan.NewRecords, find, StyleOf, dirs);
+        // --set-light and the header's texts are for the new file: with --as-overrides that is the plugin of overrides
+        var result = PluginEdit.Apply(made?.Bytes ?? bytes, name, StyleOf, overrides ? new() { Bulk = plan.Bulk } : plan, made?.Path ?? readFrom, find, dirs, found?.BrokenLinks ?? broken);
+        if (made != null)
+        {
+            made.Others = result.Changes;
+            result = result with { New = made, Changes = [.. made.Changes, .. result.Changes] };
+        }
+        if (preview && overrides && HeaderEdit.OfNewPlugin(plan) is var texts) result = result with { Header = texts, Changes = [.. texts.Changes, .. result.Changes] };
         if (preview) return new() { Input = inFull, Out = outFull, Edit = result, Preview = true };
         if (overrides) return AsOverrides(inFull, outFull, plan, result, dataDir, [.. mastersDirs, Path.GetDirectoryName(readFrom)!], dataIsOwnFolder);
 
@@ -271,6 +291,8 @@ public static class EditProof
                         using var game = DataFolder.MastersFor(pluginDir, masterOnly);
                         if ((result.Names?.Problem(file, game) ?? result.Persistent?.Problem(file, result.Texts, game) ?? result.Import?.Problem(file, game, StyleOf)) is { } other) return new("diff", false, other);
                     }
+                    // with no other changed record the diff proof doesn't ask Bulk, so it is asked here
+                    if (diff.Passed && made != null && (made.Problem(file, result.Bulk?.ChangedKeys.ToHashSet() ?? []) ?? result.Bulk?.Problem(file)) is { } odd) return new("diff", false, odd);
                     return diff.Passed && result.Masters is { Moves: true } m && CopyProof.Renumbered(m, file, x => RawHeader.Read(find(x)!)!.Style, result.Texts) is { } wrong ? new("diff", false, wrong) : diff;
                 }
                 if (outName.Equals(name, PathCase)) return Diff(tmp);
@@ -310,17 +332,27 @@ public static class EditProof
             if (made.LeftOut.Count > 0 || !made.Kept)
                 throw new EditRefusedException(made.LeftOut.Count > 0 ? $"{made.LeftOut[0].Record.Shown} can't be copied into a plugin of overrides: {made.LeftOut[0].Why}."
                     : $"The records can't be copied into a plugin of overrides: the {made.Failed?.Name} proof of the copy failed ({made.Failed?.Reason}).", $"Leave out {BulkEdit.Overrides} to change the records in a new copy of the whole plugin.");
-            var its = Run(copy, outFull, new EditPlan { SetLight = plan.SetLight, SetMedium = plan.SetMedium, Bulk = new() { Type = plan.Bulk!.Type, Changes = found.Bulk.ByFormKey, Only = keys } }, dataDir, mastersDirs, dataIsOwnFolder);
+            var its = Run(copy, outFull, new EditPlan { SetLight = plan.SetLight, SetMedium = plan.SetMedium, Author = plan.Author, Description = plan.Description, Bulk = new() { Type = plan.Bulk!.Type, Changes = plan.Bulk.Table == null ? found.Bulk.ByFormKey : [], Cells = found.Bulk.Table, Only = keys } }, dataDir, mastersDirs, dataIsOwnFolder);
             // the first edit names the records and the values as the plugin has them
             var outcome = new EditOutcome
             {
                 Input = inFull, Out = outFull, Edit = its.Edit with { Changes = [.. its.Edit.Changes.Where(c => c.Bulk == null), .. found.Changes], Bulk = found.Bulk }, Kept = its.Kept, Warnings = its.Warnings,
-                Overrides = (made.Copied.Count, made.Masters.Select(m => m.Name).ToList(), made.Texts == null ? null : made.TextCount - found.Bulk.TextsReplaced),
+                Overrides = (made.Copied.Count, made.Masters.Select(m => m.Name).ToList(), made.Texts == null ? null : its.Kept ? TextsKept(outFull, found.Bulk.Typed, MasterFinder(MasterDirs(outFull, mastersDirs, dataIsOwnFolder ? dataDir : DataFolder.Plugins(dataDir)))) : 0),
             };
             outcome.Proof.AddRange(its.Proof);
             return outcome;
         }
         finally { Directory.Delete(work, recursive: true); }
+    }
+
+    /// <summary>How many of the input's texts a plugin of overrides holds: all but the empty ones and those that were typed.</summary>
+    static int TextsKept(string path, IEnumerable<(FormKey Key, string Text)> typed, Func<string, string?> find)
+    {
+        var h = RawHeader.Read(path)!;
+        var ids = new IdMap(Path.GetFileName(path), h.Style, h.Masters.Select(m => (m, find(m) is { } p ? RawHeader.Read(p)?.Style ?? Style.Full : Style.Full)));
+        // another field of the record can hold the text that was typed for one
+        var left = typed.Select(t => (t.Key, TextPlaces.Decode(TextImport.Stored(t.Text, out _)))).ToList();
+        return TextPlaces.Held(File.ReadAllBytes(path), ids).Count(t => t.Data.Length > 1 && !left.Remove((t.Key, TextPlaces.Decode(t.Data))));
     }
 
     internal static ProofResult Guard(string name, Func<ProofResult> run)
@@ -358,6 +390,7 @@ public static class EditProof
         foreach (var h in d.Header)
         {
             bool ok = allow.NewType == h.Text
+                || allow.MasterFlag != null && h.Text.StartsWith("flags: ", StringComparison.Ordinal)   // which flags, below
                 || allow.MastersRemoved.Any(m => h.Text.Equals("master removed: " + m, StringComparison.OrdinalIgnoreCase))
                 || allow.MastersAdded.Any(m => h.Text.Equals("master added: " + m, StringComparison.OrdinalIgnoreCase))
                 || allow.MasterOrder != null && h.Text.StartsWith("masters reordered: ", StringComparison.Ordinal)
@@ -365,6 +398,8 @@ public static class EditProof
             if (!ok) return new("diff", false, $"the header changed in a way the {word}s don't make: {h.Text}");
         }
         if (allow.NewType is { } type && !d.Header.Any(h => h.Text == type)) return new("diff", false, type == FormIdChange.TypeChange(Style.Light) ? "the light flag isn't set in the new file" : $"the new file's type isn't the one asked for ({type})");
+        if (allow.MasterFlag is { } esm && (newIx.Header.Flags & ~(Flags.Light | Flags.Medium)) != ((esm ? oldIx.Header.Flags | Flags.Master : oldIx.Header.Flags & ~Flags.Master) & ~(Flags.Light | Flags.Medium)))
+            return new("diff", false, $"the new file's header flags are {newIx.Header.Flags:X8}, and the input's {oldIx.Header.Flags:X8}: that isn't just the master flag {(esm ? "set" : "cleared")}");
         foreach (var m in allow.MastersRemoved)
             if (!d.Header.Any(h => h.Text.Equals("master removed: " + m, StringComparison.OrdinalIgnoreCase))) return new("diff", false, $"{m} is still a master of the new file");
         foreach (var m in allow.MastersAdded)
@@ -578,6 +613,13 @@ public static class EditProof
         var a = Fields(oldFile);
         var b = Fields(newFile);
         if (a == null || b == null) return "the header's fields can't be read";
+        foreach (var (type, due) in allow.HeaderTexts)
+        {
+            var has = b.Where(f => f.Type == type).ToList();
+            if (due == null ? has.Count > 0 : has is not [var one] || !one.Data.AsSpan().SequenceEqual(due)) return $"the header's {type} field isn't the one asked for";
+            a.RemoveAll(f => f.Type == type);
+            b.RemoveAll(f => f.Type == type);
+        }
         // the input's ONAM as it should read once the removed records are gone
         if (allow.Removed.Count > 0 || allow.OnamRemoved.Count > 0)
             for (int i = 0; i < a.Count; i++)
@@ -777,7 +819,7 @@ public static class EditProof
     /// (edit: also the error for material swaps) that is an intended loss, and alsoKnown (copy --into) the messages of a second input. compareWith (edit with a changed master list): the
     /// input's masters, so that both files are held against the same copies.</summary>
     /// <param name="before">the input's messages, asked for only when the new file has one (copy: the input can be Starfield.esm, which takes minutes)</param>
-    internal static ProofResult GapProof(Func<GapCheck.Result> before, string tmp, IReadOnlyList<string> dirs, string name, string outName, Func<uint, uint>? remap, Func<string, bool>? allowedWarning = null, Func<string, bool>? alsoKnown = null, Func<string, string>? newNames = null, IReadOnlyList<string>? compareWith = null)
+    internal static ProofResult GapProof(Func<GapCheck.Result> before, string tmp, IReadOnlyList<string> dirs, string name, string outName, Func<uint, uint>? remap, Func<string, bool>? allowedWarning = null, Func<string, bool>? alsoKnown = null, Func<string, string>? newNames = null, IReadOnlyList<string>? compareWith = null, string allowedAs = "the fixes make on purpose")
     {
         var after = GapCheck.Check(tmp, dirs, compareWith);
         var known = new Lazy<Func<string, bool>>(() =>
@@ -793,7 +835,7 @@ public static class EditProof
             return new("gap", false, $"a new gap {(sev == "E" ? "error" : "warning")}: {SafeText.OneLine(m)}");
         }
         return new("gap", true, $"no new loss ({after.Errors.Count} error(s) and {after.Warnings.Count} warning(s), " +
-                                (intended > 0 ? $"all in the input too but {intended} the fixes make on purpose)" : "all in the input too)"));
+                                (intended > 0 ? $"all in the input too but {intended} {allowedAs})" : "all in the input too)"));
     }
 
     /// <param name="outName">for an input: the new file's name. check passes over some faults in an official plugin, which it knows by its name, so
@@ -806,13 +848,18 @@ public static class EditProof
 
     static List<string> ErrorsOf(Result r) => r.Findings.Where(f => f.Severity == "ERROR").Select(f => f.Check + ": " + f.Text).ToList();
 
-    internal static ProofResult CheckProof(Func<List<string>> before, string tmp, string dataDir, bool own, List<string> mastersDirs, string name, string outName, Func<uint, uint>? remap, Func<string, bool>? alsoKnown = null, Func<string, string>? newNames = null)
+    /// <param name="warned">the new errors that a WARNING of the run names</param>
+    internal static ProofResult CheckProof(Func<List<string>> before, string tmp, string dataDir, bool own, List<string> mastersDirs, string name, string outName, Func<uint, uint>? remap, Func<string, bool>? alsoKnown = null, Func<string, string>? newNames = null, Func<string, bool>? warned = null)
     {
         var after = CheckErrors(tmp, dataDir, mastersDirs, own);
         var known = new Lazy<Func<string, bool>>(() => KnownIn(before(), name, outName, remap, newNames));
+        int named = 0;
         foreach (var e in after)
-            if (!known.Value(e) && alsoKnown?.Invoke(e) != true)
-                return new("check", false, $"a new check ERROR: {SafeText.OneLine(e)}");
-        return new("check", true, $"no new ERROR ({after.Count} in all, each in the input too)");
+        {
+            if (known.Value(e)) continue;
+            if (warned?.Invoke(e) == true) { named++; continue; }
+            if (alsoKnown?.Invoke(e) != true) return new("check", false, $"a new check ERROR: {SafeText.OneLine(e)}");
+        }
+        return new("check", true, $"no new ERROR ({after.Count} in all, each in the input too{(named > 0 ? $" but {named} that a WARNING names" : "")})");
     }
 }

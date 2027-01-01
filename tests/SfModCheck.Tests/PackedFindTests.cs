@@ -416,6 +416,21 @@ public class PackedFindTests(PackedGame game) : IClassFixture<PackedGame>
         Assert.StartsWith("REFL: changed: [66; 69; 84; 72; 1; 2; 3] -> [66; 69; 84; 72; ", Changes("P_Broken"));
     }
 
+    /// <summary>0.43.0: --every-field finds between the same two copies what --versions lists.</summary>
+    [Fact]
+    public void Every_field_shows_what_differs_inside_a_block()
+    {
+        string Lines(string record) => string.Join("|", game.Find(record, "--compare", "Base.esm", "--every-field").Out.Split('\n').Where(l => l.StartsWith("      ", StringComparison.Ordinal)).Select(l => l.Trim()));
+        Assert.StartsWith("REFL.Entries[0].OverrideMaterialPath: \"b.mat\" -> \"changed.mat\"|REFL.Entries[1].KeyMaterialPathForm: P_Keyword [000800:Base.esm] -> ", Lines("P_Swap"));
+        Assert.Equal("ReflectionDiff.Settings.Height: 95000 -> 5", Lines("P_Atmo"));
+        // Mutagen reads this one as empty: the files have it, and it isn't listed once more as their bytes
+        Assert.Equal("REFL.Entries[1999].OverrideMaterialPath: \"new1999.mat\" -> \"changed.mat\"", Lines("P_Large"));
+        // the same values in other bytes
+        Assert.StartsWith("REFL: [66; 69; 84; 72", Lines("P_Same"));
+        // one side that can't be read
+        Assert.Contains("REFL", Lines("P_Broken"));
+    }
+
     [Fact]
     public void Diff_and_summary_go_on_giving_packed_data_as_bytes()
     {

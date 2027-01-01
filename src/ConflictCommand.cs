@@ -133,13 +133,15 @@ public static class ConflictCommand
         return part;
     }
 
-    /// <summary>The RESULT line's errors part: the read problems (records not compared), and apart from them the
-    /// assets step's own notes (it stopped, or passed --max-memory during its lookups), which don't mean records went
-    /// uncompared (code review 0.6.0). Both are listed in the report's "Tool limits hit".</summary>
+    /// <summary>The RESULT line's errors part: the read problems (records not compared), and apart from them the plugins
+    /// whose texts weren't compared, though their records were (0.43.0), and the assets step's own notes (it stopped, or
+    /// passed --max-memory during its lookups), which don't mean records went uncompared (code review 0.6.0). All are
+    /// listed in the report's "Tool limits hit".</summary>
     internal static string ErrorsPart(Analysis a)
     {
-        var read = a.Errors.Count - a.AssetNotes;
+        var (read, texts) = (a.Errors.Count - a.AssetNotes - a.MissingTexts.Count, a.MissingTexts.Count);
         var part = read > 0 ? $", {read} read problems (records not compared; see the report's \"Tool limits hit\")" : "";
+        if (texts > 0) part += $", {texts} plugin{(texts == 1 ? "" : "s")} whose texts weren't compared (see the report's \"Tool limits hit\")";
         if (a.AssetNotes > 0) part += $", {a.AssetNotes} assets-check note{(a.AssetNotes == 1 ? "" : "s")} (see the report's \"Tool limits hit\")";
         return part;
     }
@@ -390,8 +392,10 @@ public static class ConflictCommand
 
             var official = analysis.Lost.Count(l => l.LoserOfficial);
             if (!quiet) Console.WriteLine($"sf-mod-check {version} conflict: {lo.Plugins.Count} plugins ({lo.Plugins.Count - mods} official, {mods} mods), {analysis.RecordsOverriddenByMods} records overridden by mods");
-            foreach (var err in analysis.Errors.Take(5)) Console.Error.WriteLine($"note: {err}");
-            if (analysis.Errors.Count > 5) Console.Error.WriteLine($"note: ... and {analysis.Errors.Count - 5} more (the report's \"Tool limits hit\" section)");
+            foreach (var w in analysis.MissingTexts) Console.Error.WriteLine($"WARNING: {w}");   // 0.43.0
+            var notes = analysis.Errors.Except(analysis.MissingTexts).ToList();
+            foreach (var err in notes.Take(5)) Console.Error.WriteLine($"note: {err}");
+            if (notes.Count > 5) Console.Error.WriteLine($"note: ... and {notes.Count - 5} more (the report's \"Tool limits hit\" section)");
             var onlyFor = candidate == null ? "" : $", counting only what involves {string.Join(", ", candidate.Plugins.Select(SafeText.OneLine))}" +
                 (candidate.NotLoaded(lo).ToList() is { Count: > 0 } skipped ? $" ({string.Join(", ", skipped.Select(SafeText.OneLine))} not loaded, so not compared)" : "") +
                 (candidate.NotCompared.Count is var nc and > 0 ? $", {nc} other active mod{(nc == 1 ? "" : "s")} not compared with it in full (named in the report)" : "");

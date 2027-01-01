@@ -126,6 +126,11 @@ public class EditKindsTests
         Assert.Equal(1, Read<IStaticGetter, int>(game, "M_Stat", s => (int)s.ObjectPaletteDefaults!.FootprintSize));
     }
 
+    /// <summary>Only the third of a scene actor's corrected flags was proven by ticking its box; the others were named by the order of the boxes.</summary>
+    [Fact]
+    public void A_scene_actors_unproven_flags_stay_open() =>
+        Assert.Equal(["NoPlayerActivation", "Optional", "RunOnlyScenePackages"], Misread.ProvenNames(typeof(Misread.SceneActorFlag)));
+
     /// <summary>The table names only what it leaves open, so a name there that its set doesn't have would leave nothing open.</summary>
     [Fact]
     public void Every_open_name_is_one_of_its_set()

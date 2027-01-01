@@ -1,5 +1,5 @@
 // `edit --compact light|medium` and `edit --renumber <from>` (0.37.0): new FormIDs for the plugin's own records. Also `edit --clear-medium` (0.41.0),
-// which writes a medium plugin's own numbers as a full plugin's. (--change-id is in ChangeId.cs.)
+// and `edit --clear-light` (0.43.0), which write a medium or light plugin's own numbers as a full plugin's. (--change-id is in ChangeId.cs.)
 //   --compact   only the records outside the range of a light (000800 to 000FFF) or medium (000800 to 00FFFF) plugin get a new
 //               ID, the lowest free ones in it. The flag itself is --set-light's job, in the same run or later.
 //   --renumber  every own record gets one, from the given ID on, in the order of the IDs they have.
@@ -27,8 +27,9 @@ static class FormIdChange
     internal static string Named(Style style) => style.ToString().ToLowerInvariant();
 
     /// <summary>A change of the plugin's type, as the diff words it.</summary>
-    /// <param name="to">the new type; full comes from medium</param>
-    internal static string TypeChange(Style to) => $"type: {(to == Style.Full ? "medium" : "full")} -> {Named(to)}";
+    /// <param name="to">the new type</param>
+    /// <param name="from">the type a full one comes from</param>
+    internal static string TypeChange(Style to, Style from = Style.Medium) => $"type: {(to == Style.Full ? Named(from) : "full")} -> {Named(to)}";
 
     /// <summary>The value of --renumber, or null and what is wrong with it.</summary>
     public static uint? ParseFrom(string value, out string error)
@@ -101,36 +102,42 @@ static class FormIdChange
         return plugin;
     }
 
-    /// <summary>--clear-medium: the plugin as a full one, with its own numbers in the full form.</summary>
-    public static RemasteredPlugin PlanFull(string inputPath, Style style, List<string> masters, Func<string, string?> find, IReadOnlyList<string> folders)
+    /// <summary>The option that makes a plugin of this type a full one.</summary>
+    internal static string ClearOption(Style from) => from == Style.Light ? HeaderEdit.ClearLight : ClearMedium;
+
+    /// <summary>--clear-medium and --clear-light: the plugin as a full one, with its own numbers in the full form.</summary>
+    /// <param name="style">the type it has</param>
+    /// <param name="from">the type that the option clears</param>
+    public static RemasteredPlugin PlanFull(string inputPath, Style style, List<string> masters, Func<string, string?> find, IReadOnlyList<string> folders, Style from = Style.Medium)
     {
         var self = SafeText.OneLine(Path.GetFileName(inputPath));
-        if (style != Style.Medium) throw new EditRefusedException($"{self} is a {Named(style)} plugin, not a medium one.", $"Leave out {ClearMedium}.");
+        var (option, type) = (ClearOption(from), Named(from));
+        if (style != from) throw new EditRefusedException($"{self} is a {Named(style)} plugin, not a {type} one.", $"Leave out {option}.");
         MasterList.RefuseUnreadable(self, masters, find);
         var plugin = new RemasteredPlugin(inputPath, folders, find);
         var own = OwnIds(plugin);
         if (own.Find(id => id > Last(style)) is > 0 and var past)
-            throw new EditRefusedException($"{self} has a record {past:X6} of its own, and a medium plugin holds {Range(style)}. In a full plugin that number means another record than it does now.",
+            throw new EditRefusedException($"{self} has a record {past:X6} of its own, and a {type} plugin holds {Range(style)}. In a full plugin that number means another record than it does now.",
                 "Look at the record in the Creation Kit; sf-mod-check can't tell which one is meant.");
-        RefuseLow(self, own, "sf-mod-check can't clear the medium flag of a plugin with records below 000800 yet.");
+        RefuseLow(self, own, $"sf-mod-check can't clear the {type} flag of a plugin with records below 000800 yet.");
         plugin.SetFull();
-        plugin.FindLinks(folders, "edit", $"{ClearMedium} changes how the FormIDs of {self} are written", "sf-mod-check can't renumber this plugin yet.");
-        // a voice file number in the medium form says only that the file is a medium plugin's
-        if (plugin.Source.Ids.List(Style.Medium) is { Count: > 0 } others && plugin.Records.Find(r => plugin.Links[plugin.KeyOf(r)].Links.Any(p => p.Voice && p.Number >> 24 == 0xFD)) is { Sig: not null } line)
-            throw new EditRefusedException($"{plugin.Shown(line)} has a voice file number that says only that the file is a medium plugin's, and {self} has the medium master{(others.Count == 1 ? "" : "s")} {string.Join(", ", others.Select(SafeText.OneLine))} too, so it can't be told whose file it is.",
-                "sf-mod-check can't clear the medium flag of this plugin yet.");
+        plugin.FindLinks(folders, "edit", $"{option} changes how the FormIDs of {self} are written", "sf-mod-check can't renumber this plugin yet.");
+        // a voice file number in the medium or light form says only that the file is such a plugin's
+        if (plugin.Source.Ids.List(from) is { Count: > 0 } others && plugin.Records.Find(r => plugin.Links[plugin.KeyOf(r)].Links.Any(p => p.Voice && p.Number >> 24 == RemasteredPlugin.First(from, 0) >> 24)) is { Sig: not null } line)
+            throw new EditRefusedException($"{plugin.Shown(line)} has a voice file number that says only that the file is a {type} plugin's, and {self} has the {type} master{(others.Count == 1 ? "" : "s")} {string.Join(", ", others.Select(SafeText.OneLine))} too, so it can't be told whose file it is.",
+                $"sf-mod-check can't clear the {type} flag of this plugin yet.");
         return plugin;
     }
 
-    /// <summary>What the report says of --clear-medium.</summary>
+    /// <summary>What the report says of --clear-medium and --clear-light.</summary>
     public static EditChange ChangeToFull(RemasteredPlugin plugin)
     {
         int records = plugin.Records.Count(r => plugin.Move(r.FormId) != r.FormId);
         var (links, voices) = plugin.Moved();
-        return new(ClearMedium[2..], null, $"{TypeChange(Style.Full)}; {(records + links == 0 ? "its FormIDs were written as a full plugin's already" : $"{Many(records)} record ID{(records == 1 ? "" : "s")} and {Many(links)} link{(links == 1 ? "" : "s")} are written as a full plugin's now")}{MasterList.Voices(voices)}");
+        return new(ClearOption(plugin.Style)[2..], null, $"{TypeChange(Style.Full, plugin.Style)}; {(records + links == 0 ? "its FormIDs were written as a full plugin's already" : $"{Many(records)} record ID{(records == 1 ? "" : "s")} and {Many(links)} link{(links == 1 ? "" : "s")} are written as a full plugin's now")}{MasterList.Voices(voices)}");
     }
 
-    /// <summary>What --set-medium and --clear-medium change for the plugins that use this one.</summary>
+    /// <summary>What --set-medium, --clear-medium and --clear-light change for the plugins that use this one.</summary>
     public static string TypeWarning(string self, Style was, Style now) =>
         $"the game counts full, medium and light masters apart, so in a plugin that has {self} as a master, FormIDs name other records once {self} is a {Named(now)} plugin and not a {Named(was)} one. Make the change before other plugins use it, or save each of them again in the Creation Kit with the new file.";
 

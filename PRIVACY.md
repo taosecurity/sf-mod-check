@@ -15,6 +15,12 @@ sfmodcheck runs on your own computer. It collects no data and sends nothing anyw
   folder (`--data`, or Steam's usual Data folder);
 - the official masters in the Data folder (Starfield.esm and the other Bethesda plugins), to learn the official scene
   list and the masters' EditorIDs;
+- since 0.43.0, when a plugin overrides a record of the game: the other official plugins in the Data folder and the
+  `--masters-dir` folders, and the string files that hold their texts, to find old values that put back an update's
+  change;
+- for `skips`, since 0.43.0: the mod you give, with its compiled scripts and archives, the plugins and archives of the
+  game and of the mod's masters, the loose scripts in the Data folder, the archive settings in `Starfield.ini` and
+  `StarfieldCustom.ini`, and the answers file you give with `--answers`;
 - for `conflict`: the load order file you give with `--plugins` (or the game's own
   `%LOCALAPPDATA%\Starfield\Plugins.txt`), and every plugin it lists, from `--extra-data` and the Data folder;
 - for `conflict` with `--accept-file`: the files you name, and for a `.modgroups` file with checksums, the whole of the
@@ -49,6 +55,9 @@ share one of these files, you share what it holds.
 
 `localize` writes a new plugin and its string files to the `--out` folder that you name, and `text --export` writes the
 table you name. To do so they read the plugin's string files, beside it or in an archive there, and its masters.
+`new` writes the one new plugin that you name, with the author and the description that you give it.
+`find --export <file>` writes that one new file, which holds record data from the plugins it reads. `edit
+--import-table <file>` reads the table you name.
 
 `check --fix-plan <file>` writes that one new file. It holds the paths of the plugin and of the folders you gave, which
 can include your Windows user name. A plan saved in the game's folder also holds the path of your Documents folder.
@@ -93,6 +102,11 @@ masters, the Data folder and the caches, so it can include your Windows user nam
 `release` unpacks the zips you give it into a temp folder (`%TEMP%\sf-mod-check-release-...`) and removes that folder
 when it ends, also after an error. With `--dmmdeps` it makes a second copy of the zip's files for DMMDeps in the same
 temp folder.
+
+Since 0.43.0 `skips` unpacks an archive you give it into a temp folder, and removes that folder when it ends.
+
+`edit --drop-master`, and since 0.43.0 `find --needs`, can write small temporary files to a `%TEMP%\sf-mod-check-edit-...`
+folder, and they remove it when they end.
 
 ## Other programs it starts
 

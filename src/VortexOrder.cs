@@ -212,7 +212,7 @@ public sealed class VortexOrder
 
     /// <summary>Two leading slashes of either kind (\\host\share, \\?\UNC\host\share) or \??\. A mod can put a deployment record in
     /// Data, and Windows would contact the server that it names.</summary>
-    static bool IsNetworkPath(string path) =>
+    internal static bool IsNetworkPath(string path) =>
         OperatingSystem.IsWindows() && path.Length > 1 && path[0] is '\\' or '/' && path[1] is '\\' or '/' or '?';
 
     /// <summary>A text value, or null for one that holds half a character (\ud800 alone), which .NET can't give as text.</summary>

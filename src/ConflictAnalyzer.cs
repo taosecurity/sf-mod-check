@@ -80,6 +80,8 @@ public class Analysis
     public Dictionary<(string Earlier, string Later), string> NoMoveAdvice { get; } = new();
     public Dictionary<string, int> UnreadableFields { get; } = new();
     public List<string> Errors { get; } = new();
+    // 0.43.0: the lines of Errors that name a plugin whose string files weren't found, so that its texts weren't compared (MissingTexts)
+    public List<string> MissingTexts { get; } = new();
     // 0.38.0: the lines of Errors that say the rule for partial quests could not be applied: patch and clean, which don't show
     // Errors, say these (PartialQuest.Say)
     public List<string> RuleNotApplied { get; } = new();
@@ -234,6 +236,11 @@ public static class Analyzer
         // A plugin's direct masters and itself: a record's FormID can only name one of these.
         static HashSet<ModKey> DirectAndSelf(PluginInfo p) => p.Masters.Select(m => ModKey.TryFromFileName(m, out var mk) ? mk : (ModKey?)null)
             .OfType<ModKey>().Append(p.Mod.ModKey).ToHashSet();
+
+        // 0.43.0: whether a plugin's string files are missing, asked only for the plugins of the records that are compared
+        var noTexts = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        bool LacksTexts(PluginInfo p) => noTexts.TryGetValue(p.FileName, out var lacks) ? lacks : noTexts[p.FileName] = MissingTexts.Of(p.Mod);
+        var textsNotCompared = new SortedDictionary<int, string>();   // load index -> plugin
 
         // Every record that at least one mod overrides.
         var targets = new Dictionary<FormKey, Type>();
@@ -644,6 +651,10 @@ public static class Analyzer
             var vals = new object?[n, nf];
             var prov = new bool[n, nf];
             var unsure = new bool[n];   // a field couldn't be read or compared: never call this version an ITM (0.5.0)
+            var untold = versions.Select(v => LacksTexts(v.Plugin) && MissingTexts.In(v.Rec)).ToArray();   // 0.43.0: has texts that aren't known
+            foreach (var v in versions.Where((_, i) => untold[i])) textsNotCompared[v.Plugin.Index] = v.Plugin.FileName;
+            // whether copies i and j have the same value of a field
+            bool Same(object? a, int i, object? b, int j) => (untold[i] || j >= 0 && untold[j] ? DeepCompare.ConflictWithoutTexts : DeepCompare.Conflict).Eq(a, b, 0);
             var unknownLost = new bool[n];   // `classes`: a component Mutagen doesn't know isn't as the last version has it
             void Unreadable(IMajorRecordGetter r, string field)
             {
@@ -729,9 +740,10 @@ public static class Analyzer
                     var baseVal = Scripts(f) ? meant![i]!.Before : b >= 0 ? vals[b, f] : null;
                     var value = Scripts(f) ? meant![i]!.After : vals[i, f];
                     bool same, failed = false;
-                    try { same = FieldCompare.DeepEq(value, baseVal, 0); }
+                    try { same = Same(value, i, baseVal, b); }
                     catch (Exception err) when (Fatal.Recoverable(err)) { same = true; failed = true; unsure[i] = true; Unreadable(versions[i].Rec, fields[f].Name); NotComparedField(f, i, b); }
                     if (!same) intended[i].Add(f);
+                    if (untold[i] || b >= 0 && untold[b]) unsure[i] = true;   // whether it changes a text isn't known
                     // a field the comparison couldn't read is counted once above and gets no detail (code review 0.17.0)
                     if (!failed && onlySet is not null && onlySet.Contains(versions[i].Plugin.FileName))
                     {
@@ -840,7 +852,7 @@ public static class Analyzer
                     if (loser.Official && winner.Official && !withOfficial) continue;   // Bethesda vs Bethesda is not our business (unless patch --include-official)
                     if (winnerMasters.Contains(loser.Mod.ModKey)) continue;   // winner saw this plugin and decided
                     bool same;
-                    try { same = FieldCompare.DeepEq(vals[i, f], vals[k, f], 0); }
+                    try { same = Same(vals[i, f], i, vals[k, f], k); }
                     catch (Exception err) when (Fatal.Recoverable(err)) { same = true; Unreadable(versions[i].Rec, fields[f].Name); NotComparedField(f, i, k); }   // counted in Tool limits (0.5.0)
                     if (same) continue;
                     Lose(f, i, k, intended[k].Contains(f), null);
@@ -926,6 +938,7 @@ public static class Analyzer
                     for (int f = 0; f < nf; f++)
                     {
                         if (!intended[lt].Contains(f) || !prov[e, f] || Scripts(f)) continue;
+                        if (untold[e] || untold[lt]) try { if (Same(vals[lt, f], lt, vals[e, f], e)) continue; } catch (Exception err) when (Fatal.Recoverable(err)) { }   // said below
                         List<Difference> d;
                         try
                         {
@@ -942,7 +955,7 @@ public static class Analyzer
                 var name = versions[0].Rec.Registration.ClassType.Name;
                 var injectedHere = recLost.Count > 0 && FieldPriorityTable.IsInjected(recLost[0]);   // it ranks lost changes only
                 var (cls, copies) = ConflictClasses.Rate(ConflictClasses.Compared(versions.Select(v => v.Plugin).ToList(), fields, vals, prov, origin, MastersOf,
-                        (i, f) => intended[i].Contains(f), Enumerable.Range(0, n).Select(i => unsure[i] || unknownLost[i]).ToArray(), quest, meant),
+                        (i, f) => intended[i].Contains(f), Enumerable.Range(0, n).Select(i => unsure[i] || unknownLost[i]).ToArray(), quest, meant) with { Same = (f, i, k) => Same(vals[i, f], i, vals[k, f], k) },
                     f => classes.Priorities?.Of(name, fields[f].Name, injectedHere) ?? FieldPriority.Normal);
                 result.Records.Add(new(formKey, name, EditorIdOf(versions), cls, versions.Select((v, i) => new ClassedCopy(v.Plugin.FileName, copies[i])).ToList()));
             }
@@ -1011,6 +1024,13 @@ public static class Analyzer
         }
         foreach (var ((plugin, field), records) in unreadFields)
             result.NotCompared.Add(new(plugin, $"{field} could not be read or compared in {records.Count} record{(records.Count == 1 ? "" : "s")} ({string.Join(", ", records.Take(5))}{(records.Count > 5 ? $" and {records.Count - 5} more" : "")})"));
+        foreach (var p in textsNotCompared.Values)
+        {
+            var text = MissingTexts.NotCompared(p);
+            result.NotCompared.Add(new(p, text));
+            result.MissingTexts.Add($"{p}: {text}");
+        }
+        result.Errors.AddRange(result.MissingTexts);
         foreach (var (p, text, shortText) in typeProblems)
         {
             var own = result.Errors.FindIndex(e => e.StartsWith($"{p.FileName}: could not read its ", StringComparison.Ordinal));

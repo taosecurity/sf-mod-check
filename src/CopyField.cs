@@ -147,7 +147,7 @@ static class CopyField
 
         public override Carried Apply(EditRun run, ChosenRecord rec, List<(string Type, byte[] Data)> fields)
         {
-            var its = run.Carry.Change(run.Sig, rec.Head, fields, Tops.ToHashSet(), copy => Copy(run, copy, now => DiffFields.Differ(run.Carry.Read(run.Sig, rec.Head, fields), now).Count == 0));
+            var its = run.Carry.Change(run.Sig, rec.Head, fields, Tops.ToHashSet(), copy => Copy(run, rec, copy, now => DiffFields.Differ(run.Carry.Read(run.Sig, rec.Head, fields), now).Count == 0));
             var brought = its.Fields?.Where(f => !fields.Any(old => old.Type == f.Type && old.Data.AsSpan().SequenceEqual(f.Data))).ToList();
             return brought != null && (RefusedAsStored(run, brought) ?? WithoutItsParent(run, brought, its.Fields!)) is { } why ? Carried.No(why) : its;
         }
@@ -240,7 +240,7 @@ static class CopyField
 
         /// <summary>Why the scripts of another record can't stand in this one, or null: those of a quest's aliases name their quest and the alias's number, a setting of any
         /// script can do that too, and a fragment can name a row that isn't there.</summary>
-        Said? OtherScripts(IMajorRecord copy, object value)
+        Said? OtherScripts(EditRun run, IMajorRecord copy, object value)
         {
             if (Top == Numbers.Scripts && path[^1].Name is Numbers.Scripts or "Aliases" && copy is IQuestGetter { VirtualMachineAdapter.Aliases: { } on } && on.Any(a => a.Property.Object.FormKey != copy.FormKey))
                 return Said.No($"{From} has scripts on its aliases too, and they name that quest and the numbers of its aliases", InTheKit);
@@ -248,16 +248,39 @@ static class CopyField
                 return Said.No($"in {From} {alias}, and the copy would still name that quest's alias", InTheKit);
             if (Top != Numbers.Scripts || path.Count > 1 && !path[^1].Name.Contains("Fragments") || Numbers.Named(copy).FirstOrDefault(f => !f.There) is not { Names: { } names }) return null;
             var rows = copy switch { IQuestGetter => nameof(Quest.Stages), IPerkGetter => nameof(Perk.Ranks), ITerminalMenuGetter => nameof(TerminalMenu.MenuItems), _ => null };
-            return Said.No($"a script fragment of {From} names {names}, and this record has none", rows == null || Numbers.Named((IMajorRecordGetter)ValueIn(source, path.Count)!).Any(f => !f.There)
+            var whole = (IMajorRecordGetter)ValueIn(source, path.Count)!;
+            // a copy of rows with texts is refused when they are in string files (Refused)
+            bool texts = (source.Localized || run.RefuseTexts != null && OwnTexts.Needed(run.Input)) && rows != null && Inside(rows, whole.GetType().GetProperty(rows)!.GetValue(whole)).Any(p => p.Value is ITranslatedStringGetter);
+            return Said.No($"a script fragment of {From} names {names}, and this record has none", rows == null || texts || Numbers.Named(whole).Any(f => !f.There)
                 || Numbers.AliasNamed(ValueIn(source, path.Count - 1)!, from.Key) != null ? InTheKit
                 : $"Copy both, without the scripts that it has now: {ListRows.Clear} \"{Top}\" {Again(rows)} {Again(Top)}.");
+        }
+
+        /// <summary>Why the script fragments and the script that holds their code can't come from two records, or null. In Starfield.esm every fragment of a quest, perk, terminal
+        /// menu and scene names that script (2,107 records). The last option for the record's scripts looks at what all of them made. Two names that the record had before are no reason.</summary>
+        Said? OtherFragments(EditRun run, ChosenRecord rec, IMajorRecord copy, bool unchanged)
+        {
+            if (Top != Numbers.Scripts || path.Count == 1) return null;
+            var all = run.Asked.Where(c => c.Option == Option && c.Path[0].Name.Equals(Top, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (all[^1] != Asked || unchanged && all.Count == 1) return null;
+            if (TwoScripts(copy) is not var (named1, script) || TwoScripts(run.Carry.Read(run.Sig, rec.Head, Subrecords.Parse(PluginEdit.Body(run.Input, rec.Rec), out _))) == (named1, script)) return null;
+            return Said.No($"its script fragments would name {SafeText.OneLine(named1)}, and the script that holds their code would be {(script == null ? "none" : SafeText.OneLine(script))}", copy is IQuestGetter
+                ? $"Copy both: {Again($"{Top}.{nameof(QuestAdapter.Script)}")} {Again($"{Top}.{nameof(QuestAdapter.Fragments)}")}." : $"Copy the two together: {Again($"{Top}.{nameof(PerkAdapter.ScriptFragments)}")}.");
+        }
+
+        /// <summary>The script that a fragment names and the one that holds the fragments' code, when they are two; else null.</summary>
+        (string Named, string? Script)? TwoScripts(IMajorRecord copy)
+        {
+            var parts = Inside(Top, copy.GetType().GetProperty(Top)!.GetValue(copy)).ToList();
+            var script = parts.Select(p => p is { Name: nameof(QuestAdapter.Script), Value: ScriptEntry s } ? s.Name : null).FirstOrDefault(n => n != null);
+            return parts.Where(p => p.Name == nameof(QuestScriptFragment.ScriptName)).Select(p => p.Value as string).FirstOrDefault(n => n is { Length: > 0 } && !n.Equals(script, StringComparison.OrdinalIgnoreCase)) is { } named ? (named, script) : null;
         }
 
         string Again(string field) => $"{Option} \"{field}={SafeText.OneLine(Asked.Value)}\"";
         string CopyWhole => $"Copy the whole field: {Again(path[0].Shown)}.";
 
         /// <param name="same">whether the record is as it was</param>
-        Said Copy(EditRun run, IMajorRecord copy, Func<IMajorRecord, bool> same)
+        Said Copy(EditRun run, ChosenRecord rec, IMajorRecord copy, Func<IMajorRecord, bool> same)
         {
             source ??= copies.Find(c => HasUnknown(c) || ValueIn(c) != null)!;
             if (source == null) return Said.No($"{From} has none", "Name a record that has the field.");
@@ -275,12 +298,14 @@ static class CopyField
             var (old, before) = (single && spot.Value is { } was ? BulkEdit.Plain(was) : null, single ? BulkEdit.Text(spot.Value) : "");
             var no = path[^1].List ? OtherRows(run, copy, spot) : null;
             spot.Stored = value;
-            if (same(copy)) return Said.Already;
-            if ((no ?? OtherScripts(copy, value)) is { } wrong) return wrong;
+            bool unchanged = same(copy);
+            if ((unchanged ? null : no ?? OtherScripts(run, copy, value)) is { } wrong) return wrong;
+            if (OtherFragments(run, rec, copy, unchanged) is { } other) return other;
+            if (unchanged) return Said.Already;
             foreach (var link in copy.EnumerateFormLinks().Where(l => !l.IsNull))
             {
                 if (!Lists(run, link.FormKey))
-                    return Said.No(NoMaster(run, link.FormKey), $"Add it first: `sf-mod-check edit <plugin> {MasterList.Add} {SafeText.OneLine(link.FormKey.ModKey.FileName.String)} --out <new folder>`, then run this on the new file.");
+                    return Said.No(NoMaster(run, link.FormKey), $"Add it first: `sf-mod-check edit <plugin> {MasterList.Add} {SafeText.OneLine(link.FormKey.ModKey.FileName.String)} --out <new plugin>`, then run this on the new file.");
                 named.Add(link.FormKey);
             }
             return new(old, single ? BulkEdit.Plain(spot.Value!) : from.Key.ToString(), single ? $"{before} -> {BulkEdit.Text(spot.Value)}, as {From} has it" : $"now as {From} has it")

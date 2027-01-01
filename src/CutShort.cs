@@ -14,10 +14,12 @@ internal sealed class CutShort(bool all = false, string shows = CutShort.MaxShow
     public bool All => all;
     /// <summary>How to see what was left out: "--max 0 shows", before "them all" or "them in full".</summary>
     public string Shows => shows;
+    /// <summary>For a compare (0.43.0): the tree shows a share in full, and its nodes keep their values.</summary>
+    public bool Exact { get; init; }
     /// <summary>The values cut short so far.</summary>
     public int Values { get; private set; }
 
-    public CutShort Fresh() => new(all, shows);
+    public CutShort Fresh() => new(all, shows) { Exact = Exact };
 
     /// <summary>A text of at most max characters, then how many more it has.</summary>
     public string Text(string s, int max) => Cut(s, max, "");

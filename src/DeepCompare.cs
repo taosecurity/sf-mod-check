@@ -60,9 +60,11 @@ public sealed class DeepCompare
     public static bool IsPadding(string name) =>
         name.StartsWith("Unused", StringComparison.Ordinal) && name.AsSpan(6).IndexOfAnyExceptInRange('0', '9') < 0;
 
-    /// <summary>Whether a member of holder is padding (rule 7): a padding name, or a condition's CTDA padding.</summary>
+    /// <summary>Whether a member of holder is padding (rule 7): a padding name, a condition's CTDA padding, or a climate's phase length. Starfield stores
+    /// no such length (each TNAM field of Starfield.esm's 47 climates ends one byte before it), so Mutagen reads a byte of what comes after the field.</summary>
     public static bool IsPadding(Type holder, string name) =>
-        IsPadding(name) || (name is "Unknown1" or "Unknown2" && typeof(IConditionGetter).IsAssignableFrom(holder));
+        IsPadding(name) || (name is "Unknown1" or "Unknown2" && typeof(IConditionGetter).IsAssignableFrom(holder))
+        || (name == "PhaseLength" && typeof(IClimateGetter).IsAssignableFrom(holder));
 
     bool Skipped(Type holder, string name) =>
         (IgnoreUnknown && name.StartsWith("Unknown")) || (IgnorePadding && IsPadding(holder, name));
@@ -124,6 +126,10 @@ public sealed class DeepCompare
 
     /// <summary>Rule 14 (copy, from a localized plugin). A text that is missing equals an empty one: a localized plugin has the number 0 for it.</summary>
     public bool NoTextIsEmpty { get; init; }
+
+    /// <summary>Rule 15 (0.43.0: conflict, patch, triage and check's undoes-official, for a plugin whose string files weren't found). Two texts always count as
+    /// equal, one that isn't there too, because nothing is known of the one that wasn't found (MissingTexts).</summary>
+    public bool TextsAlwaysEqual { get; init; }
 
     /// <summary>Whether a member's list is matched by name (rule 8); holder: the type that holds the member.</summary>
     internal static bool NamedList(Type holder, string member) => member is "Scripts" or "Properties"
@@ -197,6 +203,7 @@ public sealed class DeepCompare
             if (a?.GetType() is { IsGenericType: true } pair && pair.GetGenericTypeDefinition() == typeof(KeyValuePair<,>) && b?.GetType() == pair)
                 return Properties(pair).All(p => Eq(p.GetValue(a), p.GetValue(b), depth + 1));
         }
+        if (TextsAlwaysEqual && (a ?? b) is ITranslatedStringGetter) return true;
         if (HiddenLinks) (a, b) = HiddenCompare.Whole(a, b);
         if (EqualsFirst && Equals(a, b)) return !HiddenLinks || HiddenCompare.SameLinks(a, b);
         if (a is null || b is null) return a is null && b is null;
@@ -290,6 +297,7 @@ public sealed class DeepCompare
         if (v is null) return 0;
         if (depth > MaxDepth) return 1;
         if (v is string s) return s.GetHashCode();
+        if (v is ITranslatedStringGetter && TextsAlwaysEqual) return 0;   // as no text
         if (v is ITranslatedStringGetter ts) return (ts.String ?? "").GetHashCode();   // as Eq
         var t = v.GetType();
         if (Links != null && ConditionWalker.Param(v) is { Kind: ConditionWalker.Kind.Link } link) return link.Key.GetHashCode();   // it gives its number too
@@ -341,6 +349,13 @@ public sealed class DeepCompare
     public static readonly DeepCompare Conflict = new()
     {
         EqualsFirst = true, WalkValueTypeLists = true, TypesByEquals = false, EmptyByEquals = false, HiddenLinks = true, OwnersByMeaning = true,
+        SelectProperties = SfModCheck.Conflict.FieldCompare.NestedProperties,
+    };
+
+    /// <summary>conflict's rules, with rule 15.</summary>
+    public static readonly DeepCompare ConflictWithoutTexts = new()
+    {
+        EqualsFirst = true, WalkValueTypeLists = true, TypesByEquals = false, EmptyByEquals = false, HiddenLinks = true, OwnersByMeaning = true, TextsAlwaysEqual = true,
         SelectProperties = SfModCheck.Conflict.FieldCompare.NestedProperties,
     };
 

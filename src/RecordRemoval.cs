@@ -65,21 +65,22 @@ sealed class RecordRemoval
 
     /// <summary>What the names mean. Throws EditRefusedException when a record can't go.</summary>
     /// <param name="names">EditorIDs, FormKeys or console FormIDs</param>
+    /// <param name="chosen">the records of --remove-chosen</param>
     /// <param name="withChildren">also everything under a named cell, worldspace, quest or topic</param>
     /// <param name="folders">where the plugin's masters are, the Data folder last</param>
-    public static RecordRemoval Plan(byte[] input, List<RawRecord> records, IdMap ids, IReadOnlyList<string> names, bool withChildren,
+    public static RecordRemoval Plan(byte[] input, List<RawRecord> records, IdMap ids, IReadOnlyList<string> names, IReadOnlyList<RawRecord> chosen, bool withChildren,
         string inputPath, Func<string, string?> masterPath, Func<string, Style?> masterStyle, IReadOnlyList<string> folders)
     {
         var plan = new RecordRemoval(input, ids);
-        plan.Choose(records, names, withChildren, masterPath, masterStyle);
+        plan.Choose(records, names, chosen, withChildren, masterPath, masterStyle);
         plan.LookForUses(inputPath, masterStyle, folders);
         return plan;
     }
 
-    void Choose(List<RawRecord> records, IReadOnlyList<string> names, bool withChildren, Func<string, string?> masterPath, Func<string, Style?> masterStyle)
+    void Choose(List<RawRecord> records, IReadOnlyList<string> names, IReadOnlyList<RawRecord> chosen, bool withChildren, Func<string, string?> masterPath, Func<string, Style?> masterStyle)
     {
         var self = SafeText.OneLine(ids.Self);
-        var named = new HashSet<long>();
+        var named = chosen.Select(r => r.Offset).ToHashSet();
         foreach (var name in names) named.Add(PluginEdit.TheOne(input, records, ids, name, Option).Offset);
 
         var going = new List<RawRecord>();

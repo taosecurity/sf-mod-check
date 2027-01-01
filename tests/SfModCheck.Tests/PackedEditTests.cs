@@ -25,7 +25,7 @@ public class PackedEditTests(PackedGame game) : IClassFixture<PackedGame>
         var (code, o, e) = Edit(input, Out(folder), type, id, options);
         Assert.True(code == 0, o + e);
         Assert.Equal(said, o.Split('\n').Where(l => l.StartsWith("changed ")).Select(l => l[(l.IndexOf("]: ") + 3)..]));
-        Assert.Contains($"\nNOTE: {ReflectionEdit.NotTried}\n", o);
+        Assert.DoesNotContain("\nNOTE: ", o);   // until 0.42.0 each report said that nobody had tried packed data in the game
         return Out(folder);
     }
 
@@ -140,29 +140,14 @@ public class PackedEditTests(PackedGame game) : IClassFixture<PackedGame>
     }
 
     [Fact]
-    public void Json_and_help_say_that_it_was_not_tried_in_the_game()
+    public void Json_has_the_old_and_the_new_value_and_no_note()
     {
         var (code, o, e) = Edit(Mod, Out("json"), "LMSW", "P_Swap", "--set", "REFL.Entries[0].Key=new.mat", "--set", "REFL.Keywords[0]=P_ModKeyword", "--json");
         Assert.True(code == 0, o + e);
         using var j = JsonDocument.Parse(o);
-        Assert.Equal([ReflectionEdit.NotTried], j.RootElement.GetProperty("notes").EnumerateArray().Select(n => n.GetString()));
+        Assert.Empty(j.RootElement.GetProperty("notes").EnumerateArray());
         Assert.False(j.RootElement.TryGetProperty("note", out _));   // one name for notes
         Assert.Equal(["a.mat>new.mat", "000800:Base.esm>000800:Mod.esm"], j.RootElement.GetProperty("edits").EnumerateArray().Select(x => $"{x.GetProperty("oldValue")}>{x.GetProperty("newValue")}"));
-        Assert.Contains(ReflectionEdit.NotTried, string.Join(" ", ExeTests.RunSplit("edit", "--help").Stdout.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
-        // not when the block is so already and another field changes
-        (code, o, e) = Edit(Mod, Out("both"), "MISC", "P_Inside", "--set", "Components[0].PCCC.Entries[0].OverrideMaterialPath=outside.mat", "--set", "Value=5");
-        Assert.True(code == 0, o + e);
-        Assert.DoesNotContain("tried in the game", o);
-        // not in a preview, which writes nothing, and not for another field
-        foreach (var json in new string[][] { [], ["--json"] })
-        {
-            (code, o, e) = Edit(Mod, Out("preview"), "LMSW", "P_Swap", ["--set", "REFL.Entries[0].Key=new.mat", "--preview", .. json]);
-            Assert.True(code == 0, o + e);
-            Assert.DoesNotContain("tried in the game", o);
-            (code, o, e) = Edit(Mod, Out($"other{json.Length}"), "KYWD", "P_ModKeyword", ["--set", "Notes=words", .. json]);
-            Assert.True(code == 0, o + e);
-            Assert.DoesNotContain("tried in the game", o);
-        }
     }
 
     [Fact]
@@ -171,7 +156,6 @@ public class PackedEditTests(PackedGame game) : IClassFixture<PackedGame>
         var output = Path.Combine(Path.GetDirectoryName(Out("over"))!, "New.esm");
         var (code, o, e) = Edit(Mod, output, "LMSW", "P_Swap", "--set", "REFL.Keywords[0]=P_ModKeyword", "--as-overrides");
         Assert.True(code == 0, o + e);
-        Assert.Contains($"\nNOTE: {ReflectionEdit.NotTried}\n", o);
         Assert.Contains("masters Base.esm, Mod.esm", o);
         // a new record of the plugin needs no other master until the link comes
         output = output.Replace("New.esm", "Newer.esm");
@@ -225,7 +209,6 @@ public class PackedEditTests(PackedGame game) : IClassFixture<PackedGame>
         Assert.Equal(0, EditCommand.Run([Mod, "--out", Out("more"), "--data", game.Data, "--quiet", "--type", "LMSW", "--where", "REFL.Entries.Key exists", "--set", "REFL.Entries[0].OverrideMaterialPath=new0.mat"], "9.9.9", "byline", o, e));
         Assert.Contains("changed LMSW P_Swap", o.ToString());
         Assert.Contains("already so: 2 of the records chosen", o.ToString());
-        Assert.Contains(ReflectionEdit.NotTried, o.ToString());
     }
 
     [Fact]

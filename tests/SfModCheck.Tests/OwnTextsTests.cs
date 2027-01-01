@@ -219,6 +219,29 @@ public class OwnTextsTests
         Assert.Contains("texts: 1 English text of Mod.esm is in the new plugin itself", stdout);   // its description
     }
 
+    /// <summary>The count is of the texts that the new plugin really holds: one that was cleared, or went with its row, isn't there, one that was typed isn't the input's, and one in a copied row is.</summary>
+    [Theory]
+    [InlineData(1, "--clear", "Name")]
+    [InlineData(1, "--remove-row", "MenuButtons[0]")]
+    [InlineData(0, "--set", "MenuButtons[0].Text=New", "--set", "Name=Newer")]
+    [InlineData(3, "--add-row", "MenuButtons=[0]")]
+    [InlineData(2, "--add-row", "MenuButtons=[0]", "--set", "MenuButtons[1].Text=New")]
+    [InlineData(2, "--set", "Flags=MessageBox")]
+    public void The_texts_are_counted_in_the_new_plugin(int count, params string[] edit)
+    {
+        using var game = Mod(Tables("en"), also: b =>
+        {
+            var msg = b.Mod.Messages.AddNew("M_Msg");
+            msg.Name = "x";
+            msg.MenuButtons.Add(new MessageButton { Text = "x" });
+        }, more: [("M_Msg", "ITXT", _ => Id(Shared)), ("M_Msg", "FULL", _ => Id(Shared)), ("M_Msg", "DESC", _ => Id(0))]);
+        string[] args = ["--type", "MESG", "--where", "EditorID = M_Msg", "--as-overrides", .. edit];
+        var stdout = EditListFixTests.Ok(game, args);
+        Assert.Contains($"texts: {count} English text{(count == 1 ? " of Mod.esm is" : "s of Mod.esm are")} in the new plugin itself", stdout);
+        File.Delete(New(game));
+        Assert.Equal(count, JsonDocument.Parse(EditListFixTests.Edit(game, [.. args, "--json"]).Stdout).RootElement.GetProperty("overrides").GetProperty("texts").GetProperty("count").GetInt32());
+    }
+
     /// <summary>A text game setting of a localized plugin holds the text's number: only --as-overrides can set it. A number setting beside it is no text.</summary>
     [Fact]
     public void A_text_game_setting_of_a_localized_plugin_needs_overrides()
@@ -250,6 +273,32 @@ public class OwnTextsTests
         Assert.NotEqual(0u, RawHeader.Read(New(game))!.Flags & Flags.Localized);
         File.Delete(New(game));
         Assert.Contains("texts: 0 English texts of Mod.esm", EditListFixTests.Ok(game, [.. args, "--as-overrides"]));
+    }
+
+    /// <summary>A text that was typed for one field and that another one has already: that one is still a text of the plugin.</summary>
+    [Fact]
+    public void A_typed_text_that_another_field_has_is_counted_once()
+    {
+        using var game = Mod(Tables("en"));
+        Assert.Contains("texts: 1 English text of Mod.esm is in the new plugin itself", EditListFixTests.Ok(game, "--type", "SPEL", "--set", "Name=en words\r\nand more", "--as-overrides"));
+        File.Delete(New(game));
+        Assert.Contains("texts: 1 English text of Mod.esm is in the new plugin itself", EditListFixTests.Ok(game, "--type", "SPEL", "--set", "Name=Caf\u00c3\u00a9", "--as-overrides"));   // its bytes read as UTF-8
+    }
+
+    /// <summary>A table can't change a text that is in a string file.</summary>
+    [Fact]
+    public void A_table_leaves_the_texts_of_a_localized_plugin_alone()
+    {
+        using var game = Mod(Tables("en"));
+        string Write(string text)
+        {
+            var path = Path.Combine(game.Dir, "mine.tsv");
+            File.WriteAllText(path, text);
+            return path;
+        }
+        var (_, _, stderr) = EditListFixTests.Edit(game, "--type", "SPEL", "--import-table", Write("FormKey\tDescription\n000807:Mod.esm\tother words"));
+        Assert.Contains("Mod.esm is localized", stderr);
+        Assert.False(File.Exists(New(game)));
     }
 
     /// <summary>copy does the same, also for new records.</summary>

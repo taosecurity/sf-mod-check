@@ -22,9 +22,6 @@ sealed class SetPacked : FieldChange
     SetPacked(BulkChange asked, List<PathPart> field, IEnumerable<PathPart> inside, ReflectionWish wish) : base(asked, field[0].Name, string.Join(".", field.Concat(inside).Select(p => p.Text))) =>
         (this.wish, this.inside) = (wish, [.. inside.Select(p => (p.Name, p.Last ? -1 : p.Index, p.MemberShown, p.Value))]);
 
-    /// <summary>Whether a block was changed, so that the report says ReflectionEdit.NotTried.</summary>
-    public bool Changed { get; private set; }
-
     /// <summary>The option as a change inside packed data; null when its path leads to something else, or to the whole field.</summary>
     public static SetPacked? Read(BulkChange c, string sig)
     {
@@ -102,7 +99,6 @@ sealed class SetPacked : FieldChange
             FieldSet.Put(FieldSet.Find(copy, Path(run), Key, out _)!, block);
             return said;
         });
-        Changed = true;   // a change that can't be carried stops the whole run
         return its;
 
         FormKey? Key(string name) => run.Target(name, Asked.Option).Key;

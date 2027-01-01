@@ -28,21 +28,28 @@ sealed class FormListFix
     readonly Dictionary<long, (RawRecord Rec, HashSet<int> Gone)> lists = [];
     readonly HashSet<(FormKey List, FormKey Target)> broken;
 
+    /// <summary>What --fix-lists repairs beside the form lists.</summary>
+    ListFix others = null!;
+
     public List<EditChange> Changes { get; } = [];
     /// <summary>How many entries go, and from how many lists.</summary>
-    public (int Entries, int Lists) Count => (lists.Values.Sum(l => l.Gone.Count), lists.Count);
+    public (int Entries, int Lists) Count => (lists.Values.Sum(l => l.Gone.Count) + others.Count.Entries, lists.Count + others.Count.Lists);
+    /// <summary>How many places in scripts became none, in how many records.</summary>
+    public (int Places, int Records) Emptied => others.Emptied;
 
     FormListFix(byte[] input, IdMap ids, IEnumerable<BrokenLink> links) =>
         (this.input, this.ids, broken) = (input, ids, links.Select(l => (l.From, l.To)).ToHashSet());
 
     /// <summary>Finds the entries that go. Throws EditRefusedException when there are none.</summary>
     /// <param name="links">what `check` reports for this plugin</param>
-    public static FormListFix Plan(byte[] input, List<RawRecord> records, IdMap ids, IReadOnlyList<BrokenLink> links)
+    public static FormListFix Plan(EditRun run, IReadOnlyList<BrokenLink> links)
     {
-        var plan = new FormListFix(input, ids, links);
-        foreach (var r in records.Where(r => r.Sig == List)) plan.Look(r);
-        if (plan.lists.Count == 0)
-            throw new EditRefusedException($"none of {SafeText.OneLine(ids.Self)}'s form lists has an entry whose record doesn't exist.", $"Leave out {Option}. `sf-mod-check check` lists every broken link of the plugin.");
+        var plan = new FormListFix(run.Input, run.Ids, links);
+        foreach (var r in run.Records.Where(r => r.Sig == List)) plan.Look(r);
+        plan.others = ListFix.Plan(run, links);
+        plan.Changes.AddRange(plan.others.Changes);
+        if (plan.Changes.Count == 0)
+            throw new EditRefusedException($"{Option} finds no entry in {SafeText.OneLine(run.Ids.Self)} whose record doesn't exist. It looks at {ListFix.What}.", $"Leave out {Option}. `sf-mod-check check` lists every broken link of the plugin.");
         return plan;
     }
 
@@ -61,7 +68,7 @@ sealed class FormListFix
         lists[rec.Offset] = (rec, gone);
         foreach (var i in gone.Order())
             Changes.Add(new(Option[2..], key.ToString(), $"{shown}: entry {i + 1} of {entries.Count} dropped, {entries[i]}, which doesn't exist" + (withConditions.Contains(i) ? "; its conditions went with it" : "")
-                + (gone.Count == entries.Count && i == entries.Count - 1 ? "; the list is empty now" : "")) { Dropped = (edid, i + 1, entries[i].ToString()) });
+                + (gone.Count == entries.Count && i == entries.Count - 1 ? "; the list is empty now" : "")) { Dropped = (List, edid, i + 1, entries[i].ToString(), null) });
         Log.Write($"edit: fix-lists: {shown}: {gone.Count} of {entries.Count} entries go");
     }
 
@@ -89,14 +96,14 @@ sealed class FormListFix
 
     /// <summary>The list without its broken entries; null for a record that keeps all it has.</summary>
     public PluginEdit.RecordChange? Change(RawRecord rec) =>
-        lists.TryGetValue(rec.Offset, out var l) ? new(rec.FormId, body => PluginEdit.PackFields(Without(Subrecords.Parse(body, out _), l.Gone))) : null;
+        lists.TryGetValue(rec.Offset, out var l) ? new(rec.FormId, body => PluginEdit.PackFields(Without(Subrecords.Parse(body, out _), l.Gone))) : others.Change(rec);
 
     /// <summary>Tells the diff proof which records change. Problem then reads them again, new names and EditorIDs included.</summary>
     public DiffAllowance Allow(DiffAllowance allow)
     {
-        foreach (var l in lists.Values)
+        foreach (var rec in lists.Values.Select(l => l.Rec).Concat(others.Changed))
         {
-            var key = PluginEdit.DiffKey(ids, l.Rec.FormId);
+            var key = PluginEdit.DiffKey(ids, rec.FormId);
             allow.Changed[key] = "without their broken entries";
             allow.TextsReproved.Add(key);
         }
@@ -106,7 +113,7 @@ sealed class FormListFix
     /// <summary>Whether a gap warning only says that a list this edit changes has fewer entries than its master's.</summary>
     /// <param name="before">the input's warnings: what a list lacked already is named in the new warning again</param>
     public bool Intended(string warning, IEnumerable<string> before) =>
-        OnlyLacks(warning, before, where => lists.Values.Any(l => where.StartsWith($"{List} {l.Rec.FormId:X8} (", StringComparison.Ordinal)) ? OfEntry : []);
+        OnlyLacks(warning, before, where => lists.Values.Any(l => where.StartsWith($"{List} {l.Rec.FormId:X8} (", StringComparison.Ordinal)) ? OfEntry : others.Fewer(where) ?? new HashSet<string>());
 
     /// <summary>The fields of a list's entries.</summary>
     internal static readonly HashSet<string> OfEntry = [Entry, Place, .. OfPlace];
@@ -144,6 +151,8 @@ sealed class FormListFix
             if (!PluginEdit.Holds(now, r, Without(Subrecords.Parse(PluginEdit.Body(input, rec), out _), gone), edited)) return $"the list {shown} differs in more than its broken entries";
         }
 
+        if (others.Problem(now, made, edited) is { } why) return why;
+        if (lists.Count == 0) return null;
         var read = new BinaryReadParameters { MasterFlagsLookup = PluginEdit.MutagenStyles(PluginEdit.Layout(input).Masters, masterStyle) };
         Dictionary<FormKey, IFormListGetter> Lists(IStarfieldModGetter mod) => mod.FormLists.Where(l => lists.Values.Any(x => PluginEdit.KeyFor(ids, x.Rec.FormId) == l.FormKey)).ToDictionary(l => l.FormKey);
         IStarfieldModDisposableGetter Open(byte[] bytes) => StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(ReadRepair.PluginWithoutUnknown(bytes), writable: false), StarfieldRelease.Starfield, ModKey.FromFileName(ids.Self), read);

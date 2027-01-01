@@ -17,10 +17,17 @@ static class EditPairs
         (ChangeId.Option, p => p.ChangeIds.Count > 0),
         (SetLight, p => p.SetLight),
         (FormIdChange.SetMedium, p => p.SetMedium),
+        (HeaderEdit.ClearLight, p => p.ClearLight),
         (FormIdChange.ClearMedium, p => p.ClearMedium),
+        (HeaderEdit.SetEsm, p => p.SetEsm),
+        (HeaderEdit.ClearEsm, p => p.ClearEsm),
+        (HeaderEdit.SetAuthor, p => p.Author != null),
+        (HeaderEdit.SetDescription, p => p.Description != null),
         (OnamList.Option, p => p.RebuildOnam),
         (SetText, p => p.Texts.Count > 0),
+        (NewRecord.Option, p => p.NewRecords.Count > 0),
         (RecordRemoval.Option, p => p.Remove.Count > 0),
+        (RemoveChosen.Option, p => p.Bulk is { Type: not null, RemoveChosen: true }),
         (LinkRedirect.Option, p => p.Redirects.Count > 0),
         (InjectedLinks.Option, p => p.UnlinkInjected != null),
         (FormListFix.Option, p => p.FixLists),
@@ -29,6 +36,9 @@ static class EditPairs
         (TextImport.Option, p => p.ImportText != null),
         (EditorIdRename.Option, p => p.Rename != null),
         .. BulkEdit.Options.Select(o => (o, (Func<EditPlan, bool>)(p => p.Bulk is { Type: not null } bulk && bulk.Changes.Any(c => c.Option == o)))),
+        (TableImport.Option, p => p.Bulk is { Type: not null, Table: not null }),
+        (BulkEdit.Overrides, p => p.Bulk is { Type: not null, Overrides: true, Asks: true }),
+        (BulkEdit.Preview, p => p.Bulk is { Type: not null, Preview: true, Asks: true }),
     ];
 
     /// <summary>None of Options goes in one run with one of NotWith. A message names the first of each that a run has, in the order they stand in here.</summary>
@@ -37,28 +47,43 @@ static class EditPairs
     sealed record Rule(string[] Options, string[] NotWith, string[] First, string? Advice = null);
 
     static readonly string[] MasterChanges = [MasterList.Add, MasterList.Sort];
-    static readonly string[] MastersAndRemoval = [DropMaster, RecordRemoval.Option, .. MasterChanges];
-    static readonly string[] Numbers = [.. MastersAndRemoval, FormIdChange.Compact, FormIdChange.Renumber, ChangeId.Option, FormIdChange.ClearMedium];
+    static readonly string[] Removals = [RecordRemoval.Option, RemoveChosen.Option];
+    static readonly string[] MastersAndRemoval = [DropMaster, .. Removals, .. MasterChanges];
+    static readonly string[] ToFull = [HeaderEdit.ClearLight, FormIdChange.ClearMedium];
+    static readonly string[] Esm = [HeaderEdit.SetEsm, HeaderEdit.ClearEsm];
+    static readonly string[] Numbers = [.. MastersAndRemoval, FormIdChange.Compact, FormIdChange.Renumber, ChangeId.Option, .. ToFull];
     static readonly string[] Placed = [.. Numbers, LinkRedirect.Option, PersistentFlag.Option];
-    static readonly string[] Texts = [.. Placed, FormListFix.Option, NameRestore.Option, OnamList.Option, SetText];
+    static readonly string[] Texts = [.. Placed, FormListFix.Option, NameRestore.Option, OnamList.Option, .. Esm, SetText];
+    /// <summary>What goes in no run with the options that change fields of chosen records.</summary>
+    static readonly string[] WholePlugin = [.. Texts, TextImport.Option, EditorIdRename.Option];
 
     /// <summary>The first rule that a run breaks gives the message.</summary>
     static readonly Rule[] Rules =
     [
-        new([DropMaster], [RecordRemoval.Option], [], $"remove the records first, then run edit again on the new file with {DropMaster}."),
-        new(MasterChanges, [DropMaster, RecordRemoval.Option], [DropMaster, RecordRemoval.Option]),
+        new([DropMaster], Removals, [], $"remove the records first, then run edit again on the new file with {DropMaster}."),
+        new(MasterChanges, [DropMaster, .. Removals], [DropMaster, .. Removals]),
         new([FormIdChange.Renumber], [FormIdChange.Compact], [], "both give new IDs, so use the one you want."),
-        new([FormIdChange.Compact, FormIdChange.Renumber, ChangeId.Option, FormIdChange.ClearMedium], MastersAndRemoval, MastersAndRemoval),
+        new([FormIdChange.Compact, FormIdChange.Renumber, ChangeId.Option, .. ToFull], MastersAndRemoval, MastersAndRemoval),
         new([ChangeId.Option], [FormIdChange.Compact, FormIdChange.Renumber], [FormIdChange.Compact, FormIdChange.Renumber]),   // those two can give the record another ID again
-        new([FormIdChange.ClearMedium], [FormIdChange.Compact, FormIdChange.Renumber, ChangeId.Option], []),
+        new(ToFull, [FormIdChange.Compact, FormIdChange.Renumber, ChangeId.Option], []),
+        new([HeaderEdit.ClearLight], [SetLight, FormIdChange.ClearMedium], [], "a plugin has one type, so use the one you want."),
+        new([FormIdChange.SetMedium], [HeaderEdit.ClearLight], [HeaderEdit.ClearLight]),
         new([FormIdChange.SetMedium], [SetLight, FormIdChange.ClearMedium], [], "a plugin has one type, so use the one you want."),
         new([SetLight], [FormIdChange.ClearMedium], [FormIdChange.ClearMedium]),
         new([LinkRedirect.Option], Numbers, MasterChanges),   // a new record can need its master first, and an old one can go only when nothing links to it
         new([NameRestore.Option, FormListFix.Option, PersistentFlag.Option], Placed, []),
-        new([OnamList.Option], [.. Placed, FormListFix.Option, NameRestore.Option], [.. Placed, FormListFix.Option, NameRestore.Option]),   // the list is written from the records as they are then
+        new([HeaderEdit.SetEsm], [HeaderEdit.ClearEsm], [], "a plugin has the flag or doesn't, so use the one you want."),
+        new(Esm, [OnamList.Option], [], $"{HeaderEdit.SetEsm} and {HeaderEdit.ClearEsm} bring the ONAM list up to date themselves."),
+        new([OnamList.Option, .. Esm], [.. Placed, FormListFix.Option, NameRestore.Option], [.. Placed, FormListFix.Option, NameRestore.Option]),   // the list is written from the records as they are then
         new([TextImport.Option], Texts, []),
-        new(BulkEdit.Options, [.. Texts, TextImport.Option, EditorIdRename.Option], MasterChanges),   // a new record can need its master first
-        new([InjectedLinks.Option], [.. Texts, TextImport.Option, EditorIdRename.Option, .. BulkEdit.Options], []),
+        new([RemoveChosen.Option], [.. BulkEdit.Options, TableImport.Option, BulkEdit.Overrides, NewRecord.Option], [], $"{RemoveChosen.Option} takes the chosen records out, so it goes in a run without options that make or change them."),
+        new([TableImport.Option], BulkEdit.Options, [], "a table gives each record its own values: use two runs, the second one on the new file of the first."),
+        new(BulkEdit.Options, WholePlugin, MasterChanges),   // a new record can need its master first
+        new([TableImport.Option], WholePlugin, MasterChanges),
+        new([NewRecord.Option], [.. WholePlugin, BulkEdit.Overrides], MasterChanges),
+        new([InjectedLinks.Option], [.. WholePlugin, .. BulkEdit.Options, TableImport.Option, NewRecord.Option], []),
+        new([BulkEdit.Overrides], [.. WholePlugin, InjectedLinks.Option], []),
+        new([BulkEdit.Preview], [.. WholePlugin.Except(Removals), InjectedLinks.Option], [], $"{BulkEdit.Preview} shows what changes in the records that {BulkEdit.Type} and {BulkEdit.Where} choose, and nothing else. Leave one of the two out."),
     ];
 
     /// <summary>Whether a run has any of these options.</summary>

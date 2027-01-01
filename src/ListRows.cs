@@ -385,6 +385,29 @@ static class Numbers
         _ => [],
     };
 
+    /// <summary>What a new number of a row leaves wrong elsewhere in the record, with the next step, or null: a script fragment that names no row any more.
+    /// It is asked once all options of a run are done, so the row and what names it can change together.</summary>
+    public static (string Why, string Fix)? Lost(IMajorRecordGetter before, IMajorRecordGetter now)
+    {
+        var had = Named(before).Where(f => !f.There).Select(f => f.Names).ToHashSet();
+        if (Named(now).FirstOrDefault(f => !f.There && !had.Contains(f.Names)) is { Path: { } path, Names: var names })
+        {
+            var number = now switch { IQuestGetter => nameof(QuestScriptFragment.Stage), ITerminalMenuGetter => "FragmentIndex", _ => "Index" };
+            return ($"a script fragment names {names}, and the record has none then", $"Give the fragment the new number in the same run: {BulkEdit.Set} \"{path}.{number}=<number>\".");
+        }
+        return null;
+    }
+
+    /// <summary>Why one option can't give an alias a new ID, with the next step, or null: an alias that the quest had keeps its own, also when another one would get that ID.
+    /// A new row can have one. It begins as a copy, at the end of the list, so of two rows with one ID the first is the old one.</summary>
+    public static (string Why, string Fix)? OldAlias(IMajorRecordGetter first, IMajorRecordGetter before, IMajorRecordGetter now)
+    {
+        static List<string?> Ids(IMajorRecordGetter r) => r is IQuestGetter q ? q.Aliases.Select(QuestMerge.KeyOf).ToList() : [];
+        var (had, old, made) = (Ids(first), Ids(before), Ids(now));
+        return old.Where((id, i) => id != made.ElementAtOrDefault(i) && old.IndexOf(id) == i && had.Contains(id)).FirstOrDefault() is { } its
+            ? ($"scripts and conditions name {its} by its ID, and it would have another one", "Leave its ID as it is, or change it in the Creation Kit.") : null;
+    }
+
     /// <summary>The other fields of a record that change with the rows of a list.</summary>
     public static string[] With(string sig, List<PathPart> path) => (sig, path[^1].Name) switch
     {

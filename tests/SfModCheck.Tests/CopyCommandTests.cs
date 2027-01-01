@@ -175,6 +175,10 @@ public class CopyCommandTests
         Assert.Equal("000800:Mod.esm", File.ReadAllText(list));
     }
 
+    /// <summary>The command list says which options don't go together, as the refusal below does.</summary>
+    [Fact]
+    public void The_command_list_says_that_overwrite_excludes_as_new() => Assert.Equal(["--as-new"], CopyCommand.Spec.Options.Single(o => o.Name == "--overwrite").Excludes);
+
     [Theory]
     [InlineData("name at least one record with --record or --records-from")]
     [InlineData("copy takes one plugin per run", "Other.esm", "--record", "x")]
@@ -184,6 +188,8 @@ public class CopyCommandTests
     [InlineData("--prefix takes a prefix with no spaces or control characters", "--as-new", "--prefix", "N _", "--record", "x")]
     [InlineData("--prefix needs the start of the new EditorIDs", "--as-new", "--prefix", "", "--record", "x")]
     [InlineData("is neither a FormKey (000801:MyMod.esm) nor a console FormID", "--records-from", "<list>")]
+    [InlineData("--overwrite needs --into, the plugin whose records are replaced", "--overwrite", "--record", "x")]
+    [InlineData("give --overwrite or --as-new, not both", "--overwrite", "--into", "Mine.esm", "--as-new", "--prefix", "N_", "--record", "x")]
     public void Wrong_arguments_are_refused(string message, params string[] rest)
     {
         using var game = Made();
@@ -462,6 +468,7 @@ public class CopyCommandTests
         using var game = Talk();
         var (code, stdout, stderr) = Copy(game, "--record", "M_Line", "--as-new", "--prefix", "N_");
         Assert.Contains("add it to the topic's list of lines (TIFL) with `sf-mod-check edit <new file> --out <another file> --type DIAL --where \"FormKey = <topic>\" --add-row TopicInfoList --set \"TopicInfoList[last]=<line>\"`.", stdout + stderr);
+        Assert.Contains("doesn't list a line copied under it (INFO N_M_Line [000800:New.esm])", stdout + stderr);
         var next = Path.Combine(game.Dir, "next", "New.esm");
         Directory.CreateDirectory(Path.GetDirectoryName(next)!);
         var made = ExeTests.RunSplit(["edit", New(game), "--data", game.Data, "--out", next, "--quiet", "--type", "DIAL", "--where", "EditorID = M_Topic", "--add-row", "TopicInfoList", "--set", "TopicInfoList[last]=N_M_Line"]);

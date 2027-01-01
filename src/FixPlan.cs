@@ -13,6 +13,7 @@ using System.Text.RegularExpressions;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Assets;
 using Mutagen.Bethesda.Plugins.Records;
+using Mutagen.Bethesda.Starfield;
 using SfModCheck.Conflict;
 
 namespace SfModCheck;
@@ -49,7 +50,7 @@ sealed class FixPlan
         CleanUp = new("clean", "Takes out records that change nothing (ITMs), undeletes and disables deleted placed objects, and sets the header's numbers right. It also drops masters that nothing uses.") { Folder = "cleaned" },
         Restore = new("clean", "Brings back the master's version of records that this plugin deletes. Some mods delete records on purpose, and this undoes that.") { Folder = "restored", Always = ["--restore-deleted"], Decide = true },
         RestoreNavmesh = new("clean", "Brings back the master's version of navmeshes that this plugin deletes. Don't, if the plugin has its own navmesh in that place.") { Folder = "restored-navmesh", Always = ["--restore-navmesh"], Decide = true },
-        FixLists = new("edit", "Takes the entries whose record doesn't exist out of the form lists.") { Always = ["--fix-lists"] },
+        FixLists = new("edit", "Takes each entry whose record doesn't exist out of form lists, leveled lists, containers and the items of NPCs. In the properties of scripts such an entry becomes none. To point an entry of a leveled list, a container or an NPC's items at another record instead, delete this line and use edit --redirect. That doesn't work for an entry of a form list or a script's property: a form list takes another entry with edit --add-to after this step, and a script's property is set in the Creation Kit.") { Always = ["--fix-lists"] },
         TakeOut = new("edit", "Takes an entry whose record doesn't exist out of a list.") { Each = true },
         RemoveNodes = new("edit", "Takes the plugin's changes to official nodes out, so the game uses its own again. Do it once your own node does the job. To keep one, delete its --remove and the record after it.") { Decide = true },
         RemoveClash = new("edit", "Takes out a record that has the number of a master's record of another type.") { Each = true, Decide = true },
@@ -77,7 +78,7 @@ sealed class FixPlan
         new("records", "^[0-9]+ deleted (?<sig>[A-Z0-9_]{4}) ", CleanUp, (p, m) => Clean.RefSigs.Contains(Sig(m)) && p.HasGame ? p.Cleanable(Sig(m)) : null),
         new("records", "^[0-9]+ deleted NAVM ", RestoreNavmesh, (p, _) => p.Cleanable("NAVM")),
         new("records", "^[0-9]+ deleted (?<sig>[A-Z0-9_]{4}) ", Restore, (p, m) => Clean.RefSigs.Contains(Sig(m)) || Sig(m) == "NAVM" ? null : p.Cleanable(Sig(m))),
-        new("links", $"{Record} links to {To}, which doesn't exist \\(expects ", FixLists, (p, m) => Sig(m) == FormListFix.List && p.In(m, Target(m), list: true).Any() ? [[]] : null),
+        new("links", $"{Record} links to {To}, which doesn't exist \\(expects (?<kind>[A-Za-z]+)", FixLists, (p, m) => p.lists.Value.Contains((Key(m), Target(m), m.Groups["kind"].Value == AnyRecord)) ? [[]] : null),
         new("links", $"{Record} links to {To}, which doesn't exist \\(expects ", TakeOut, (p, m) => p.TakeFrom(m)),
         new("links", $"{Record} links to {To}, which doesn't exist \\(expects (?<kind>[A-Za-z]+)", SetLink, (p, m) => p.SetTo(m)),
         new("links", $"{Record} links to {To}, which doesn't exist \\(expects (?<kind>[A-Za-z]+)", Repair, (p, m) => p.RedirectFrom(m)),   // a link that SetTo doesn't find, such as one in a row of a list
@@ -97,6 +98,9 @@ sealed class FixPlan
     static string Key(Match m) => m.Groups["key"].Value;
     static string Target(Match m) => m.Groups["to"].Value;
 
+    /// <summary>What a finding says that a link expects in a form list and in a script.</summary>
+    static readonly string AnyRecord = Checker.TypeName(typeof(IStarfieldMajorRecordGetter));
+
     static string Ask(string what) => $"<fill in: {what}>";
     static readonly string Decision = Ask("delete this blank to do this step, or delete the line to leave it out");
 
@@ -112,6 +116,8 @@ sealed class FixPlan
     readonly Dictionary<(string Sig, string Option, string Field), bool> taken = [];
     /// <summary>The line for each missing record that edit can redirect: one, however many records link to it.</summary>
     readonly Dictionary<string, List<string[]>> repairs = [];
+    /// <summary>What --fix-lists would put right: the record, the missing one, and whether the link can name any record. Another field of the same record can name the missing one too.</summary>
+    readonly Lazy<HashSet<(string Record, string Gone, bool Any)>> lists;
     /// <summary>For each finding with a step that doesn't cover all its records: the file, and the records left.</summary>
     readonly List<string> partly = [];
 
@@ -119,6 +125,7 @@ sealed class FixPlan
     {
         (this.o, this.r, args) = (o, r, o.FixPlan!);
         records = new(() => new Records(o));
+        lists = new(() => [.. (Ask(new() { FixLists = true }, FormListFix.Option)?.Edit.Changes ?? []).Select(c => (c.Record!, c.Dropped!.Value.Target, c.Dropped.Value.Property != null || c.Dropped.Value.Type == FormListFix.List))]);
         itms = r.ItmRecords.Select(k => k.ToString()).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
@@ -319,14 +326,17 @@ sealed class FixPlan
         : taken[(Sig(rec), option, field)] = Asks(new() { Bulk = new() { Type = Sig(rec), Changes = [new(option, field, value)], Only = [FormKey.Factory(Key(rec))], Preview = true } }, $"{option} {Sig(rec)} {field}");
 
     /// <summary>Asks edit itself, without writing anything.</summary>
-    bool Asks(EditPlan plan, string what)
+    bool Asks(EditPlan plan, string what) => Ask(plan, what) != null;
+
+    /// <summary>What edit would do; null when it refuses.</summary>
+    EditOutcome? Ask(EditPlan plan, string what)
     {
         plan.OnlyAsk = true;
-        try { return EditProof.Run(args.Plugin, null, plan, o.DataDir, o.MastersDirs, o.DataIsOwnFolder).Preview; }
+        try { return EditProof.Run(args.Plugin, null, plan, o.DataDir, o.MastersDirs, o.DataIsOwnFolder, r.BrokenLinks); }
         catch (Exception e) when (e is EditRefusedException || Fatal.Recoverable(e))
         {
             Log.Write($"fix plan: edit doesn't take {what}: {e.Message}");
-            return false;
+            return null;
         }
     }
 

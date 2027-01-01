@@ -173,10 +173,12 @@ public class PartialWinnerGuardTests(PartialGame game) : IClassFixture<PartialGa
         // options that read record fields: each has a case in Every_field_reading_option_shows_the_base_copys_values
         ["--full"] = "full", ["--versions"] = "versions", ["--refs"] = "refs", ["--layout"] = "layout",
         ["--raw-diff"] = "raw-diff", ["--navmesh"] = "navmesh", ["--stages"] = "stages", ["--where"] = "where",
-        ["--editorid-match"] = "editorid-match", ["--fields"] = "fields", ["--tsv"] = "tsv", ["--json"] = "json",
+        ["--editorid-match"] = "editorid-match", ["--fields"] = "fields", ["--tsv"] = "tsv", ["--export"] = "tsv", ["--json"] = "json",
         ["--plugin"] = "plugin", ["--from"] = "from", ["--stage-effects"] = "stage-effects", ["--stage-checks"] = "stage-checks",
         ["--odds"] = "odds", ["--template-chain"] = "template-chain", ["--npc-names"] = "npc-names",
-        ["--compare"] = "compare", ["--field"] = "field",
+        ["--compare"] = "compare", ["--field"] = "field", ["--every-field"] = "every-field",
+        // reads the bytes of one plugin; the usage text names edit --drop-master beside it
+        ["--needs"] = "-", ["--drop-master"] = "-",
         // options that read no record fields (they pick the load order, the records or the output's form)
         ["--type"] = "-", ["--plugins"] = "-", ["--mo2"] = "-", ["--profile"] = "-", ["--data"] = "-", ["--extra-data"] = "-",
         ["--vortex-loadorder"] = "-", ["--vortex-modlist"] = "-", ["--vortex-staging"] = "-",
@@ -234,7 +236,7 @@ public class PartialWinnerGuardTests(PartialGame game) : IClassFixture<PartialGa
 
     public static IEnumerable<object[]> Cases() =>
         new[] { "fields-block", "full", "versions", "refs", "layout", "raw-diff", "navmesh", "stages", "where", "editorid-match", "fields", "tsv", "json", "plugin",
-                "from", "stage-effects", "stage-checks", "odds", "template-chain", "npc-names", "compare", "field" }
+                "from", "stage-effects", "stage-checks", "odds", "template-chain", "npc-names", "compare", "field", "every-field" }
             .Select(c => new object[] { c });
 
     [Theory]
@@ -348,6 +350,14 @@ public class PartialWinnerGuardTests(PartialGame game) : IClassFixture<PartialGa
                 Assert.True(code == 0, o + e);
                 Assert.Contains("PG_Guard", o);
                 Assert.Contains("Made-up base boss", o);
+                break;
+            }
+            case "every-field":
+            {
+                var (code, o, e) = game.Find("PG_Gem", "--compare", "PG_Misc", "--every-field");
+                Assert.True(code == 0, o + e);
+                Assert.Contains("      Name: \"Made-up base gem\" -> \"Made-up base misc\"\n", Norm(o));
+                Assert.Contains("      Value: 7 -> 25\n", Norm(o));
                 break;
             }
             case "compare":

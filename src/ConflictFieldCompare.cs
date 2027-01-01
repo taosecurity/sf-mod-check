@@ -10,6 +10,9 @@ namespace SfModCheck.Conflict;
 
 public static class FieldCompare
 {
+    /// <summary>Worldspace data the Creation Kit regenerates; plugins rarely carry it and the engine copes.</summary>
+    internal static readonly string[] MadeAnew = ["LargeReferences", "OffsetData", "CellSizeData"];
+
     // Bookkeeping that differs between plugins without changing the record.
     static readonly HashSet<string> Ignored =
     [
@@ -19,8 +22,7 @@ public static class FieldCompare
         "TopCellTimestamp", "TopCellUnknown",
         // Typed views of MajorRecordFlagsRaw, which is compared instead.
         "StarfieldMajorRecordFlags", "MajorFlags",
-        // Worldspace data the Creation Kit regenerates; plugins rarely carry it and the engine copes.
-        "OffsetData", "CellSizeData", "LargeReferences",
+        .. MadeAnew,
     ];
     public static IReadOnlyCollection<string> IgnoredFields => Ignored;
     const int CompressedFlag = 0x40000;

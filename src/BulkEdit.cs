@@ -24,6 +24,11 @@ public sealed record BulkChange(string Option, string Field, string Value)
 {
     /// <summary>The field as a path (FieldPath.Read).</summary>
     internal List<PathPart> Path => FieldPath.Read(Field, out _) ?? [];
+    /// <summary>--set with a sign before the = (ValueMath): the sign, and what --round, --min and --max say after it.</summary>
+    public char? Sign { get; init; }
+    public string? Round { get; init; }
+    public string? Min { get; init; }
+    public string? Max { get; init; }
 
     /// <summary>Splits "field=value" at the first = outside brackets, or takes the whole text as the path for an option without a value. Null, with why, when it isn't one.</summary>
     public static BulkChange? Parse(string option, string text, out string why)
@@ -33,6 +38,8 @@ public sealed record BulkChange(string Option, string Field, string Value)
         var at = FieldPath.EndOf(text);
         var example = $"{option} {BulkEdit.ExampleOf(option)}";
         var field = (at < 0 ? text : text[..at]).Trim();
+        char? sign = option == BulkEdit.Set && at > 0 && field.Length > 1 && ValueMath.Signs.Contains(field[^1]) ? field[^1] : null;
+        if (sign != null) field = field[..^1].TrimEnd();
         var said = SafeText.OneLine(text);
         var path = FieldPath.Read(field, out _);
         if (path == null || at < 0 && needs == true || at >= 0 && needs == false || row is { } picks && path[^1].Picks != picks || option == BulkEdit.SetRaw && path is not [{ Name.Length: 4, Member: null, Last: false }])
@@ -41,7 +48,7 @@ public sealed record BulkChange(string Option, string Field, string Value)
             why = $"{option} \"{said}\" has nothing after the =. {(option == BulkEdit.Set ? "A value can't be emptied" : option is BulkEdit.AddTo or BulkEdit.RemoveFrom ? "Name the record or the flag" : $"It needs {form}")}, for example: {example}.";
         if (why != "") return null;
         var value = at < 0 ? "" : text[(at + 1)..];
-        return new(option, field, at > 0 && text[at - 1] == ' ' && value[0] == ' ' ? value[1..] : value);   // "Name = Big cup", as in --where
+        return new(option, field, at > 0 && text[at - 1] == ' ' && value[0] == ' ' ? value[1..] : value) { Sign = sign };   // "Name = Big cup", as in --where
     }
 }
 
@@ -51,6 +58,14 @@ public sealed class BulkPlan
     public string? Type;
     public List<string> Where = [];
     public List<BulkChange> Changes = [];
+    /// <summary>`--import-table`: the file, or null.</summary>
+    public string? Table;
+    /// <summary>The same table once it was compared with the plugin (the second half of --as-overrides).</summary>
+    internal TableImport? Cells;
+    /// <summary>`--remove-chosen`: the chosen records go.</summary>
+    public bool RemoveChosen;
+    /// <summary>Whether it says what to do with the chosen records.</summary>
+    internal bool Asks => Changes.Count > 0 || Table != null || RemoveChosen;
     /// <summary>`--preview`: say what would change and write nothing.</summary>
     public bool Preview;
     /// <summary>`--as-overrides`: the new file holds only the changed records, as overrides.</summary>
@@ -184,18 +199,20 @@ sealed class BulkEdit
     readonly EditRun run;
 
     public List<EditChange> Changes { get; } = [];
+    /// <summary>--import-table, or null.</summary>
+    public TableImport? Table { get; private set; }
     /// <summary>How many records change, and how many were chosen and have it so already.</summary>
-    public (int Changed, int Same) Count => (changed.Count, work.Count - changed.Count);
+    public (int Changed, int Same) Count => (changed.Count, work.Count(w => !w.Changed && !Lacks(w)) + (Table?.Unchanged ?? 0));
+    /// <summary>Whether a value was to be worked out from a field that the record hasn't got.</summary>
+    bool Lacks(Work w) => items.Any(i => i.By is ValueMath m && m.Without.Contains(w.Key));
     public IEnumerable<FormKey> ChangedKeys => changed.Values.Select(w => w.Key);
     /// <summary>The files that hold the records new links name.</summary>
     public IEnumerable<(string File, string Option)> Needs => items.Where(i => i.Target?.Sig != null).Select(i => (i.Target!.Value.Key.ModKey.FileName.String, i.Change.Option))
         .Concat(items.Where(i => i.By != null).SelectMany(i => i.By!.Named.Select(k => (k.ModKey.FileName.String, i.Change.Option))));
     /// <summary>The same options with each record named by its FormKey, which means the same in every plugin.</summary>
     public List<BulkChange> ByFormKey => items.Select(i => i.By?.ByFormKey ?? (i.Target is { } t ? i.Change with { Value = t.Key.ToString() } : i.Change)).ToList();
-    /// <summary>Whether a block of packed data changed.</summary>
-    public bool Packed => items.Any(i => i.By is SetPacked { Changed: true });
-    /// <summary>How many texts that the game translates --set puts in place of another one.</summary>
-    public int TextsReplaced { get; private set; }
+    /// <summary>The texts that the game translates and that were typed, each with its record: in a plugin of overrides they aren't the input's own.</summary>
+    public List<(FormKey Key, string Text)> Typed { get; } = [];
     /// <summary>How many of the new texts Windows-1252 can't hold.</summary>
     public int AsUtf8 { get; private set; }
     /// <summary>The same for the paths of files.</summary>
@@ -230,12 +247,29 @@ sealed class BulkEdit
         var bulk = new BulkEdit(input, headerSize, masters, ids, plan, records, refuseLocalized, masterPath, masterStyle);
         bulk.run.InputPath = inputPath;
         var filters = bulk.ReadOptions();
+        bulk.Table = plan.Cells ?? (plan.Table == null ? null : TableImport.Read(plan.Table, bulk.sig));
         ListRows.RefuseBetween(bulk.run);
         MasterList.RefuseUnreadable(bulk.Self, masters, masterPath, "its records can't be read in full");
         foreach (var i in bulk.items) bulk.FindTarget(i);
-        bulk.Choose(plan.Only ?? bulk.Search(filters, inputPath, folders[^1]), inputPath);
+        var chosen = plan.Only ?? bulk.Search(filters, inputPath, folders[^1]);
+        if (bulk.Table is { } table)
+        {
+            bulk.items.AddRange(table.Changes(c => bulk.ReadOption(c).By ?? SetField.Read(c, bulk.sig)).Select(Item.Of));
+            bulk.Notes.AddRange(table.Notes);
+        }
+        bulk.Choose(chosen, inputPath);
         bulk.Make();
         return bulk;
+    }
+
+    /// <summary>The records that --remove-chosen takes out.</summary>
+    public static RemoveChosen Chosen(byte[] input, int headerSize, List<string> masters, List<RawRecord> records, IdMap ids, BulkPlan plan, string inputPath,
+        Func<string, string?> masterPath, Func<string, Style?> masterStyle, IReadOnlyList<string> folders)
+    {
+        var bulk = new BulkEdit(input, headerSize, masters, ids, plan, records, () => { }, masterPath, masterStyle);
+        var filters = bulk.ReadOptions();
+        if (filters.Count > 0) MasterList.RefuseUnreadable(bulk.Self, masters, masterPath, "its records can't be read in full");
+        return new(bulk.sig, bulk.Raw(bulk.Search(filters, inputPath, folders[^1])).ConvertAll(r => r.Rec), records.Count(r => r.Sig == bulk.sig && (r.Flags & Flags.Deleted) != 0));
     }
 
     // ---- the options
@@ -245,7 +279,9 @@ sealed class BulkEdit
     {
         if (!FindWhere.Types.Value.ContainsKey(sig))
             throw new EditRefusedException($"{Type} {SafeText.OneLine(sig)} isn't a record type whose fields can be read.", "Give a four-letter record type, for example MISC.");
-        if (sig is "NAVM" or "NAVI")
+        if (sig == "NAVI" && plan.RemoveChosen)
+            throw new EditRefusedException($"{RemoveChosen.Option} doesn't take out the navmesh map ({sig}): the game finds the plugin's navmeshes through it.", $"Leave it in. To take out all of the plugin's navmeshes with it, use {Type} NAVM {RemoveChosen.Option} {RecordRemoval.Option} <the map's FormKey>.");
+        if (sig is "NAVM" or "NAVI" && !plan.RemoveChosen)
             throw new EditRefusedException($"{Type} {sig} isn't one that edit changes: a navmesh and the game's map of them fit together, and a change to one field can break that.", "Change navmeshes in the Creation Kit, which makes both.");
         var filters = new List<FindWhere.Filter>();
         foreach (var w in plan.Where)
@@ -269,6 +305,7 @@ sealed class BulkEdit
 
     Item ReadOption(BulkChange c)
     {
+        if (c.Sign != null) return Item.Of(ValueMath.Read(c, sig));
         if (SetPacked.Read(c, sig) is { } packed) return Item.Of(packed);
         if (c.Option is Set or ListRows.Clear && SetCondition.Read(c, sig) is { } part) return Item.Of(part);
         if (ListRows.Options.Contains(c.Option)) return Item.Of(ListRows.Read(c, sig));
@@ -332,7 +369,8 @@ sealed class BulkEdit
     /// <summary>The records that `find --plugin` lists for the type and the filters.</summary>
     IReadOnlyCollection<FormKey> Search(List<FindWhere.Filter> filters, string inputPath, string dataDir)
     {
-        if (filters.Count == 0) return records.Where(r => r.Sig == sig && (r.Flags & Flags.Deleted) == 0).Select(r => PluginEdit.KeyFor(ids, r.FormId)).ToHashSet();
+        HashSet<FormKey> Held() => records.Where(r => r.Sig == sig && (r.Flags & Flags.Deleted) == 0).Select(r => PluginEdit.KeyFor(ids, r.FormId)).ToHashSet();
+        if (filters.Count == 0 && Table == null) return Held();
         // each master after its own masters, the plugin last
         var (order, paths) = (new List<string>(), new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
         void Add(string name, string path)
@@ -355,13 +393,15 @@ sealed class BulkEdit
             var found = FindWhere.Search(lo, new(sig, filters, null, null, 0, false, true, true) { PluginNames = [ids.Self] }, TextWriter.Null, out var cantWhy)
                 ?? throw new EditRefusedException($"The search for the records stopped: {cantWhy}.", "Give simpler filters.");
             if (found.Unread.Count > 0) throw new EditRefusedException($"Not every record could be compared with the filters: {found.Unread[0]}.", Look);
-            return found.Hits.Select(h => h.Key).ToHashSet();
+            if (Table == null) return found.Hits.Select(h => h.Key).ToHashSet();
+            Table.Compare(found, Held(), ids.Self, sig);
+            return Table.Chosen;
         }
         finally { foreach (var p in lo.Plugins) p.Mod.Dispose(); }
     }
 
-    /// <summary>Reads the chosen records.</summary>
-    void Choose(IReadOnlyCollection<FormKey> chosen, string inputPath)
+    /// <summary>Where the chosen records are in the plugin. Throws EditRefusedException when there are none, or one is there twice.</summary>
+    List<(RawRecord Rec, FormKey Key)> Raw(IReadOnlyCollection<FormKey> chosen)
     {
         if (chosen.Count == 0)
             throw new EditRefusedException($"{Self} holds no {sig} record{(plan.Where.Count > 0 ? $" that matches {string.Join(" and ", plan.Where.Select(w => $"\"{SafeText.OneLine(w.Trim())}\""))}" : "")}.",
@@ -369,6 +409,13 @@ sealed class BulkEdit
         var raw = records.Where(r => r.Sig == sig).Select(r => (Rec: r, Key: PluginEdit.KeyFor(ids, r.FormId))).Where(r => chosen.Contains(r.Key)).ToList();
         if (raw.GroupBy(r => r.Key).FirstOrDefault(g => g.Count() > 1) is { } twice)
             throw new EditRefusedException($"{Self} holds {sig} {SafeText.OneLine(twice.Key.ToString())} {twice.Count()} times, so it isn't clear which one counts.", $"Leave it out with {Where}. sf-mod-check can't take just one of them out yet.");
+        return raw;
+    }
+
+    /// <summary>Reads the chosen records.</summary>
+    void Choose(IReadOnlyCollection<FormKey> chosen, string inputPath)
+    {
+        var raw = Raw(chosen);
         var texts = withTexts ? OwnTexts.Read(inputPath, input, raw.Select(r => (r.Key, r.Rec)), masterStyle) : null;
         var bodies = raw.Select(r => (r.Rec, texts?.In(r.Key, PluginEdit.Body(input, r.Rec)) ?? PluginEdit.Body(input, r.Rec))).ToList();
         var now = ReadBack(bodies);
@@ -458,21 +505,25 @@ sealed class BulkEdit
             if (its[0].By is { } by) foreach (var w in work) MakeCarried(by, w);
             else if (its[0].List == null) MakeSet(its);
             else foreach (var w in work) w.Next = Relist(w, w.Fields, its);
-            Settle();
+            Settle(its[0].Change.Path is [var list, .., var part] && list.Name.Equals(nameof(IQuestGetter.Aliases), StringComparison.OrdinalIgnoreCase) && part.Name.Equals("ID", StringComparison.OrdinalIgnoreCase));
         }
+        foreach (var m in items.Select(i => i.By).OfType<ValueMath>()) Notes.AddRange(m.Notes(work.Count));
         foreach (var w in work.Where(w => w.Changed))
         {
             if (Elsewhere(w) is { } why)
                 throw new EditRefusedException($"{w.Shown} can't get this change: {why}. A plugin keeps such a record in the group of the place it belongs to, and edit doesn't move it to another one.",
                     $"Leave it out with {Where}. Make this change in the Creation Kit, which moves the record too.");
+            if (Numbers.Lost(w.First, w.Old) is { } lost) throw CantGet(w, lost);
             w.Body = PluginEdit.PackFields(w.Fields);
             changed[w.Rec.Offset] = w;
         }
         if (changed.Count == 0)
-            throw new EditRefusedException($"{(work.Count == 1 ? $"{work[0].Shown} is so already" : $"all {FormIdChange.Many(work.Count)} {sig} records chosen are so already")}: {string.Join(" and ", items.Select(i => $"{i.Change.Option} {i.Field.Field}"))} would change nothing.",
+            throw new EditRefusedException($"{(work.Any(Lacks) ? $"none of the {FormIdChange.Many(work.Count)} {sig} records chosen would change" : work.Count == 1 ? $"{work[0].Shown} is so already" : $"all {FormIdChange.Many(work.Count)} {sig} records chosen are so already")}: {string.Join(" and ", items.Select(i => $"{i.Change.Option} {i.Field.Field}"))} would change nothing.",
                 string.Join(" ", [.. Notes, "Check the value, or choose other records."]));
         Log.Write($"edit: bulk: {changed.Count} of {work.Count} records change");
     }
+
+    static EditRefusedException CantGet(Work w, (string Why, string Fix) lost) => new($"{w.Shown} can't get this change: {lost.Why}.", lost.Fix);
 
     Clean.PlaceInfo? places;
 
@@ -498,7 +549,8 @@ sealed class BulkEdit
     }
 
     /// <summary>Takes the new fields of records, once Mutagen reads what was asked for in them.</summary>
-    void Settle()
+    /// <param name="aliasId">whether the option gives a quest's alias a new ID</param>
+    void Settle(bool aliasId)
     {
         var next = work.Where(w => w.Next != null && w.Next != w.Fields).ToList();
         if (next.Count == 0) return;
@@ -506,6 +558,7 @@ sealed class BulkEdit
         foreach (var w in next)
         {
             if (Wrong(w, after) is { } why) throw new EditRefusedException($"{w.Shown} can't be changed safely: {why}.", LeaveOut);
+            if (aliasId && Numbers.OldAlias(w.First, w.Old, after[w.Key]) is { } lost) throw CantGet(w, lost);
             (w.Fields, w.Old, w.Next) = (w.Next!, after[w.Key], null);
         }
     }
@@ -535,7 +588,7 @@ sealed class BulkEdit
         w.Fewer.UnionWith(its.Fewer);
         w.Flags = its.Flags ?? w.Flags;
         w.Next = its.Fields!;
-        if (its.Said is { Text: not null, Translated: true, Old.Length: > 0 }) TextsReplaced++;
+        if (its.Said is { Text: { } typed, Translated: true }) Typed.Add((w.Key, typed));
         CountUtf8(its.Said.Text, its.Said.Path);
         if (report != null) report();
         else Changes.Add(new(by.Asked.Option[2..], w.Key.ToString(), $"{w.Shown}: {by.Shown}: {its.Said.What}") { Bulk = (sig, w.EditorId, by.Shown, its.Said.Old, its.Said.New), FromParent = its.Said.FromParent });
@@ -640,7 +693,7 @@ sealed class BulkEdit
             w.Next = next;
             w.Fewer.UnionWith(carried.Fewer);   // a true can be the presence of a field
             w.Due.Add((item, now));
-            if (old is ITranslatedStringGetter && Plain(old) != "") TextsReplaced++;
+            if (isSet && old is ITranslatedStringGetter) Typed.Add((w.Key, item.Change.Value));
             CountUtf8(now is string ? item.Change.Value : null, old is IAssetLinkGetter);
             if (!isSet)
             {
@@ -973,7 +1026,8 @@ sealed class BulkEdit
         int to = here.FindIndex(t => Only(order.After, order.Before, t));
         if (to < 0) to = here.Count;
         if (order.Before.Count + order.After.Count == 0 || from != to)
-            throw new EditRefusedException($"{name} is empty, and the other {sig} records don't show where in it the list goes.", $"Leave the record out with {Where}, for example {Where} \"{list.Name} exists\", or add the first entry in the Creation Kit.");
+            throw new EditRefusedException($"{name} is empty, and the other {sig} records don't show where in it the list goes.", sig == FormListFix.List && order.Before.Count == 0
+                ? $"Neither the plugin nor a master has a form list with an entry. Add a plugin that has some as a master first: {MasterList.Add} Starfield.esm." : $"Leave the record out with {Where}, for example {Where} \"{list.Name} exists\", or add the first entry in the Creation Kit.");
         return from == here.Count ? fields.Count : here[from].At;
     }
 

@@ -70,7 +70,16 @@ public static class RecordVersions
         return found;
     }
 
-    static bool Localized(PluginInfo p) => (Convert.ToInt64(p.Mod.ModHeader.Flags) & 0x80) != 0;
+    internal static bool Localized(PluginInfo p) => (Convert.ToInt64(p.Mod.ModHeader.Flags) & 0x80) != 0;
+
+    /// <summary>Two copies' values of a packed field (PackedData.IsField) opened, where one of them can be; else as they are.</summary>
+    /// <param name="ofA">the copy that holds a</param>
+    internal static (object? A, object? B, bool Opened) OpenPacked(System.Reflection.PropertyInfo field, object? a, object? b, Func<(PluginInfo Plugin, IMajorRecordGetter Rec)> ofA, Func<(PluginInfo Plugin, IMajorRecordGetter Rec)> ofB)
+    {
+        object? Stored(object? v, Func<(PluginInfo Plugin, IMajorRecordGetter Rec)> of) => v is HiddenCompare.Named ? field.GetValue(of().Rec) : v;
+        var (x, y) = PackedData.OpenBoth(Stored(a, ofA), Stored(b, ofB), v => PackedData.OpenField(ofA(), field.Name, v), v => PackedData.OpenField(ofB(), field.Name, v));
+        return x is PackedGroup || y is PackedGroup ? (x, y, true) : (a, b, false);
+    }
 
     /// <summary>The copies' versions. plugins: the whole load order read (for the masters at any depth).
     /// typesDiffer: the copies have different record types, so nothing is compared.</summary>
@@ -133,6 +142,7 @@ public static class RecordVersions
             }
         }
 
+        var untold = versions.Select(v => MissingTexts.In(v.Rec) && MissingTexts.Of(v.Plugin.Mod)).ToArray();   // 0.43.0: a copy whose plugin's string files weren't found
         int BaseAt(int i, int f, HashSet<ModKey> masters) => BaseIn(i, j => prov[j, f], masters);
         int BaseIn(int i, Func<int, bool> gives, HashSet<ModKey> masters)   // the base loop as conflict has it
         {
@@ -173,20 +183,18 @@ public static class RecordVersions
                 var value = script != null ? script.After : vals[i, f];
                 if (PackedData.IsField(fields[f].Name, fields[f].PropertyType))
                 {
-                    object? Stored(int j, object? v) => v is HiddenCompare.Named ? fields[f].GetValue(versions[j].Rec) : v;
-                    var (x, y) = PackedData.OpenBoth(Stored(b, baseVal), Stored(i, value), v => PackedData.OpenField(versions[b], fields[f].Name, v), v => PackedData.OpenField(versions[i], fields[f].Name, v));
-                    if (x is PackedGroup || y is PackedGroup)
-                    {
-                        (baseVal, value) = (x, y);
-                        opened = true;
-                    }
+                    (baseVal, value, var shown) = OpenPacked(fields[f], baseVal, value, () => versions[b], () => versions[i]);
+                    opened |= shown;
                 }
+                int unknown = untold[i] ? i : b >= 0 && untold[b] ? b : -1;   // a copy whose texts aren't known: they are left out, and the copy says so
+                if (unknown >= 0 && MissingTexts.NotCompared(versions[unknown].Plugin.FileName) is var said && !infos[i].Unreadable.Contains($"{versions[unknown].Plugin.FileName}: {said}"))
+                    infos[i].Unreadable.Add($"{versions[unknown].Plugin.FileName}: {said}");
                 bool same;
-                try { same = FieldCompare.DeepEq(value, baseVal, 0); }
+                try { same = (unknown >= 0 ? DeepCompare.ConflictWithoutTexts : DeepCompare.Conflict).Eq(value, baseVal, 0); }
                 catch (Exception e) when (Fatal.Recoverable(e)) { infos[i].Unreadable.Add($"{Misread.NameOf(fields[f])} (couldn't be compared: {e.GetType().Name})"); continue; }
                 if (!same) changed[i] = meantTo[i, f] = true;
                 var translations = b >= 0 ? TriageDetail.TranslationKind(Localized(versions[b].Plugin), Localized(versions[i].Plugin)) : null;
-                if (same && translations is null) continue;
+                if (same && (translations is null || unknown >= 0)) continue;
                 List<DetailLine> lines;
                 try { (lines, _) = detail.Field(fields[f], baseVal, value, translations, knownEqual: same); }
                 catch (Exception e) when (Fatal.Recoverable(e))

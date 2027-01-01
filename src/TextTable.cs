@@ -191,16 +191,53 @@ static class TextTable
     {
         var rows = texts.Select(t => new[] { t.Key.ToString(), t.Rec.Sig, t.EditorId ?? "", t.Field, t.Number.ToString(CultureInfo.InvariantCulture), t.Text, "" }).Prepend(Columns);
         if (language != null) rows = rows.Select((r, i) => (string[])[.. r, i == 0 ? Language : language]);
-        var bytes = Encoding.UTF8.GetBytes("\uFEFF" + string.Concat(rows.Select(r => string.Join('\t', r.Select(Cell)) + "\r\n")));
+        Write(path, rows);
+    }
+
+    /// <summary>The same for any table (find's --export): its column names, then its rows.</summary>
+    public static void Write(string path, IEnumerable<string[]> rows)
+    {
+        var bytes = Encoding.UTF8.GetBytes("\uFEFF" + string.Concat(rows.Select(r => string.Join('\t', r.Select(Quote)) + "\r\n")));
         using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
         file.Write(bytes);
     }
 
-    static string Cell(string text) =>
+    static string Quote(string text) =>
         text.IndexOfAny(['\t', '"', '\r', '\n']) >= 0 ? $"\"{text.Replace("\"", "\"\"")}\"" : text;
 
     /// <summary>Reads a table back, also as a spreadsheet saves it: with tabs, commas or semicolons, in UTF-8 or UTF-16. Throws EditRefusedException.</summary>
     public static List<Row> Read(string path)
+    {
+        var (names, separator, text) = Open(path, Needed, "a table of texts", "Write one with `sf-mod-check text <plugin> --export <file>`, and fill in its last column.");
+        var at = Needed.Append(Language).Select(n => names.IndexOf(n)).ToArray();
+        return Parse(text, separator, SafeText.OneLine(path)).Skip(1).Where(r => r.Cells.Any(c => c.Length > 0)).Select(r =>
+        {
+            string At(int i) => at[i] >= 0 && at[i] < r.Cells.Count ? r.Cells[at[i]] : "";
+            return new Row(r.Line, At(0).Trim(), At(1).Trim(), At(2).Trim(), At(3), At(4), At(5).Trim());
+        }).ToList();
+    }
+
+    /// <param name="Number">the line of the file it starts on, from 1</param>
+    public sealed record Line(int Number, List<string> Cells);
+
+    /// <summary>Reads another table (edit's --import-table): its column names, and its rows that aren't empty. `find` writes one with tabs and puts no quote marks around a cell,
+    /// so a text that begins with one is no broken cell there: each line of such a table has all of its columns.</summary>
+    /// <param name="needed">the columns that it must have</param>
+    /// <param name="what">what it is, for the refusal of another file</param>
+    public static (List<string> Names, List<Line> Rows) Lines(string path, string[] needed, string what, string make)
+    {
+        var (names, separator, text) = Open(path, needed, what, make);
+        var lines = text.ReplaceLineEndings("\n").Split('\n');
+        var rows = separator == '\t' && lines.All(l => l == "" || l.Count(c => c == '\t') == names.Count - 1)
+            ? lines.Select((l, i) => new Line(i + 1, l.Split('\t').Select(c => Quoted.IsMatch(c) ? c[1..^1].Replace("\"\"", "\"") : c).ToList()))
+            : Parse(text, separator, SafeText.OneLine(path)).Select(r => new Line(r.Line, r.Cells));
+        return (names, rows.Skip(1).Where(r => r.Cells.Any(c => c.Length > 0)).ToList());
+    }
+
+    static readonly System.Text.RegularExpressions.Regex Quoted = new("^\"(?:[^\"]|\"\")*\"\\z");
+
+    /// <summary>A table's column names, what stands between its cells, and its text. Throws EditRefusedException.</summary>
+    static (List<string> Names, char Separator, string Text) Open(string path, string[] needed, string what, string make)
     {
         var shown = SafeText.OneLine(path);
         byte[] bytes;
@@ -226,15 +263,10 @@ static class TextTable
         }
         var head = text.Split(['\r', '\n'], 2)[0];
         var names = new List<string>();
-        var separator = new[] { '\t', ',', ';' }.FirstOrDefault(c => Needed.All((names = head.Split(c).Select(n => n.Trim().Trim('"')).ToList()).Contains));
+        var separator = new[] { '\t', ',', ';' }.FirstOrDefault(c => needed.All((names = head.Split(c).Select(n => n.Trim().Trim('"')).ToList()).Contains));
         if (separator == default)
-            throw new EditRefusedException($"{shown} isn't a table of texts: its first line has to name the columns {string.Join(", ", Needed)}.", "Write one with `sf-mod-check text <plugin> --export <file>`, and fill in its last column.");
-        var at = Needed.Append(Language).Select(n => names.IndexOf(n)).ToArray();
-        return Parse(text, separator, shown).Skip(1).Where(r => r.Cells.Any(c => c.Length > 0)).Select(r =>
-        {
-            string At(int i) => at[i] >= 0 && at[i] < r.Cells.Count ? r.Cells[at[i]] : "";
-            return new Row(r.Line, At(0).Trim(), At(1).Trim(), At(2).Trim(), At(3), At(4), At(5).Trim());
-        }).ToList();
+            throw new EditRefusedException($"{shown} isn't {what}: its first line has to name the column{(needed.Length == 1 ? "" : "s")} {string.Join(", ", needed)}.", make);
+        return (names, separator, text);
     }
 
     static IEnumerable<(int Line, List<string> Cells)> Parse(string text, char separator, string shown)

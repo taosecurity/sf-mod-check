@@ -10,9 +10,6 @@ enum ReflectionWish { Set, Clear, AddRow, RemoveRow, MoveRow }
 
 static class ReflectionEdit
 {
-    /// <summary>Said wherever a block was changed, until somebody has loaded one in the game.</summary>
-    internal const string NotTried = "The packed data that sf-mod-check writes has not yet been tried in the game: look at the changed object in the game before you share the mod.";
-
     /// <summary>What stands for a value that isn't there: a row that went, and a part that a difference block leaves to its parent.</summary>
     internal const string Removed = "(removed)", Absent = "(not held)";
 

@@ -49,6 +49,11 @@ public class NamesGameTests(GamesFile file) : IClassFixture<GamesFile>
         Mostly(Game.Weapons.Where(w => w.EditorID is { } id && (id.Contains("Knife") || id.Contains("Wakizashi") || id.Contains("Osmium"))), 3, 0.5, w => Shown(w, "SoundLevel") is "Silent");
     }
 
+    // 13,426 of 13,915 scene actors have 0x8, which the Creation Kit shows as "Scene Packages Only"
+    [NeedsStarfieldFact]
+    public void Most_scene_actors_run_only_the_scenes_packages() =>
+        Mostly(Game.Quests.SelectMany(q => q.Scenes).SelectMany(s => s.Actors), 10000, 0.9, a => Shown(a, "Flags").Contains("RunOnlyScenePackages"));
+
     [NeedsStarfieldFact]
     public void The_spotlight_flags_are_on_spotlights()
     {

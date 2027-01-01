@@ -294,6 +294,193 @@ public class QuestStagesTests
         Expect.No(r, Missing);
     }
 
+    // 0.43.0: the shape of the game's default scripts. The script keeps the stage in a property, its parent script calls
+    // a global function with the quest and the stage, and that one calls another, which has the SetStage call. Without a
+    // quest in the property, the parent takes the owning quest.
+    static void DefaultScripts(World w)
+    {
+        var lib = PexBytes.Build([new PObj("SFM:Lib", "ScriptObject", States: [("",
+        [
+            new PFn("TryToSet", Flags: 1, Params: [("Caller", "ScriptObject"), ("TheQuest", "Quest"), ("TheStage", "Int"), ("Before", "Int")], Locals: [("::nonevar", "None")],
+                Code: [PIns.CallStatic("SFM:Lib", "SafeSet", "::nonevar", PV.Id("TheQuest"), PV.Id("TheStage"))]),
+            new PFn("SafeSet", Flags: 1, Params: [("TheQuest", "Quest"), ("TheStage", "Int")], Locals: [("::temp0", "Bool")],
+                Code: [PIns.CallMethod("setStage", "TheQuest", "::temp0", PV.Id("TheStage"))]),
+        ])])]);
+        File.WriteAllBytes(Path.Combine(w.Sub("Scripts/SFM"), "Lib.pex"), lib);
+        WriteScript(w, "SFM:SetterParent", "Quest",
+        [
+            PIns.Assign("questToSet", PV.Id("::QuestToSet_var")),
+            new(0x0F, [PV.Id("::temp2"), PV.Id("questToSet"), PV.None]),
+            new(0x16, [PV.Id("::temp2"), PV.Int(2)]),
+            PIns.CallMethod("GetOwningQuest", "self", "questToSet"),
+            PIns.CallStatic("sfm:lib", "trytoset", "::nonevar", PV.Id("self"), PV.Id("questToSet"), PV.Id("::StageToSet_var"), PV.Id("::PrereqStage_var")),
+        ], vars: [("::QuestToSet_var", "Quest", PV.None), ("::StageToSet_var", "Int", PV.Int(-1)), ("::PrereqStage_var", "Int", PV.Int(-1))],
+            locals: [("::nonevar", "None"), ("::temp2", "Bool"), ("questToSet", "Quest")]);
+        WriteScript(w, "SFM:Setter", "SFM:SetterParent", []);
+    }
+
+    static ScriptEntry Setter(int stage, Quest? quest = null)
+    {
+        var e = Script("SFM:Setter", new ScriptIntProperty { Name = "StageToSet", Data = stage }, new ScriptIntProperty { Name = "PrereqStage", Data = 5 });
+        if (quest != null) e.Properties.Add(new ScriptObjectProperty { Name = "QuestToSet", Object = quest.ToLink<IStarfieldMajorRecordGetter>() });
+        return e;
+    }
+
+    [Fact]
+    public void A_stage_a_global_function_sets_counts_with_what_the_call_passes()
+    {
+        using var w = new World();
+        DefaultScripts(w);
+        var p = w.Build("defaults", m =>
+        {
+            var own = StageQuest(m, "SFM_OwnQuest", 20, 30);
+            var other = StageQuest(m, "SFM_OtherQuest", 20, 30);
+            own.VirtualMachineAdapter = new QuestAdapter();
+            own.VirtualMachineAdapter.Scripts.Add(Setter(20));          // no quest in the property: its own
+            var third = StageQuest(m, "SFM_ThirdQuest", 30);
+            third.VirtualMachineAdapter = new QuestAdapter();
+            third.VirtualMachineAdapter.Scripts.Add(Setter(30, other));  // the quest in the property, not its own
+        });
+        var r = w.Check(p);
+        Expect.No(r, Missing);   // the stage the script waits for (5) isn't one it sets
+        var unset = r.Findings.Where(f => f.Check == Unset).ToList();
+        Assert.Equal(3, unset.Count);
+        Assert.All(unset, f => Assert.Equal("WARNING", f.Severity));
+        Assert.Contains(unset, f => f.Text.StartsWith("SFM_OwnQuest") && f.Text.Contains("sets stage 30 (1 of 2)"));
+        Assert.Contains(unset, f => f.Text.StartsWith("SFM_OtherQuest") && f.Text.Contains("sets stage 20 (1 of 2)"));
+        Assert.Contains(unset, f => f.Text.StartsWith("SFM_ThirdQuest") && f.Text.Contains("sets stage 30 (1 of 1)"));
+    }
+
+    [Fact]
+    public void A_global_function_that_sets_a_stage_the_quest_lacks_is_warned()
+    {
+        using var w = new World();
+        DefaultScripts(w);
+        var p = w.Build("defaultsmissing", m =>
+        {
+            var q = StageQuest(m, "SFM_LackingQuest", 10);
+            q.Stages[0].Flags = QuestStage.Flag.RunOnStart;
+            q.VirtualMachineAdapter = new QuestAdapter();
+            q.VirtualMachineAdapter.Scripts.Add(Setter(40));
+        });
+        var r = w.Check(p);
+        Expect.No(r, Unset);
+        Assert.Contains("script SFM:Setter sets stage 40 on SFM_LackingQuest", Assert.Single(r.Findings, f => f.Check == Missing).Text);
+    }
+
+    // a stage that the global function itself names counts; one it works out from what the call passes isn't known
+    [Fact]
+    public void A_global_functions_own_stage_counts_and_a_stage_it_works_out_is_unknown()
+    {
+        using var w = new World();
+        var lib = PexBytes.Build([new PObj("SFM:Lib", "ScriptObject", States: [("",
+        [
+            new PFn("SetTwenty", Flags: 1, Params: [("TheQuest", "Quest")], Locals: [("::temp0", "Bool")], Code: [SetStage("TheQuest", PV.Int(20))]),
+            new PFn("SetNext", Flags: 1, Params: [("TheQuest", "Quest"), ("TheStage", "Int")], Locals: [("::temp0", "Bool")],
+                Code: [new(0x01, [PV.Id("TheStage"), PV.Id("TheStage"), PV.Int(1)]), SetStage("TheQuest", PV.Id("TheStage"))]),
+        ])])]);
+        File.WriteAllBytes(Path.Combine(w.Sub("Scripts/SFM"), "Lib.pex"), lib);
+        WriteScript(w, "SFM:LibScript", "Quest",
+            [PIns.CallStatic("SFM:Lib", "SetTwenty", "::temp0", PV.Id("self")), PIns.CallStatic("SFM:Lib", "SetNext", "::temp0", PV.Id("self"), PV.Int(30))]);
+        var p = w.Build("libstages", m =>
+        {
+            var q = StageQuest(m, "SFM_LibQuest", 31);
+            q.VirtualMachineAdapter = new QuestAdapter();
+            q.VirtualMachineAdapter.Scripts.Add(Script("SFM:LibScript"));
+        });
+        Assert.Contains("sets stage 20 on SFM_LibQuest", Assert.Single(w.Check(p).Findings, f => f.Check == Missing).Text);
+    }
+
+    /// <summary>A quest's script that calls the first function of a library, and what check says. functions: the library's code, by place.</summary>
+    static Result Library(World w, int functions, Func<int, PIns[]> code)
+    {
+        var lib = PexBytes.Build([new PObj("SFM:Lib", "ScriptObject", States: [("", [.. Enumerable.Range(0, functions).Select(i => new PFn($"F{i}", Flags: 1, Params: [("TheQuest", "Quest")], Locals: [("::temp0", "Bool")], Code: code(i)))])])]);
+        File.WriteAllBytes(Path.Combine(w.Sub("Scripts/SFM"), "Lib.pex"), lib);
+        WriteScript(w, "SFM:Caller", "Quest", [PIns.CallStatic("SFM:Lib", "F0", "::temp0", PV.Id("self"))]);
+        return w.Check(w.Build("library", m =>
+        {
+            var q = StageQuest(m, "SFM_LibQuest", 10);
+            q.VirtualMachineAdapter = new QuestAdapter();
+            q.VirtualMachineAdapter.Scripts.Add(Script("SFM:Caller"));
+        }));
+    }
+    static PIns Next(int i) => PIns.CallStatic("SFM:Lib", $"F{i + 1}", "::temp0", PV.Id("TheQuest"));
+
+    /// <summary>Each function calls the next. Up to the limit the stage is found; past it nothing is said to be unset, and a very long chain ends too.</summary>
+    [Theory]
+    [InlineData(QuestStages.MaxGlobals, true)]
+    [InlineData(QuestStages.MaxGlobals + 1, false)]
+    [InlineData(10000, false)]
+    public void A_long_chain_of_global_functions_is_followed_to_a_fixed_depth(int length, bool followed)
+    {
+        using var w = new World();
+        var r = Library(w, length, i => i == length - 1 ? [SetStage("TheQuest", PV.Int(10))] : [Next(i)]);
+        if (followed) Expect.No(r, Unset);
+        else
+        {
+            var f = Assert.Single(r.Findings, f => f.Check == Unset);
+            Assert.Equal("NOTE", f.Severity);
+            Assert.Contains("1 script(s) couldn't be found or read to the end (e.g. SFM:Lib: more than 16 global functions, each called by the one before)", f.Text);
+        }
+    }
+
+    /// <summary>Each function calls the next one twice: the list of calls doesn't double at each step.</summary>
+    [Fact]
+    public void A_call_that_comes_twice_is_kept_once()
+    {
+        using var w = new World();
+        var r = Library(w, QuestStages.MaxGlobals, i => i == QuestStages.MaxGlobals - 1 ? [SetStage("TheQuest", PV.Int(10)), SetStage("TheQuest", PV.Int(77))] : [Next(i), Next(i)]);
+        Expect.No(r, Unset);
+        Assert.Single(r.Findings, f => f.Check == Missing);
+        var st = new QuestStages.State();
+        var pex = Pex.ReadFile(Path.Combine(w.Dir, "Scripts", "SFM", "Lib.pex"));
+        Assert.Equal(2, QuestStages.GlobalCalls("SFM:Lib", "F0", _ => (pex, null), st, 1).Count);
+    }
+
+    // a script compiled before the global function got its second parameter passes one value only: the stage isn't known
+    [Fact]
+    public void A_call_that_passes_fewer_values_than_the_function_takes_has_an_unknown_stage()
+    {
+        using var w = new World();
+        var lib = PexBytes.Build([new PObj("SFM:Lib", "ScriptObject", States: [("",
+            [new PFn("SetIt", Flags: 1, Params: [("TheQuest", "Quest"), ("TheStage", "Int")], Locals: [("::temp0", "Bool")], Code: [SetStage("TheQuest", PV.Id("TheStage"))])])])]);
+        File.WriteAllBytes(Path.Combine(w.Sub("Scripts/SFM"), "Lib.pex"), lib);
+        WriteScript(w, "SFM:OldScript", "Quest", [PIns.CallStatic("SFM:Lib", "SetIt", "::temp0", PV.Id("self"))]);
+        var p = w.Build("oldcall", m =>
+        {
+            var q = StageQuest(m, "SFM_OldQuest", 10);
+            q.VirtualMachineAdapter = new QuestAdapter();
+            q.VirtualMachineAdapter.Scripts.Add(Script("SFM:OldScript"));
+        });
+        var r = w.Check(p);
+        Expect.No(r, Missing);
+        var f = Assert.Single(r.Findings, f => f.Check == Unset);
+        Assert.Equal("NOTE", f.Severity);
+        Assert.Contains("1 SetStage call(s) take the stage number from a value worked out while the game runs", f.Text);
+    }
+
+    [Fact]
+    public void A_global_function_that_calls_itself_ends_the_scan()
+    {
+        using var w = new World();
+        var lib = PexBytes.Build([new PObj("SFM:Loop", "ScriptObject", States: [("",
+        [
+            new PFn("Again", Flags: 1, Params: [("TheQuest", "Quest"), ("TheStage", "Int")], Locals: [("::temp0", "Bool")],
+                Code: [PIns.CallStatic("SFM:Loop", "Again", "::temp0", PV.Id("TheQuest"), PV.Id("TheStage")), SetStage("TheQuest", PV.Id("TheStage"))]),
+        ])])]);
+        File.WriteAllBytes(Path.Combine(w.Sub("Scripts/SFM"), "Loop.pex"), lib);
+        WriteScript(w, "SFM:LoopScript", "Quest", [PIns.CallStatic("SFM:Loop", "Again", "::temp0", PV.Id("self"), PV.Int(10))]);
+        var p = w.Build("loop", m =>
+        {
+            var q = StageQuest(m, "SFM_LoopQuest", 10);
+            q.VirtualMachineAdapter = new QuestAdapter();
+            q.VirtualMachineAdapter.Scripts.Add(Script("SFM:LoopScript"));
+        });
+        var r = w.Check(p);
+        Expect.No(r, Unset);
+        Expect.No(r, Missing);
+    }
+
     // 0.20.0 F4: a script name with a line break goes through SafeText.OneLine in the finding text
     [Fact]
     public void A_script_name_with_a_line_break_stays_on_one_line_in_the_finding()

@@ -16,7 +16,7 @@ namespace SfModCheck.Tests;
 
 public class EditListFixTests
 {
-    static string Input(Game game) => Path.Combine(game.Data, "Mod.esm");
+    internal static string Input(Game game) => Path.Combine(game.Data, "Mod.esm");
 
     internal static (int Code, string Stdout, string Stderr) Edit(Game game, params string[] args)
     {
@@ -161,7 +161,7 @@ public class EditListFixTests
         var (_, masters, _, records) = PluginEdit.Layout(bytes);
         var ids = new IdMap("Mod.esm", Style.Full, masters.Select(m => (m, Style.Full)));
         var list = records.Single(r => r.Sig == "FLST");
-        var fix = FormListFix.Plan(bytes, records, ids, [new(PluginEdit.KeyFor(ids, list.FormId), FormKey.Factory("000900:Mod.esm"))]);
+        var fix = FormListFix.Plan(new("", new(ids, masters, _ => Style.Full, records), bytes, records, ids, _ => null, _ => Style.Full, null), [new(PluginEdit.KeyFor(ids, list.FormId), FormKey.Factory("000900:Mod.esm"))]);
         string At(string w) => w.Replace("01000802", $"{list.FormId:X8}");
         Assert.Equal(meant, fix.Intended(At(warning), [At("FLST 01000802 (Extra.esm E_List): fields the master has but this plugin lacks: ANAM, BNAM x3"), At("FLST 01000803 (Extra.esm E_Other): fields the master has but this plugin lacks: FULL")]));
     }
@@ -171,7 +171,7 @@ public class EditListFixTests
     {
         using var game = Mod(b => { List(b, "M_List", ["000800:Mod.esm"]); b.Mod.MiscItems.AddNew("M_Misc").Keywords = [Keyword("000900:Mod.esm")]; });
         var (code, stdout, stderr) = Edit(game, "--fix-lists");
-        Assert.Equal((2, "RESULT: REFUSED (none of Mod.esm's form lists has an entry whose record doesn't exist.)"), (code, stdout.TrimEnd()));
+        Assert.Equal((2, "RESULT: REFUSED (--fix-lists finds no entry in Mod.esm whose record doesn't exist. It looks at form lists, leveled lists, containers, the items of NPCs and the properties of scripts.)"), (code, stdout.TrimEnd()));
         Assert.Contains("Leave out --fix-lists. `sf-mod-check check` lists every broken link of the plugin.", stderr);
         Assert.False(File.Exists(New(game)));
     }
@@ -187,6 +187,28 @@ public class EditListFixTests
         Assert.Contains("RESULT: REFUSED (Mod.esm's links can't be checked, so its broken list entries aren't known: master Base.esm is not installed", stdout);
         Assert.Contains("--masters-dir", stderr);
         Assert.False(File.Exists(New(game)));
+    }
+
+    /// <summary>A plugin whose reading stops has no links to look at, so it isn't said that no entry is broken.</summary>
+    [Fact]
+    public void A_plugin_that_cant_be_read_in_full_is_refused()
+    {
+        using var game = Mod(b =>
+        {
+            List(b, "M_List", ["000900:Mod.esm"]);
+            var quest = b.Mod.Quests.AddNew("M_Quest");
+            quest.DialogTopics.Add(new DialogTopic(b.Mod.GetNextFormKey(), StarfieldRelease.Starfield) { EditorID = "M_Topic", Quest = quest.ToLink() });
+        });
+        var bytes = File.ReadAllBytes(Input(game));
+        var at = bytes.AsSpan().IndexOf("M_Quest\0"u8);
+        var group = at + bytes.AsSpan(at).IndexOf("GRUP"u8);
+        Assert.Equal(10, bytes[group + 12]);   // the quest's children
+        bytes[group + 8]++;
+        File.WriteAllBytes(Input(game), bytes);
+        var (code, stdout, stderr) = Edit(game, "--fix-lists");
+        Assert.True(code == 2, stdout);
+        Assert.Contains("RESULT: REFUSED (Mod.esm can't be read in full, so its broken list entries aren't known: Mutagen stopped reading the plugin: ", stdout);
+        Assert.Contains("or leave out --fix-lists.", stderr);
     }
 
     /// <summary>One list can lose entries and get a new EditorID and its master's name in the same run.</summary>

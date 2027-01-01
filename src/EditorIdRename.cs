@@ -63,9 +63,12 @@ static class EditorIdRenamer
 {
     public const string GameSetting = "the game finds a game setting by its EditorID, so one with another EditorID does nothing";
 
+    /// <summary>A name that can stand in a command as it is: in a shell, other signs can mean something.</summary>
+    static readonly System.Text.RegularExpressions.Regex PlainName = new(@"^[A-Za-z0-9_]+\z");
+
     static readonly Dictionary<string, string> FoundByName = new()
     {
-        ["AVMD"] = "other AVMD records link to it by its EditorID (in VNAM), so change it there too, in the Creation Kit",
+        ["AVMD"] = "other AVMD records link to it by its EditorID (in VNAM), so change it there too",
         ["VTYP"] = @"the game looks for its voice files in the folder Sound\Voice\<plugin>\<EditorID>, so rename that folder too",
         ["WRLD"] = @"the game looks for its terrain in Terrain\<EditorID>.btd, so rename that file too",
     };
@@ -123,11 +126,12 @@ static class EditorIdRenamer
         foreach (var r in renamed)
             if (FoundByName.TryGetValue(r.Rec.Sig, out var why))
             {
-                var users = byName.Where(u => u.Text.Equals(r.Old, StringComparison.OrdinalIgnoreCase)).Select(u => u.User).Distinct().ToList();
+                var uses = byName.Where(u => u.Text.Equals(r.Old, StringComparison.OrdinalIgnoreCase)).ToList();
+                var users = uses.Select(u => u.User).Distinct().ToList();
                 links.Add(new(r.Rec.Sig, r.New, r.Key, why, (r.Rec.Sig, users.Count) switch
                 {
                     ("AVMD", 0) => $"; none in this plugin has the old name {SafeText.OneLine(r.Old)}",
-                    ("AVMD", _) => $"; in this plugin these still have the old name {SafeText.OneLine(r.Old)}: {string.Join(", ", users)}",
+                    ("AVMD", _) => $"; in this plugin these still have the old name {SafeText.OneLine(r.Old)}: {string.Join(", ", users)}{(new[] { r.Old, uses[0].Text, r.New }.All(PlainName.IsMatch) ? $". On the new file: `sf-mod-check edit <new plugin> --out <another new plugin> {BulkEdit.Type} AVMD {BulkEdit.Where} \"Entries.Value = {r.Old}\" {BulkEdit.Set} \"Entries[Value={uses[0].Text}].Value={r.New}\"`" : "")}",
                     _ => $" (it was {SafeText.OneLine(r.Old)})",
                 }));
             }

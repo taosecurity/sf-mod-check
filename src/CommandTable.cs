@@ -78,11 +78,11 @@ public sealed record CommandSpec(string Name, string Summary)
 public static class CommandTable
 {
     /// <summary>Every command on the table, in the order a menu shows them.</summary>
-    public static readonly CommandSpec[] All = [CheckCli.Spec, FindCommand.Spec, CellCommand.Spec, LinesCommand.Spec, ScenesCommand.Spec,
+    public static readonly CommandSpec[] All = [CheckCli.Spec, FindCommand.Spec, CellCommand.Spec, LinesCommand.Spec, ScenesCommand.Spec, SkipsCommand.Spec,
         SummaryCommand.Spec, FlagsCommand.Spec, TextCommand.Spec, OverridesCommand.Spec, VoiceLinesCommand.Spec, VoiceFormatCommand.Spec,
         AssetUseCommand.Spec, SpecCheckCommand.Spec,
         ConflictCommand.Spec, PatchCommand.Spec, PatchCheck.Spec, GapCheck.Spec,
-        ReleaseCommand.Spec, ForbiddenTextCommand.Spec, TriageCommand.Spec, DiffCommand.Spec, CleanCommand.Spec, EditCommand.Spec, CopyCommand.Spec, LocalizeCommand.Spec, RecipeCommand.Spec,
+        ReleaseCommand.Spec, ForbiddenTextCommand.Spec, TriageCommand.Spec, DiffCommand.Spec, CleanCommand.Spec, NewCommand.Spec, EditCommand.Spec, CopyCommand.Spec, LocalizeCommand.Spec, RecipeCommand.Spec,
         Ba2Command.ListSpec, Ba2Command.ExtractSpec, Ba2Find.Spec, KeptFilesCommand.Spec, CommandsCommand.Spec];
 }
 

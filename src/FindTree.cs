@@ -4,6 +4,8 @@
 // enums and booleans print even when 0 or false. Mutagen's padding members (Unused, Unused2, a condition's CTDA padding)
 // are left out. Links print as "EditorID [FormKey]", conditions as one line each, byte arrays as their length and up to
 // 64 bytes in hex. Packed data (0.42.0) prints as the values in it (PackedData), the empty ones too: only the data has their names.
+// An entry that is found by a key (a package's data, a race's body slots) prints as its key and its value (0.43.0), and a text
+// that none of the plugin's string files has as a leaf that says so.
 // Caps: 12 levels deep, 20,000 nodes per record (JSON), 2,000 text lines per record; --max 0 lifts them (0.37.1).
 using System.Collections;
 using System.Globalization;
@@ -25,6 +27,12 @@ internal sealed class TreeNode
     public string? Text;
     public List<TreeNode>? Children;
     public bool IsList;
+    /// <summary>The text says why the value isn't shown, and not what it is.</summary>
+    public bool NotShown;
+    /// <summary>A list whose places have a meaning: the male and the female value of a field.</summary>
+    public bool ByPlace;
+    /// <summary>The value itself, for a compare (CutShort.Exact): two can differ in what their nodes don't show.</summary>
+    public object? Value;
 }
 
 internal static class FindTree
@@ -54,7 +62,7 @@ internal static class FindTree
             if (p.Name is "EditorID" or "Name" || DeepCompare.IsPadding(t, p.Name)) continue;
             object? v;
             try { v = Misread.Value(null, p.Name, get != null ? get(p) : FieldCompare.Get(p, rec)); }
-            catch (Exception e) when (Fatal.Recoverable(e)) { Add(nodes, new TreeNode { Name = Misread.NameOf(p), Text = $"(unreadable: {e.GetType().Name})" }, b); continue; }
+            catch (Exception e) when (Fatal.Recoverable(e)) { Add(nodes, new TreeNode { Name = Misread.NameOf(p), Text = $"(unreadable: {e.GetType().Name})", NotShown = true }, b); continue; }
             Walk(Misread.NameOf(p), v, link, 0, false, b, nodes);
         }
         return (nodes, b.NotShown);
@@ -68,7 +76,7 @@ internal static class FindTree
         {
             var n = nodes.Find(x => x.Name == path[i]);
             if (n is null) nodes.Add(n = new TreeNode { Name = path[i] });
-            if (i == path.Length - 1) { n.Text = text; n.Children = null; n.IsList = false; return; }
+            if (i == path.Length - 1) { n.Text = text; n.Children = null; n.IsList = false; n.NotShown = true; return; }
             nodes = n.Children ??= new();
         }
     }
@@ -88,19 +96,25 @@ internal static class FindTree
     static int Walk(string name, object? v, Func<IFormLinkGetter, string> link, int depth, bool entry, Budget b, List<TreeNode>? into)
     {
         string? leaf;
-        try { leaf = LeafText(v, into == null ? null : link, out var skip, into == null || b.Left <= 0 ? null : b.Cut); if (skip) return entry ? Add(into, new TreeNode { Name = name, Text = "(empty)" }, b) : 0; }
-        catch (Exception x) when (Fatal.Recoverable(x)) { leaf = $"(unreadable: {x.GetType().Name})"; }
-        if (leaf != null) return Add(into, new TreeNode { Name = name, Text = leaf }, b);
+        bool unread = false;
+        v = Keyed(v) ?? v;
+        try
+        {
+            leaf = LeafText(v, into == null ? null : link, out var skip, into == null || b.Left <= 0 ? null : b.Cut);
+            if (skip) return entry ? Add(into, new TreeNode { Name = name, Text = Empty }, b) : 0;
+        }
+        catch (Exception x) when (Fatal.Recoverable(x)) { (leaf, unread) = ($"(unreadable: {x.GetType().Name})", true); }
+        if (leaf != null) return Add(into, new TreeNode { Name = name, Text = leaf, NotShown = unread || leaf == NoText, Value = b.Cut.Exact ? v : null }, b);
 
         // a list or a Mutagen object: a node with children
         if (depth >= b.Depth)
         {
             if (into != null && b.Left > 0) b.Cut.Count();
-            return Add(into, new TreeNode { Name = name, Text = $"(deeper than {b.Depth} levels, not shown)" }, b);
+            return Add(into, new TreeNode { Name = name, Text = $"(deeper than {b.Depth} levels, not shown)", NotShown = true }, b);
         }
         bool counting = into == null || b.Left <= 0;
         TreeNode? node = null;
-        if (!counting) { node = new TreeNode { Name = name, Children = new() }; b.Left--; into!.Add(node); }
+        if (!counting) { node = new TreeNode { Name = name, Children = new(), Value = b.Cut.Exact ? v : null }; b.Left--; into!.Add(node); }
         var kids = node?.Children;
         int made = 0;
         if (v is IEnumerable e)
@@ -109,29 +123,29 @@ internal static class FindTree
             try { items = e.Cast<object?>().ToList(); }
             catch (Exception x) when (Fatal.Recoverable(x))
             {
-                if (node != null) { node.Children = null; node.Text = $"(unreadable: {x.GetType().Name})"; }
+                if (node != null) { node.Children = null; (node.Text, node.NotShown) = ($"(unreadable: {x.GetType().Name})", true); }
                 return Counted(1);
             }
-            if (node != null) { node.IsList = true; node.Text = $"({items.Count} {(items.Count == 1 ? "entry" : "entries")})"; }
+            if (node != null) { (node.IsList, node.ByPlace) = (true, FieldCompare.IsGendered(v!.GetType())); node.Text = $"({items.Count} {(items.Count == 1 ? "entry" : "entries")})"; }
             for (int i = 0; i < items.Count; i++) made += Walk($"[{i}]", items[i], link, depth + 1, true, b, kids);
             return Counted(1 + made);
         }
         var t = v!.GetType();
-        if (v is PackedGroup packed)
-            foreach (var (part, value) in packed.Parts) made += Walk(SafeText.OneLine(part), value, link, depth + 1, true, b, kids);
+        if (v is PackedGroup group)
+            foreach (var (part, value) in group.Parts) made += Walk(SafeText.OneLine(part), value, link, depth + 1, true, b, kids);
         else foreach (var p in FieldCompare.NestedProperties(t))
         {
             if (DeepCompare.IsPadding(t, p.Name)) continue;
             object? pv;
             try { pv = PackedData.Open(v, Misread.Get(p, v)); }
-            catch (Exception x) when (Fatal.Recoverable(x)) { made += Add(kids, new TreeNode { Name = Misread.NameOf(p), Text = $"(unreadable: {x.GetType().Name})" }, b); continue; }
+            catch (Exception x) when (Fatal.Recoverable(x)) { made += Add(kids, new TreeNode { Name = Misread.NameOf(p), Text = $"(unreadable: {x.GetType().Name})", NotShown = true }, b); continue; }
             made += Walk(Misread.NameOf(p), pv, link, depth + 1, false, b, kids);
         }
         if (made == 0)
         {
-            // nothing in it to print: left out like a null object (a list entry says "(empty)")
+            // nothing in it to print: left out like a null object (a list entry says Empty)
             if (node != null) { into!.Remove(node); b.Left++; }
-            return entry ? Add(into, new TreeNode { Name = name, Text = "(empty)" }, b) : 0;
+            return entry ? Add(into, new TreeNode { Name = name, Text = Empty }, b) : 0;
         }
         return Counted(1 + made);
 
@@ -143,6 +157,25 @@ internal static class FindTree
         }
     }
 
+    /// <summary>The key and the value of an entry that is found by its key, with the value's kind where one list has several (a package's data); null for
+    /// any other value.</summary>
+    internal static PackedGroup? Keyed(object? v)
+    {
+        if (v?.GetType() is not { IsGenericType: true } t || t.GetGenericTypeDefinition() != typeof(KeyValuePair<,>)) return null;
+        var (key, value) = (t.GetProperty("Key")!.GetValue(v), t.GetProperty("Value")!.GetValue(v));
+        List<(string Name, object? Value)> parts = value is IAPackageDataGetter ? [("Key", key), ("Type", value.GetType().Name.Replace("BinaryOverlay", "")), ("Value", value)] : [("Key", key), ("Value", value)];
+        return new(parts, parts.Select(p => p.Name));
+    }
+
+    /// <summary>A share as a percentage, with at most four decimals as `edit` shows it, or all of them. Mutagen's own text is a whole percentage.</summary>
+    internal static string Share(Noggog.Percent share, bool all = false) => (share.Value * 100).ToString(all ? "R" : "0.####", CultureInfo.InvariantCulture) + "%";
+
+    /// <summary>The leaf of a list entry that holds nothing.</summary>
+    internal const string Empty = "(empty)";
+
+    /// <summary>The leaf of a text that the plugin has by number and none of its string files holds. No text a plugin has looks like it: those print in quotes.</summary>
+    internal const string NoText = "(a text that isn't in the plugin's string files)";
+
     /// <summary>A value's leaf text, or null when it has children (a list or a Mutagen object). skip: an empty value,
     /// left out. link == null (counting only): links aren't named. cut: what may be cut, texts at maxText characters.</summary>
     internal static string? LeafText(object? v, Func<IFormLinkGetter, string>? link, out bool skip, CutShort? cut = null, int maxText = TriageDetail.MaxValue)
@@ -153,6 +186,7 @@ internal static class FindTree
         {
             case null: skip = true; return null;
             case ITranslatedStringGetter ts:
+                if (ListCompare.TextMissing(ts)) return NoText;
                 if (string.IsNullOrEmpty(ts.String)) { skip = true; return null; }
                 return cut.Quoted(SafeText.OneLine(ts.String), maxText);
             case IAssetLinkGetter al:
@@ -182,6 +216,7 @@ internal static class FindTree
                 if (!list.Cast<object?>().Any()) skip = true;
                 return null;
             case PackedGroup: return null;
+            case Noggog.Percent share when cut.Exact: return Share(share);
         }
         var t = v.GetType();
         if (v is Enum named) return FindWhere.EnumText(named);   // 0.40.0: a set with a bit that has no name was one number here, and names in find --where

@@ -276,7 +276,9 @@ public class EditHeaderTests
     [Theory]
     [InlineData("--set-medium", PluginStyle.Full, 0x10000, "Mod.esm has 1 own record with an ID outside 000800 to 00FFFF (the first is KYWD 010000), and a medium plugin can only hold those.", "or add --compact medium, which renumbers those records in the same run.")]
     [InlineData("--set-medium", PluginStyle.Medium, 0x900, "Mod.esm is already a medium plugin.", "--set-medium only turns a full plugin into a medium one; leave it out.")]
-    [InlineData("--set-medium", PluginStyle.Light, 0x900, "Mod.esm is already a light plugin.", "leave it out.")]
+    [InlineData("--set-medium", PluginStyle.Light, 0x900, "Mod.esm is already a light plugin.", "--set-medium only turns a full plugin into a medium one: run edit with --clear-light first, then again on the new file with --set-medium.")]
+    [InlineData("--set-light", PluginStyle.Medium, 0x900, "Mod.esm is already a medium plugin.", "--set-light only turns a full plugin into a light one: run edit with --clear-medium first, then again on the new file with --set-light.")]
+    [InlineData("--set-light", PluginStyle.Light, 0x900, "Mod.esm is already a light plugin.", "--set-light only turns a full plugin into a light one; leave it out.")]
     [InlineData("--clear-medium", PluginStyle.Full, 0x900, "Mod.esm is a full plugin, not a medium one.", "Leave out --clear-medium.")]
     [InlineData("--clear-medium", PluginStyle.Medium, 0x123, "Mod.esm has 1 of its own records below 000800 (the first is 000123).", "sf-mod-check can't clear the medium flag of a plugin with records below 000800 yet.")]
     public void A_type_that_cant_be_had(string option, PluginStyle style, uint id, string reason, string fix)

@@ -40,7 +40,12 @@ public sealed class EditPlan
     /// <summary>`--set-medium` and `--clear-medium` (0.41.0; FormIdChange.cs), and `--rebuild-onam` (OnamList.cs).</summary>
     public bool SetMedium, ClearMedium, RebuildOnam;
     /// <summary>The type the new file gets, or null when it keeps the one it has.</summary>
-    internal Style? NewStyle => SetLight ? Style.Light : SetMedium ? Style.Medium : ClearMedium ? Style.Full : null;
+    internal Style? NewStyle => SetLight ? Style.Light : SetMedium ? Style.Medium : ClearMedium || ClearLight ? Style.Full : null;
+    /// <summary>`--clear-light`, `--set-esm`, `--clear-esm`, `--set-author` and `--set-description` (0.43.0; HeaderEdit.cs).</summary>
+    public bool ClearLight, SetEsm, ClearEsm;
+    public string? Author, Description;
+    /// <summary>`--new-record` (0.43.0; NewRecord.cs).</summary>
+    public List<NewRecordName> NewRecords = new();
     /// <summary>`--change-id <record>=<new ID>` (0.41.0; ChangeId.cs).</summary>
     public List<ChangeId> ChangeIds = new();
     public List<TextEdit> Texts = new();
@@ -79,12 +84,14 @@ public sealed record EditChange(string Edit, string? Record, string What)
     public (string Type, string Old, string New)? Renamed { get; init; }
     /// <summary>--remove: the record's type and name, and whether it is an override whose master keeps the record.</summary>
     public (string Type, string? EditorId, bool Override)? Removed { get; init; }
+    /// <summary>--new-record: the new record's type and name.</summary>
+    public (string Type, string EditorId)? Made { get; init; }
     /// <summary>--compact, --renumber and --change-id: the record's type and name, and its new FormKey (Record has the old one).</summary>
     public (string Type, string? EditorId, string NewRecord)? Moved { get; init; }
     /// <summary>--redirect: the type and name of the record that links, the field, how many links in it change, and the FormKeys they name before and after.</summary>
     public (string Type, string? EditorId, string Field, int Links, string From, string To)? Redirected { get; init; }
-    /// <summary>--fix-lists: the list's name, which entry goes (from 1) and the FormKey it named.</summary>
-    public (string? EditorId, int Entry, string Target)? Dropped { get; init; }
+    /// <summary>--fix-lists: the record's type and name, which entry goes (from 1; null when it is no list) and the FormKey it named. Property: the place in a script, where the entry became none.</summary>
+    public (string Type, string? EditorId, int? Entry, string Target, string? Property)? Dropped { get; init; }
     /// <summary>--restore-names: the record's type and EditorID, its two names, and the master the new one comes from.</summary>
     public (string Type, string? EditorId, string Old, string New, string Master)? Named { get; init; }
     /// <summary>--persistent: the reference's type and name, its new flag, and the FormKeys of the cells it stands under before and after.</summary>
@@ -142,6 +149,12 @@ public sealed record EditResult(byte[] Output, List<EditChange> Changes)
     internal BulkEdit? Bulk { get; init; }
     /// <summary>--rebuild-onam: the new list, or null.</summary>
     internal OnamList? Onam { get; init; }
+    /// <summary>--set-esm, --clear-esm, --set-author and --set-description: what changes in the header, or null.</summary>
+    internal HeaderEdit? Header { get; init; }
+    /// <summary>--remove-chosen: what the filters chose, or null.</summary>
+    internal RemoveChosen? Chosen { get; init; }
+    /// <summary>--new-record: the new records, or null.</summary>
+    internal NewRecord? New { get; init; }
     /// <summary>--drop-master: the records with a new number in a link that Mutagen doesn't list. The diff proof compares them in the files.</summary>
     public IReadOnlySet<RecKey> HiddenLinks { get; init; } = new HashSet<RecKey>();
 }
@@ -179,7 +192,7 @@ public static class PluginEdit
         string? inputPath = null, Func<string, string?>? masterPath = null, IReadOnlyList<string>? folders = null, IReadOnlyList<BrokenLink>? broken = null)
     {
         if (plan.Bulk == null && !EditPairs.Any(plan))
-            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --add-master, --sort-masters, --compact, --renumber, --change-id, --set-light, --set-medium, --clear-medium, --set-text, --import-text, --rename-editorids, --restore-names, --fix-lists, --rebuild-onam, --persistent, --redirect, --unlink-injected, --set, --add-to, --remove-from or --remove.");
+            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --add-master, --sort-masters, --compact, --renumber, --change-id, --set-light, --set-medium, --clear-light, --clear-medium, --set-esm, --clear-esm, --set-author, --set-description, --set-text, --import-text, --rename-editorids, --restore-names, --fix-lists, --rebuild-onam, --persistent, --redirect, --unlink-injected, --set, --add-to, --remove-from, --import-table, --new-record, --remove or --remove-chosen.");
         var h = ReadHeader(input);
         var ids = new IdMap(selfName, h.Style, h.Masters.Select(m => (m, masterStyle(m) ?? Style.Full)));
         var records = Index(input, h.Size);
@@ -190,7 +203,8 @@ public static class PluginEdit
         var flags = h.Flags;
 
         // the other edits see only the records that stay
-        var removal = plan.Remove.Count == 0 ? null : RecordRemoval.Plan(input, records, ids, plan.Remove, plan.WithChildren, inputPath!, masterPath!, masterStyle, folders!);
+        var chosen = plan.Bulk is not { RemoveChosen: true } ? null : BulkEdit.Chosen(input, 24 + (int)h.Size, h.Masters, records, ids, plan.Bulk, inputPath!, masterPath!, masterStyle, folders!);
+        var removal = plan.Remove.Count == 0 && chosen == null ? null : RecordRemoval.Plan(input, records, ids, plan.Remove, chosen?.Records ?? [], plan.WithChildren, inputPath!, masterPath!, masterStyle, folders!);
         if (removal != null)
         {
             records = removal.Staying;
@@ -204,21 +218,24 @@ public static class PluginEdit
         var idOption = plan.ChangeIds.Count > 0 ? ChangeId.Option : plan.Compact != null ? FormIdChange.Compact : plan.RenumberFrom != null ? FormIdChange.Renumber : null;
         var newIds = idOption != null;
         var remastered = plan.ChangeIds.Count > 0 ? ChangeId.Plan(inputPath!, input, h.Masters, records, ids, plan.ChangeIds, masterPath!, masterStyle, folders!)
+            : plan.ClearLight ? HeaderEdit.PlanFull(inputPath!, h.Style, h.Masters, masterPath!, folders!)
             : plan.ClearMedium ? FormIdChange.PlanFull(inputPath!, h.Style, h.Masters, masterPath!, folders!)
             : newIds ? FormIdChange.Plan(inputPath!, h.Masters, plan.Compact, plan.RenumberFrom, masterPath!, folders!)
             : plan.AddMasters.Count == 0 && !plan.SortMasters ? null : MasterList.Plan(inputPath!, plan.AddMasters, plan.SortMasters, masterPath!, folders!);
         var redirect = plan.Redirects.Count == 0 ? null : LinkRedirect.Plan(input, records, ids, plan.Redirects, inputPath!, masterPath!, masterStyle, folders!);
         if (plan.UnlinkInjected != null) redirect = InjectedLinks.Plan(input, 24 + (int)h.Size, h.Masters, records, ids, plan.UnlinkInjected, inputPath!, masterPath!, masterStyle, folders!);
         if (redirect != null) changes.AddRange(redirect.Changes);
-        var lists = !plan.FixLists ? null : FormListFix.Plan(input, records, ids, broken!);
+        var lists = !plan.FixLists ? null : FormListFix.Plan(new("", new(ids, h.Masters, masterStyle, records), input, records, ids, masterPath!, masterStyle, null), broken!);
         if (lists != null) changes.AddRange(lists.Changes);
         var persistent = plan.Persistent.Count == 0 ? null : PersistentFlag.Plan(input, records, ids, plan.Persistent, h.Masters, inputPath!, masterPath!, masterStyle, folders!);
         if (persistent != null) changes.AddRange(persistent.Changes);
-        var bulk = plan.Bulk == null ? null : BulkEdit.Plan(input, 24 + (int)h.Size, h.Masters, records, ids, plan.Bulk,
+        var bulk = plan.Bulk is not { RemoveChosen: false } ? null : BulkEdit.Plan(input, 24 + (int)h.Size, h.Masters, records, ids, plan.Bulk,
             () => RefuseLocalized(h, selfName, $"Use {BulkEdit.Overrides}, which puts the changed records in a new plugin with their English texts, or change the texts"), inputPath!, masterPath!, masterStyle, folders!);
         if (bulk != null) changes.AddRange(bulk.Changes);
         var onam = !plan.RebuildOnam ? null : OnamList.Plan(input.AsSpan(0, 24 + (int)h.Size).ToArray(), records, ids, h.Masters, masterPath!);
         if (onam != null) changes.Add(onam.Change);
+        var header = HeaderEdit.Plan(plan, input.AsSpan(0, 24 + (int)h.Size).ToArray(), records, ids, h.Masters, masterPath!);
+        if (header != null) changes.AddRange(header.Changes);
         Func<uint, uint>? remap = drop != null ? drop.Remap : remastered != null ? remastered.Move : null;
         uint Remapped(uint number) => remap?.Invoke(number) ?? number;
 
@@ -227,7 +244,7 @@ public static class PluginEdit
             var (option, type, last) = (to == Style.Light ? "--set-light" : FormIdChange.SetMedium, FormIdChange.Named(to), FormIdChange.Last(to));
             if (h.Style != Style.Full)
                 throw new EditRefusedException($"{selfName} is already a {FormIdChange.Named(h.Style)} plugin.",
-                    $"{option} only turns a full plugin into a {type} one; leave it out.");
+                    $"{option} only turns a full plugin into a {type} one{(h.Style == to ? "; leave it out." : $": run edit with {FormIdChange.ClearOption(h.Style)} first, then again on the new file with {option}.")}");
             // 0.36.0 (Round 6 A1): a record stored past the end of the master list is the plugin's own too (DecodeAsRead)
             (bool Own, uint Local) New(uint number) => remastered != null ? remastered.NewKey(KeyFor(ids, number)) is var key ? (remastered.Own(key), key.ID) : default
                 : DecodeFor(ids, number) is var (file, local) ? (file == selfName, local) : default;
@@ -249,6 +266,7 @@ public static class PluginEdit
         }
 
         if (plan.ClearMedium) flags &= ~Flags.Medium;
+        if (plan.ClearLight) flags &= ~Flags.Light;
 
         int asUtf8 = 0;   // texts that aren't stored as the Creation Kit stores them
         if (plan.Texts.Count > 0)
@@ -345,6 +363,7 @@ public static class PluginEdit
             body.CopyTo(outHeader, 24);
         }
         BinaryPrimitives.WriteUInt32LittleEndian(outHeader.AsSpan(8), flags);
+        if (header != null) outHeader = header.Header(outHeader);
 
         Func<RawRecord, ReadOnlyMemory<byte>, RecordChange?> onRecord = drop == null
             ? (rec, _) =>
@@ -372,7 +391,7 @@ public static class PluginEdit
         var output = plan.Bulk is { Preview: true } or { Overrides: true } ? [] : Rewrite(input, outHeader, onRecord, onLabel);
         if (newIds) output = remastered!.PlaceCells(output, outHeader.Length);
         // a cell's new block can change the number of groups
-        if (removal != null || newIds && (!remastered!.KeepsHeaderCounts || Clean.CountItems(input, 24 + h.Size) != Clean.CountItems(output, outHeader.Length))) RecordRemoval.SetCount(output);
+        if (output.Length > 0 && removal != null || newIds && (!remastered!.KeepsHeaderCounts || Clean.CountItems(input, 24 + h.Size) != Clean.CountItems(output, outHeader.Length))) RecordRemoval.SetCount(output);
         if (persistent != null) output = persistent.Move(output);
         if (drop != null)
         {
@@ -383,10 +402,10 @@ public static class PluginEdit
                 (drop.LookAlikes > 0 ? $"; left {drop.LookAlikes} look-alike value{(drop.LookAlikes == 1 ? "" : "s")} alone" : "")));
             Log.Write($"edit: drop-master {drop.Name}: {changes[0].What}");
         }
-        if (remastered != null) changes.InsertRange(0, plan.ClearMedium ? [FormIdChange.ChangeToFull(remastered)] : newIds ? FormIdChange.Changes(remastered, idOption!, plan.Compact, plan.NewStyle != null) : MasterList.Changes(remastered, plan.SortMasters));
+        if (remastered != null) changes.InsertRange(0, plan.ClearLight ? [HeaderEdit.ChangeToFull(remastered)] : plan.ClearMedium ? [FormIdChange.ChangeToFull(remastered)] : newIds ? FormIdChange.Changes(remastered, idOption!, plan.Compact, plan.NewStyle != null) : MasterList.Changes(remastered, plan.SortMasters));
         var newNames = EditorIdRenamer.InMessages(renamed);
         if (newIds) newNames = FormIdChange.InMessages(remastered!) is var withIds && newNames is { } renames ? m => renames(withIds(m)) : withIds;
-        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], TypeWarning = plan.NewStyle is { } now && now != Style.Light ? FormIdChange.TypeWarning(SafeText.OneLine(selfName), h.Style, now) : null, Removal = removal, Masters = remastered, Redirect = redirect, Lists = lists, Names = names, Persistent = persistent, Import = import, Bulk = bulk, Onam = onam, StoredWarning = import?.Warning ?? AsUtf8(asUtf8 + (bulk?.AsUtf8 ?? 0), bulk?.PathsAsUtf8 ?? 0), HiddenLinks = drop?.Hidden ?? [] };
+        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], TypeWarning = plan.NewStyle is { } now && now != Style.Light ? FormIdChange.TypeWarning(SafeText.OneLine(selfName), h.Style, now) : null, Removal = removal, Masters = remastered, Redirect = redirect, Lists = lists, Names = names, Persistent = persistent, Import = import, Bulk = bulk, Onam = onam, Header = header, Chosen = chosen, StoredWarning = import?.Warning ?? AsUtf8(asUtf8 + (bulk?.AsUtf8 ?? 0), bulk?.PathsAsUtf8 ?? 0), HiddenLinks = drop?.Hidden ?? [] };
     }
 
     /// <summary>The warning about texts and file paths that the Creation Kit would have stored in another way; null when there are none.</summary>
@@ -444,6 +463,8 @@ public static class PluginEdit
         /// <summary>Those of them where a link moves that Mutagen doesn't list.</summary>
         public readonly HashSet<RecKey> Hidden = [];
         const string Keep = "Keep the master. sf-mod-check can't remove it safely yet.";
+        /// <summary>For a refusal because of something that uses the master, which `find --needs` lists too. (It doesn't list a link to a record that the master doesn't have any more.)</summary>
+        public const string Listed = " `sf-mod-check find --plugin <plugin> --needs <master>` lists what uses it.";
 
         /// <summary>A stored FormID re-encoded for the new master list, in the style it is written in. A value that
         /// names no file, or the dropped master, is left alone (the use check refused the second already).</summary>
@@ -872,11 +893,11 @@ public static class PluginEdit
 
         if (mutagenUses > 0 && rawUses > 0)
             throw new EditRefusedException($"{master} is still used: Mutagen finds {mutagenUses} link{(mutagenUses == 1 ? "" : "s")} or records pointing at it, and the raw scan finds {rawUses} stored FormID{(rawUses == 1 ? "" : "s")}.",
-                $"Keep the master, or remove what points at it first (`sf-mod-check find --refs` on its records lists them).");
+                "Keep the master, or remove what points at it first." + Drop.Listed);
         if (mutagenUses != rawUses)
             throw new EditRefusedException($"The two use checks disagree on {master}: Mutagen finds {mutagenUses} use{(mutagenUses == 1 ? "" : "s")}, the raw scan finds {atLeast}{rawUses}."
                 + (counted.Count == 0 ? "" : $" {(atLeast != "" ? "At least " : "")}{(counted.Count == 1 ? (atLeast != "" ? "one value sits" : "One value sits") : $"{counted.Count} values sit")} in bytes Mutagen keeps raw or doesn't read: {Where(input, counted)}."),
-                "Keep the master: a use one reader can't see is still a use. sf-mod-check can't remove it.");
+                "Keep the master: a use one reader can't see is still a use. sf-mod-check can't remove it." + Drop.Listed);
 
         // 0.37.0: a value that Mutagen reads as data can still be a link (a condition's parameter under the alias flag, for one)
         var answers = new Dictionary<long, LinksInDoubt.Known>();
@@ -894,7 +915,7 @@ public static class PluginEdit
             Log.Write($"edit: drop-master {master}: asked about {alike.Count} records with values that look like its FormIDs: {named.Count} links that Mutagen doesn't list");
             if (named.Count > 0)
                 throw new EditRefusedException($"{master} is still used: {(named.Count == 1 ? "1 value" : $"{named.Count} values")} that Mutagen doesn't list as a link name{(named.Count == 1 ? "s" : "")} its records: {Where(input, named)}.",
-                    "Keep the master, or remove what points at it first in the Creation Kit.");
+                    "Keep the master, or remove what points at it first in the Creation Kit." + Drop.Listed);
         }
 
         var newIds = new IdMap(selfName, h.Style, h.Masters.Where((_, i) => i != k).Select(m => (m, masterStyle(m) ?? Style.Full)));

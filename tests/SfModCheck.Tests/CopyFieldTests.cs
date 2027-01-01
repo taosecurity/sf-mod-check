@@ -275,7 +275,7 @@ public class CopyFieldTests
         var said = No(game, "--type", "CONT", "--copy-field", "VirtualMachineAdapter=E_BoxExtra");
         Assert.Contains("--copy-field can't change VirtualMachineAdapter: CONT E_BoxExtra [", said);
         Assert.Contains("links to 000801:Extra.esm there, and Extra.esm isn't a master of Mod.esm.", said);
-        Assert.Contains("--add-master Extra.esm", said);
+        Assert.Contains("`sf-mod-check edit <plugin> --add-master Extra.esm --out <new plugin>`, then run this on the new file.", said);
     }
 
     /// <summary>A record's number that Mutagen gives as bytes would mean another record here. One of the first master's means the same.</summary>
@@ -771,6 +771,29 @@ public class CopyFieldTests
         Assert.Contains("Mod.esm is localized", No(game, "--type", "MISC", "--copy-field", "Name=B_Spell"));
     }
 
+    /// <summary>The stages can't be copied when their texts are in string files, so nobody is told to copy them.</summary>
+    [Theory]
+    [InlineData("Early.esm", true, "Copy it in the Creation Kit.")]
+    [InlineData("Mod.esm", true, "Copy it in the Creation Kit.")]
+    [InlineData("Early.esm", false, "Copy both, without the scripts that it has now: ")]
+    [InlineData(null, true, "Copy both, without the scripts that it has now: ")]
+    public void The_advice_to_copy_both_is_only_given_where_it_works(string? localized, bool text, string fix)
+    {
+        using var game = new Game();
+        game.Mod("Early.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(1);
+            var quest = b.Mod.Quests.AddNew("E_Quest");
+            quest.Stages.Add(new() { Index = 10, LogEntries = [new() { Note = "a note", Entry = text ? "abc" : null }] });
+            quest.VirtualMachineAdapter = new() { Script = new() { Name = "QF_E" }, Fragments = [new QuestScriptFragment { Stage = 10, ScriptName = "QF_E", FragmentName = "Fragment_0" }] };
+        });
+        game.Mod("Mod.esm", PluginStyle.Full, b => { b.Fill(1); b.Mod.Quests.AddNew("M_Quest"); }, ["Early.esm"]);
+        if (localized != null) EditNameRestoreTests.Localize(game, localized);
+        var said = No(game, "--type", "QUST", "--copy-field", "VirtualMachineAdapter=E_Quest");
+        Assert.Contains("names log entry 0 of stage 10, and this record has none.", said);
+        Assert.Contains(fix, said);
+    }
+
     [Fact]
     public void A_record_that_the_game_makes_itself_has_no_field_to_copy()
     {
@@ -921,6 +944,7 @@ public class CopyFieldTests
             Aliased("M_QuestK", [7], _ => Names(other, 5, "FromE"));
             Quest("M_QuestL", [10, 70], 70);
             b.Mod.Quests.Last().VirtualMachineAdapter!.Scripts.Add(new() { Name = "MyMod:OnQuest", Properties = [Names(b.Mod.Quests.Last(), 2, "PrimaryRef")] });
+            Quest("M_QuestM", [10, 950], 950);
             void Perk(string name, ushort id, bool scripts, float value = 1)
             {
                 var perk = b.Mod.Perks.AddNew(name);
@@ -931,6 +955,7 @@ public class CopyFieldTests
             Perk("M_PerkB", 0, true);
             Perk("M_PerkC", 5, false);
             Perk("M_PerkD", 0, false, 2);
+            Perk("M_PerkE", 5, true);
             void Menu(string name, ushort id)
             {
                 var menu = b.Mod.TerminalMenus.AddNew(name);
@@ -939,6 +964,7 @@ public class CopyFieldTests
             }
             Menu("M_MenuA", 5);
             Menu("M_MenuB", 1);
+            Menu("M_MenuC", 5);
             void Scene(string name, int phases, bool scripts)
             {
                 var scene = new Scene(b.Mod) { EditorID = name, Quest = new FormLinkNullable<IQuestGetter>(b.Mod.Quests.First().FormKey), Phases = [.. Enumerable.Range(0, phases).Select(i => new ScenePhase { Name = $"{name} {i}" })] };
@@ -948,6 +974,7 @@ public class CopyFieldTests
             }
             Scene("M_SceneA", 3, true);
             Scene("M_SceneB", 2, false);
+            Scene("M_SceneC", 3, true);
             var chair = b.Mod.Furniture.AddNew("M_ChairA");
             (chair.MarkerParameters, chair.MarkerFiles) = ([new(), new()], [new(), new()]);
             b.Mod.Furniture.AddNew("M_ChairB").MarkerParameters = [new()];
@@ -981,6 +1008,13 @@ public class CopyFieldTests
     [InlineData("QUST", "M_QuestC", "VirtualMachineAdapter=M_QuestG", "] a script's setting names alias 4, and the copy", "Copy it in the Creation Kit.")]
     [InlineData("QUST", "M_QuestC", "VirtualMachineAdapter.Scripts=M_QuestH", "] a script's setting InStruct names alias 4, and the copy", "Copy it in the Creation Kit.")]
     [InlineData("QUST", "M_QuestC", "VirtualMachineAdapter.Fragments=M_QuestL", "] names log entry 0 of stage 70, and this record has none.", "Copy it in the Creation Kit.")]
+    [InlineData("QUST", "M_QuestM", "VirtualMachineAdapter.Fragments=M_QuestA", "its script fragments would name Fragments:Quests:QF_M_QuestA, and the script that holds their code would be Fragments:Quests:QF_M_QuestM.", "Copy both: --copy-field \"VirtualMachineAdapter.Script=M_QuestA\" --copy-field \"VirtualMachineAdapter.Fragments=M_QuestA\".")]
+    [InlineData("QUST", "M_QuestM", "VirtualMachineAdapter.Script=M_QuestA", "its script fragments would name Fragments:Quests:QF_M_QuestM, and the script that holds their code would be Fragments:Quests:QF_M_QuestA.", "Copy both")]
+    [InlineData("QUST", "M_QuestM", "VirtualMachineAdapter.Fragments=M_QuestA; VirtualMachineAdapter.Script=M_QuestM", "its script fragments would name Fragments:Quests:QF_M_QuestA", "Copy both")]
+    [InlineData("PERK", "M_PerkE", "VirtualMachineAdapter.ScriptFragments.Script=M_PerkA", "its script fragments would name Fragments:Perks:PRKF_M_PerkE", "Copy the two together: --copy-field \"VirtualMachineAdapter.ScriptFragments=M_PerkA\".")]
+    [InlineData("PERK", "M_PerkE", "VirtualMachineAdapter.ScriptFragments.Fragments=M_PerkA", "its script fragments would name Fragments:Perks:PRKF_M_PerkA", "Copy the two together")]
+    [InlineData("TMLM", "M_MenuC", "VirtualMachineAdapter.ScriptFragments.Fragments=M_MenuA", "its script fragments would name Fragments:TerminalMenus:TMF_M_MenuA", "Copy the two together")]
+    [InlineData("SCEN", "M_SceneC", "VirtualMachineAdapter.ScriptFragments.PhaseFragments=M_SceneA", "its script fragments would name Fragments:Scenes:SF_M_SceneA", "Copy the two together")]
     [InlineData("PERK", "M_PerkB", "Ranks=M_PerkA", "a script fragment names the effect with PerkEntryID 0.", "Take the fragment out first: --remove-row \"VirtualMachineAdapter.ScriptFragments.Fragments[0]\".")]
     [InlineData("PERK", "M_PerkB", "Ranks=M_PerkD", "a script fragment names the effect with PerkEntryID 0.", "Take the fragment out first")]
     [InlineData("PERK", "M_PerkD", "VirtualMachineAdapter=M_PerkA", "] names the effect with PerkEntryID 5, and this record has none.", "--copy-field \"Ranks=M_PerkA\"")]
@@ -1001,6 +1035,81 @@ public class CopyFieldTests
         Assert.Contains(fix, said);
     }
 
+    /// <summary>A new number of a row that the record's scripts name by it: refused, unless what names it gets the new number in the same run.</summary>
+    [Theory]
+    [InlineData("QUST", "M_QuestA", "Stages[Index=950].Index=955", "a script fragment names log entry 0 of stage 950, and the record has none then", "--set \"VirtualMachineAdapter.Fragments[0].Stage=<number>\"")]
+    [InlineData("QUST", "M_QuestA", "Stages[Index=950].Index+=5", "a script fragment names log entry 0 of stage 950, and the record has none then", "--set \"VirtualMachineAdapter.Fragments[0].Stage=<number>\"")]
+    [InlineData("QUST", "M_QuestA", "VirtualMachineAdapter.Fragments[0].Stage=20", "a script fragment names log entry 0 of stage 20, and", "in the same run")]
+    [InlineData("PERK", "M_PerkA", "Ranks[0].Effects[0].PerkEntryID=6", "a script fragment names the effect with PerkEntryID 5, and", "--set \"VirtualMachineAdapter.ScriptFragments.Fragments[0].Index=<number>\"")]
+    [InlineData("TMLM", "M_MenuA", "MenuItems[0].ID=6", "a script fragment names the item with ID 5, and", "--set \"VirtualMachineAdapter.ScriptFragments.Fragments[0].FragmentIndex=<number>\"")]
+    [InlineData("QUST", "M_QuestF", "Aliases[ID=4].ID=9", "scripts and conditions name alias 4 by its ID, and it would have another one", "Leave its ID as it is, or change it in the Creation Kit.")]
+    public void A_new_number_leaves_no_script_behind(string type, string record, string set, string why, string fix)
+    {
+        using var game = Numbered();
+        var said = No(game, "--type", type, "--where", $"EditorID = {record}", "--set", set);
+        Assert.Contains(why, said);
+        Assert.Contains(fix, said);
+    }
+
+    /// <summary>An alias that the quest has keeps its ID, also when another one gets that ID in the same run. A new row can have one.</summary>
+    [Fact]
+    public void Two_aliases_cant_swap_their_ids()
+    {
+        using var game = Numbered();
+        string[] quest = ["--type", "QUST", "--where", "EditorID = M_QuestE"];   // its aliases are 5 and 3
+        Assert.Contains("scripts and conditions name alias 5 by its ID, and it would have another one", No(game, [.. quest, "--set", "Aliases[0].ID=3", "--set", "Aliases[1].ID=5"]));
+        Assert.Contains("name alias 3 by its ID", No(game, [.. quest, "--add-row", "Aliases=[1]", "--set", "Aliases[1].ID=9"]));
+        EditListFixTests.Ok(game, [.. quest, "--add-row", "Aliases=[1]", "--set", "Aliases[last].ID=9", "--set", "Aliases[last].ID=10"]);
+    }
+
+    /// <summary>Real quests have fragments that name another script than the one that holds them. A copy that leaves that as it was is fine.</summary>
+    [Fact]
+    public void A_fragment_that_named_another_script_before_stops_no_copy()
+    {
+        using var game = new Game();
+        game.Mod("Mod.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(1);
+            foreach (var (name, script) in new[] { ("M_Quest", "QF_Old"), ("M_Same", "QF_Old"), ("M_Other", "QF_Else") })
+            {
+                var quest = b.Mod.Quests.AddNew(name);
+                quest.Stages.Add(new() { Index = 10, LogEntries = [new() { Note = "a note" }] });
+                quest.VirtualMachineAdapter = new() { Script = new() { Name = "QF_M" }, Fragments = [new QuestScriptFragment { Stage = 10, ScriptName = script, FragmentName = "Fragment_" + name }] };
+            }
+        });
+        Assert.Contains("its script fragments would name QF_Else", No(game, "--type", "QUST", "--where", "EditorID = M_Quest", "--copy-field", "VirtualMachineAdapter.Fragments=M_Other"));
+        EditListFixTests.Ok(game, "--type", "QUST", "--where", "EditorID = M_Quest", "--copy-field", "VirtualMachineAdapter.Fragments=M_Same");
+    }
+
+    /// <summary>Some of the game's own fragments name a stage that isn't there. Such a quest can still be changed.</summary>
+    [Fact]
+    public void A_fragment_that_named_no_row_before_stops_no_edit()
+    {
+        using var game = new Game();
+        game.Mod("Mod.esm", PluginStyle.Full, b =>
+        {
+            b.Fill(1);
+            var quest = b.Mod.Quests.AddNew("M_Quest");
+            quest.Stages.Add(new() { Index = 10, LogEntries = [new() { Note = "a note" }] });
+            quest.VirtualMachineAdapter = new() { Script = new() { Name = "QF_M" }, Fragments = [new QuestScriptFragment { Stage = 99, ScriptName = "QF_M", FragmentName = "Fragment_0" }] };
+        });
+        EditListFixTests.Ok(game, "--type", "QUST", "--set", "Stages[0].Index=15");
+    }
+
+    [Theory]
+    [InlineData("QUST", "M_QuestA", "--set; Stages[Index=950].Index=955; --set; VirtualMachineAdapter.Fragments[0].Stage=955")]
+    [InlineData("QUST", "M_QuestA", "--set; VirtualMachineAdapter.Fragments[0].Stage=955; --set; Stages[Index=950].Index=955")]
+    [InlineData("QUST", "M_QuestA", "--set; Stages[Index=10].Index=15")]   // no script names it
+    [InlineData("PERK", "M_PerkA", "--set; Ranks[0].Effects[0].PerkEntryID=6; --set; VirtualMachineAdapter.ScriptFragments.Fragments[0].Index=6")]
+    [InlineData("TMLM", "M_MenuA", "--set; MenuItems[0].ID=6; --set; VirtualMachineAdapter.ScriptFragments.Fragments[0].FragmentIndex=6")]
+    [InlineData("QUST", "M_QuestE", "--add-row; Aliases=[0]; --set; Aliases[last].ID=9")]
+    [InlineData("QUST", "M_QuestE", "--remove-row; Aliases[0]")]
+    public void Both_numbers_change_in_one_run(string type, string record, string options)
+    {
+        using var game = Numbered();
+        Assert.Contains("; 1 record changed; ", EditListFixTests.Ok(game, ["--type", type, "--where", $"EditorID = {record}", .. options.Split("; ")]));
+    }
+
     /// <summary>What the refusals name works, and so does a list that nothing goes by.</summary>
     [Theory]
     [InlineData("FLST", "M_ListB", "Items=M_ListA; ConditionalEntries=M_ListA", "M_ListA", "LNAM INAM CTDA")]
@@ -1014,6 +1123,11 @@ public class CopyFieldTests
     [InlineData("PERK", "M_PerkB", "--clear VirtualMachineAdapter; Ranks=M_PerkA; VirtualMachineAdapter=M_PerkA", "M_PerkA", "VMAD PRKE PRKR EPFD")]
     [InlineData("QUST", "M_QuestB", "--clear VirtualMachineAdapter.Fragments; VirtualMachineAdapter.Script=M_QuestA", "M_QuestB", "INDX NAM2")]
     [InlineData("QUST", "M_QuestB", "Aliases=M_QuestF", "M_QuestF", "ALST ALID")]
+    [InlineData("QUST", "M_QuestM", "VirtualMachineAdapter.Script=M_QuestA; VirtualMachineAdapter.Fragments=M_QuestA", "M_QuestA", "VMAD")]
+    [InlineData("QUST", "M_QuestM", "VirtualMachineAdapter.Fragments=M_QuestA; VirtualMachineAdapter.Script=M_QuestA", "M_QuestA", "VMAD")]
+    [InlineData("PERK", "M_PerkE", "VirtualMachineAdapter.ScriptFragments=M_PerkA", "M_PerkA", "VMAD")]
+    [InlineData("TMLM", "M_MenuC", "VirtualMachineAdapter.ScriptFragments=M_MenuA", "M_MenuA", "VMAD")]
+    [InlineData("SCEN", "M_SceneC", "VirtualMachineAdapter.ScriptFragments=M_SceneA", "M_SceneA", "VMAD")]
     [InlineData("QUST", "M_QuestE", "Aliases=M_QuestF", "M_QuestF", "ALST ALID")]
     [InlineData("QUST", "M_QuestK", "Aliases=M_QuestF", "M_QuestF", "ALST ALID")]
     [InlineData("QUST", "M_QuestB", "VirtualMachineAdapter.Scripts=M_QuestK", "M_QuestB", "INDX NAM2")]

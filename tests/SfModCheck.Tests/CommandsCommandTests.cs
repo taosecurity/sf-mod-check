@@ -163,14 +163,14 @@ public class CommandsCommandTests
     [Fact]
     public void Edits_help_names_the_options_that_one_goes_with()
     {
-        var edits = EditCommand.Spec.Options.Where(o => o.Excludes.Length > 0).ToList();
-        var told = Regex.Split(EditCommand.Usage.Replace("\n                 ", " "), "\n(?=  --)").Select(text => (Option: text.Trim().Split(' ')[0], With: Regex.Match(text, "one run (it goes )?only with ([^.]*)\\.").Groups[2].Value))
+        var edits = EditCommand.Spec.Options.Where(o => o.Excludes.Length > 0 || o.Name is HeaderEdit.SetAuthor or HeaderEdit.SetDescription).ToList();   // those two go with every other option
+        var told = Regex.Split(EditCommand.Usage.Replace("\n                 ", " "), "\n(?=  --)").Select(text => (Option: text.Trim().Split(' ')[0], With: Regex.Match(text, "one run (it goes |each of the two goes )?only with ([^.]*)\\.").Groups[2].Value))
             .Where(t => t.With != "").ToList();
-        Assert.Equal(["--import-text", "--rebuild-onam", "--persistent", "--unlink-injected", "--preview"], told.Select(t => t.Option));
+        Assert.Equal(["--clear-esm", "--import-text", "--rebuild-onam", "--persistent", "--unlink-injected", "--preview"], told.Select(t => t.Option));
         Assert.All(told, t =>
         {
-            // the text of --preview speaks of --set, --add-to and --remove-from
-            var those = t.Option == "--preview" ? BulkEdit.Options : [t.Option];
+            // the text of --preview speaks of --set, --add-to and --remove-from, which go with it
+            var those = t.Option == "--preview" ? [.. BulkEdit.Options, t.Option] : new[] { t.Option };
             var its = edits.Single(o => o.Name == those[0]);
             Assert.Equal(edits.Select(o => o.Name).Except(its.Excludes).Except(those).Order(StringComparer.Ordinal), OptionsIn(t.With));
         });

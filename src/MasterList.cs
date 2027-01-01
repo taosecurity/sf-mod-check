@@ -123,7 +123,7 @@ class RemasteredPlugin
     public string Shown(RawRecord r) => CopyRecords.Shown(r.Sig, EditorId(r), KeyOf(r));
 
     /// <summary>A line's voice file number as the new file has it: with the new place of the plugin it names.</summary>
-    uint MoveVoice(uint number) => (LeftForm == Style.Medium && number >> 24 == 0xFD ? Name : HiddenNumbers.VoiceOf(number, Source.Ids)) is { } file && PluginEdit.Encode(now, file, 0, Style.Full) is { } first ? HiddenNumbers.Voice(number, first) : number;
+    uint MoveVoice(uint number) => (LeftForm is { } left && number >> 24 == First(left, 0) >> 24 ? Name : HiddenNumbers.VoiceOf(number, Source.Ids)) is { } file && PluginEdit.Encode(now, file, 0, Style.Full) is { } first ? HiddenNumbers.Voice(number, first) : number;
 
     /// <summary>How many links of its records change, and how many voice file numbers.</summary>
     public (int Links, int Voices) Moved() => Records.SelectMany(MovedLinks).ToLookup(p => p.Place.Voice) is var by ? (by[false].Count(), by[true].Count()) : default;

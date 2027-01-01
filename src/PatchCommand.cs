@@ -611,7 +611,13 @@ public static class PatchCommand
             {
                 foreach (var m in mismatches) Log.Write($"patch: read-back difference: {SafeText.OneLine(m)}");
                 foreach (var m in mismatches.Take(10)) Console.WriteLine($"ERROR [patch] {m}");
-                Console.Error.WriteLine("This is a fault in sf-mod-check and not in your mods. Run again with --log and report the log.");
+                // 0.43.0: a text whose string files weren't found can't be copied, and then the fault is in the plugin's files
+                var lacks = lo.Plugins.Where(p => MissingTexts.Of(p.Mod)).Select(p => p.FileName).ToHashSet();
+                var without = mismatches.Select(m => plan.Records.Where(r => m.Contains($"[{r.FormKey}]: ", StringComparison.Ordinal)).SelectMany(r => r.MadeFrom)
+                    .Where(c => MissingTexts.In(c.Copy) && lacks.Contains(c.Plugin.FileName)).Select(c => SafeText.OneLine(c.Plugin.FileName)).ToList()).ToList();
+                foreach (var p in without.SelectMany(p => p).Distinct()) Console.Error.WriteLine($"{p}: its texts can't be copied: it is localized and {MissingTexts.NotFound(p)}");
+                if (without.Any(p => p.Count == 0))
+                    Console.Error.WriteLine("This is a fault in sf-mod-check and not in your mods. Run again with --log and report the log.");
                 resultPrinted = true;
                 Console.WriteLine($"RESULT: FAILED, {mismatches.Count} read-back difference{(mismatches.Count == 1 ? "" : "s")}, no patch written" +
                                   $"{(File.Exists(patchPath) ? $"; the old patch {patchPath} is unchanged" : "")} ({sw.Elapsed.TotalSeconds:F0} s)");

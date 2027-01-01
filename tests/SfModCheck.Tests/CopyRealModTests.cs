@@ -27,6 +27,20 @@ public class CopyRealModTests
         Kept(game, "M_Sky");
     }
 
+    /// <summary>0.43.0: the same of a climate with a record behind it, as in Starfield.esm. Mutagen reads the last time from that record's first byte there, and the
+    /// copy has nothing behind it.</summary>
+    [Theory]
+    [InlineData]
+    [InlineData("--as-new", "--prefix", "Bej_")]
+    public void A_climate_is_copied_from_the_middle_of_a_plugin(params string[] more)
+    {
+        using var game = new Game();
+        byte[] times = [36, 48, 108, 120, 0];
+        game.Mod("Mod.esm", PluginStyle.Full, b => { b.Mod.Climates.AddNew("M_Sky"); b.Mod.Climates.AddNew("M_Sky2"); }, null, ("M_Sky", "TNAM", _ => times), ("M_Sky2", "TNAM", _ => times));
+        Kept(game, "M_Sky", more);
+        Assert.Equal(times, Records(New(game)).Single().Subrecords().Single(f => f.Sig == "TNAM").Data);
+    }
+
     /// <summary>A weapon mod's aim model that ends early, copied as a new record: it can't be copied in memory with the values it lacks.</summary>
     [Fact]
     public void A_new_record_is_made_from_one_that_ends_early()

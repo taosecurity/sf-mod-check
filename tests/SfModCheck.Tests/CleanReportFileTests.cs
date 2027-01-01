@@ -107,6 +107,19 @@ public class CleanReportFileTests
         foreach (var fact in facts.Where(x => !x.StartsWith(outDir, StringComparison.Ordinal))) Assert.Contains(fact, md2);
     }
 
+    // GbModX keeps its changes, so its master stays, and the report names the command that says why
+    [Fact]
+    public void A_report_whose_masters_all_stay_says_how_to_see_what_uses_one()
+    {
+        using var w = new World();
+        var (txt, clean, _) = CleanReportTests.LoadOrder(w);
+        using var outs = new World();
+        var outDir = Path.Combine(outs.Dir, "out");
+        var (exit, o, err) = Run(Path.Combine(Path.GetDirectoryName(clean)!, "GbModX.esm"), "--data", w.Dir, "--plugins", txt, "--out", outDir);
+        Assert.True(exit == 0, o + err);
+        Assert.Contains("every master is still used. `sf-mod-check find --plugin <plugin> --needs <master>` lists what uses one.", File.ReadAllText(Path.Combine(outDir, CleanReport.MdName)));
+    }
+
     // a preview writes the two reports and nothing else (no plugin, no receipt), and says so
     [Fact]
     public void Preview_WritesOnlyTheReports()

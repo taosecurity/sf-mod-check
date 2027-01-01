@@ -51,6 +51,12 @@ public sealed class NamesGame : Sandbox
         new("WEAP", "NAM_Weapon", "ObjectTemplates[1].ParentCombinationIndex", "7", null),
         new("NAVM", "NAM_Mesh", "NavmeshGeometry.GridSquareSize", "12.5, 6.25", null),
         new("REFR", "NAM_Lamp", "Lighting.InnerFOV", "-60", null),
+        // 0.43.0, from the boxes seen in the Creation Kit on 2026-12-28
+        new("KEYM", "NAM_Key0", "Flags", "0", "AllowQuestItemCrafting"), new("KEYM", "NAM_Key1", "Flags", "AllowQuestItemCrafting", "NonInstancedKey"),
+        new("KEYM", "NAM_Key2", "Flags", "NonInstancedKey", null), new("KEYM", "NAM_Key3", "Flags", "AllowQuestItemCrafting, NonInstancedKey", null),
+        new("SCEN", "NAM_Scene", "Actors[0].Flags", "NoPlayerActivation", null), new("SCEN", "NAM_Scene", "Actors[1].Flags", "Optional", null),
+        new("SCEN", "NAM_Scene", "Actors[2].Flags", "CanBeRemoved", "RunOnlyScenePackages"), new("SCEN", "NAM_Scene", "Actors[3].Flags", "RunOnlyScenePackages", "NoCommandState"),
+        new("SCEN", "NAM_Scene", "Actors[4].Flags", "NoCommandState", null),
     ];
 
     public NamesGame()
@@ -87,6 +93,12 @@ public sealed class NamesGame : Sandbox
         var quest = m.Quests.AddNew("NAM_Quest");
         quest.Aliases = [new QuestReferenceAlias { ID = 0, Name = "someone", Flags = (AQuestAlias.Flag)(0x800002 + off) }, new QuestLocationAlias { ID = 1, Name = "somewhere", Flags = (AQuestAlias.Flag)(0x800002 + off) }];
         quest.UnusedConditions = [new ConditionFloat { Data = new GetIsIDConditionData(), ComparisonValue = 1 + off }];
+        quest.Scenes.Add(new Scene(m)
+        {
+            EditorID = "NAM_Scene", Quest = quest.ToNullableLink<IQuestGetter>(),
+            Actors = [.. Enumerable.Range(0, 5).Select(i => new SceneActor { ID = (uint)i, Flags = (SceneActor.Flag)(1 << i << off) })],
+        });
+        for (int i = 0; i < 4; i++) m.Keys.AddNew($"NAM_Key{i}").Flags = (Key.Flag)(i ^ off);
         FormLink<IPlacedGetter> Ref(uint id) => new(new FormKey(m.ModKey, id));
         var place = m.Locations.AddNew("NAM_Place");
         place.AddedEnablePointReferences = [new LocationCellEnablePoint { Actor = Ref(0xA01 + (uint)off), Ref = Ref(0xA02 + (uint)off) }];
@@ -116,11 +128,11 @@ public sealed class NamesGame : Sandbox
 
 public class NamesTests(NamesGame game) : IClassFixture<NamesGame>
 {
-    [Theory, InlineData(0, "NAM_Door0 SoundLevel None")]
+    [Theory, InlineData(0, "NAM_Door0 SoundLevel None"), InlineData(67, "NAM_Key1 Flags"), InlineData(68, "NAM_Key2 Flags")]
     public void Find_takes_the_right_name(int n, string _) => Assert.Contains("RESULT: FOUND 1 ", game.Where(NamesGame.Rows[n], "=", NamesGame.Rows[n].Name));
 
     [Theory]
-    [InlineData("DOOR")]
+    [InlineData("DOOR"), InlineData("KEYM"), InlineData("SCEN")]
     public void Find_shows_the_right_names(string type)
     {
         foreach (var field in NamesGame.Rows.Where(r => r.Type == type).GroupBy(r => Regex.Replace(r.Path, @"\[\d\]", "")))
@@ -134,7 +146,8 @@ public class NamesTests(NamesGame game) : IClassFixture<NamesGame>
         }
     }
 
-    [Theory, InlineData(0, "NAM_Door0 SoundLevel, the old name means another value"), InlineData(19, "NAM_Static Model.Flags, the old name is refused")]
+    [Theory, InlineData(0, "NAM_Door0 SoundLevel, the old name means another value"), InlineData(19, "NAM_Static Model.Flags, the old name is refused"),
+        InlineData(66, "NAM_Key0 Flags"), InlineData(67, "NAM_Key1 Flags, the old name means another value")]
     public void The_old_name_is_refused_or_means_another_value(int n, string _)
     {
         var r = NamesGame.Rows[n];
@@ -151,7 +164,8 @@ public class NamesTests(NamesGame game) : IClassFixture<NamesGame>
     [
         ("DOOR", "Loud"), ("DOOR", "Normal"), ("DOOR", "Silent"), ("DOOR", "VeryLoud"), ("DOOR", "Quiet"), ("ASPC", "Silent"),
         ("LIGH", "OffByDefault"), ("LIGH", "DisableSpecular"), ("LIGH", "DisableDistanceAttenuation"), ("LIGH", "IsDirectSpotlight"), ("LIGH", "UsePbrValue"),
-        ("RACE", "Eyes"), ("RACE", "Beard"), ("ARMA", "FaceLights"), ("ARMA", "SSMorphBeard"),
+        ("RACE", "Eyes"), ("RACE", "Beard"), ("ARMA", "FaceLights"), ("ARMA", "SSMorphBeard"), ("KEYM", "AllowQuestItemCrafting"), ("KEYM", "NonInstancedKey"),
+        ("SCEN", "RunOnlyScenePackages"), ("SCEN", "NoCommandState"),
     ];
 
     static string Json(string s) => System.Text.Json.JsonSerializer.Serialize(s);
@@ -244,7 +258,7 @@ public class NamesTests(NamesGame game) : IClassFixture<NamesGame>
     public void A_races_list_of_slots_has_the_right_names_too()
     {
         var o = game.Find("NAM_Race18", "--full");
-        foreach (var slot in new[] { "[0]: [HideHair, ", "[4]: [4, ", "[16]: [Eyes, ", "[17]: [Beard, ", "[18]: [Neuroamp, " }) Assert.Contains(slot, o);
+        foreach (var (at, slot) in new[] { (0, "HideHair"), (4, "4"), (16, "Eyes"), (17, "Beard"), (18, "Neuroamp") }) Assert.Matches($@"\[{at}\]:\s+Key: {slot}\s", o);
     }
 
     /// <summary>Right and wrong flag names in one text: the wrong one is the one that is spoken of, and two right ones find the light with both.</summary>
@@ -367,6 +381,7 @@ public class NamesTests(NamesGame game) : IClassFixture<NamesGame>
             + "TorsoArmor 11 -, TorsoUnderArmor 6 -, Unnamed54 24 -, Unnamed55 25 -, Unnamed56 26 -, Unnamed57 27 -, Unnamed58 28 -",
         [typeof(FirstPersonFlag)] = "FaceLights 576460752303423488 9223372036854775808, SSMorphBeard 36028797018963968 576460752303423488",
         [typeof(ObjectPaletteDefaults.FootprintSizes)] = "None 4 5",
+        [typeof(SceneActor.Flag)] = "CanBeRemoved - 4, NoCommandState 8 16, RunOnlyScenePackages 4 8", [typeof(Key.Flag)] = "AllowQuestItemCrafting 0 1, NonInstancedKey 1 2",
     };
 
     static Dictionary<string, string> Numbers(Type t) => Enum.GetNames(t).ToDictionary(n => n, n => ((Enum)Enum.Parse(t, n)).ToString("D"), StringComparer.Ordinal);

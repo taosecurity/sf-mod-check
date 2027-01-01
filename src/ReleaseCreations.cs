@@ -25,7 +25,12 @@
 //                                 call counts as debug-only when its function's name mentions debug, trace or verbose,
 //                                 or when it sits inside an If whose test reads something so named (a debug switch),
 //                                 not negated.
+//   console-log-text     WARNING  (0.43.0) a message box that sends the player to the Papyrus log or to the game's console: Xbox and PlayStation
+//                                 have neither. Only those words count, not any "console" of a story. A box that says it is about a PC passes.
 using System.Text.RegularExpressions;
+using Mutagen.Bethesda.Plugins.Binary.Parameters;
+using Mutagen.Bethesda.Plugins.Records;
+using Mutagen.Bethesda.Starfield;
 
 namespace SfModCheck;
 
@@ -36,6 +41,8 @@ public static class ReleaseCreations
     static readonly string[] SoundExts = [".wem", ".bnk"];
     // programs and loaders no console runs (.asi: a plugin loader's DLL; code review)
     static readonly string[] ProgramExts = [".dll", ".exe", ".asi"];
+    static readonly Regex PcOnlyPlace = new(@"papyrus log|console command|\bopen(?: and close)? the console\b|\bconsole \(~\)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    static readonly Regex SaysPc = new(@"\bPC\b", RegexOptions.CultureInvariant);
     static readonly Regex DebugWord = new("debug|trace|verbose", RegexOptions.IgnoreCase);
 
     /// <summary>The embedded data\creations-masters.txt: its [official] patterns, [masters] and [frameworks].</summary>
@@ -350,6 +357,10 @@ public static class ReleaseCreations
                 Log.Write($"creations: {p.Name}:{an}: {inside.Count} files, {textures} textures, {sound} sounds, twin {(hasTwin ? "present" : "missing")}");
             }
 
+            foreach (var plugin in p.Plugins)
+                foreach (var (box, names) in PcOnlyBoxes(c, plugin))
+                    Add(Level.Warning, "console-log-text", $"{p.Name}:{Path.GetFileName(plugin)}: message {box} names the {names}, which Xbox and PlayStation don't have: leave it out, or say that it is for PC.");
+
             // compiled scripts, loose and in archives
             foreach (var (label, data, error) in Scripts(p))
             {
@@ -393,6 +404,27 @@ public static class ReleaseCreations
             else
                 Add(Level.Note, "creations-size", $"{what}: plugins and archives: {SizeText(bytes)} (a Creation may hold {SizeText(SizeLimit)}).");
         }
+    }
+
+    /// <summary>The plugin's message boxes that name the Papyrus log or the console without a word about a PC in the same box.</summary>
+    static List<(string Box, string Names)> PcOnlyBoxes(ReleaseContext c, string plugin)
+    {
+        var found = new List<(string, string)>();
+        try
+        {
+            using var game = DataFolder.MastersFor(c.PluginDir, ReleaseNeeds.PluginDirs(c).Concat(c.Options.MastersDirs));
+            foreach (var m in BuildKit.GameData.HeaderMasters(plugin)) game.TryOpen(m);
+            using var mod = ReadRepair.OpenPastUnknown(plugin, new BinaryReadParameters { MasterFlagsLookup = ReleaseNeeds.StandIns(game, plugin) });
+            foreach (var m in mod.EnumerateMajorRecords<IMessageGetter>())
+            {
+                var text = string.Join("\n", m.MenuButtons.Select(b => b.Text?.String).Prepend(m.Description?.String).Prepend(m.Name?.String));
+                if (PcOnlyPlace.Match(text) is { Success: true } at && !SaysPc.IsMatch(text))
+                    found.Add((Checker.Name(m), at.Value.StartsWith("papyrus", StringComparison.OrdinalIgnoreCase) ? "Papyrus log" : "console"));
+            }
+        }
+        // a plugin that can't be read is the plugin rules' finding
+        catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"creations: {Path.GetFileName(plugin)}: message boxes not read ({e.GetType().Name}: {e.Message})"); }
+        return found;
     }
 
     static string SizeText(long bytes) =>

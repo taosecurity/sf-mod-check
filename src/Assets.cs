@@ -45,6 +45,8 @@ public sealed class AssetIndex
         "sResourceArchiveMemoryCacheList",
     };
 
+    const string NoNetwork = "a name that starts with two slashes, such as a network path, isn't followed";
+
     AssetIndex(List<string> looseDirs) => this.looseDirs = looseDirs;
 
     /// <summary>plugins: the file names whose "&lt;name&gt; - *.ba2" archives load (check: the plugin and its masters;
@@ -102,6 +104,13 @@ public sealed class AssetIndex
         var iniPos = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var (key, name, ini) in IniArchives(inis))
         {
+            // the INI can be a mod's own, and Windows would contact the server that it names
+            if (VortexOrder.IsNetworkPath(name))
+            {
+                index.Skipped.Add((name, $"listed in {ini} ({key}), and {NoNetwork}"));
+                Console.Error.WriteLine($"note: {SafeText.OneLine(ini)} lists the archive {SafeText.OneLine(name)} ({key}). It wasn't opened, because {NoNetwork}.");
+                continue;
+            }
             // the masters' order, not the plugin's folder first (code review round 2: a stale copy beside the plugin
             // must not win)
             var found = archiveDirs.Select(d => index.LooseFile(d, name)).FirstOrDefault(f => f != null);
@@ -543,8 +552,8 @@ public sealed class AssetIndex
     /// ignore case and take "\" as a separator; on Linux and macOS (Proton, Wine) each part is matched without regard
     /// to case, as the game sees it, so "Scripts/Foo.pex" on disk counts (CI on ubuntu, 0.6.0). When folders differ only
     /// in case ("Scripts" and "scripts", from two mods), each is searched. One leading "\" or "/" means under Data; on
-    /// Windows a drive or network path (an INI's archive list may hold one) is looked up as given, and off Windows it is
-    /// not found.</summary>
+    /// Windows a drive or network path is looked up as given (Build takes no network path from an INI's archive list), and
+    /// off Windows it is not found.</summary>
     internal string? LooseFile(string dir, string rel)
     {
         static bool Sep(char c) => c is '\\' or '/';

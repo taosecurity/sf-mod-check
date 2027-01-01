@@ -43,13 +43,15 @@ public static class FindCommand
         "                         [--data <Data folder>] [--extra-data <folder or archive>] [--full] [--versions] [--refs [--max <n>]]\n" +
         "                         [--layout] [--raw-diff] [--navmesh] [--stages] [--stage-effects <all | stages>]\n" +
         "                         [--stage-checks <stage | all> [--max <n>]] [--odds <level> [--max <n>]] [--template-chain [--max <n>]]\n" +
-        "                         [--npc-names [--max <n>]] [--compare <record | plugin> [--field <list field>] [--max <n>]]\n" +
+        "                         [--npc-names [--max <n>]] [--compare <record | plugin> [--field <list field> | --every-field [--full]] [--max <n>]]\n" +
         "                         [--json] [--quiet] [--verbose] [--log <file>]\n" +
         "       sf-mod-check find [<record>] --plugin <plugin file or archive> [--masters-dir <folder>]... [--max <n>] [--type <SIG>]\n" +
         "                         [--data <Data folder>] [--full] [--versions] [--refs] [--layout] [--raw-diff] [--navmesh]\n" +
         "                         [--stages] [--stage-effects <all | stages>] [--stage-checks <stage | all>] [--odds <level>]\n" +
-        "                         [--template-chain] [--npc-names] [--compare <record | plugin> [--field <list field>]]\n" +
+        "                         [--template-chain] [--npc-names] [--compare <record | plugin> [--field <list field> | --every-field [--full]]]\n" +
         "                         [--json] [--quiet] [--verbose] [--log <file>]\n" +
+        "       sf-mod-check find --plugin <plugin file or archive> --needs <master> [--masters-dir <folder>]... [--data <Data folder>]\n" +
+        "                         [--max <n>] [--json] [--quiet] [--verbose] [--log <file>]\n" +
         LoadOrderInput.VortexUsage +
         "  EditorID  exact, letter case ignored: CityNewAtlantisLocation\n" +
         "  FormKey   <6 hex digits>:<plugin>: 01295A:Starfield.esm\n" +
@@ -64,7 +66,8 @@ public static class FindCommand
         "            with --refs, --stage-checks, --template-chain or --npc-names: list at most this many records\n" +
         "            (default 100; 0 lists them all);\n" +
         "            with --odds: print at most this many lines of each part (default 20; 0 prints them all);\n" +
-        "            with --compare: print at most this many entries of each part (without it, all of them);\n" +
+        "            with --compare: print at most this many entries of each part, or with --every-field this many\n" +
+        "            differences (without it, all of them);\n" +
         "            with one record, --max 0 also lifts the limits on list entries, lines and the length of values in the\n" +
         "            fields, --full, --versions, --raw-diff and --navmesh, and in a listing those of every record. Some things\n" +
         "            stay short: without --full, bytes and a list inside another value show only their number, such as\n" +
@@ -87,11 +90,23 @@ public static class FindCommand
         "  --compare <record>  compare the record's list with this one's (EditorID, FormKey or FormID) entry by entry: what\n" +
         "            only one has, what both have with another count, level or chance, and what moved. Both must be form lists,\n" +
         "            containers, leveled lists or outfits, in any mix; for other records name a list with --field. Only the\n" +
-        "            lists are compared, not the records' other fields. It replaces the fields block; --json adds \"compare\".\n" +
+        "            lists are compared; --every-field compares the other fields. It replaces the fields block; --json adds \"compare\".\n" +
         "            Exit 2 when something couldn't be compared\n" +
         "  --compare <plugin>  compare the list as it is in this plugin's copy (a file name, such as MyPatch.esm) with the\n" +
         "            winning one, entry by entry; the plugin must be in the load order, or a master of the --plugin one\n" +
         "  --field <list field>  with --compare: compare this list field, such as Keywords, of the two records (of any type)\n" +
+        "  --every-field  with --compare: compare every field but the EditorID of the two records, which must be of one type, or\n" +
+        "            with a plugin's name every field of its copy and the winning one. Each value that differs is one line, with\n" +
+        "            both values; the fields that are the same are named, and with --full shown with their values. What\n" +
+        "            couldn't be read is listed as not checked (exit 2), never as the same. A note names the data of a worldspace that\n" +
+        "            the Creation Kit makes anew, which isn't compared\n" +
+        "  --needs <master>  with --plugin and no record: why the plugin needs this master, given by its file name. It lists the\n" +
+        "            records of the master that the plugin overrides and each field that links to one, with its place in the\n" +
+        "            file, and apart from those the numbers that may be links (of the first full master only when nothing else\n" +
+        "            uses it: small counts look like its records' numbers). With nothing to list, it also tries\n" +
+        "            edit --drop-master in memory and says so if that refuses. At most 100 lines of each part (--max changes\n" +
+        "            it, 0 lists them all); --json adds \"needs\". Exit 1 when nothing needs the master, 2 when that can't be settled\n" +
+        "            or a part of the plugin couldn't be checked\n" +
         "  --refs    list the records whose winning copy points at the record (a reference counts, not its cell);\n" +
         "            --json adds it as \"refs\" (needs a record: not with the --plugin listing). In a whole load order\n" +
         "            this reads every plugin and takes a while; --plugin reads only the plugin and its masters.\n" +
@@ -165,7 +180,8 @@ public static class FindCommand
         "            With --full (and no --where, --fields or --tsv) each record prints its whole tree.\n" +
         "            With --plugin, only the records that plugin holds (new or overridden) are listed.\n" +
         "       sf-mod-check find --type <SIG> --fields \"<field>,<field>,...\" [--where ...] [--editorid-match <regex>]\n" +
-        "                         [load-order options as above, or --plugin] [--max <n>] [--tsv | --json] [--quiet] [...]\n" +
+        "                         [load-order options as above, or --plugin] [--max <n>]\n" +
+        "                         [--tsv | --export <new table> | --json] [--quiet] [...]\n" +
         "  --fields  print these fields of the winning copy for every listed record (names and dotted paths as --where\n" +
         "            takes them; can be given more than once). With no --where it lists every record of the --type, in\n" +
         "            one load of the load order. It lists them all unless --max says otherwise. --json adds \"values\":\n" +
@@ -175,17 +191,26 @@ public static class FindCommand
         "            heading, notes and RESULT line on standard error, so \"> file.tsv\" keeps only the table. Tabs and\n" +
         "            line breaks in a value are written as \\t and \\n; text starting with = + - or @ that isn't a number\n" +
         "            gets a leading ' so a spreadsheet doesn't run it. Goes with --where, --editorid-match or --fields.\n" +
-        "Exit 0 = found, 1 = not found (with --from: a name wasn't found), 2 = could not run, a listed record couldn't be read, or the lists couldn't be compared.";
+        "            For a table that `edit` is to read back, use --export: a console can lose letters.\n" +
+        "  --export  write that table to this new file instead, in UTF-8 as a spreadsheet reads it, with each text as it is (one that\n" +
+        "            starts with = + - or @ and isn't a number gets a leading ', as with --tsv): a cell with\n" +
+        "            a tab, a line break or a quote mark stands in quote marks. Use it for a table that `edit` is to read\n" +
+        "            back. It never writes over a file.\n" +
+        "Exit 0 = found, 1 = not found (with --from: a name wasn't found; with --needs: nothing uses the master), 2 = could not run, a listed record couldn't be read,\n" +
+        "or something couldn't be compared or settled.";
 
     /// <summary>What a list of records (--where, --editorid-match, --fields) doesn't go with: the options that look at one
     /// record or at one plugin's whole listing.</summary>
-    static string[] NotWithAList => ["record", "--from", "--full", "--versions", "--refs", "--layout", "--raw-diff", "--navmesh", "--stages", "--stage-effects", "--stage-checks", "--odds", "--template-chain", "--npc-names", "--compare", "--field"];
+    static string[] NotWithAList => ["record", "--from", "--full", "--versions", "--refs", "--layout", "--raw-diff", "--navmesh", "--stages", "--stage-effects", "--stage-checks", "--odds", "--template-chain", "--npc-names", "--compare", "--field", "--every-field"];
 
-    /// <summary>What --compare doesn't go with: every other view of one record.</summary>
-    static string[] NotWithCompare => NotWithAList.Except(["record", "--from", "--compare", "--field"]).ToArray();
+    /// <summary>What --compare doesn't go with: every other view of one record. (--full goes with it only beside --every-field.)</summary>
+    static string[] NotWithCompare => NotWithAList.Except(["record", "--from", "--compare", "--field", "--full"]).ToArray();
 
     /// <summary>What --npc-names doesn't go with: the other views of a plugin's listing, and the view of one NPC.</summary>
     static string[] NotWithNpcNames => ["--template-chain", "--full", "--layout", "--raw-diff", "--navmesh"];
+
+    /// <summary>What --needs doesn't go with: a record, and every other list and view.</summary>
+    static string[] NotWithNeeds => [.. NotWithAList, "--where", "--editorid-match", "--fields", "--tsv", "--type"];
 
     public static readonly CommandSpec Spec = new("find", "Look up a record, or list the records that match.")
     {
@@ -210,6 +235,8 @@ public static class FindCommand
                 { What = "a record, or a plugin's file name", Example = "MyMod_LootList", Needs = ["record"], Excludes = NotWithCompare },
             new("--field", "With --compare: compare this list field, such as Keywords, entry by entry. The two records can be of any type.", Accepts.Text)
                 { What = "a list field", Example = "Keywords", ValueName = "list field", Needs = ["--compare"] },
+            new("--every-field", "With --compare: compare every field of the two records, which must be of one type, and print one line for each value that differs. With --full it also prints the values that are the same.", Accepts.Switch)
+                { Needs = ["--compare"], Excludes = ["--field"] },
             new("--refs", "List the records that point at this record. Over a whole load order this takes a while.", Accepts.Switch) { Needs = ["record"] },
             new("--layout", "List the winning copy's subrecords as the file stores them.", Accepts.Switch) { Needs = ["record", "--plugin"] },
             new("--raw-diff", "Compare the copy byte for byte with the copy it overrides.", Accepts.Switch) { Needs = ["record", "--plugin"] },
@@ -224,11 +251,15 @@ public static class FindCommand
             new("--template-chain", "For an NPC or a ship: show the record that supplies each part it takes from a template, the chain to it, and its name.", Accepts.Switch) { Needs = ["record"] },
             new("--npc-names", "List the name of every NPC in a plugin, or in a form list or leveled NPC list given as the record, with the template it comes from.", Accepts.Switch)
                 { Needs = ["record", "--plugin"], Excludes = NotWithNpcNames },
-            new("--max", "List at most this many records. 0 lists them all. Without it the limit is 100, and there is none with --fields or --tsv. With --odds it limits the lines of each part, and without it that limit is 20. With --compare it limits the entries of each part, and without it all are shown. 0 also lifts the limits on list entries, lines and the length of values, for one record too, where no other number goes without one of those options. The help text says what stays short.", Accepts.Integer)
-                { What = "a number of records (0 = all)", Example = "20", Minimum = 0, Needs = ["record", "--plugin", "--refs", "--stage-checks", "--odds", "--template-chain", "--npc-names", "--compare", "--where", "--editorid-match", "--fields"] },
+            new("--needs", "With --plugin and no record: list what makes the plugin need this master: the records it overrides, each field that links to one of them, and, apart from those, the numbers that may be links.", Accepts.Text)
+                { What = "the master's file name", Example = "Starfield.esm", ValueName = "master's file name", Needs = ["--plugin"], Excludes = NotWithNeeds },
+            new("--max", "List at most this many records. 0 lists them all. Without it the limit is 100, and there is none with --fields or --tsv. With --odds it limits the lines of each part, and without it that limit is 20. With --compare it limits the entries of each part, or with --every-field the differences, and without it all are shown. 0 also lifts the limits on list entries, lines and the length of values, for one record too, where no other number goes without one of those options. The help text says what stays short.", Accepts.Integer)
+                { What = "a number of records (0 = all)", Example = "20", Minimum = 0, Needs = ["record", "--plugin", "--refs", "--stage-checks", "--odds", "--template-chain", "--npc-names", "--compare", "--needs", "--where", "--editorid-match", "--fields"] },
             ..LoadOrderInput.Options(allowPlugin: true, ArchiveInput.Use.PluginsOnly),
             new("--tsv", "Print the list as a tab-separated table, and everything else on standard error.", Accepts.Switch)
-                { Needs = ["--where", "--editorid-match", "--fields"], Excludes = ["--json", "--full"] },
+                { Needs = ["--where", "--editorid-match", "--fields"], Excludes = ["--json", "--full", Export] },
+            new(Export, "Write the list as a tab-separated table to this new file, which a spreadsheet and edit --import-table read. It never writes over a file.", Accepts.File)
+                { What = "a new file", Example = "weapons.tsv", ValueName = "new table", Output = true, Needs = ["--where", "--editorid-match", "--fields"], Excludes = ["--tsv", "--json", "--full"] },
             new("--json", "Print one JSON object.", Accepts.Switch),
             CommonOptions.QuietHeading,
             CommonOptions.Verbose,
@@ -239,12 +270,13 @@ public static class FindCommand
             new(OutputKind.Text, "stdout"),
             new(OutputKind.Json, "stdout") { With = ["--json"], Records = "matches" },
             new(OutputKind.Tsv, "stdout") { With = ["--tsv"] },
+            new(OutputKind.Tsv, Export) { With = [Export] },
         ],
         ExitCodes =
         [
-            new(0, ExitResult.Ok, "At least one record was found."),
-            new(1, ExitResult.Attention, "No record was found (with --compare: one of the two), a name in the --from list wasn't, or with --odds, --template-chain or --npc-names the record is marked deleted, can't be read or isn't one the option can follow."),
-            new(2, ExitResult.Failed, "It could not run, a listed record couldn't be read, or with --compare something couldn't be compared."),
+            new(0, ExitResult.Ok, "At least one record was found, or with --needs something that uses the master or may use it."),
+            new(1, ExitResult.Attention, "No record was found (with --compare: one of the two; with --needs: nothing that uses the master), a name in the --from list wasn't, or with --odds, --template-chain or --npc-names the record is marked deleted, can't be read or isn't one the option can follow."),
+            new(2, ExitResult.Failed, "It could not run, a listed record couldn't be read, with --compare something couldn't be compared, or with --needs it couldn't be settled or a part couldn't be checked."),
         ],
     };
 
@@ -256,6 +288,8 @@ public static class FindCommand
     const int MaxEntryText = 300, MaxNestedText = 200;
     /// <summary>The records the whole-plugin listing prints by default (0.16.1; --max changes it).</summary>
     public const int DefaultMax = 100;
+
+    const string Export = "--export";
 
     enum Kind { EditorId, FormKey, FormId }
 
@@ -332,12 +366,14 @@ public static class FindCommand
         resultPrinted = false;
         cantWhy = "bad arguments; see the message above";
         string? q = null, type = null, logFile = null;
+        bool everyField = false;   // 0.43.0: --every-field, every field of the two records --compare names (FindPair.cs)
         bool quiet = false, verbose = false, json = false, full = false, versions = false, refs = false, layout = false, stages = false, rawDiff = false, navmesh = false;
         int? max = null;
         var wheres = new List<string>();   // 0.27.0: --where, --editorid-match (FindWhere.cs)
         string? eidMatch = null;
         var fieldArgs = new List<string>();   // 0.31.0: --fields, --tsv (FindWhere.cs)
         bool tsv = false;
+        string? exportFile = null;   // 0.43.0
         string? from = null;   // 0.36.1: --from (FindBatch.cs)
         bool effects = false;   // 0.36.1: --stage-effects (StageEffects.cs); no ranges is all
         List<(int From, int To)>? effectRanges = null;
@@ -346,6 +382,7 @@ public static class FindCommand
         int? odds = null;   // 0.36.1: --odds, the player level (ListOdds.cs)
         bool chain = false, npcNames = false;   // 0.36.1: --template-chain, --npc-names (TemplateChain.cs)
         string? compare = null;   // 0.38.1: --compare, a record or a plugin's file name (ListCompare.cs)
+        string? needs = null;   // 0.43.0: --needs, one of the plugin's masters (MasterNeeds.cs)
         string? field = null;   // 0.38.1: --field, the list --compare compares
         using var input = new LoadOrderInput(allowPlugin: true, ArchiveInput.Use.PluginsOnly, "find");
         var reader = new OptionReader(Spec);
@@ -363,10 +400,13 @@ public static class FindCommand
         reader.Value("--editorid-match", v => { eidMatch = v; });
         reader.Value("--fields", fieldArgs.Add);
         reader.Switch("--tsv", () => tsv = true);
+        reader.Value(Export, v => { exportFile = v; });
         reader.Switch("--full", () => full = true);
         reader.Switch("--versions", () => versions = true);
         reader.Value("--compare", v => { compare = v; });
         reader.Value("--field", v => { field = v.Trim(); });
+        reader.Switch("--every-field", () => everyField = true);
+        reader.Value("--needs", v => { needs = v.Trim(); });
         reader.Switch("--refs", () => refs = true);
         reader.Switch("--layout", () => layout = true);
         reader.Switch("--raw-diff", () => rawDiff = true);
@@ -424,16 +464,34 @@ public static class FindCommand
         if (chain) kinds.Add(("--template-chain", "character or ship", ["NPC_", "GBFM"], "NPC_ or GBFM"));
         // the first option given that looks at one record (0.36.1: named once, for the lists' refusals)
         var oneRecord = versions ? "--versions" : refs ? "--refs" : layout ? "--layout" : rawDiff ? "--raw-diff" : navmesh ? "--navmesh" : questOption ?? (odds != null ? "--odds" : chain ? "--template-chain" : npcNames ? "--npc-names" : compare != null ? "--compare" : null);
+        if (needs != null)
+        {
+            var with = !string.IsNullOrEmpty(q) ? $"a record ({SafeText.OneLine(q)})" : a.FirstOrDefault(NotWithNeeds.Contains);
+            if (with != null || input.Plugin == null)
+            {
+                Console.Error.WriteLine("--needs lists why one plugin needs one of its masters, so it goes with --plugin \"<plugin file>\"" + (with != null ? $" and not with {with}." : "."));
+                cantWhy = with != null ? $"--needs with {(string.IsNullOrEmpty(q) ? with : "a record")}" : "--needs without --plugin";
+                return 2;
+            }
+        }
         if (field != null && compare == null)
         {
             Console.Error.WriteLine("--field names the list that --compare compares: add --compare, or leave --field out. To print fields of many records, use --fields.");
             cantWhy = "--field without --compare";
             return 2;
         }
-        if (compare != null && (full || oneRecord != "--compare"))
+        if (everyField && (compare == null || field != null))
         {
-            var with = full ? "--full" : oneRecord;
-            Console.Error.WriteLine($"--compare shows two lists side by side, so it doesn't go with {with}: run find once with each.");
+            Console.Error.WriteLine(compare == null ? "--every-field compares every field of two records: name the second one with --compare. To see every field of one record, use --full."
+                : "--every-field compares every field and --field one list: give one of them.");
+            cantWhy = compare == null ? "--every-field without --compare" : "--every-field with --field";
+            return 2;
+        }
+        if (compare != null && (full && !everyField || oneRecord != "--compare"))
+        {
+            var with = full && !everyField ? "--full" : oneRecord;
+            Console.Error.WriteLine($"--compare shows two lists side by side, so it doesn't go with {with}: run find once with each."
+                + (with == "--full" ? " To compare every field of the two records, add --every-field." : ""));
             cantWhy = $"--compare with {with}";
             return 2;
         }
@@ -453,7 +511,31 @@ public static class FindCommand
         // 0.27.0: --where and --editorid-match list every matching record (FindWhere.cs); all refusals come before any plugin is read
         bool search = wheres.Count > 0 || eidMatch != null || fieldArgs.Count > 0;
         FindWhere.Query? where = null;
-        if (tsv && json)
+        if (exportFile != null)
+        {
+            if (!search)
+            {
+                Console.Error.WriteLine($"{Export} writes the records --where, --editorid-match or --fields list, so it goes with one of those: for example --type MISC --fields \"Name,Value\" {Export} misc.tsv.");
+                cantWhy = $"{Export} without --where, --editorid-match or --fields";
+                return 2;
+            }
+            if (tsv || json)
+            {
+                var way = tsv ? "--tsv" : "--json";
+                Console.Error.WriteLine($"{Export} and {way} are two ways to give the same list: use one of them.");
+                cantWhy = $"{Export} with {way}";
+                return 2;
+            }
+            if ((OutGuard.Problem(exportFile, Export, "a table of records", "weapons.tsv") ?? (logFile != null ? OutGuard.Same(exportFile, Export, logFile, "the --log file", "weapons.tsv") : null)
+                ?? (File.Exists(exportFile) ? ($"{Export} {SafeText.OneLine(exportFile)} exists already, and it can hold your changes: give a new file name, or move the old file away first.", $"the {Export} file exists already") : null)) is { } bad)
+            {
+                Console.Error.WriteLine(bad.Item1);
+                cantWhy = bad.Item2;
+                return 2;
+            }
+            tsv = true;
+        }
+        else if (tsv && json)
         {
             Console.Error.WriteLine("--tsv and --json are two ways to print the same list: give one of them.");
             cantWhy = "--tsv with --json";
@@ -479,7 +561,7 @@ public static class FindCommand
                 return 2;
             }
             bool fullList = full && wheres.Count == 0 && fieldArgs.Count == 0 && !tsv;   // --editorid-match --full (FindBatch.cs)
-            if (full && !fullList) opt = wheres.Count > 0 ? "--where" : fieldArgs.Count > 0 ? "--fields" : "--tsv";
+            if (full && !fullList) opt = wheres.Count > 0 ? "--where" : fieldArgs.Count > 0 ? "--fields" : exportFile != null ? Export : "--tsv";
             var other = full && !fullList ? "--full" : oneRecord;
             if (other != null)
             {
@@ -693,13 +775,14 @@ public static class FindCommand
                         : [Path.GetFileName(input.Plugin)];
                 if (full)
                     return RunBatch(new(lo, type) { Pattern = where.EditorId, PatternText = where.EditorIdText, Max = where.Max, HeldBy = held }, full, new(max == 0), pluginFile, json, quiet, version, sw, out resultPrinted);
-                return FindWhere.Run(lo, held != null ? where with { PluginNames = held } : where, version, sw, out resultPrinted, out cantWhy);
+                return FindWhere.Run(lo, where with { PluginNames = held ?? where.PluginNames, Export = exportFile }, version, sw, out resultPrinted, out cantWhy);
             }
             if (listing)
             {
                 var listTargets = input.ArchivePlugins.Count > 0
                     ? lo.Plugins.Where(p => input.ArchivePlugins.Contains(p.FileName, StringComparer.OrdinalIgnoreCase)).ToList()
                     : lo.Plugins.Where(p => p.FileName.Equals(Path.GetFileName(input.Plugin!), StringComparison.OrdinalIgnoreCase)).Take(1).ToList();
+                if (needs != null) return ListNeeds(lo, listTargets, needs, max ?? DefaultMax, json, quiet, version, sw, out resultPrinted, out cantWhy);
                 if (npcNames) return ListNpcNames(lo, listTargets, type, max ?? DefaultMax, json, quiet, version, sw, out resultPrinted, out cantWhy);
                 return ListPlugin(lo, listTargets, type, max ?? DefaultMax, json, quiet, full, layout, rawDiff, navmesh, version, sw, out resultPrinted, out cantWhy);
             }
@@ -767,7 +850,7 @@ public static class FindCommand
                 matches = ofKind;
             }
             var cut = new CutShort(max == 0);
-            FillFields(matches, lo, full, input.Plugin != null ? Path.GetFileName(input.Plugin) : null, cut, stages, effects, effectRanges, stages || effects ? FragmentScripts(lo, input) : null);
+            FillFields(matches, lo, full && !everyField, input.Plugin != null ? Path.GetFileName(input.Plugin) : null, cut, stages, effects, effectRanges, stages || effects ? FragmentScripts(lo, input) : null);
             if (effectRanges != null && matches.All(m => m.StageEffects!.Stages.Count == 0))
             {
                 var none = string.Join(", ", matches[0].StageEffects!.NoSuchStage);
@@ -776,7 +859,8 @@ public static class FindCommand
                 return 2;
             }
             if (layout) FillLayout(matches, lo);
-            if (compare != null) FillCompare(matches[0], with, copyIn, field, input.Plugin != null, lo, unread.Union(otherUnread).ToList());
+            if (everyField) FillPair(matches[0], with, copyIn, input.Plugin != null, lo, unread.Union(otherUnread).ToList());
+            else if (compare != null) FillCompare(matches[0], with, copyIn, field, input.Plugin != null, lo, unread.Union(otherUnread).ToList());
             if (rawDiff) FillRawDiff(matches, lo, m => m.Copies.Count - 1);
             if (navmesh) FillNavmesh(matches, lo, m => m.Copies.Count - 1, lookup: true);
             if (versions) FillVersions(matches, lo);
@@ -832,11 +916,11 @@ public static class FindCommand
                     else m.NpcNames = TemplateChain.NamesOfList(settings, m.Key);
             }
             var view = new View(input.Plugin != null ? Path.GetFileName(input.Plugin) : null,
-                lo.Plugins.Select(p => p.FileName).ToHashSet(StringComparer.OrdinalIgnoreCase), max ?? DefaultMax, max ?? ListOdds.DefaultMax, max ?? 0);
+                lo.Plugins.Select(p => p.FileName).ToHashSet(StringComparer.OrdinalIgnoreCase), max ?? DefaultMax, max ?? ListOdds.DefaultMax, max ?? 0, everyField && full);
             resultPrinted = true;
             // --odds on a list that is deleted or can't be read, and the same for --template-chain and --npc-names
             var code = matches.Any(m => (m.Odds?.Problem ?? m.TemplateChain?.Problem ?? m.NpcNames?.Problem) != null) ? 1 : 0;
-            if (matches.Any(m => m.Lists is { Complete: false })) code = 2;   // 0.38.1: not compared in full
+            if (matches.Any(m => m.Lists is { Complete: false } || m.Pair is { Complete: false })) code = 2;   // 0.38.1: not compared in full
             if (json) Console.WriteLine(Json(version, q, type, source, lo.Plugins.Count, matches, "found", null, view: view));
             else
             {
@@ -847,6 +931,7 @@ public static class FindCommand
                 Console.WriteLine($"RESULT: FOUND {matches.Count} record{(matches.Count == 1 ? "" : "s")}" +
                                   (versions ? $", {copies} cop{(copies == 1 ? "y" : "ies")}" : "") +
                                   string.Concat(matches.Where(m => m.Lists != null).Select(m => $"; {ListCompare.ResultText(m.Lists!)}")) +
+                                  string.Concat(matches.Where(m => m.Pair != null).Select(m => $"; {m.Pair!.ResultText}")) +
                                   (refs ? $"; {pointing} record{(pointing == 1 ? "" : "s")} point{(pointing == 1 ? "s" : "")} at {(matches.Count == 1 ? "it" : "them")}" : "") +
                                   (matches.Sum(m => m.StageEffects?.NotRead ?? 0) is > 0 and var notRead ? $", {notRead} fragment{(notRead == 1 ? "" : "s")} not read" : "") +
                                   string.Concat(matches.Where(m => m.StageChecks != null).Select(m => $"; {StageUsers.Summary(m.StageChecks!)}")) +
@@ -1018,21 +1103,45 @@ public static class FindCommand
     static void FillCompare(Match first, Match? second, string? copyIn, string? field, bool pluginMode, LoadOrderSetup lo, List<string> unread)
     {
         var sw = Stopwatch.StartNew();
+        var (a, b, other) = Sides(first, second, copyIn, lo, unread);
+        first.Lists = ListCompare.Run(new(a, b, field));
+        if (NotHere(first, copyIn, field != null ? $" --field {field}" : "", pluginMode, lo) is { } why) first.Lists.Problem += why;
+        if (copyIn != null && first.Lists.OneCopy != null) first.Lists.Notes.Add(WithItself(first, "list"));
+        if (field == null && first.Lists.Problem == null) first.Lists.Notes.Add("only the lists are compared, not the records' other fields");
+        Log.Write($"compare: {first.Key} and {other}: {ListCompare.ResultText(first.Lists)}, {sw.Elapsed.TotalSeconds:F1} s");
+    }
+
+    /// <summary>--compare with --every-field (0.43.0, FindPair.cs): every field of two records, or of a plugin's copy of one (copyIn) and the winning one.</summary>
+    static void FillPair(Match first, Match? second, string? copyIn, bool pluginMode, LoadOrderSetup lo, List<string> unread)
+    {
+        var sw = Stopwatch.StartNew();
+        var (a, b, other) = Sides(first, second, copyIn, lo, unread);
+        first.Pair = FindPair.Run(a, b, lo, Filler(lo, true, null, new(true) { Exact = true }));
+        if (NotHere(first, copyIn, " --every-field", pluginMode, lo) is { } why) first.Pair.Problem += why;
+        if (first.Winner.Plugin.FileName.Equals(copyIn, StringComparison.OrdinalIgnoreCase)) first.Pair.Notes.Add(WithItself(first, "record"));
+        Log.Write($"compare: {first.Key} and {other}: {first.Pair.ResultText}, {sw.Elapsed.TotalSeconds:F1} s");
+    }
+
+    /// <summary>The two records that --compare names, and the second one's name: a plugin's copy of a record (copyIn) goes first, and the winning one second.</summary>
+    static (ListSide A, ListSide B, string Other) Sides(Match first, Match? second, string? copyIn, LoadOrderSetup lo, List<string> unread)
+    {
         var other = copyIn ?? second!.Key.ToString();
         Analyzer.Where = $"comparing {first.Key} with {other}";
         var ids = lo.Plugins.Select(p => (IStarfieldModGetter)p.Mod).ToImmutableLinkCache<IStarfieldMod, IStarfieldModGetter>(LinkCachePreferences.OnlyIdentifiers());
         ListSide Side(Match m) => new(m.Key, m.Copies, lo.Plugins, ids) { Unread = unread };
-        first.Lists = ListCompare.Run(second == null ? new(Side(first) with { Plugin = copyIn }, Side(first), field) : new(Side(first), Side(second), field));
-        if (copyIn != null && !lo.Plugins.Any(p => p.FileName.Equals(copyIn, StringComparison.OrdinalIgnoreCase)))
-            first.Lists.Problem += lo.Problems.FirstOrDefault(p => p.StartsWith(copyIn + ":", StringComparison.OrdinalIgnoreCase)) is { } why ? $" ({why})"
-                : pluginMode ? " (--plugin reads only that plugin and its masters)"
-                : $" (check the name and that the plugin is switched on; to compare one that is off, give its file: find {LinesCommand.Quoted(first.Key.ToString())} --plugin <file> --compare {LinesCommand.Quoted(first.Key.ModKey.FileName.String)}{(field != null ? $" --field {field}" : "")})";
-        if (copyIn != null && first.Lists.OneCopy != null)
-            first.Lists.Notes.Add($"{first.Lists.OneCopy} has the winning copy, so the list was compared with itself; give the name of an earlier plugin that has the record to see what changed: "
-                + (first.Copies.Count > 1 ? string.Join(", ", first.Copies.SkipLast(1).Select(c => c.Plugin.FileName)) : "no other plugin has it"));
-        if (field == null && first.Lists.Problem == null) first.Lists.Notes.Add("only the lists are compared, not the records' other fields");
-        Log.Write($"compare: {first.Key} and {other}: {ListCompare.ResultText(first.Lists)}, {sw.Elapsed.TotalSeconds:F1} s");
+        return second == null ? (Side(first) with { Plugin = copyIn }, Side(first), other) : (Side(first), Side(second), other);
     }
+
+    /// <summary>What to do when the plugin after --compare isn't one of those read; null when it is.</summary>
+    static string? NotHere(Match first, string? copyIn, string more, bool pluginMode, LoadOrderSetup lo) =>
+        copyIn == null || lo.Plugins.Any(p => p.FileName.Equals(copyIn, StringComparison.OrdinalIgnoreCase)) ? null
+        : lo.Problems.FirstOrDefault(p => p.StartsWith(copyIn + ":", StringComparison.OrdinalIgnoreCase)) is { } why ? $" ({why})"
+        : pluginMode ? " (--plugin reads only that plugin and its masters)"
+        : $" (check the name and that the plugin is switched on; to compare one that is off, give its file: find {LinesCommand.Quoted(first.Key.ToString())} --plugin <file> --compare {LinesCommand.Quoted(first.Key.ModKey.FileName.String)}{more})";
+
+    static string WithItself(Match first, string what) =>
+        $"{first.Winner.Plugin.FileName} has the winning copy, so the {what} was compared with itself; give the name of an earlier plugin that has the record to see what changed: "
+        + (first.Copies.Count > 1 ? string.Join(", ", first.Copies.SkipLast(1).Select(c => c.Plugin.FileName)) : "no other plugin has it");
 
     /// <summary>--layout (0.22.0): the winning copy's raw subrecords (FindLayout.cs), read from its plugin file.</summary>
     static void FillLayout(List<Match> matches, LoadOrderSetup lo)
@@ -1212,7 +1321,7 @@ public static class FindCommand
     }
 
     /// <summary>What the views print beside a match: the --plugin file (null in a load order) and the loaded plugins.</summary>
-    sealed record View(string? PluginMode, HashSet<string> Loaded, int MaxRefs, int MaxOdds, int MaxLists = 0);
+    sealed record View(string? PluginMode, HashSet<string> Loaded, int MaxRefs, int MaxOdds, int MaxLists = 0, bool SameValues = false);
 
     /// <summary>With --plugin, why the plugin itself didn't load (its load-order problems go to stderr), or null when it
     /// loaded. Both the listing and a record lookup stop with exit 2 then, so a lookup never answers from a master's copy
@@ -1369,6 +1478,41 @@ public static class FindCommand
         return found ? 0 : 1;
     }
 
+    /// <summary>find --plugin X --needs M (0.43.0, MasterNeeds.cs).</summary>
+    static int ListNeeds(LoadOrderSetup lo, List<PluginInfo> targets, string master, int max, bool json, bool quiet, string version, Stopwatch sw, out bool resultPrinted, out string cantWhy)
+    {
+        (resultPrinted, cantWhy) = (false, "");
+        if (targets.Count != 1)
+        {
+            Console.Error.WriteLine($"--needs looks at one plugin, and the archive holds {targets.Count}: {string.Join(", ", targets.Select(t => SafeText.OneLine(t.FileName)))}. Unpack it and give one of them with --plugin.");
+            cantWhy = "--needs with an archive of several plugins";
+            return 2;
+        }
+        Analyzer.Where = $"looking for what {targets[0].FileName} needs from {master}";
+        MasterNeeds r;
+        try { r = MasterNeeds.Of(targets[0], master, lo.Plugins); }
+        catch (EditRefusedException e)
+        {
+            Console.Error.WriteLine(SafeText.OneLine($"{e.Reason} {e.Fix}"));
+            cantWhy = SafeText.OneLine(e.Reason);
+            return 2;
+        }
+        if (r.Problem != null) { cantWhy = r.Problem; return 2; }
+        resultPrinted = true;
+        if (json) Console.WriteLine(Json(version, null, null, lo.OrderSource, lo.Plugins.Count, [], r.ExitCode == 1 ? "not found" : r.Found ? "found" : "not settled", null, root =>
+        {
+            root["plugin"] = targets[0].FileName;
+            root["needs"] = r.Json(max);
+        }));
+        else
+        {
+            if (!quiet) Console.WriteLine($"sf-mod-check {version} find: what {r.Plugin} needs from {r.Master}");
+            foreach (var l in r.Lines(max)) Console.WriteLine(l);
+            Console.WriteLine($"RESULT: {r.ResultText} ({sw.Elapsed.TotalSeconds:F0} s)");
+        }
+        return r.ExitCode;
+    }
+
     static void ListJson(JsonObject root, string plugin, List<PluginInfo> targets, int total, List<(string Type, int Count)> byType)
     {
         root["plugin"] = plugin;
@@ -1400,6 +1544,8 @@ public static class FindCommand
         public bool TypesDiffer;
         /// <summary>--compare (0.38.1): the record's list beside another one, or null without --compare.</summary>
         public ListCompareResult? Lists;
+        /// <summary>--compare with --every-field (0.43.0): every field of the record beside another one's, or null without it.</summary>
+        public FieldPairs? Pair;
         /// <summary>--refs (0.20.0): the records that point at it, or null without --refs.</summary>
         public RefsInfo? Refs;
         /// <summary>--full on a dialogue topic (0.22.0): its lines, or null.</summary>
@@ -1605,7 +1751,8 @@ public static class FindCommand
 
     internal static string? NameOf(IMajorRecordGetter r)
     {
-        try { return (r as ITranslatedNamedGetter)?.Name?.String is { Length: > 0 } n ? SafeText.OneLine(n) : null; }
+        // a planet, a star, a material type and three more hold their name as a plain text
+        try { return (r is ITranslatedNamedGetter t ? t.Name?.String : (r as INamedRequiredGetter)?.Name) is { Length: > 0 } n ? SafeText.OneLine(n) : null; }
         catch (Exception e) when (Fatal.Recoverable(e)) { return null; }
     }
 
@@ -1853,6 +2000,9 @@ public static class FindCommand
         if (m.Lists != null && view != null)   // --compare (0.38.1)
             Console.WriteLine("  compare lists" + (m.Lists.Problem != null ? $": not compared: {SafeText.OneLine(m.Lists.Problem)}"
                 : " (first -> second):" + string.Concat(ListCompare.Lines(m.Lists, view.MaxLists).Select(l => Environment.NewLine + "    " + l))));
+        if (m.Pair != null && view != null)   // --every-field (0.43.0)
+            Console.WriteLine("  compare fields" + (m.Pair.Problem != null ? $": not compared: {SafeText.OneLine(m.Pair.Problem)}"
+                : " (first -> second):" + string.Concat(FindPair.Lines(m.Pair, view.MaxLists, view.SameValues, m.FieldCut.Fresh()).Select(l => Environment.NewLine + "    " + l))));
         if (m.Layout != null) foreach (var l in RecordLayouts.Lines(m.Layout, m.FieldCut)) Console.WriteLine(l);   // --layout (0.22.0)
         if (m.RawDiff != null) foreach (var l in RawDiffs.Lines(m.RawDiff, m.FieldCut)) Console.WriteLine(l);   // --raw-diff (0.31.0)
         if (m.Navmesh != null) foreach (var l in Navmeshes.Lines(m.Navmesh, m.FieldCut)) Console.WriteLine(l);   // --navmesh (0.31.0)
@@ -1912,7 +2062,7 @@ public static class FindCommand
             return;
         }
         if (m.Fields.Count == 0 || m.Stages != null || m.StageEffects != null || m.StageChecks != null || m.Odds != null ||
-            m.TemplateChain != null || m.NpcNames != null || m.Lists != null) return;   // --stages (0.30.0) and the 0.36.1 views of one record replace the fields block
+            m.TemplateChain != null || m.NpcNames != null || m.Lists != null || m.Pair != null) return;   // --stages (0.30.0) and the 0.36.1 views of one record replace the fields block
         Console.WriteLine("  fields:");
         var shown = m.FieldCut.All ? m.Fields : m.Fields.Take(MaxFieldLines).ToList();
         foreach (var (f, v) in shown)
@@ -2018,6 +2168,8 @@ public static class FindCommand
         var cut = m.FieldCut.Fresh();
         if (m.Lists is { } l)   // --compare (0.38.1)
             o["compare"] = new JsonObject { ["compared"] = l.Problem == null, ["complete"] = l.Complete, ["equal"] = l.Equal, ["lists"] = ListCompare.Json(l) };
+        if (m.Pair is { } pair)   // --every-field (0.43.0)
+            o["compare"] = new JsonObject { ["compared"] = pair.Problem == null, ["complete"] = pair.Complete, ["equal"] = pair.Complete && pair.Differ.Count == 0, ["fields"] = FindPair.Json(pair, view?.SameValues == true) };
         if (m.RawDiff != null) o["rawDiff"] = RawDiffs.Json(m.RawDiff, m.FieldCut);   // --raw-diff (0.31.0)
         if (m.Navmesh != null) o["navmesh"] = Navmeshes.Json(m.Navmesh, m.FieldCut);   // --navmesh (0.31.0)
         if (m.Versions != null) o["versions"] = RecordVersions.Json(m.Versions, m.TypesDiffer, cut);   // --versions (0.20.0)

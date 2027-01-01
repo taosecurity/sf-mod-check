@@ -258,6 +258,15 @@ public class HiddenLinksTests
         }
     }
 
+    const string Needs = "`sf-mod-check find --plugin <plugin> --needs <master>` lists what uses it.";
+
+    /// <summary>The advice of such a refusal: find --needs lists the record that keeps Full2.esm.</summary>
+    static void Lists(Game game, string record)
+    {
+        var (code, stdout, stderr) = ExeTests.RunSplit("find", "--plugin", Path.Combine(game.Data, "Mod.esm"), "--needs", "Full2.esm", "--data", game.Data);
+        Assert.True(code == 0 && stdout.Contains(record), stdout + stderr);
+    }
+
     /// <summary>Nobody can say what a number in a worldspace is when it names a record, so the master stays, whether the number names a record of it or one
     /// that would get a new number.</summary>
     [Theory]
@@ -269,6 +278,9 @@ public class HiddenLinksTests
         game.Mod("Mod.esm", PluginStyle.Full, b => { b.Fill(4); b.Mod.Worldspaces.AddNew("H_World"); }, ["Full2.esm"], ("H_World", "DNAM", _ => [.. Id(0), .. Id(number)]));
         var (code, stdout, stderr) = Edit(Path.Combine(game.Data, "Mod.esm"), game, "--drop-master", "Full2.esm");
         Assert.True(code == 2 && stdout.Contains("RESULT: REFUSED") && stdout.Contains(why), stdout + stderr);
+        // find --needs is named where it lists the use, and not for a number that isn't the master's
+        Assert.Equal(why.Contains("still used"), stderr.Contains(Needs));
+        if (why.Contains("still used")) Lists(game, "WRLD H_World ");
     }
 
     /// <summary>A condition names a record of the plugin and one that the master doesn't have any more.</summary>
@@ -280,6 +292,7 @@ public class HiddenLinksTests
             ["Full2.esm"], ("H_Quest", "CTDA", own => Condition(72, 2, own | 0x801, 0x01000FFF)));
         var (code, stdout, stderr) = Edit(Path.Combine(game.Data, "Mod.esm"), game, "--drop-master", "Full2.esm");
         Assert.True(code == 2 && stdout.Contains("Full2.esm is still used: QUST ") && stdout.Contains(" links to 000FFF of it in its CTDA field"), stdout + stderr);
+        Assert.DoesNotContain(Needs, stderr);   // find --needs doesn't list a record that is gone
     }
 
     /// <summary>`clean` drops a master that nothing names, and its proof follows the links that Mutagen doesn't list.</summary>

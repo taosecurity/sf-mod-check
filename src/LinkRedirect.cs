@@ -291,7 +291,7 @@ class LinkRedirect
             });
         if (missing.Values.FirstOrDefault(p => !typed.Contains(p.Old.Key)) is { } unknown)
             throw new EditRefusedException($"no field that names {unknown.Old.Shown} says which type it had (a list or a script's property can take any), so it can't be told whether {unknown.New.Shown} can stand in for it.",
-                $"Change the link in the Creation Kit. In a form list, {FormListFix.Option} takes out every entry that doesn't exist, and {BulkEdit.AddTo} adds another one.");
+                $"Change the link in the Creation Kit. In a form list, {FormListFix.Option} takes out every entry that doesn't exist, and {BulkEdit.AddTo} adds another one. In a script's property, {FormListFix.Option} makes such an entry none.");
     }
 
     protected IStarfieldModDisposableGetter Open(byte[] bytes) => StarfieldMod.CreateFromBinaryOverlay(new MemoryStream(ReadRepair.PluginWithoutUnknown(bytes), writable: false), StarfieldRelease.Starfield, ModKey.FromFileName(ids.Self),

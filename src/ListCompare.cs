@@ -244,7 +244,7 @@ public static class ListCompare
             foreach (var p in from)
                 if (!doneA.Contains(p.A) && !doneB.Contains(p.B)) { pairs.Add(p); doneA.Add(p.A); doneB.Add(p.B); }
         }
-        Take(LongestRun(equal));
+        Take(LongestRun(equal, p => p.B.Index));
         Take(equal.OrderBy(p => p.A.Index).ThenBy(p => p.B.Index));
         Take(near.OrderBy(p => p.D.Changed.Count + p.D.Unread.Count).ThenBy(p => p.A.Index).ThenBy(p => p.B.Index));
         return pairs;
@@ -313,25 +313,25 @@ public static class ListCompare
     static HashSet<Pair> Moved(List<Pair> pairs)
     {
         var moved = pairs.ToHashSet();
-        moved.ExceptWith(LongestRun(pairs));
+        moved.ExceptWith(LongestRun(pairs, p => p.B.Index));
         return moved;
     }
 
-    /// <summary>The longest run of pairs whose places go up in both lists. pairs: in the first list's order; pairs that
+    /// <summary>The longest run of pairs whose places go up in both lists. pairs: in the first list's order, place: the one in the second; pairs that
     /// share an entry of the first list go from the second list's end to its start, so at most one of them is taken.</summary>
-    static List<Pair> LongestRun(List<Pair> pairs)
+    internal static List<T> LongestRun<T>(List<T> pairs, Func<T, int> place)
     {
         var tails = new List<int>();   // tails[n]: the pair that ends the best run of n + 1 pairs so far
         var before = new int[pairs.Count];
         for (int i = 0; i < pairs.Count; i++)
         {
             int lo = 0, hi = tails.Count;
-            while (lo < hi) { int m = (lo + hi) / 2; if (pairs[tails[m]].B.Index < pairs[i].B.Index) lo = m + 1; else hi = m; }
+            while (lo < hi) { int m = (lo + hi) / 2; if (place(pairs[tails[m]]) < place(pairs[i])) lo = m + 1; else hi = m; }
             before[i] = lo > 0 ? tails[lo - 1] : -1;
             if (lo == tails.Count) tails.Add(i);
-            else if (pairs[tails[lo]].B.Index != pairs[i].B.Index) tails[lo] = i;   // the same place: the earlier of two repeats stays
+            else if (place(pairs[tails[lo]]) != place(pairs[i])) tails[lo] = i;   // the same place: the earlier of two repeats stays
         }
-        var run = new List<Pair>();
+        var run = new List<T>();
         for (int i = tails.Count > 0 ? tails[^1] : -1; i >= 0; i = before[i]) run.Add(pairs[i]);
         run.Reverse();
         return run;
@@ -354,13 +354,13 @@ public static class ListCompare
 
     static bool Related(PluginInfo p, FormKey k) => Is(p, k.ModKey.FileName.String) || p.Masters.Contains(k.ModKey.FileName.String, StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>One list's entries, with its ListInfo put in r; null when there is no such list (r.Problem says why).
-    /// wholes: the keys of the entries that name no record, the same for both lists. values: what the entries were read with.</summary>
-    static List<Entry>? Load(ListSide s, string? field, string which, Dictionary<PlainValue, string> wholes, ListCompareResult r, ref ListValues? values)
+    /// <summary>The copies of a side's record that count, down to the one that is compared (the last), and the plugins read up to there; or why there is none.
+    /// notChecked gets a line for each copy that can't be read. which: "the first list"; what: "the list".</summary>
+    internal static (string? Problem, List<(PluginInfo Plugin, IMajorRecordGetter Rec)> Copies, List<PluginInfo> Plugins) Choose(ListSide s, string which, string what, List<string> notChecked)
     {
-        List<Entry>? No(string why) { r.Problem = why; return null; }
         var plugins = s.Plugins.ToList();
         var copies = s.Copies.ToList();
+        (string?, List<(PluginInfo, IMajorRecordGetter)>, List<PluginInfo>) No(string why) => (why, copies, plugins);
         // the lookup stopped in these plugins, which may have a copy of the record
         bool Partly(PluginInfo p) => Related(p, s.Record) && !s.Copies.Any(c => Is(c.Plugin, p.FileName)) && s.Unread.Any(u => u.StartsWith(p.FileName + " ", StringComparison.OrdinalIgnoreCase));
         if (s.Plugin is { } name)
@@ -380,14 +380,28 @@ public static class ListCompare
         }
         var unread = plugins.Where(p => ReadRepair.LeftOutOf(p.Mod).Contains(s.Record)).Select(p => p.FileName).ToList();
         if (copies.Count == 0) return No(unread.Count > 0 ? $"{s.Record} can't be read in {string.Join(", ", unread)}" : $"{s.Record} isn't in this load order");
-        r.NotChecked.AddRange(unread.Select(p => $"{which}: the copy in {p} can't be read, so its changes aren't counted"));
+        notChecked.AddRange(unread.Select(p => $"{which}: the copy in {p} can't be read, so its changes aren't counted"));
 
-        r.NotChecked.AddRange(plugins.Where(p => Partly(p) && (p.Index > copies[^1].Plugin.Index || FieldCompare.IsPartial(copies[^1].Rec)))
-            .Select(p => $"{which}: {p.FileName} couldn't be read in full, so it isn't known whether it changes the list"));
+        notChecked.AddRange(plugins.Where(p => Partly(p) && (p.Index > copies[^1].Plugin.Index || FieldCompare.IsPartial(copies[^1].Rec)))
+            .Select(p => $"{which}: {p.FileName} couldn't be read in full, so it isn't known whether it changes {what}"));
+        return (null, copies, plugins);
+    }
+
+    /// <summary>A record as the compares name it: its EditorID, FormKey and name.</summary>
+    internal static string Title(FormKey key, List<(PluginInfo Plugin, IMajorRecordGetter Rec)> copies) =>
+        $"{EditorId(copies)} [{key}]" + (FindCommand.GameName(copies) is { } n ? $" \"{n}\"" : "");
+
+    /// <summary>One list's entries, with its ListInfo put in r; null when there is no such list (r.Problem says why).
+    /// wholes: the keys of the entries that name no record, the same for both lists. values: what the entries were read with.</summary>
+    static List<Entry>? Load(ListSide s, string? field, string which, Dictionary<PlainValue, string> wholes, ListCompareResult r, ref ListValues? values)
+    {
+        List<Entry>? No(string why) { r.Problem = why; return null; }
+        var (none, copies, plugins) = Choose(s, which, "the list", r.NotChecked);
+        if (none != null) return No(none);
 
         var (plugin, rec) = copies[^1];
         var type = Checker.SigOf(rec) ?? rec.Registration.Name;
-        var title = $"{EditorId(copies)} [{s.Record}]" + (FindCommand.GameName(copies) is { } n ? $" \"{n}\"" : "");
+        var title = Title(s.Record, copies);
         if (rec.IsDeleted) return No($"{type} {title} is marked deleted in {plugin.FileName}");
         var lists = FieldCompare.Fields(rec.GetType()).Where(IsList).ToList();
         var wanted = field ?? ItemList(rec);

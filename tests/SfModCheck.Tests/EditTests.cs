@@ -486,8 +486,10 @@ public class EditTests
 
         string Why(string path, string drop, Func<string, string?>? mp = null) =>
             Assert.Throws<EditRefusedException>(() => Apply(w, path, new EditPlan { DropMaster = drop }, mp)).Reason;
+        void Named(string path, string drop) => Assert.EndsWith("`sf-mod-check find --plugin <plugin> --needs <master>` lists what uses it.", Assert.Throws<EditRefusedException>(() => Apply(w, path, new EditPlan { DropMaster = drop })).Fix);
 
         Assert.Contains("TestFull.esm is still used: Mutagen finds 1 link", Why(input, World.Full));
+        Named(input, World.Full);
         Assert.Contains("isn't a master of drop9.esm (its masters: TestFull.esm, UnusedFull.esm)", Why(input, "Nope.esm"));
         Assert.Contains("UnusedFull.esm can't be found", Why(input, "UnusedFull.esm", _ => null));
 
@@ -501,6 +503,7 @@ public class EditTests
         });
         Assert.Contains("The two use checks disagree on UnusedFull.esm: Mutagen finds 0 uses, the raw scan finds 1. One value sits in bytes Mutagen keeps raw or doesn't read: 1 in MISC FLAG fields; the first is MISC ",
             Why(hidden, "UnusedFull.esm"));
+        Named(hidden, "UnusedFull.esm");
 
         // and the clean one drops
         Assert.Equal([World.Full], MastersOf(Apply(w, input, new EditPlan { DropMaster = "UnusedFull.esm" }).Output));

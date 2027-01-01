@@ -5,6 +5,7 @@
 // plugin holds goes under that one, wherever it is, and that one stays as the plugin has it.
 // Design: NOTES.md, "0.37.0", "Step 5, design of `copy`" and "Step 8, second part".
 using System.Buffers.Binary;
+using System.Text;
 using Mutagen.Bethesda.Plugins;
 
 namespace SfModCheck;
@@ -77,9 +78,9 @@ static class CopyMerge
     /// <summary>A record with its bytes, or a group with its header and what it holds.</summary>
     sealed class Item(ReadOnlyMemory<byte> bytes, List<Item>? items)
     {
-        public ReadOnlyMemory<byte> Bytes => bytes;
+        public ReadOnlyMemory<byte> Bytes { get; set; } = bytes;
         public List<Item>? Items => items;
-        uint At(int at) => BinaryPrimitives.ReadUInt32LittleEndian(bytes.Span[at..]);
+        uint At(int at) => BinaryPrimitives.ReadUInt32LittleEndian(Bytes.Span[at..]);
         public uint FormId => At(12);
         public int Type => (int)At(12);
         public uint Label => At(8);
@@ -87,24 +88,40 @@ static class CopyMerge
         public bool IsPlainGroup => items != null && !IsChildGroup;
     }
 
-    /// <summary>Puts the copies' groups into the plugin's. A record the plugin holds stays as it is.</summary>
+    /// <summary>Puts the copies' groups into the plugin's. A record the plugin holds stays as it is, or gets the copy in its place (--overwrite).</summary>
     /// <param name="into">the plugin, and the copies in the same form, both under the new file's header</param>
     /// <param name="start">where their groups start</param>
     /// <param name="key">the record a number of the new file means</param>
     /// <param name="donor">the plugin the copies come from: a new top group goes where that one has it</param>
-    public static byte[] Merge(byte[] into, byte[] copies, int start, Func<uint, FormKey> key, byte[] donor)
+    /// <param name="replaced">the records of the plugin that get the copy in their place</param>
+    public static byte[] Merge(byte[] into, byte[] copies, int start, Func<uint, FormKey> key, byte[] donor, IReadOnlySet<FormKey> replaced)
     {
         var order = Parse(donor, 24 + BinaryPrimitives.ReadInt32LittleEndian(donor.AsSpan(4)), donor.Length).Select(g => g.Label).ToList();
         var top = Parse(into, start, into.Length);
-        var holders = new Dictionary<FormKey, List<Item>>();   // the list each record of the plugin is in
-        void Index(List<Item> items)
+        var holders = new Dictionary<FormKey, (List<Item> List, Item Record, int Type)>();   // each record of the plugin with the list it is in, and the type of that group
+        void Index(List<Item> items, int type)
         {
             foreach (var i in items)
-                if (i.Items != null) Index(i.Items); else holders.TryAdd(key(i.FormId), items);
+                if (i.Items != null) Index(i.Items, i.Type); else holders.TryAdd(key(i.FormId), (items, i, type));
         }
-        Index(top);
+        Index(top, -1);
+        var emptied = new HashSet<List<Item>>(ReferenceEqualityComparer.Instance);
 
-        void Add(List<Item> to, List<Item> from)
+        // an object whose persistent flag changes goes to its cell's other group, and any other copy takes the old one's place
+        bool Replaced(FormKey record, Item copy, int type)
+        {
+            var (list, old, was) = holders[record];
+            if ((was, type) is (8, 9) or (9, 8))
+            {
+                list.Remove(old);
+                if (list.Count == 0) emptied.Add(list);
+                return false;
+            }
+            old.Bytes = WithOwnLists(copy.Bytes, old.Bytes);
+            return true;
+        }
+
+        void Add(List<Item> to, List<Item> from, int type)
         {
             FormKey parent = default;
             foreach (var item in from)
@@ -112,25 +129,25 @@ static class CopyMerge
                 if (item.Items == null)
                 {
                     parent = key(item.FormId);
-                    if (holders.ContainsKey(parent)) continue;
+                    if (holders.ContainsKey(parent) && (!replaced.Contains(parent) || Replaced(parent, item, type))) continue;
                     // a worldspace's own cell comes before its blocks
                     var before = to.FindIndex(i => i.IsPlainGroup);
                     to.Insert(before < 0 ? to.Count : before, item);
-                    holders[parent] = to;
+                    holders[parent] = (to, item, type);
                     continue;
                 }
                 var (list, at) = item.IsChildGroup ? BesideParent(parent, item) : Place(to, item);
                 bool made = at >= list.Count || !Same(list[at], item);
                 if (made) list.Insert(at, new(item.Bytes, []));
                 var group = list[at];
-                Add(group.Items!, item.Items);
+                Add(group.Items!, item.Items, item.Type);
                 if (made && group.Items!.Count == 0) list.Remove(group);   // all of it went elsewhere
             }
         }
         (List<Item>, int) BesideParent(FormKey parent, Item group)
         {
-            var list = holders[parent];
-            return (list, list.FindIndex(i => i.Items == null && key(i.FormId) == parent) + 1);
+            var (list, record, _) = holders[parent];
+            return (list, list.IndexOf(record) + 1);
         }
         // the group's place among these, or where a new one goes
         (List<Item>, int) Place(List<Item> to, Item group)
@@ -145,12 +162,31 @@ static class CopyMerge
             var next = to.FindIndex(i => i.IsPlainGroup && (i.Type, i.Label).CompareTo((group.Type, group.Label)) > 0);
             return (to, next < 0 ? to.Count : next);
         }
-        Add(top, Parse(copies, start, copies.Length));
+        Add(top, Parse(copies, start, copies.Length), -1);
 
         var merged = new MemoryStream(into.Length + copies.Length);
         merged.Write(into, 0, start);
-        foreach (var i in top) Write(merged, i);
+        foreach (var i in top) Write(merged, i, emptied);
         return merged.ToArray();
+    }
+
+    /// <summary>A worldspace's copy with the lists that the replaced version has (CopyRecords.LeftOutOf): they are about the objects and cells of the plugin
+    /// that holds them, and those stay. The first list stands behind the components, and the other two at the end, as in the official plugins.</summary>
+    static ReadOnlyMemory<byte> WithOwnLists(ReadOnlyMemory<byte> copy, ReadOnlyMemory<byte> old)
+    {
+        if (CopyRecords.LeftOutOf(Encoding.ASCII.GetString(copy.Span[..4])) is not { } lists) return copy;
+        List<(string Type, byte[] Data)> Fields(ReadOnlyMemory<byte> record) =>
+            Subrecords.Parse(PluginEdit.Body(record.ToArray(), new RawRecord("", BinaryPrimitives.ReadUInt32LittleEndian(record.Span[8..]), 0, 0, (uint)record.Length - 24, 0)), out _);
+        var own = Fields(old).Where(f => lists.Contains(f.Type)).ToList();
+        if (own.Count == 0) return copy;
+        var fields = Fields(copy);
+        fields.InsertRange(fields.FindLastIndex(f => f.Type is "EDID" or "BFCE") + 1, own.Where(f => f.Type == "RNAM"));
+        fields.AddRange(own.Where(f => f.Type != "RNAM"));
+        var body = PluginEdit.PackFields(fields);
+        if ((BinaryPrimitives.ReadUInt32LittleEndian(copy.Span[8..]) & Flags.Compressed) != 0) body = PluginEdit.Compress(body);
+        byte[] record = [.. copy.Span[..24], .. body];
+        BinaryPrimitives.WriteUInt32LittleEndian(record.AsSpan(4), (uint)body.Length);
+        return record;
     }
 
     /// <summary>Whether two groups in one place are the same one. The groups in and beside a cell are told by their type, because a light plugin
@@ -171,12 +207,13 @@ static class CopyMerge
         return items;
     }
 
-    static void Write(MemoryStream to, Item item)
+    static void Write(MemoryStream to, Item item, HashSet<List<Item>> emptied)
     {
+        if (item.Items is { Count: 0 } none && emptied.Contains(none)) return;
         var start = (int)to.Position;
         to.Write(item.Bytes.Span);
         if (item.Items == null) return;
-        foreach (var i in item.Items) Write(to, i);
+        foreach (var i in item.Items) Write(to, i, emptied);
         BinaryPrimitives.WriteInt32LittleEndian(to.GetBuffer().AsSpan(start + 4), (int)to.Position - start);
     }
 }

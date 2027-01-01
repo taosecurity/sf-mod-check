@@ -342,6 +342,8 @@ internal static class FindWhere
         /// <summary>0.31.0, --tsv: a tab-separated table on standard output; the heading, notes and RESULT line go to
         /// standard error.</summary>
         public bool Tsv { get; init; }
+        /// <summary>0.43.0, --export: that table goes to this new file instead, and the rest to standard output.</summary>
+        public string? Export { get; init; }
         /// <summary>0.37.1: what may be cut short in the values printed (--max 0: nothing), counted for the whole list.</summary>
         public CutShort Cut { get; init; } = new();
     }
@@ -365,8 +367,17 @@ internal static class FindWhere
     {
         resultPrinted = false;
         if (Search(lo, q, Console.Error, out cantWhy) is not { } found) return 2;
-        resultPrinted = true;
-        return Print(lo, q, version, sw, found);
+        try
+        {
+            resultPrinted = true;
+            return Print(lo, q, version, sw, found);
+        }
+        catch (TableNotWritten e)
+        {
+            Console.Error.WriteLine($"can't write {SafeText.OneLine(q.Export)}: {SafeText.OneLine(e.Message)}");
+            (resultPrinted, cantWhy) = (false, "the --export file can't be written");
+            return 2;
+        }
     }
 
     /// <summary>The refusal of a name in packed data that none of the records read has; null when each path was met, or no record had packed data there.</summary>
@@ -569,6 +580,8 @@ internal static class FindWhere
         return new(hits, tested, LinkEid, Link, unread);
     }
 
+    sealed class TableNotWritten(Exception why) : Exception(why.Message, why);
+
     static int Print(LoadOrderSetup lo, Query q, string version, Stopwatch sw, Found found)
     {
         var (hits, tested, LinkEid, Link, unread) = found;
@@ -584,7 +597,7 @@ internal static class FindWhere
         {
             foreach (var f in q.Filters) h.Shown.Add((f.Field, Show(Values(f, h.Copies) ?? [], Link, q.Cut)));
             if (q.Json || q.Tsv)
-                foreach (var f in columns) h.Exported.Add((f, Values(f, h.Copies) is { } vals ? ExportTexts(vals, FullLink) : null));
+                foreach (var f in columns) h.Exported.Add((f, Values(f, h.Copies) is { } vals ? ExportTexts(vals, FullLink, q.Tsv) : null));
         }
         Log.Write($"where: {tested} record(s) tested, {hits.Count} match, {listed.Count} listed{(columns.Count > 0 ? $", {columns.Count} field(s) each" : "")}, {sw.Elapsed.TotalSeconds:F1} s");
 
@@ -603,17 +616,20 @@ internal static class FindWhere
         else if (q.Tsv)
         {
             // the table alone on standard output, so it can go straight to a file; everything else on standard error
-            if (!q.Quiet) Console.Error.WriteLine(heading);
-            Console.WriteLine(string.Join("\t", TsvFixed.Concat(columns.Select(f => TsvHeading(f.Field)))));
-            foreach (var h in listed)
+            var (beside, cell) = (q.Export == null ? Console.Error : Console.Out, q.Export == null ? (Func<string?, string>)TsvCell : ExportCell);
+            if (!q.Quiet) beside.WriteLine(heading);
+            var rows = listed.Select(h => (string?[])[h.Key.ToString(), WinningEditorId(h.Copies), NameOfHit(h), TypeOf(h.Winner.Rec), h.Winner.Plugin.FileName, .. h.Exported.Select(e => e.Texts is { } t ? string.Join("; ", t) : null)])
+                .Select(r => r.Select(cell).ToArray()).Prepend([.. TsvFixed, .. columns.Select(f => TsvHeading(f.Field))]);
+            if (q.Export == null) foreach (var r in rows) Console.WriteLine(string.Join("\t", r));
+            else if (listed.Count > 0)
             {
-                var row = new List<string?> { h.Key.ToString(), WinningEditorId(h.Copies), NameOfHit(h), TypeOf(h.Winner.Rec), h.Winner.Plugin.FileName };
-                row.AddRange(h.Exported.Select(e => e.Texts is { } t ? string.Join("; ", t) : null));
-                Console.WriteLine(string.Join("\t", row.Select(TsvCell)));
+                try { TextTable.Write(q.Export, rows); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { throw new TableNotWritten(e); }
+                beside.WriteLine($"table: {SafeText.OneLine(Path.GetFullPath(q.Export))}");
             }
-            if (hits.Count > listed.Count) Console.Error.WriteLine(moreLine);
-            Console.Error.WriteLine(countLine);
-            Console.Error.WriteLine(resultLine);
+            if (hits.Count > listed.Count) beside.WriteLine(moreLine);
+            beside.WriteLine(countLine);
+            beside.WriteLine(resultLine);
         }
         else
         {
@@ -952,12 +968,13 @@ internal static class FindWhere
 
     /// <summary>0.31.0, --fields: each value reached (lists opened) as plain text, uncut: text without quotes, a link as
     /// "EditorID [FormKey]", flags by name, numbers as written, true or false; empty text and null links are left out.</summary>
-    internal static List<string> ExportTexts(List<object?> values, Func<IFormLinkGetter, string> link)
+    /// <param name="table">--tsv and --export: a share has the digits that `edit` shows, and not the whole percent of the library (0.43.0)</param>
+    internal static List<string> ExportTexts(List<object?> values, Func<IFormLinkGetter, string> link, bool table = false)
     {
         var texts = new List<string>();
         foreach (var v in Flat(values))
         {
-            if (v == null || Empty(v) && v is not Enum && !IsNumber(v) && v is not bool) continue;
+            if (v == null || Empty(v) && v is not Enum && !IsNumber(v) && v is not bool && !(table && v is Noggog.Percent)) continue;
             string? t;
             try
             {
@@ -970,6 +987,7 @@ internal static class FindWhere
                     IAssetLinkGetter al => al.GivenPath,
                     IFormLinkGetter fl => link(fl),
                     _ when IsNumber(v) => Convert.ToString(v, CultureInfo.InvariantCulture),
+                    Noggog.Percent share when table => BulkEdit.Plain(share),
                     _ => FindTree.LeafText(v, link, out _, new(true)) ?? Whole(v),
                 };
             }
@@ -997,10 +1015,12 @@ internal static class FindWhere
     internal static string TsvCell(string? s)
     {
         if (string.IsNullOrEmpty(s)) return "";
-        s = SafeText.OneLine(s)!;
-        if (s[0] is '=' or '+' or '-' or '@' && !double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out _)) s = "'" + s;
-        return s;
+        return ExportCell(SafeText.OneLine(s));
     }
+
+    /// <summary>0.43.0: the same cell for --export, whose file has quote marks around a cell with a tab or a line break. So a text stays as it is, apart from that '.</summary>
+    internal static string ExportCell(string? s) =>
+        string.IsNullOrEmpty(s) ? "" : s[0] is '=' or '+' or '-' or '@' && !double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out _) ? "'" + s : s;
 
     static string Json(string version, Query q, LoadOrderSetup lo, List<Hit> listed, int total, List<string> unread)
     {

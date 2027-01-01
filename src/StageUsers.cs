@@ -32,7 +32,7 @@ public sealed record StageTest(bool Done, int? Stage, CompareOperator Op, float?
     /// (its answer depends on whichever stage the quest is at).</summary>
     public bool Concerns(int? stage) => stage == null || !Done || Stage == stage;
 
-    static bool? Compare(CompareOperator op, float a, float b) => op switch
+    internal static bool? Compare(CompareOperator op, float a, float b) => op switch
     {
         CompareOperator.EqualTo => a == b,
         CompareOperator.NotEqualTo => a != b,

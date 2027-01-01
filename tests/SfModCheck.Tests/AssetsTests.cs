@@ -163,6 +163,28 @@ public class AssetsTests
         Expect.No(w.Check(p, o => o.Inis.Add(ini)), "assets");
     }
 
+    /// <summary>The INI above a Data folder can be a mod's own, and Windows would contact the server that it names. The first name would be found.</summary>
+    [WindowsFact("Windows only: elsewhere such a name has no path")]
+    public void A_network_path_in_an_inis_archive_list_is_refused()
+    {
+        using var s = new Sandbox();
+        var data = s.Sub("Data");
+        var far = Path.Combine(s.Sub("Far"), "Far.ba2");
+        File.WriteAllBytes(far, Ba2("GNRL", "scripts\\far.pex"));
+        File.WriteAllBytes(Path.Combine(data, "Near.ba2"), Ba2("GNRL", "scripts\\near.pex"));
+        string[] names = [@"\\?\" + far, @"\\localhost\none\x.ba2", "//localhost/none/x.ba2"];
+        File.WriteAllText(Path.Combine(s.Dir, "Starfield.ini"), $"[Archive]\nsResourceArchiveList={string.Join(", ", names)}, Near.ba2\n");
+        var (was, said) = (Console.Error, new StringWriter());
+        AssetIndex index;
+        Console.SetError(said);
+        try { index = AssetIndex.Build([], [data], AssetIndex.DefaultInis(data, []).Take(1), "en"); }
+        finally { Console.SetError(was); }
+        Assert.Equal((false, true), (index.Has("scripts\\far.pex"), index.Has("scripts\\near.pex")));
+        Assert.Equal(names, index.Skipped.Where(x => x.Why.EndsWith("isn't followed")).Select(x => x.Archive));
+        foreach (var name in names)
+            Assert.Contains($"note: {Path.Combine(s.Dir, "Starfield.ini")} lists the archive {name} (sResourceArchiveList). It wasn't opened, because a name that starts with two slashes, such as a network path, isn't followed." + Environment.NewLine, said.ToString());
+    }
+
     [Fact]
     public void With_masters_dir_an_ini_listed_archive_comes_from_masters_dir_not_from_beside_the_plugin()
     {

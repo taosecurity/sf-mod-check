@@ -8,6 +8,11 @@
 //   trees      (0.10.0) overrides of official Story Manager and Planet Content Manager nodes (TreeNodes.cs)
 //   perk-tab-count, scene-stops-quest, leveled-list-loop   (0.40.0) a perk effect the game skips (PerkTabs.cs), a scene that
 //              stops its quest while the quest has other scenes (Rules.cs), a leveled list that contains itself (ListLoops.cs)
+//   line-group, undoes-official, listens-after-end, waits-for-alias, never-completed, scene-no-ending   (0.43.0) a line whose dialogue group is another
+//              topic's (LineGroups.cs), an override that puts back what an official plugin changed (UndoesOfficial.cs), a script that keeps
+//              an event after its end (EventEnds.cs), a quest that needs an alias which may be empty at the start of a game, and a question
+//              about a quest that nothing completes (both QuestStarts.cs), a global that a script sets to a value for which a scene has no
+//              ending (SceneEndings.cs)
 //   ships      (0.10.0) a listing of each ship's modules by system, class, weapon slots and missing systems (Ships.cs);
 //              log plus a count line, and a WARNING for each added ship with a cockpit that lacks a required system
 using System.Diagnostics;
@@ -565,6 +570,10 @@ public static class Checker
                 Rules.CheckSceneStops(q, game.LinkCache.ResolveAll<IQuestGetter>(q.FormKey).Reverse(), Name, say);
         });
         Content("leveled-list-loop", say => ListLoops.Check(content, game.LinkCache, Name, say));
+        // 0.43.0: the masters' copies of a record, because what they have already isn't the plugin's
+        IEnumerable<IMajorRecordGetter> MastersCopies(IMajorRecordGetter rec) => rec.FormKey.ModKey == selfKey ? [] : game.LinkCache.ResolveAll(rec.FormKey, rec.Registration.GetterType);
+        // 0.43.0: a quest that starts with the game and needs what may not be there yet (QuestStarts.cs)
+        Content("waits-for-alias", say => QuestStarts.Aliases(ownQuests.Values, QuestOf, MastersCopies, fk => Rules.FullQuest(game.LinkCache, fk), Name, say));
         if (notChecked.Count > 0)
         {
             r.ScenesNotChecked = notChecked.Values.Sum();
@@ -607,10 +616,12 @@ public static class Checker
         var records = perRecord.Select(p => p.Rec).ToList();
         var linesWanted = CopiedTopics.Listed(records, K);
         foreach (var i in records.OfType<IDialogResponsesGetter>()) if (!i.SharedDialog.IsNull) linesWanted.Add(K(i.SharedDialog.FormKey));
+        linesWanted.UnionWith(LineGroups.Named(records).Select(K));   // 0.43.0
         var topicsOfLine = new Dictionary<(string, uint), HashSet<FormKey>>();
 
         // 2. which of those records exist, raw headers only: masters in load order, then the plugin
         var found = new Dictionary<(string, uint), Target>();
+        var heldBy = overrides.Select(ov => K(ov.FormKey)).Distinct().ToDictionary(k => k, _ => new List<string>());   // 0.43.0: the masters that hold each overridden record
         foreach (var (key, (sig, _)) in EngineForms.Value)
             if (targets.Contains(key)) found[key] = new Target { Sig = sig, DefinedIn = "the engine" };
         var files = game.LoadOrder.Select(m => (Name: m.ModKey.FileName.String, Path: game.Locate(m.ModKey.FileName)!)).ToList();
@@ -636,6 +647,7 @@ public static class Checker
                         at.Add(new FormKey(ModKey.FromFileName(topicFile), IdMap.Mask(topicLocal, styleOf.GetValueOrDefault(topicFile, Style.Full))));
                     }
                     if (!targets.Contains(key)) return;
+                    if (path != o.Plugin && heldBy.TryGetValue(key, out var by) && !by.Contains(name)) by.Add(name);
                     if (!found.TryGetValue(key, out var t)) found[key] = t = new Target { Sig = rec.Sig, DefinedIn = name };
                     t.Deleted = (rec.Flags & Flags.Deleted) != 0;
                 },
@@ -697,7 +709,10 @@ public static class Checker
             + (notTyped.Count == 0 ? "" : $" ({string.Join(", ", notTyped.OrderBy(n => n.Key).Select(n => $"{n.Key} {n.Value}"))})"));
 
         // 3a. copied topics (0.36.0)
-        CopiedTopics.Check(selfKey, records, fk => topicsOfLine.TryGetValue(K(fk), out var at) ? at : [], Name, add);
+        IReadOnlyCollection<FormKey> TopicsOf(FormKey line) => topicsOfLine.TryGetValue(K(line), out var at) ? at : [];
+        CopiedTopics.Check(selfKey, records, TopicsOf, Name, add);
+        // (0.43.0) lines whose dialogue group is another topic's (LineGroups.cs)
+        Content("line-group", say => LineGroups.Check(records, TopicsOf, Name, say));
 
         // 3b. NAVI NVMI traversal From/To navmeshes (raw: Mutagen 0.54.4 keeps traversals in NavigationMapInfo.Unknown;
         // the edge links and preferred edge links it does read, as MergedTo / PreferredMerges, so step 3 checks those)
@@ -810,6 +825,11 @@ public static class Checker
         }
         Stage("partial quests");
 
+        // 7b3. (0.43.0) overrides that put back what an official plugin changed (UndoesOfficial.cs)
+        if (mod is IStarfieldModGetter undoing) Content("undoes-official", say => UndoesOfficial.Check(self, undoing, overrides, game.LoadOrder, heldBy, game.LinkCache,
+            () => DataFolder.MastersFor(PluginDir(o), MasterDirs(o)), Name, NotApplied, say));
+        Stage("undoes-official");
+
         // 7c. (0.37.0) the values the records give their scripts' properties (ScriptProperties.cs)
         void CheckScriptProperties(Func<string, (PexFile? Pex, string? Problem)> read)
         {
@@ -832,6 +852,20 @@ public static class Checker
                 Log.Write($"script properties: stopped ({e})");
             }
             Stage("script properties");
+            // 7d. (0.43.0) scripts that keep an event after their end (EventEnds.cs), and questions about a quest that nothing completes (QuestStarts.cs)
+            Content("listens-after-end", say =>
+            {
+                var attached = new Dictionary<string, IMajorRecordGetter>(StringComparer.OrdinalIgnoreCase);
+                foreach (var rec in records) foreach (var script in Assets.Scripts(rec)) attached.TryAdd(script, rec);
+                EventEnds.Check(attached.Select(a => (a.Key, a.Value)).ToList(), read, Name, say);
+            });
+            Content("never-completed", say => QuestStarts.Completed(records, MastersCopies,
+                fk => records.OfType<IQuestGetter>().Where(q => q.FormKey == fk).Concat(game.LinkCache.ResolveAll<IQuestGetter>(fk)),
+                fk => game.LoadOrder.SkipWhile(m => m.ModKey != fk.ModKey).SelectMany(m => m.Quests), topicQuest, read, Name, say));
+            Content("scene-no-ending", say => SceneEndings.Check(records, MastersCopies,
+                from => game.LoadOrder.Append(mod).OfType<IStarfieldModGetter>().SkipWhile(m => !from.Contains(m.ModKey)).SelectMany(m => m.Quests).SelectMany(SceneEndings.Readable).Where(s => !Rules.IsPartial(s)).GroupBy(s => s.FormKey).Select(g => g.Last()),
+                fk => records.OfType<IGlobalGetter>().LastOrDefault(g => g.FormKey == fk) ?? (game.LinkCache.TryResolve<IGlobalGetter>(fk, out var g) ? g : null), read, Name, say));
+            Stage("events, completed quests and scene endings");
         }
 
         // 6. assets (0.6.0): attached scripts and model paths must be a loose file or in an archive that loads (the
@@ -1073,7 +1107,7 @@ public static class Checker
 
     internal static string? SigOf(IMajorRecordGetter r) => SigsOf(r.GetType())?.FirstOrDefault();
 
-    static string TypeName(Type t) => t.Name.EndsWith("Getter") ? t.Name[1..^6] : t.Name;
+    internal static string TypeName(Type t) => t.Name.EndsWith("Getter") ? t.Name[1..^6] : t.Name;
 
     static readonly Dictionary<Type, HashSet<string>?> allowedCache = new();
 

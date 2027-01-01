@@ -26,7 +26,7 @@ public class LoadOrderSetup
     // running game's load-order slots, 2026-11-18, and SFSearch 2.6.3's list give this order; 0.35.0 and earlier had
     // the SFBGS files in another order and SFBGS00D, SFBGS047 and SFBGS050 after them by name).
     // BlueprintShips-*.esm files aren't here: the game loads them after every plugin (0.12.0; see BlueprintShipsLast).
-    static readonly string[] OfficialOrder =
+    internal static readonly string[] OfficialOrder =
     [
         "Starfield.esm", "Constellation.esm", "OldMars.esm", "ShatteredSpace.esm", "SFBGS00D.esm", "SFBGS050.esm",
         "SFBGS003.esm", "SFBGS004.esm", "SFBGS006.esm", "SFBGS007.esm", "SFBGS008.esm", "SFBGS047.esm",

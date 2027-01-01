@@ -109,6 +109,16 @@ internal static class Misread
         ExternalAliasLinked = 0x100000, NoPickpocket = 0x200000, CanApplyDataToNonAliasedRefs = 0x400000, OptionalAllScenes = 0x1000000,
     }
 
+    /// <summary>A scene actor's flags (0.43.0). Mutagen has RunOnlyScenePackages on 0x4 and NoCommandState on 0x8. The Creation Kit has the
+    /// boxes in the order of the bits and shows 0x8 as "Scene Packages Only".</summary>
+    [Flags]
+    internal enum SceneActorFlag { NoPlayerActivation = 0x1, Optional = 0x2, CanBeRemoved = 0x4, RunOnlyScenePackages = 0x8, NoCommandState = 0x10 }
+
+    /// <summary>A key's flags (0.43.0). Mutagen has AllowQuestItemCrafting on 0 and NonInstancedKey on 0x1. In the Creation Kit 0x1 ticks "Allow
+    /// Quest Item Crafting", and 0x2 clears "Instanced Key".</summary>
+    [Flags]
+    internal enum KeyFlag { AllowQuestItemCrafting = 0x1, NonInstancedKey = 0x2 }
+
     /// <summary>Mutagen's sets of names that have a wrong one, each with the set used instead.</summary>
     internal static readonly IReadOnlyDictionary<Type, Type> Sets = new Dictionary<Type, Type>
     {
@@ -116,6 +126,7 @@ internal static class Misread
         [typeof(Mutagen.Bethesda.Starfield.SoundLevel)] = typeof(SoundLevel), [typeof(Light.Flag)] = typeof(LightFlag), [typeof(Light.LightLayer)] = typeof(LightLayer),
         [typeof(Faction.FactionFlag)] = typeof(FactionFlag), [typeof(Package.Flag)] = typeof(PackageFlag), [typeof(Model.Flag)] = typeof(ModelFlag),
         [typeof(BipedObject)] = typeof(BipedSlot), [typeof(FirstPersonFlag)] = typeof(FirstPersonSlot), [typeof(ObjectPaletteDefaults.FootprintSizes)] = typeof(FootprintSize),
+        [typeof(SceneActor.Flag)] = typeof(SceneActorFlag), [typeof(Key.Flag)] = typeof(KeyFlag),
     };
 
     // ---- the names that `edit --set` takes (0.40.0) ----
@@ -123,10 +134,11 @@ internal static class Misread
     /// <summary>The sets whose names can be typed to write a value, each with the names in it that stay open. A set is here when its names
     /// were compared with another program's and the two agree on what each value means, or when it is one of the corrected ones (Sets). A name
     /// is open when the comparison left it disputed or unproven, or when only one of the two has it. A set that isn't here had nothing to be compared
-    /// with, or was found one bit off with nothing to prove it (a key's flags), so its values are given as numbers.</summary>
+    /// with, so its values are given as numbers.</summary>
     static readonly IReadOnlyDictionary<Type, string[]> Proven = new Dictionary<Type, string[]>
     {
         [typeof(FactionFlag)] = [nameof(FactionFlag.HiddenFromPC)],
+        [typeof(SceneActorFlag)] = [nameof(SceneActorFlag.CanBeRemoved), nameof(SceneActorFlag.NoCommandState)],   // named by the order of the Creation Kit's boxes only
         [typeof(FurnitureMarkerFlags)] = ["InteractionPoint20", "InteractionPoint21", "HasModel"],
         [typeof(CastType)] = ["Scroll"], [typeof(Projectile.Flag)] = ["PenetratesGeometry"], [typeof(Terminal.BackgroundType)] = ["Default"],
         [typeof(StoryManagerEventNode.Types)] = ["BountyEvent", "InstancedLocationCreatedEvent", "LCPGlobalValueEvent", "PlayerConnect", "QuickPlayMatchEvent", "SkillIncrease", "XPLLEvent"],

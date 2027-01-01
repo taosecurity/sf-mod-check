@@ -30,6 +30,8 @@
 //   sf-mod-check recipe <file> --out <new folder> | --check <folder>  (a text file of edit and copy commands: RecipeCommand.cs, 0.39.0; exit 0, 1 or 2)
 //   sf-mod-check clean <plugin | archive | folder> [...]  (ITMs, deleted references and unused masters, into a new folder: CleanCommand.cs, 0.34.0; exit 0, 1 or 2)
 //   sf-mod-check kept-files [--remove unused|all [--yes]]  (what this tool keeps on disk, and removing it: KeptFilesCommand.cs, 0.40.0; exit 0, 1 or 2)
+//   sf-mod-check new <plugin> [...]             (a new plugin with nothing in it: NewCommand.cs, 0.43.0; exit 0 or 2)
+//   sf-mod-check skips <mod> [...]              (what the quest stages that a mod sets or skips do: SkipsCommand.cs, 0.43.0; exit 0, 1 or 2)
 //   sf-mod-check commands [--json]               (this tool's own commands, as text or as the PMT command list: CommandsCommand.cs, 0.36.0; exit 0 or 2)
 //   sf-mod-check <plugin> [...]                  (same as check: older callers, and a plugin dropped on the exe)
 //   sf-mod-check --version
@@ -185,6 +187,8 @@ int Dispatch(string[] args)
     if (args.Length > 0 && args[0] == "recipe") return RecipeCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.39.0
     if (args.Length > 0 && args[0] == "clean") return CleanCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.34.0
     if (args.Length > 0 && args[0] == "kept-files") return KeptFilesCommand.Run(args.Skip(1).ToArray(), Version);   // 0.40.0
+    if (args.Length > 0 && args[0] == "new") return NewCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.43.0
+    if (args.Length > 0 && args[0] == "skips") return SkipsCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.43.0
     if (args.Length > 0 && args[0] == "commands") return CommandsCommand.Run(args.Skip(1).ToArray(), Version);   // 0.36.0
     if (args is ["--help" or "-h", ..]) { Console.WriteLine(CommandsCommand.FirstPage); return 0; }   // 0.42.0
     var rest = args.Length > 0 && args[0] == "check" ? args.Skip(1).ToArray() : args;
@@ -354,9 +358,9 @@ int CheckLogged(string[] a, out bool resultPrinted, out string cantWhy)
         foreach (var f in g.Take(o.MaxPerCheck)) Console.WriteLine(CheckCli.Line(f));
         if (g.Count() > o.MaxPerCheck) Console.WriteLine($"{g.Key.Severity} [{g.Key.Check}] ... and {g.Count() - o.MaxPerCheck} more");
         // The hint comes once, after the check's last group (a check can have an ERROR group and a WARNING group).
-        // A [read] NOTE names what was read past, not a fault (0.38.0), so it has nothing to fix.
+        // A NOTE names what was read past or not checked, not a fault, so a check with nothing but NOTEs has nothing to fix.
         if (given.Hints && !groups.Skip(gi + 1).Any(x => x.Key.Check == g.Key.Check) && Hints.For(g.Key.Check) is { } hint
-            && !(g.Key.Check == "read" && groups.All(x => x.Key.Check != "read" || x.Key.Severity == "NOTE")))
+            && groups.Any(x => x.Key.Check == g.Key.Check && x.Key.Severity != "NOTE"))
             Console.WriteLine($"HINT [{g.Key.Check}] {hint}");
     }
     if (Ships.Summary(r.ShipListings) is { } shipLine) Console.WriteLine(shipLine);

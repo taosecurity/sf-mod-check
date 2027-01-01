@@ -33,7 +33,7 @@ public sealed record PProp(string Name, string Type, string? AutoVar = null, PFn
 
 public sealed record PObj(string Name, string Parent = "", (string Name, string Type, PV Value)[]? Vars = null,
                           PProp[]? Props = null, (string State, PFn[] Fns)[]? States = null,
-                          (string Name, (string Name, string Type, string Doc)[] Members)[]? Structs = null);
+                          (string Name, (string Name, string Type, string Doc)[] Members)[]? Structs = null, string[]? ConstVars = null);
 
 /// <summary>Builds a .pex file from objects. Strings go into the table in first-use order.</summary>
 public static class PexBytes
@@ -102,7 +102,7 @@ public static class PexBytes
                 foreach (var (mn, mt, md) in members) { S(mn); S(mt); w.Write(0u); V(PV.None); w.Write((byte)0); S(md); }
             }
             var vars = o.Vars ?? []; w.Write((ushort)vars.Length);
-            foreach (var (n, t, v) in vars) { S(n); S(t); w.Write(0u); V(v); w.Write((byte)0); }
+            foreach (var (n, t, v) in vars) { S(n); S(t); w.Write(0u); V(v); w.Write((byte)(o.ConstVars?.Contains(n) == true ? 1 : 0)); }
             if (minor >= 12) w.Write((ushort)0);   // guards
             var props = o.Props ?? []; w.Write((ushort)props.Length);
             foreach (var p in props)

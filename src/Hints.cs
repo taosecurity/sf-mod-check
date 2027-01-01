@@ -16,17 +16,17 @@ public static class Hints
             "is installed and not used: `sf-mod-check edit <plugin> --out <new file> --drop-master <master>` removes " +
             "it, and `sf-mod-check clean <plugin>` drops every unused one. Master order: `sf-mod-check edit <plugin> " +
             "--out <new file> --sort-masters`. A next FormID that is too low: `sf-mod-check clean <plugin>` raises " +
-            "it. `edit --set-light` and `--set-medium` set the Light or Medium flag of a full plugin, and " +
-            "`--clear-medium` takes the Medium flag off a medium plugin. A plugin with both flags counts as light, so " +
-            "`--clear-medium` refuses it. sf-mod-check can't change the ESM flag or take the Light flag off yet: in " +
-            "the Creation Kit, File > Convert Active File to... makes a small, medium or full master. It can't repair " +
+            "it. `edit --set-light` and `--set-medium` set the Light or Medium flag of a full plugin, `--clear-light` " +
+            "and `--clear-medium` take it off again, and `--set-esm` and `--clear-esm` set and clear the ESM flag. " +
+            "sf-mod-check can't take the Light or the Medium flag off a plugin that has both yet: in the " +
+            "Creation Kit, File > Convert Active File to... makes a small, medium or full master. It can't repair " +
             "the other header faults yet.",
         ["ids"] =
             "Own FormIDs must fit the plugin type (light 000-FFF, medium 0000-FFFF). Records written medium-style in " +
             "a full plugin: `sf-mod-check edit <plugin> --out <new file> --set-medium` sets the flag that goes with " +
-            "them, if it is meant to be a medium plugin. sf-mod-check can't fix an ID outside the range yet: it " +
-            "takes no Light flag off, and edit --compact, --renumber, --change-id and --clear-medium refuse a plugin " +
-            "that has records outside its type's range already. In the Creation Kit, File > Compact Active File Form " +
+            "them, if it is meant to be a medium plugin. sf-mod-check can't fix an ID outside the range yet: edit " +
+            "--compact, --renumber, --change-id, --clear-light and --clear-medium refuse a plugin that has records " +
+            "outside its type's range already. In the Creation Kit, File > Compact Active File Form " +
             "IDs for... fits a plugin into a small or medium master. It also can't give a record with a duplicate " +
             "FormID another one yet, or a record whose master index is past the master list, which is read as the " +
             "plugin's own.",
@@ -59,8 +59,9 @@ public static class Hints
             "Creation Kit, tick Initially Disabled on a vanilla reference instead of deleting it.",
         ["links"] =
             "A field points at a record that doesn't exist (often a missing master), is the wrong type or is " +
-            "deleted. A form list entry whose record doesn't exist: `sf-mod-check edit <plugin> --out <new file> " +
-            "--fix-lists` takes it out. An entry in a list of keywords, a form list and a few more (see edit " +
+            "deleted. `sf-mod-check edit <plugin> --out <new file> --fix-lists` takes each entry whose record doesn't exist " +
+            "out of form lists, leveled lists, containers and the items of NPCs, and makes it none in the properties of " +
+            "scripts. An entry in a list of keywords, a form list and a few more (see edit " +
             "--help): `--type <type> --remove-from \"<list>=<record>\"`. A row of another list: `--type <type> --where " +
             "\"EditorID = <name>\" --remove-row \"<list>[<row>]\"`, with the rows counted from 0. Any other link: " +
             "`--type <type> --where \"EditorID = <name>\" --set \"<field>=<record>\"` names another record, and " +
@@ -125,6 +126,33 @@ public static class Hints
             "record you meant. `sf-mod-check edit <plugin> --out <new file> --type LVLI --where \"EditorID = <list>\" " +
             "--remove-row \"Entries[1]\"` takes entry 2 out, and `--set \"Entries[1].Reference=<record>\"` points it at " +
             "another record: the finding counts the entries from 1, and edit counts them from 0.",
+        ["line-group"] =
+            "A line's dialogue group is a line of the same topic in every plugin of the game. " +
+            "`sf-mod-check find <topic> --plugin <plugin> --full` lists the topic's lines (TopicInfoList); the finding names " +
+            "the topic. `sf-mod-check edit <plugin> --out <new file> --type INFO --where \"FormKey = <line>\" --set " +
+            "\"DialogGroup=<group>\"` gives the line the group that the topic's other lines have.",
+        ["undoes-official"] =
+            "If a finding says that a record puts a value back, the plugin's copy of that record still has an older value, so the " +
+            "update's change is gone while the mod is active. That is right only if you meant it. `sf-mod-check find <record> --plugin <the update> --versions` shows " +
+            "what the update changed. For a number, a choice or flags, `sf-mod-check edit <plugin> --out <new file> --type " +
+            "<type> --where \"EditorID = <name>\" --set \"<field>=<the update's value>\"` sets it. For anything else, make your " +
+            "change again on the newest copy of the record. If a finding says that texts were not compared, it isn't known whether one " +
+            "of them is an older one: put the string files where it says and run check again.",
+        ["listens-after-end"] =
+            "A registration stays until it is taken back, so the script is still called for each of these events when its " +
+            "work is over. Call the matching function, such as UnregisterForRemoteEvent or UnregisterForCustomEvent, in the " +
+            "function that empties the variable. sf-mod-check can't change a script.",
+        ["waits-for-alias"] =
+            "Make the alias optional: `sf-mod-check edit <plugin> --out <new file> --type QUST --where \"EditorID = <quest>\" " +
+            "--add-to \"Aliases[ID=<the finding's alias number>].Flags=0x2\"` (0x2 is Optional). The quest then starts with the alias " +
+            "empty, so its scripts have to test it for None and fill it later.",
+        ["never-completed"] =
+            "Ask for the stage that ends the quest instead, with GetStageDone. If the quest is your own, give its last stage the " +
+            "flag \"Complete Quest\" in the Creation Kit, or call CompleteQuest in its script.",
+        ["scene-no-ending"] =
+            "Set the global to a value that one of the scene's last phases asks for, or let the script do itself what the " +
+            "fragments of those phases do. `sf-mod-check find <scene> --plugin <plugin> --full` shows the phases and their " +
+            "conditions. sf-mod-check can't change a script.",
         ["quest-stage-unset"] =
             "A stage of a quest the plugin adds is never set: no start stage, dialogue response, scene or script " +
             "SetStage call sets it, so its log entry and fragment never run. CK: open the quest's Quest Stages tab, " +
