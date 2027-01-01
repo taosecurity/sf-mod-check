@@ -53,7 +53,7 @@ release it, or when a mod misbehaves and you want to rule out a broken plugin.
 Its second command, `sf-mod-check conflict`, reads a whole load order (a Plugins.txt) and reports the changes it throws
 away: official DLC and update changes undone by mods, one mod's changes lost to another, ITMs, load-order problems and
 overrides that change a record's type (the game then keeps only the record that loads first), each with a recommendation (a safe load-order move, an update to look for, or a small local patch, with a prompt for
-building it). Use it when mods may be fighting over the same records, or after adding mods to a load order. Since 0.43.0, when a localized plugin's string files are missing, `conflict`, `patch`, `triage` and `find --versions` don't compare its texts. Tell the user
+building it). Use it when mods may be fighting over the same records, or after adding mods to a load order. Since 0.43.0, when a localized plugin's string files are missing, `conflict`, `patch`, `triage` and `find --versions` don't compare its texts (`find --versions` can still list one inside a larger value). Tell the user
 about the `WARNING:` line that `conflict` prints, and where the files belong.
 
 Its third command, `sf-mod-check release <zip>`, checks the release zip a mod author is about to upload (Nexus, Bethesda
@@ -1138,6 +1138,7 @@ with `SFMODCHECK_MIRROR` (section 6, "Data-folder copy").
     `all` or stages such as `10,25-99`. Each match gets `stageEffects` (`stages` with `effects`, and `combined` by
     kind). `[only if]` marks a conditional call; a condition isn't shown. A fragment it can't read is named and counted
     on the RESULT line (still exit 0). Exit 1 = no such record, 2 = refused (not a quest, no such stage).
+
 34b. Before a mod that sets or skips the game's quest stages is released (0.43.0), list what those stages do and what
      the player misses. It writes no plugin and changes nothing.
 
@@ -1916,7 +1917,7 @@ These options are taken by many commands. `sf-mod-check <command> --help` says w
    file you name. `check --fix-plan` writes one new file, and `new`, 0.43.0, writes one new plugin.) It writes only its
    caches, the `--log` file, (conflict) the `--out` report folder, (patch) its `--out` folder, which may not be the
    Data folder, (triage) its three report files, and (release, triage, and since 0.26.0 find, conflict, lines, scenes, overrides and
-   summary given an archive, and since 0.43.0 skips given one) a temp folder holding the unpacked archive, which it removes at the end. It never changes the zip. Installing a patch is the user's job, with their mod manager.
+   summary given an archive, and since 0.43.0 skips given one) a temp folder holding the unpacked archive, which it removes at the end. Some runs of `edit` and `find --needs` use a temp folder too (PRIVACY.md). It never changes the zip. Installing a patch is the user's job, with their mod manager.
 2. It makes no network connections and uploads nothing. With `--dmmdeps` or `--papyrus` it starts that program, and
    only the exact builds named in the README (checked by SHA-256). With `--manalyze` it starts that program with
    offline plugins only. `triage` never loads or runs a mod's DLLs, EXEs or scripts: it reads their bytes; the

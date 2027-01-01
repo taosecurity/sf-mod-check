@@ -105,8 +105,9 @@ temp folder.
 
 Since 0.43.0 `skips` unpacks an archive you give it into a temp folder, and removes that folder when it ends.
 
-`edit --drop-master`, and since 0.43.0 `find --needs`, can write small temporary files to a `%TEMP%\sf-mod-check-edit-...`
-folder, and they remove it when they end.
+Some runs of `edit` write temporary files to a `%TEMP%\sf-mod-check-edit-...` folder and remove it when they end:
+`--drop-master`, `--as-overrides`, `--copy-field`, and since 0.43.0 `--new-record`, which writes a copy of the whole plugin
+there. Since 0.43.0 `find --needs` uses such a folder too.
 
 ## Other programs it starts
 

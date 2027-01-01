@@ -828,7 +828,7 @@ of the compare and prints one WARNING for the plugin. A copy whose texts aren't 
 identical to its master. The other fields are compared as before. The RESULT line counts such plugins apart from the
 read problems, as in `1 plugin whose texts weren't compared`. Their records were compared.
 
-`patch`, `triage`, and `find --versions` leave those texts out too. `patch` counts the plugin in `not fully compared`, and `triage` has the
+`patch`, `triage`, and `find --versions` leave those texts out too (`find --versions` can still list one inside a larger value). `patch` counts the plugin in `not fully compared`, and `triage` has the
 sentence as a NOTE. `check`'s rule `undoes-official` gives it as a WARNING when a value differs only in such a text.
 When `patch` would have to copy such texts, it writes no patch and names the plugin whose texts can't be copied.
 
@@ -2495,9 +2495,9 @@ list's name, so a broad answer can't hide it.
 
 A line of the report is answered when your answers cover all its stages. An answer for some of them counts too: the line
 stays open and says which stages have none yet, such as `(stage 30 still has no answer)`. An answer that matches nothing
-gets a `WARNING` with its line number. On Fresh Start 0.9.6 with `--like MQ401`, 72 answers cover all 1,112 effects.
+gets a `WARNING` with its line number. On our own mod Fresh Start 0.9.6 with `--like MQ401`, 72 answers cover all 1,112 effects.
 
-**An example.** The command below reads FQC Starjacker 1.2.0. The output is shortened, and `...` marks what was left out.
+**An example.** The command below reads our own mod Faction Quest Completion - Trackers Alliance - Starjacker 1.2.0. The output is shortened, and `...` marks what was left out.
 
     sf-mod-check skips FactionQuestCompletion-TrackersAlliance-Starjacker-1.2.0.zip
 
