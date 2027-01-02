@@ -87,17 +87,22 @@ sealed class PartWalker(params Type[] wanted)
         if (inProgress.Contains(t)) { usedProvisional = true; return false; }
         if (inProgress.Count > 0) return ReachOnce(t);
         int lastYes = -1;
-        while (true)
+        try
         {
-            var known = new HashSet<Type>(reach.Keys);
-            usedProvisional = false;
-            var res = ReachOnce(t);
-            if (!usedProvisional) return res;
-            var yes = reach.Count(kv => kv.Value);
-            if (yes == lastYes) return res;   // nothing new: the "no" answers stand
-            lastYes = yes;
-            foreach (var k in reach.Where(kv => !kv.Value && !known.Contains(kv.Key)).Select(kv => kv.Key).ToList()) reach.Remove(k);
+            while (true)
+            {
+                var known = new HashSet<Type>(reach.Keys);
+                usedProvisional = false;
+                var res = ReachOnce(t);
+                if (!usedProvisional) return res;
+                var yes = reach.Count(kv => kv.Value);
+                if (yes == lastYes) return res;   // nothing new: the "no" answers stand
+                lastYes = yes;
+                foreach (var k in reach.Where(kv => !kv.Value && !known.Contains(kv.Key)).Select(kv => kv.Key).ToList()) reach.Remove(k);
+            }
         }
+        // the run stops here (out of memory), and a list goes on with the next plugin: no type stays half done, and no guess stays an answer
+        catch { inProgress.Clear(); reach.Clear(); throw; }
     }
 
     bool ReachOnce(Type t)

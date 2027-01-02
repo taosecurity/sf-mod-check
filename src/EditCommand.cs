@@ -35,7 +35,8 @@ public sealed class EditOutcome
     public IEnumerable<string> AllWarnings =>
         [.. Warnings, .. Edit.Links.Select(l => l.ToString()), .. Edit.IdWarnings, .. Edit.TypeWarning is { } type ? [type] : Array.Empty<string>(), .. Edit.Header?.Warnings ?? [], .. Edit.Removal?.LossWarning() is { } loss ? [loss] : Array.Empty<string>(), .. Edit.Removal?.Unread.Select(u => u.ToString()) ?? [], .. Edit.Redirect?.Left.Select(l => l.ToString()) ?? [], .. Edit.Names?.Left.Select(l => l.ToString()) ?? [], .. Edit.Persistent?.Left.Select(l => l.ToString()) ?? [], .. Edit.StoredWarning is { } stored ? [stored] : Array.Empty<string>(), .. Edit.Bulk?.RawWarning is { } raw ? [raw] : Array.Empty<string>()];
     /// <summary>Every NOTE of the run.</summary>
-    public IEnumerable<string> Notes => [.. Edit.New?.Notes(Kept) ?? [], .. Edit.Bulk?.Notes ?? [], .. Edit.Chosen?.Notes ?? []];
+    public IEnumerable<string> Notes => [.. Edit.New?.Notes(Kept) ?? [], .. Edit.Bulk?.Notes ?? [], .. Edit.Chosen?.Notes ?? [], .. MadePartial && Kept ? [MakePartial.Note] : Array.Empty<string>()];
+    public bool MadePartial => Edit.Changes.Any(c => c.Partial != null);
     /// <summary>The first proof that failed, or null.</summary>
     public ProofResult? Failed => Proof.FirstOrDefault(p => !p.Passed);
 }
@@ -109,15 +110,15 @@ public sealed class DiffAllowance
     /// <summary>What the messages call a change ("edit" or "fix"), as in "no edit touches it".</summary>
     public string Word { get; init; } = "edit";
 
-    /// <summary>edit's rules: --set-light, --drop-master, the --set-text targets, the new EditorIDs, the records of --remove, the new master list, the new IDs, the links of --redirect, the lists of --fix-lists, the references of --persistent and the records of --set, --add-to and --remove-from.</summary>
+    /// <summary>edit's rules: --set-light, --drop-master, the --set-text targets, the new EditorIDs, the records of --remove, the new master list, the new IDs, the links of --redirect, the lists of --fix-lists, the references of --persistent, the records of --make-partial and the records of --set, --add-to and --remove-from.</summary>
     public static DiffAllowance ForEdit(EditPlan plan, EditResult result, Func<string, Style?> masterStyle)
     {
         var a = new DiffAllowance { Texts = result.Texts, HeaderCounts = result.Removal != null || result.Masters?.NewNextId != null || result.Persistent != null || result.New != null, NewKeys = result.Masters?.NewKeys, CountKept = result.Masters?.KeepsHeaderCounts == true, NewType = plan.ClearLight ? HeaderEdit.TypeFromLight : plan.NewStyle is { } type ? FormIdChange.TypeChange(type) : null, OnamRebuilt = result.Onam != null, NextId = result.Masters?.NewNextId, InteriorsRemoved = result.Removal?.TakesInteriors == true,
-            NumbersMoved = result.Masters?.Moves == true, MasterOrder = result.Masters?.NewMasters, ReproveChanged = result.Redirect is { } redirect ? (_, file, _) => redirect.Problem(file, result.Texts) : result.Lists is { } lists ? (_, file, _) => lists.Problem(file, result.Texts, masterStyle) : result.Bulk is { } bulk ? (_, file, _) => bulk.Problem(file) : result.Masters == null && result.Persistent == null ? null : (_, _, _) => null };   // Diff in EditProof.Run looks at those two again
+            NumbersMoved = result.Masters?.Moves == true, MasterOrder = result.Masters?.NewMasters, ReproveChanged = result.Redirect is { } redirect ? (_, file, _) => redirect.Problem(file, result.Texts) : result.Lists is { } lists ? (_, file, _) => lists.Problem(file, result.Texts, masterStyle) : result.Bulk is { } bulk ? (_, file, _) => bulk.Problem(file) : result.Masters == null && result.Persistent == null && result.Partial == null ? null : (_, _, _) => null };   // Diff in EditProof.Run looks at those two again
         foreach (var r in result.Removal?.Removed ?? []) a.Removed[result.Removal!.DiffKey(r.Rec)] = RecordRemoval.Option;
         if (plan.DropMaster != null) a.MastersRemoved.Add(plan.DropMaster);
         a.HiddenLinks.UnionWith(result.HiddenLinks);
-        a = result.Masters?.Allow(a) ?? result.Redirect?.Allow(a) ?? result.Lists?.Allow(a) ?? result.Persistent?.Allow(a) ?? result.Bulk?.Allow(a) ?? result.Onam?.Allow(a) ?? a;
+        a = result.Masters?.Allow(a) ?? result.Redirect?.Allow(a) ?? result.Lists?.Allow(a) ?? result.Persistent?.Allow(a) ?? result.Partial?.Allow(a) ?? result.Bulk?.Allow(a) ?? result.Onam?.Allow(a) ?? a;
         a = result.Header?.Allow(a) ?? a;
         return result.New?.Allow(a) ?? a;
     }
@@ -141,7 +142,7 @@ public static class EditProof
     public static string CheckInput(string input, string command = "edit")
     {
         if (string.IsNullOrWhiteSpace(input))
-            throw new EditRefusedException("No plugin was given.", $"Give the plugin, for example `{(command == "copy" ? CopyCommand.Example : EditCommand.Example)}`.");
+            throw new EditRefusedException("No plugin was given.", $"Give the plugin, for example `{(command == "copy" ? CopyCommand.Example : command == VersionPatchCommand.Name ? VersionPatchCommand.Example : EditCommand.Example)}`.");
         if (HasWildcard(input))
             throw new EditRefusedException($"The input {SafeText.OneLine(input)} has a wildcard; {command} takes one plugin.", "Name one plugin file.");
         string full;
@@ -173,9 +174,10 @@ public static class EditProof
     /// anything: --out must be a new plugin file name in a folder that exists, and never the input.</summary>
     public static string CheckOut(string? outPath, string inputFull, string command = "edit")
     {
-        var example = $"for example --out {(command == "copy" ? "MyPatch.esm" : "MyMod-fixed.esm")}";
+        bool makesNew = command is "copy" or VersionPatchCommand.Name;
+        var example = $"for example --out {(makesNew ? "MyPatch.esm" : "MyMod-fixed.esm")}";
         if (string.IsNullOrWhiteSpace(outPath))
-            throw new EditRefusedException($"--out is missing; {command} never changes the input, it writes a checked new {(command == "copy" ? "plugin" : "copy")}.", $"Give --out a new file name, {example}.");
+            throw new EditRefusedException($"--out is missing; {command} never changes the input, it writes a checked new {(makesNew ? "plugin" : "copy")}.", $"Give --out a new file name, {example}.");
         if (HasWildcard(outPath))
             throw new EditRefusedException($"--out {SafeText.OneLine(outPath)} has a wildcard.", $"Give one new file name, {example}.");
         string full;
@@ -190,7 +192,7 @@ public static class EditProof
         if (ThroughArchive(full))
             throw new EditRefusedException($"--out {shown} is an archive or inside one; {command} writes a plugin file.", $"Give a plugin file name in a folder, {example}.");
         if (Directory.Exists(full))
-            throw new EditRefusedException($"--out {shown} is a folder.", $"Give a file name in it, for example --out \"{SafeText.OneLine(Path.Combine(full, command == "copy" ? "MyPatch.esm" : "MyMod-fixed.esm"))}\".");
+            throw new EditRefusedException($"--out {shown} is a folder.", $"Give a file name in it, for example --out \"{SafeText.OneLine(Path.Combine(full, makesNew ? "MyPatch.esm" : "MyMod-fixed.esm"))}\".");
         if (string.Equals(full, inputFull, PathCase))
             throw new EditRefusedException($"--out {shown} is the input; {command} never changes the input.", $"Give a new file name, {example}.");
         if (DiffCommand.RealPath(full, out var why) is not { } real)
@@ -258,8 +260,16 @@ public static class EditProof
             made.Others = result.Changes;
             result = result with { New = made, Changes = [.. made.Changes, .. result.Changes] };
         }
-        if (preview && overrides && HeaderEdit.OfNewPlugin(plan) is var texts) result = result with { Header = texts, Changes = [.. texts.Changes, .. result.Changes] };
-        if (preview) return new() { Input = inFull, Out = outFull, Edit = result, Preview = true };
+        if (preview && overrides && HeaderEdit.OfNewPlugin(plan) is var texts)
+        {
+            // the plugin of overrides is a full one until --set-light or --set-medium (AsOverrides)
+            EditChange[] type = plan.NewStyle is { } now ? [FormIdChange.ChangeFromFull(now)] : [];
+            result = result with { Header = texts, Changes = [.. texts.Changes, .. type, .. result.Changes],
+                TypeWarning = plan.SetMedium ? FormIdChange.TypeWarning(outName == "" ? "the new plugin" : SafeText.OneLine(outName), Style.Full, Style.Medium) : null };
+            if (outName != "") CopyRecords.Refuse(name, [.. RawHeader.Read(readFrom)!.Masters], outName, MasterFinder([.. dirs, Path.GetDirectoryName(readFrom)!]), newPlugin: true);
+        }
+        // a plugin of overrides takes no texts or archives from the input's name
+        if (preview) return new() { Input = inFull, Out = outFull, Edit = result, Preview = true, Warnings = outFull == "" || overrides ? [] : NameWarnings(readFrom, outName) };
         if (overrides) return AsOverrides(inFull, outFull, plan, result, dataDir, [.. mastersDirs, Path.GetDirectoryName(readFrom)!], dataIsOwnFolder);
 
         // the input's side of gap and check first: if they can't run, nothing is written
@@ -286,10 +296,10 @@ public static class EditProof
                 ProofResult Diff(string file)
                 {
                     var diff = DiffProof(readFrom, file, allow, find);
-                    if (diff.Passed && (result.Names != null || result.Persistent != null || result.Import != null))
+                    if (diff.Passed && (result.Names != null || result.Persistent != null || result.Partial != null || result.Import != null))
                     {
                         using var game = DataFolder.MastersFor(pluginDir, masterOnly);
-                        if ((result.Names?.Problem(file, game) ?? result.Persistent?.Problem(file, result.Texts, game) ?? result.Import?.Problem(file, game, StyleOf)) is { } other) return new("diff", false, other);
+                        if ((result.Names?.Problem(file, game) ?? result.Persistent?.Problem(file, result.Texts, game) ?? result.Partial?.Problem(file, game) ?? result.Import?.Problem(file, game, StyleOf)) is { } other) return new("diff", false, other);
                     }
                     // with no other changed record the diff proof doesn't ask Bulk, so it is asked here
                     if (diff.Passed && made != null && (made.Problem(file, result.Bulk?.ChangedKeys.ToHashSet() ?? []) ?? result.Bulk?.Problem(file)) is { } odd) return new("diff", false, odd);
@@ -503,8 +513,8 @@ public static class EditProof
     /// <summary>The fields with numbers that Mutagen reads wrongly (HiddenNumbers), as it names them: two right copies can differ in them to it.</summary>
     static readonly HashSet<string> ReadRaw = new(StringComparer.Ordinal) { "SnapLinks", "XNSE", "Responses" };
 
-    /// <summary>A removed master moves the numbers in some fields that Mutagen reads wrongly (HiddenNumbers): a line's voice file number, snap links and a
-    /// spline's references. So these records are compared in the files: each such number must be the new one, and nothing else but the numbers of links
+    /// <summary>A removed master moves the numbers in some fields that Mutagen reads wrongly (HiddenNumbers): a line's voice file number, snap links, a
+    /// spline's references and an actor's links to its pack-in. So these records are compared in the files: each such number must be the new one, and nothing else but the numbers of links
     /// may differ. Mutagen then compares their other fields. In a record with another link that Mutagen doesn't list (DiffAllowance.HiddenLinks), LinkPlaces
     /// says again where the links are: each must have its new number, and every other byte must be the same.</summary>
     /// <param name="moved">the records with such a number</param>
@@ -544,9 +554,10 @@ public static class EditProof
                 whole.Add(key);
             }
         }
-        foreach (var (key, o) in oldIx.Records.Where(r => r.Value.Sig is "INFO" or "REFR"))
+        foreach (var (key, o) in oldIx.Records.Where(r => r.Value.Sig is "INFO" or "REFR" or "ACHR"))
         {
             if (whole.Contains(key) || !newIx.Records.TryGetValue(key, out var n) || Fields(oldFile, o.Offset) is not { } a) continue;
+            if (allow.Changed.GetValueOrDefault(key) == "undeleted") continue;   // it has its master's fields now: CleanProof.RawUndeleteProblem
             if (!a.Any(f => Moves(o.Sig, f.Type, f.Data))) continue;
             moved.Add(key);
             if (Fields(newFile, n.Offset) is not { } b || a.Count != b.Count) return Line(key, n);

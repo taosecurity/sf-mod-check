@@ -44,6 +44,9 @@ public record ItmRecord(string Plugin, FormKey FormKey, string RecordType, strin
 /// <summary>A script property value that a mod's partial quest sets and the game doesn't use (0.38.0, PartialQuest).</summary>
 public record UnusedScriptValue(string Plugin, FormKey FormKey, string? EditorID, UnusedValue Value);
 
+/// <summary>What a partial copy of a record with a lost change sets (0.44.0, PartialForm.Sets).</summary>
+internal sealed record PartialCopy(string Plugin, FormKey FormKey, string RecordType, string? EditorID, PartialForm.SetFields Sets);
+
 // triage (0.8.0): a field one of the `only` plugins changed on purpose, against the version it was built on (Base: the
 // latest earlier version from one of its own masters, "" when none supplies the field). Values are short texts.
 public record FieldChange(string Plugin, FormKey FormKey, string RecordType, string? EditorID, string Origin, string Base,
@@ -73,6 +76,13 @@ public class Analysis
     public List<ItmRecord> Itms { get; } = new();
     // 0.38.0: what mods set in a partial quest and the game doesn't use: no change that wins and none that is lost
     public List<UnusedScriptValue> Unused { get; } = new();
+    /// <summary>The partial copies of every record with a lost change; PartialForms gives those that the report shows.</summary>
+    internal List<PartialCopy> Partials { get; } = new();
+    internal List<PartialCopy> PartialForms()
+    {
+        var shown = Lost.Concat(Benign).Concat(Accepted?.Changes.Select(c => c.Change) ?? []).Select(l => l.FormKey).ToHashSet();
+        return Partials.Where(p => shown.Contains(p.FormKey)).ToList();
+    }
     // (earlier, later) -> "Type EditorID: Field" entries the later mod changed on purpose that the earlier one would undo if moved after it.
     public Dictionary<(string Earlier, string Later), List<string>> ReorderCost { get; } = new();
     // 0.38.0: (earlier, later) -> a quest both hold script data of, where a partial copy sets values the game doesn't use: what
@@ -617,6 +627,7 @@ public static class Analyzer
             var recLost = new List<LostChange>();
             var recItms = new List<(ItmRecord Itm, ItmFields.Candidate? Stored)>();
             var recUnused = new List<UnusedScriptValue>();
+            var recPartials = new List<PartialCopy>();
             var recCost = new List<((string Earlier, string Later) Pair, string Text)>();
             var recNoMove = new List<((string Earlier, string Later) Pair, string Text)>();
             var recUnreadable = new List<string>();
@@ -679,6 +690,19 @@ public static class Analyzer
                         if (n > 2) FieldNotCompared(versions[i].Plugin.FileName, $"{TypeShort(type)}.{Misread.NameOf(fields[f])}", formKey);
                     }
                 }
+            // 0.44.0: the partial copies whose file doesn't show what they set a field to (PartialForm.Doubt)
+            for (int f = 0; f < nf; f++)
+            {
+                List<(int At, string Why)> doubts;
+                try { doubts = FieldCompare.InDoubt(versions, fields[f], olderToo: true).ToList(); }
+                catch (Exception err) when (Fatal.Recoverable(err)) { continue; }   // a field that can't be read is counted above
+                foreach (var (at, why) in doubts)
+                {
+                    (unsure[at], prov[at, f]) = (true, false);
+                    Log.Write($"{formKey}: {Misread.NameOf(fields[f])}: {why}");
+                    if (n > 2) FieldNotCompared(versions[at].Plugin.FileName, $"{TypeShort(type)}.{Misread.NameOf(fields[f])}", formKey);
+                }
+            }
             // A middle plugin is safe to leave out only if a later full version beats it on every field; one whose field
             // couldn't be read may not (the field's winner falls back to an earlier version). Then the record is not
             // compared after all, and counted as such (review round 4).
@@ -811,24 +835,42 @@ public static class Analyzer
                     : storedIn[versions[i].Plugin.FileName] = ItmFields.Sources(plugins, p => p.Index == versions[i].Plugin.Index).Single();
                 bool Alike(int i, int j) => Of(i) is var a && Of(j) is var b && a.Count == b.Count && a.Zip(b).All(p => One(p.First, i, p.Second, j));
                 bool Silent(int i) => FieldCompare.IsPartial(versions[i].Rec) && Of(i).Count == 0;
+                OutsideFields(Silent, (i, last, from) =>
+                {
+                    if (Alike(i, last) || Alike(i, from)) return null;
+                    var (own, its) = (Of(i), Of(last));
+                    var other = own.Where(a => !its.Any(b => One(a, i, b, last))).Concat(its.Where(b => !own.Any(a => One(a, i, b, last)))).Select(c => SafeText.OneLine(c.Name)).Distinct().ToList();
+                    if (other.Count == 0) other = own.Select(c => SafeText.OneLine(c.Name)).Distinct().ToList();
+                    return $"the component {string.Join(", ", other)}, which Mutagen doesn't know, was not compared";
+                });
+            }
+            // 0.44.0: nor is an actor's link to its pack-in
+            if ((n > 2 || origin != 0) && versions[0].Rec is IPlacedNpcGetter)
+            {
+                var links = versions.Select(v => HiddenMembers.PackIns(v.Rec).DistinctBy(l => l.Field).ToDictionary(l => l.Field, l => l.Key)).ToList();
+                OutsideFields(i => FieldCompare.IsPartial(versions[i].Rec) && !HiddenMembers.HasPackIn(versions[i].Rec), (i, last, from) =>
+                    HiddenNumbers.PackIn.Where(f => links[i].GetValueOrDefault(f) is var own && own != links[last].GetValueOrDefault(f) && own != links[from].GetValueOrDefault(f)).ToList() is { Count: > 0 } changed
+                        ? $"the change of {string.Join(", ", changed)}, which links it to its pack-in and which Mutagen doesn't read, was not compared" : null);
+            }
+            // Says each change outside the fields that the last version doesn't have. silent: whether a version says nothing of it; lost: what the version
+            // (the first number) changed, against the one its author saw (the third), and the last one (the second) has otherwise; null for nothing
+            void OutsideFields(Func<int, bool> silent, Func<int, int, int, string?> lost)
+            {
                 int last = n - 1;
-                while (last > 0 && Silent(last)) last--;
-                var (winner, its) = (versions[last].Plugin, Of(last));
+                while (last > 0 && silent(last)) last--;
+                var winner = versions[last].Plugin;
                 for (int i = 0; i < last; i++)
                 {
-                    var (loser, own) = (versions[i].Plugin, Of(i));
-                    if (i == origin || Silent(i) || Alike(i, last)) continue;
+                    var loser = versions[i].Plugin;
+                    if (i == origin || silent(i)) continue;
                     var seen = MastersOf(loser);
                     int from = -1;
                     for (int j = last; j >= 0 && from < 0; j--)
-                        if (j != i && seen.Contains(versions[j].Plugin.Mod.ModKey) && !Silent(j)
+                        if (j != i && seen.Contains(versions[j].Plugin.Mod.ModKey) && !silent(j)
                             && (j < i && i > origin || LoadOrderSetup.IsBlueprint(versions[j].Plugin.FileName))) from = j;
-                    if (Alike(i, from < 0 ? origin : from)) continue;
                     if (loser.Official && winner.Official && !withOfficial || MastersOf(winner).Contains(loser.Mod.ModKey)) continue;
-                    var other = own.Where(a => !its.Any(b => One(a, i, b, last))).Concat(its.Where(b => !own.Any(a => One(a, i, b, last)))).Select(c => SafeText.OneLine(c.Name)).Distinct().ToList();
-                    if (other.Count == 0) other = own.Select(c => SafeText.OneLine(c.Name)).Distinct().ToList();
-                    var text = $"{formKey} ({Impact.TypeName(TypeShort(type))}): the component {string.Join(", ", other)}, which Mutagen doesn't know, was not compared, " +
-                               $"and {winner.FileName}, which loads later, doesn't have it as {loser.FileName} does";
+                    if (lost(i, last, from < 0 ? origin : from) is not { } what) continue;
+                    var text = $"{formKey} ({Impact.TypeName(TypeShort(type))}): {what}, and {winner.FileName}, which loads later, doesn't have it as {loser.FileName} does";
                     result.Errors.Add($"{loser.FileName}: {text}");
                     result.NotCompared.Add(new(loser.FileName, text));
                     unknownLost[i] = true;
@@ -882,6 +924,12 @@ public static class Analyzer
                 var (first, mine, its) = (vals[o, f], vals[i, f], vals[k, f]);
                 if (part is not null)
                     (first, mine, its) = (quest!.Shown(part, quest.Used(o), quest.Used(o)), quest.Shown(part, meant![i]!.After, quest.Used(o)), quest.Shown(part, quest.InGame, quest.Used(o)));
+                // 0.44.0: the parts of a field that a partial copy leaves out read as empty or 0 in its value
+                string LeftOut(int of)
+                {
+                    try { return FieldCompare.HeldInPart(versions.Take(of + 1).Select(v => v.Rec).ToList(), fields[f]) is { } h && h.At == of ? $"(the partial form leaves out {h.Text}) " : ""; }
+                    catch (Exception err) when (Fatal.Recoverable(err)) { return ""; }
+                }
                 // A part of the value that can't be read while it is described is counted once in Tool limits
                 // (0.5.1), not dropped silently.
                 bool partUnreadable = false;
@@ -894,7 +942,7 @@ public static class Analyzer
                     string original;
                     try { original = Impact.Describe(Misread.Value(null, field, first), Name); } catch (Exception err) when (Fatal.Recoverable(err)) { Mark(); original = "(could not describe)"; }
                     lostByPair[(i, k)].Add(new(field, winnerChanged,
-                        part is null ? FieldCompare.Show(versions[i].Rec, field) : FieldCompare.Show(mine, 600), part is null ? FieldCompare.Show(versions[k].Rec, field) : FieldCompare.Show(its, 600),
+                        part is null ? LeftOut(i) + FieldCompare.Show(versions[i].Rec, field) : FieldCompare.Show(mine, 600), part is null ? LeftOut(k) + FieldCompare.Show(versions[k].Rec, field) : FieldCompare.Show(its, 600),
                         Safe(() => Impact.Differences(field, mine, its, Name, Mark, shown)),
                         original,
                         Safe(() => Impact.Changes(field, first, mine, Name, Mark, shown)),
@@ -924,6 +972,10 @@ public static class Analyzer
                     versions[origin].Plugin.FileName, versions[i].Plugin.FileName, versions[i].Plugin.Official,
                     versions[k].Plugin.FileName, versions[k].Plugin.Official, lost) { Injected = injected, OnlyPatch = quest is not null });
             }
+
+            if (recLost.Count > 0)
+                recPartials.AddRange(versions.Where(v => FieldCompare.IsPartial(v.Rec)).Select(v =>
+                    new PartialCopy(v.Plugin.FileName, formKey, v.Rec.Registration.ClassType.Name, SafeText.OneLine(versions.Select(x => x.Rec.EditorID).LastOrDefault(s => !string.IsNullOrEmpty(s))), PartialForm.Sets(v.Rec))));
 
             // Cost of reordering: for every pair of mods on this record (earlier e, later l, neither a master of the other),
             // which changes l made on purpose would e undo if e loaded after l instead.
@@ -963,6 +1015,7 @@ public static class Analyzer
             result.Lost.AddRange(recLost);
             allItms.AddRange(recItms);
             result.Unused.AddRange(recUnused);
+            result.Partials.AddRange(recPartials);
             foreach (var (pair, text) in recNoMove) result.NoMoveAdvice.TryAdd(pair, text);
             // translation-only fields have their own MaxChanges, so they never push a real change out (code review 0.17.0)
             foreach (var ch in recChanges)
@@ -1060,6 +1113,8 @@ public static class Analyzer
         result.Records.Clear(); result.Records.AddRange(classedRecords);
         var unused = result.Unused.OrderBy(t => order[t.FormKey]).ToList();
         result.Unused.Clear(); result.Unused.AddRange(unused);
+        var partials = result.Partials.OrderBy(t => order[t.FormKey]).ToList();
+        result.Partials.Clear(); result.Partials.AddRange(partials);
         if (result.Changes.Count > 0)
         {
             var changes = result.Changes.OrderBy(t => order[t.FormKey]).ToList();   // stable: a record's fields keep their order

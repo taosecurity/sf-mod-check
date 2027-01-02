@@ -27,6 +27,7 @@ static class Documents
     const string Shared = "| Option | Commands that take it |", Every = "every command";
 
     /// <summary>What a document lacks of these commands, and what it names that they don't have; one line each.</summary>
+    /// <remarks>What isn't built yet (NotBuilt) can be missing: a document names it when it works.</remarks>
     /// <param name="exitCodes">whether the document has to name every exit code</param>
     public static List<string> Problems(string file, string text, CommandSpec[] commands, bool exitCodes)
     {
@@ -100,10 +101,10 @@ static class Documents
             }
         }
 
-        foreach (var c in commands)
+        foreach (var c in commands.Where(c => !c.NotBuilt))
         {
             if (!shown.Contains(c.Name)) problems.Add($"{file} has no command line of {c.Name}: a line of a code block that starts with \"sf-mod-check {c.Name}\"");
-            foreach (var o in c.Options.Where(o => !named[c.Name].Contains(o.Name)))
+            foreach (var o in c.Options.Where(o => !o.NotBuilt && !named[c.Name].Contains(o.Name)))
                 problems.Add($"{file} doesn't name {o.Name} of {c.Name}. Put it on a command line of {c.Name}, or in code as `{c.Name} {o.Name}`");
             if (exitCodes)
                 foreach (var e in c.ExitCodes.Where(e => !codes[c.Name].Contains(e.Code)))
@@ -123,7 +124,7 @@ static class Documents
                 foreach (var option in Spans(cells[1]))
                 {
                     Name(null, option);
-                    foreach (var c in commands)
+                    foreach (var c in commands.Where(c => !c.NotBuilt))
                     {
                         var says = words.Length == 0 ? listed.Contains(c.Name) : !listed.Contains(c.Name);
                         if (says != (c.Option(option) != null)) problems.Add($"{file}: {c.Name} {(says ? "doesn't take" : "takes")} {option}, unlike the row of {option} under \"{Shared}\"");

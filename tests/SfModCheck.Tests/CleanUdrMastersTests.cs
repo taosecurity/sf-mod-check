@@ -376,9 +376,9 @@ public class CleanUdrMastersTests
         Assert.False(CleanRenumber.OnlyRenumbered(F(7, 0x01000D87), F(7, 0xFE000D87), null));
         Assert.False(CleanRenumber.OnlyRenumbered(F(0x00012345), F(0x00012346), recode));
         // the whole raw rule: the NAME renumbered passes only with the proof's re-encoding
-        Assert.Null(CleanProof.RawUndeleteProblem(Body(0xFE000D87), Body(0x01000D87), true, recode));
-        Assert.Equal("its NAME field changed", CleanProof.RawUndeleteProblem(Body(0xFE000D87), Body(0x01000D87), true));
-        Assert.StartsWith("its NAME field changed", CleanProof.RawUndeleteProblem(Body(0xFE000D88), Body(0x01000D87), true, recode));
+        Assert.Null(CleanProof.RawUndeleteProblem("REFR", Body(0xFE000D87), Body(0x01000D87), true, recode));
+        Assert.Equal("its NAME field changed", CleanProof.RawUndeleteProblem("REFR", Body(0xFE000D87), Body(0x01000D87), true));
+        Assert.StartsWith("its NAME field changed", CleanProof.RawUndeleteProblem("REFR", Body(0xFE000D88), Body(0x01000D87), true, recode));
     }
 
     // 2f. code review round 2 (0.35.0 public): a value past the end of the master's list that Mutagen doesn't read as a
@@ -394,13 +394,13 @@ public class CleanUdrMastersTests
         byte[] F(params uint[] v) => v.SelectMany(BitConverter.GetBytes).ToArray();
         var links = new HashSet<(string, uint)> { (Second.ToLowerInvariant(), 0xD87) };
         List<(string, byte[])> fields = [("NAME", F(0x01000D87)), ("DATA", F(0x60000D88, 0))];
-        var got = CleanRenumber.Fields(fields, recode, links, (file, _) => file.Equals(Second, StringComparison.OrdinalIgnoreCase), CleanRenumber.Rewritten, out var count, out var why);
+        var got = CleanRenumber.Fields("REFR", fields, recode, links, (file, _) => file.Equals(Second, StringComparison.OrdinalIgnoreCase), CleanRenumber.Rewritten, out var count, out var why);
         Assert.True(got != null, why);
         Assert.Equal(1, count);
         Assert.Equal(F(0xFE000D87), got![0].Item2);
         Assert.Equal(F(0x60000D88, 0), got[1].Item2);
         // a value inside the list that names a real record and isn't a link is still a refusal
-        Assert.Null(CleanRenumber.Fields([("NAME", F(0x01000D87)), ("DATA", F(0x01000D88))], recode, links, (file, _) => file.Equals(Second, StringComparison.OrdinalIgnoreCase), CleanRenumber.Rewritten, out _, out var why2));
+        Assert.Null(CleanRenumber.Fields("REFR", [("NAME", F(0x01000D87)), ("DATA", F(0x01000D88))], recode, links, (file, _) => file.Equals(Second, StringComparison.OrdinalIgnoreCase), CleanRenumber.Rewritten, out _, out var why2));
         Assert.Contains("Mutagen doesn't read it as a link", why2);
     }
 

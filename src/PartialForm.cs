@@ -1,8 +1,9 @@
 // sf-mod-check: what a partial form holds, for spec-check (0.38.1). A partial form carries only the fields it changes, and the game keeps
-// the earlier copy's value for the rest. A 0, a false, an empty text or an empty list that its file holds is a value it sets. find, conflict
-// and patch read most of those as left out (FieldCompare, a limit the README names); for spec-check that would be a false match.
+// the earlier copy's value for the rest. A 0, a false, an empty text or an empty list that its file holds is a value it sets; since 0.44.0 find,
+// conflict and patch ask here too (FieldCompare.Provides).
 using System.Collections;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Records;
@@ -31,6 +32,52 @@ static class PartialForm
         return Signatures(r) is not { } has ? null : place.Subrecords.Split(' ').Any(has.Contains) ? true : place.Count != null && has.Contains(place.Count) ? null : false;
     }
 
+    /// <summary>Whether a partial copy's file holds a field that reads as 0, false or empty (0.44.0). False as well when that can't be told (Doubt).
+    /// The header's flags and a copy that wasn't read from a file don't count.</summary>
+    public static bool SetsEmpty(IMajorRecordGetter r, PropertyInfo p) =>
+        p.Name is not ("MajorRecordFlagsRaw" or "IsDeleted") && Signatures(r) != null && Holds(r, p) == true && !PassedOver(r, p);
+
+    /// <summary>Why it isn't known what a partial copy sets a field to, or null when its file says (0.44.0). Always: the copy has a value that Mutagen gives to another field or
+    /// to none, so the doubt stands whatever the earlier copies have. Otherwise the copy empties the field or leaves it out, which is the same over an empty one.</summary>
+    public static (string Why, bool Always)? Doubt(string plugin, IMajorRecordGetter r, PropertyInfo p)
+    {
+        if (!FieldCompare.IsPartial(r) || p.Name is "MajorRecordFlagsRaw" or "IsDeleted" || Signatures(r) == null) return null;
+        if ((WhyShared(plugin, r, p) ?? WhyUnread(plugin, r, p)) is { } why) return (why, true);
+        // without a count it is one of the four numbers that no subrecord holds (PartialDefaultFieldTests names them)
+        return PlaceOf(r, p)?.Count is { } count && Holds(r, p) == null && FieldCompare.IsEmpty(FieldCompare.Get(p, r)) ? (Unsure(plugin, count), false) : null;
+    }
+
+    /// <summary>Whether a partial copy has none of the subrecords that a field is stored in. Some of Mutagen's readers fail on such a field (an NPC's flags).</summary>
+    public static bool LeavesOut(IMajorRecordGetter r, PropertyInfo p) =>
+        FieldCompare.IsPartial(r) && PlaceOf(r, p) is { } place && Signatures(r) is { } has && !place.Subrecords.Split(' ').Any(has.Contains) && !(place.Count != null && has.Contains(place.Count));
+
+    /// <summary>What a partial copy sets, in the names that find shows (0.44.0). Unread: fields that Mutagen can't read, so nobody knows. Unsure: those in
+    /// doubt (Doubt). OffsetData and the
+    /// other two that the Creation Kit makes anew are named too, although nothing compares them.</summary>
+    internal sealed record SetFields(List<string> Names, List<string> Unread, List<string> Unsure)
+    {
+        public string Text => (Names.Count == 0 ? "no field" : Names is ["EditorID"] && Unsure.Count == 0 ? "no field but its EditorID" : string.Join(", ", Names))
+            + (Unread.Count > 0 ? $"; can't be read: {string.Join(", ", Unread)}" : "") + (Unsure.Count > 0 ? $"; not known whether it sets: {string.Join(", ", Unsure)}" : "");
+    }
+
+    public static SetFields Sets(IMajorRecordGetter r)
+    {
+        var found = new SetFields([], [], []);
+        foreach (var p in FieldsOf(r))
+            try { if (Doubt("", r, p) != null) found.Unsure.Add(Misread.NameOf(p)); else if (FieldCompare.Provides(r, p, out _)) found.Names.Add(Misread.NameOf(p)); }
+            catch (Exception e) when (Fatal.Recoverable(e)) { found.Unread.Add(Misread.NameOf(p)); }
+        return found;
+    }
+
+    /// <summary>A record's fields, with those that the Creation Kit makes anew and without the quest reader's own bookkeeping and the number in the header of a quest's or a
+    /// topic's child group.</summary>
+    internal static IEnumerable<PropertyInfo> FieldsOf(IMajorRecordGetter r) =>
+        FieldCompare.Fields(r.GetType()).Concat(FieldCompare.MadeAnew.Select(r.GetType().GetProperty).OfType<PropertyInfo>())
+            .Where(p => p.Name != "QuestSubGroupTriggerSpecs" && !(p.Name == "Unknown" && r is IQuestGetter or IDialogTopicGetter));
+
+    static string Unsure(string plugin, string? count) => $"{plugin} has a partial form of this record, " + (count == null ? "and its file doesn't show whether it sets this field to nothing or leaves it out"
+        : $"which has the list's count ({count}) and none of its entries. The library that reads plugins doesn't read the count, so it isn't known whether the form empties the list") + ": look at the record in the Creation Kit";
+
     /// <summary>The subrecord name that a partial copy has for this field or for another one, with nothing in the copy to say for which. Mutagen
     /// gives the first of them to the first field. For a location that is right when the copy has one for each field, and when a subrecord that
     /// stands between the two is there: behind the one that is meant, or in front of it. For other types one for each field isn't enough (two in a
@@ -42,16 +89,23 @@ static class PartialForm
     /// <summary>Refuses a field that the copy may set, when nothing says so.</summary>
     static void Refuse((PluginInfo Plugin, IMajorRecordGetter Rec) copy, PropertyInfo p)
     {
-        if (SharedBy(copy.Rec, p) is { } sub)
-            throw new PartialInDoubt($"the library that reads plugins has more than one field stored under the name {sub} in this record type, and it can't be trusted to tell which one the partial form in {copy.Plugin.FileName} sets: look at the record in the Creation Kit");
+        if (WhyShared(copy.Plugin.FileName, copy.Rec, p) is { } why) throw new PartialInDoubt(why);
     }
+
+    static string? WhyShared(string plugin, IMajorRecordGetter r, PropertyInfo p) => SharedBy(r, p) is not { } sub ? null :
+        $"the library that reads plugins has more than one field stored under the name {sub} in this record type, and it can't be trusted to tell which one the partial form in {plugin} sets: look at the record in the Creation Kit";
 
     /// <summary>Refuses a field that the copy sets and Mutagen doesn't give.</summary>
     static void RefuseUnread((PluginInfo Plugin, IMajorRecordGetter Rec) copy, PropertyInfo p)
     {
-        if (FieldCompare.IsPartial(copy.Rec) && PlaceOf(copy.Rec, p)?.Needs is { } needs && Signatures(copy.Rec)?.Contains(needs) != true)
-            throw new PartialInDoubt($"{copy.Plugin.FileName} has a partial form of this record that sets this field, but the library that reads plugins gives the field only when the form has {needs} too, and it has none: look at the record in the Creation Kit");
+        if (WhyUnread(copy.Plugin.FileName, copy.Rec, p) is { } why) throw new PartialInDoubt(why);
     }
+
+    static string? WhyUnread(string plugin, IMajorRecordGetter r, PropertyInfo p) => !PassedOver(r, p) || Holds(r, p) != true ? null :
+        $"{plugin} has a partial form of this record that sets this field, but the library that reads plugins gives the field only when the form has {PlaceOf(r, p)!.Needs} too, and it has none: look at the record in the Creation Kit";
+
+    /// <summary>Mutagen doesn't give this field of a partial copy, because the subrecord it needs for that isn't there.</summary>
+    static bool PassedOver(IMajorRecordGetter r, PropertyInfo p) => FieldCompare.IsPartial(r) && PlaceOf(r, p)?.Needs is { } needs && Signatures(r)?.Contains(needs) != true;
 
     static Place? PlaceOf(IMajorRecordGetter r, PropertyInfo p) => ByField.GetValueOrDefault((r.Registration.ClassType.Name, p.Name));
 
@@ -114,7 +168,7 @@ static class PartialForm
         new("Worldspace", "ObjectBoundsMin", "NAM0"), new("Worldspace", "ObjectBoundsMax", "NAM9"),
         new("Worldspace", "Parent", "WNAM PNAM", Needs: "WNAM"),
         new("Package", "PackageTemplate", "PKCU"), new("Package", "DataInputVersion", "PKCU"),
-        new("Package", "Data", "PKCU"),
+        new("Package", "Data", "UNAM", Count: "PKCU"),   // the number of its entries stands in PKCU before the template
         .. from t in new[] { "Arrow", "Barrier", "Beam", "Cone", "Flame", "Missile", "Trap" } select new Place("Placed" + t, "Projectile", "NAME"),
         new("PlacedHazard", "Hazard", "NAME"),
         new("PlacedObject", "LightColors", "XLCD"),
@@ -161,10 +215,18 @@ static class PartialForm
         return null;
     }
 
-    /// <summary>The subrecords in a record's own copy, in the file's order, without those inside its components; null when its bytes aren't at hand.</summary>
-    static List<string>? Signatures(IMajorRecordGetter r)
+    /// <summary>A record's fields as they are stored; null for a record that wasn't read from a file (0.44.0).</summary>
+    internal static ReadOnlyMemorySlice<byte>? Body(IMajorRecordGetter r) => Stored?.DeclaringType!.IsInstanceOfType(r) == true && Stored.GetValue(r) is ReadOnlyMemorySlice<byte> data ? data : default(ReadOnlyMemorySlice<byte>?);
+
+    static readonly ConditionalWeakTable<IMajorRecordGetter, IReadOnlyList<string>?> Walked = [];
+
+    /// <summary>The subrecords in a record's own copy, in the file's order, without those inside its components; null when its bytes aren't at hand.
+    /// Every field asks for them, so they are read once for each record object.</summary>
+    static IReadOnlyList<string>? Signatures(IMajorRecordGetter r) => Walked.GetValue(r, Walk);
+
+    static List<string>? Walk(IMajorRecordGetter r)
     {
-        if (Stored?.DeclaringType!.IsInstanceOfType(r) != true || Stored.GetValue(r) is not ReadOnlyMemorySlice<byte> data) return null;
+        if (Body(r) is not { } data) return null;
         var found = new List<string>();
         var inside = false;
         long big = -1;
@@ -196,8 +258,7 @@ static class PartialForm
             if (held != true) continue;
             RefuseUnread(copies[i], own);
             var v = Read(copies[i], own);
-            if (unsure != null && !FieldCompare.IsEmpty(v)) throw new PartialInDoubt($"{unsure} has a partial form of this record, " + (count == null ? "and its file doesn't show whether it sets this field to nothing or leaves it out"
-                : $"which has the list's count ({count}) and none of its entries. The library that reads plugins doesn't read the count, so it isn't known whether the form empties the list") + ": look at the record in the Creation Kit");
+            if (unsure != null && !FieldCompare.IsEmpty(v)) throw new PartialInDoubt(Unsure(unsure, count));
             return (Misread.Own(copies[i].Rec, p.Name, v), i);
         }
         return (In(copies[^1].Rec, p) is { } last ? Misread.Own(copies[^1].Rec, p.Name, Read(copies[^1], last)) : null, copies.Count - 1);

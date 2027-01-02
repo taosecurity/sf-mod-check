@@ -78,12 +78,13 @@ public class KeptFilesTests
         var (code, text) = p.Run("--remove", "unused");
         Assert.Equal(0, code);
         Assert.StartsWith("RESULT: PREVIEW (2 folders, ", ExeTests.ResultLine(text));
+        var total = System.Text.RegularExpressions.Regex.Match(ExeTests.ResultLine(text), @"\((.*) would be removed; nothing was removed\)").Groups[1].Value;
         Assert.DoesNotContain(here, text);
         Assert.True(Directory.Exists(gone) && Directory.Exists(left));
 
         (code, text) = p.Run("--remove", "unused", "--yes");
         Assert.Equal(0, code);
-        Assert.StartsWith("RESULT: REMOVED 2 folders, ", ExeTests.ResultLine(text));
+        Assert.Equal($"RESULT: REMOVED {total}", ExeTests.ResultLine(text));
         Assert.False(Directory.Exists(gone) || Directory.Exists(left));
         Assert.True(File.Exists(Path.Combine(here, "Here.esm")));
         Assert.True(File.Exists(Path.Combine(p.Dir, "Here", "Here.esm")));

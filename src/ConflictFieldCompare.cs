@@ -70,11 +70,13 @@ public static class FieldCompare
         _ => false,
     };
 
-    // The value this version contributes for a field, or null if it is a partial form that leaves the field alone.
+    // The value this version contributes for a field, or null if it is a partial form that leaves the field alone. 0.44.0: a 0, a false, an
+    // empty text, list or link that the partial form's file holds is a value it sets.
     public static bool Provides(IMajorRecordGetter r, PropertyInfo p, out object? value)
     {
-        value = Get(p, r);
-        return !(IsPartial(r) && (IsEmpty(value) || !IsHeld(r, p)));
+        try { value = Get(p, r); }
+        catch (Exception e) when (Fatal.Recoverable(e) && PartialForm.LeavesOut(r, p)) { value = null; return false; }
+        return !IsPartial(r) || (IsEmpty(value) ? PartialForm.SetsEmpty(r, p) : IsHeld(r, p));
     }
 
     /// <summary>The same for copy i of a record whose copies are known (0.38.0). A partial quest's script property values are
@@ -145,6 +147,25 @@ public static class FieldCompare
             if (!olderToo) return null;
         }
         return null;
+    }
+
+    /// <summary>The partial copies above index `after` whose file doesn't show what they set a field to (PartialForm.Doubt), the last one first (0.44.0). One that may empty the
+    /// field counts only when a copy under it has a value there. Only copies over the last one that holds the field count; olderToo looks at the others as well.</summary>
+    public static IEnumerable<(int At, string Why)> InDoubt(IReadOnlyList<(PluginInfo Plugin, IMajorRecordGetter Rec)> copies, PropertyInfo p, int after = -1, bool olderToo = false)
+    {
+        for (int at = copies.Count - 1; at > 0 && at > after; at--)
+        {
+            var (plugin, rec) = copies[at];
+            if (!IsPartial(rec)) { if (olderToo) continue; yield break; }
+            if (PartialForm.Doubt(plugin.FileName, rec, p) is var (why, always)) { if (always || HasValue(at)) yield return (at, why); }
+            else if (!olderToo && Provides(rec, p, out _)) yield break;
+        }
+        bool HasValue(int over)
+        {
+            for (int from = over - 1; from >= 0 && copies[from].Rec.GetType() == copies[over].Rec.GetType(); from--)
+                if (Provides(copies[from].Rec, p, out var under)) return !IsEmpty(under);
+            return false;
+        }
     }
 
     // a male and a female value, each from subrecords of its own; Mutagen's class for the two is a list as well

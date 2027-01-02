@@ -132,7 +132,7 @@ public sealed class AssetIndex
                 var keep = (path, type, iniPos.TryGetValue(name, out var at) ? at : -1, why);
                 // 0.27.0 (ba2 find): every readable GNRL and DX10 archive in one list; with names, only once they are read
                 if (!names) { if (type is "GNRL" or "DX10") index.ordered.Add(keep); continue; }
-                foreach (var n in Ba2Names.Read(path))
+                foreach (var n in SharedReads.Once(path, "names", () => Ba2Names.Read(path)))
                 {
                     // the game serves only textures from a texture archive
                     if (type == "DX10") { if (n.EndsWith(".dds", StringComparison.Ordinal)) index.inArchives.Add(n); continue; }
@@ -345,17 +345,20 @@ public sealed class AssetIndex
                 var label = entry == null ? file : $"{entry} in {Path.GetFileName(file)}";
                 try
                 {
-                    byte[]? bytes;
-                    if (entry == null)
+                    var read = SharedReads.Once<(int Size, HashSet<ulong> Ids)?>(file, $"material IDs of {entry}", () =>
                     {
-                        if (new FileInfo(file).Length > int.MaxValue) throw new InvalidDataException("it is larger than 2 GB");
-                        bytes = File.ReadAllBytes(file);
-                    }
-                    else bytes = AssetFiles.FromArchive(file, entry);
-                    if (bytes == null) { failed.Add($"{label} (listed but not found when read)"); continue; }
-                    var ids = AssetFiles.CdbIds(bytes);
+                        byte[]? bytes;
+                        if (entry == null)
+                        {
+                            if (new FileInfo(file).Length > int.MaxValue) throw new InvalidDataException("it is larger than 2 GB");
+                            bytes = File.ReadAllBytes(file);
+                        }
+                        else bytes = AssetFiles.FromArchive(file, entry);
+                        return bytes == null ? null : (bytes.Length, AssetFiles.CdbIds(bytes));
+                    });
+                    if (read is not var (size, ids)) { failed.Add($"{label} (listed but not found when read)"); continue; }
                     (cdbIds ??= new()).UnionWith(ids);
-                    Log.Write($"assets: material database {label}: {bytes.Length:N0} bytes, {ids.Count:N0} material IDs");
+                    Log.Write($"assets: material database {label}: {size:N0} bytes, {ids.Count:N0} material IDs");
                 }
                 catch (Exception e) when (Fatal.Recoverable(e)) { failed.Add($"{label} ({e.GetType().Name}: {SafeText.OneLine(e.Message)})"); }
             }

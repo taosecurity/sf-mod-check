@@ -152,7 +152,9 @@ public static class RecordRefs
                                     }
                             // Mutagen's enumerator skips links held in struct members of script properties
                             // and the perk activities' ATAV text names forms as decimal FormIDs (0.34.0)
-                            foreach (var l in ScriptStructLinks.Of(rec).Concat(PerkActivityLinks.Of(rec, ids!)))
+                            // and an actor's links to its pack-in have no member (0.44.0)
+                            foreach (var l in ScriptStructLinks.Of(rec).Concat(PerkActivityLinks.Of(rec, ids!))
+                                         .Concat(HiddenMembers.PackIns(rec, ids!).Select(l => new FormLinkInformation(l.Key, typeof(IMajorRecordGetter)))))
                             {
                                 if (l.FormKey == fk || !wanted.Contains(l.FormKey)) continue;
                                 counts ??= new();

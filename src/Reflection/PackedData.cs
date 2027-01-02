@@ -171,15 +171,15 @@ internal static class PackedData
 
     // ---- the plugin files ----
 
-    /// <summary>The large block of each record that has one, read once for each plugin.</summary>
-    static readonly Dictionary<string, Dictionary<FormKey, byte[]>> LargeIn = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The large block of each record that has one, read once for each open plugin. Not by its path: each line of a recipe can write the same file again.</summary>
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IModGetter, Dictionary<FormKey, byte[]>> LargeIn = [];
 
     static byte[]? Large(PluginInfo plugin, IMajorRecordGetter rec)
     {
         if (HiddenCompare.IdsOf(rec) is not { } ids) return null;
         lock (LargeIn)
         {
-            if (!LargeIn.TryGetValue(plugin.Path, out var its)) LargeIn[plugin.Path] = its = ReadLarge(plugin.Path, ids);
+            if (!LargeIn.TryGetValue(plugin.Mod, out var its)) LargeIn.Add(plugin.Mod, its = ReadLarge(plugin.Path, ids));
             return its.GetValueOrDefault(rec.FormKey);
         }
     }

@@ -3,6 +3,8 @@
 // that read records with Mutagen: check asks for a record's links (Links), and a command that compares two plugins' values asks Same.
 // A new kind of hidden link goes here and, where BuildKit's RecordCopy doesn't know its place, into HiddenNumbers. HiddenMembersTests holds that the two agree.
 //
+// An actor's links to its pack-in have no member at all: PackIns takes them from the record's stored bytes (0.44.0).
+//
 // Not here: data that Mutagen gives as plain bytes (reflection data), whose links only LinkPlaces finds, and a placed object's snap links,
 // which Mutagen reads shifted, so only the bytes tell them (HiddenNumbers.Links).
 using System.Collections.Concurrent;
@@ -67,6 +69,7 @@ static class HiddenMembers
         if (record is IPackageGetter pack)   // its data inputs are a dictionary, which the walk doesn't enter
             foreach (var t in pack.Data.Values.OfType<IPackageDataTargetGetter>())
                 foreach (var c in t.Conditions) Look(c);
+        found.AddRange(PackIns(record, ids).Select(l => l.Hidden));
         return found;
 
         void Look(object part)
@@ -79,6 +82,25 @@ static class HiddenMembers
         }
 
         static string Named(object holder) => holder.GetType().Name.Replace("BinaryOverlay", "");
+    }
+
+    /// <summary>An actor's links between its XWPK marks, with the field of each; none for any other record, and for one that wasn't read from a file (0.44.0).</summary>
+    public static List<PackInLink> PackIns(IMajorRecordGetter record, IdMap ids) =>
+        !HasPackIn(record) || PartialForm.Body(record) is not { } body ? []
+        : [.. from f in Subrecords.Parse(body.Span, out _) from at in HiddenNumbers.Links("ACHR", f.Type, f.Data) ?? [] let number = LinkPlaces.U32(f.Data, at) select new PackInLink(f.Type, number, PluginEdit.KeyFor(ids, number))];
+
+    /// <summary>Whether an actor has the marks (XWPK) that such links stand between, also when each is 0.</summary>
+    public static bool HasPackIn(IMajorRecordGetter record) => record is IPlacedNpcGetter && PartialForm.Body(record) is { } body && body.Span.IndexOf("XWPK"u8) >= 0;
+
+    /// <summary>The same, by the master list that the record was read with.</summary>
+    public static List<PackInLink> PackIns(IMajorRecordGetter record) => HiddenCompare.IdsOf(record) is { } ids ? PackIns(record, ids) : [];
+
+    internal sealed record PackInLink(string Field, uint Number, FormKey Key)
+    {
+        public Hidden Hidden => new($"field {Field}", Number, Key);
+
+        /// <summary>As a link for a text. A placed object hardly ever has an EditorID, and to look one up Mutagen would index every record of the kind.</summary>
+        public IFormLinkGetter Link => new FormLinkInformation(Key, Field == "HNAM" ? typeof(IStarfieldMajorRecordGetter) : typeof(IPackInGetter));
     }
 
     /// <summary>For a command that compares a value of two plugins, whose master lists can differ: whether the two hold the same hidden links and are

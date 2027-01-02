@@ -136,7 +136,7 @@ public sealed class Recipe
 
         var args = new List<string> { "--quiet" };   // the recipe's own version line is enough
         // one report and one log for the whole recipe, no file outside its folder, and one plugin on each line, which clean writes
-        var taken = spec.Options.ToLookup(o => !(o.Name is "--json" or "--verbose" or "--all" or "--no-hints" || o.Name == "--preview" && spec == CleanCommand.Spec || o.Output && o.Name != spec.WritesTo));
+        var taken = spec.Options.ToLookup(o => !(o.Name is "--json" or "--verbose" or "--all" or "--no-hints" or "--plugins-from" || o.Name == "--preview" && spec == CleanCommand.Spec || o.Output && o.Name != spec.WritesTo));
         var reader = new OptionReader(spec with { Options = [.. taken[true]] });
         reader.Refuse(name => throw Refused($"{name} isn't taken on a line.", "Leave it out. --verbose and --log go after the recipe file's name."), [.. taken[false].Select(o => o.Name)]);
         foreach (var o in taken[true])
@@ -303,7 +303,7 @@ public static class RecipeCommand
         "  lines are left out. Nothing else is accepted, and nothing goes to a shell, so a variable such as %APPDATA% isn't filled in.\n" +
         "  A line's --out is a file name without a folder: every new file goes into the recipe's --out folder. A later line can read\n" +
         "  that file by the same name. Every other path counts from the folder the recipe is in. --json, --verbose and --log aren't\n" +
-        "  taken on a line, nor are clean's --all and --preview and check's --no-hints and --fix-plan.\n" +
+        "  taken on a line, nor are clean's --all and --preview and check's --no-hints, --fix-plan and --plugins-from.\n" +
         "  When a line reads an earlier line's file, masters are looked for in the new folder first, then in the line's own\n" +
         "  --masters-dir folders, then, for copy, in the folders of the plugins it reads, then in the Data folder.\n" +
         "  start          a line such as: start \"C:\\My Mods\\MyMod.esm\". The lines after it name that plugin without its folder, and an edit\n" +

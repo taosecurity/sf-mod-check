@@ -189,7 +189,7 @@ public class PartialFormTests
     [InlineData("CLFM", "FNAM", 4, "Flags")]
     [InlineData("WRLD", "NAM0", 8, "ObjectBoundsMin")]
     [InlineData("WRLD", "NAM9", 8, "ObjectBoundsMax")]
-    [InlineData("PACK", "PKCU", 12, "PackageTemplate,DataInputVersion,Data")]
+    [InlineData("PACK", "PKCU", 12, "PackageTemplate,DataInputVersion")]
     [InlineData("IDLM", "IDLA", 0, "Animations")]
     [InlineData("SDLT", "DAMA", 4, "Damages")]
     [InlineData("MISC", "KSIZ", 4, "Keywords")]

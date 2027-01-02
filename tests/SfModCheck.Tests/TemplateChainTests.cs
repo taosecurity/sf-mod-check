@@ -274,9 +274,10 @@ public class TemplateChainTests
             var p = m.Npcs.GetOrAddAsOverride(b.Npcs[partial]);
             p.MajorRecordFlagsRaw |= 0x4000;
             p.EditorID = null;
-            p.UseTemplateActors = 0;
             p.DefaultTemplate.Clear();
         });
+        // and without its ACBS, which has the template's flags: a 0 in it would be a value that the form sets
+        PartialDefaultFieldTests.Take(Path.Combine(game.Data, "TcMod.esm"), (flags, sig) => (flags & 0x4000) == 0 || sig != "ACBS");
         var r = game.Run(full);
         Assert.Equal("Second Name", Assert.Single(r.Name!.Sources).End.Name);
         Assert.Equal("TcMod.esm", r.Record.Winner);

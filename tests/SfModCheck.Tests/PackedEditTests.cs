@@ -222,4 +222,75 @@ public class PackedEditTests(PackedGame game) : IClassFixture<PackedGame>
         Assert.Equal(2, code);
         Assert.Contains("the record has the same block twice", e);
     }
+
+    // ---- several lines of a recipe that write the same file name (0.44.0) ----
+
+    static string[] Entry(string where, string entry, string to) => ["--type", "LMSW", "--where", where, "--set", $"REFL.Entries[{entry}].OverrideMaterialPath={to}"];
+    static string[] Last(string from, string to) => Entry($"REFL.Entries.OverrideMaterialPath = {from}", "last", to);
+
+    /// <summary>Runs the edits as lines of a recipe, each of which gives its new file the same name.</summary>
+    (int Code, string Said, string File) Recipe(string folder, params string[][] edits)
+    {
+        var (recipe, to) = (Path.Combine(game.Dir, $"{name}-{folder}.txt"), Path.Combine(game.Dir, $"{name}-{folder}"));
+        File.WriteAllLines(recipe, [$"start \"{Mod}\"", .. edits.Select(e => $"edit Mod.esm --out Mod.esm --data \"{game.Data}\" {string.Join(" ", e.Select(w => $"\"{w}\""))}")]);
+        var (code, o, e) = RecipeCommandTests.Run(recipe, "--out", to);
+        return (code, o + e, Path.Combine(to, "Mod.esm"));
+    }
+
+    /// <summary>Until 0.43.0 a line's --where saw a block of over 65,535 bytes as the first line that read a file of this name had found it. The record was then passed
+    /// over, or changed although it didn't fit, and the recipe was kept with every proof passed.</summary>
+    [Fact]
+    public void A_line_of_a_recipe_sees_the_large_block_that_the_line_before_it_wrote()
+    {
+        string[][] edits = [Last("changed.mat", "one.mat"), Last("one.mat", "two.mat"), Last("two.mat", "three.mat"), Entry("EditorID = P_Large", "0", "first.mat"), Entry("EditorID = P_Large", "1", "second.mat")];
+        var byHand = Mod;
+        foreach (var (edit, i) in edits.Select((e, i) => (e, i)))
+        {
+            var (o, e) = (new StringWriter(), new StringWriter());
+            Assert.True(EditCommand.Run([byHand, "--out", Out($"hand{i}"), "--data", game.Data, .. edit], "9.9.9", "byline", o, e) == 0, $"{o}{e}");
+            byHand = Out($"hand{i}");
+        }
+        var (code, said, file) = Recipe("same", edits);
+        Assert.True(code == 0, said);
+        Same(byHand, file);
+
+        // what the line before took away isn't found
+        (code, said, file) = Recipe("gone", Last("changed.mat", "one.mat"), Last("one.mat", "two.mat"), Last("one.mat", "three.mat"));
+        Assert.True(code == 2, said);
+        Assert.Contains("RESULT: NOT KEPT (line 4, ", said);
+        Assert.False(File.Exists(file));
+    }
+
+    /// <summary>A plugin's large blocks are read once while it is open, and go when it goes.</summary>
+    [Fact]
+    public void Large_blocks_are_read_once_for_each_open_plugin()
+    {
+        var file = Out("open");
+        File.Copy(Mod, file);
+        string? LastOf(Mutagen.Bethesda.Starfield.IStarfieldModDisposableGetter mod)
+        {
+            var rec = mod.LayeredMaterialSwaps.Single(s => s.FormKey == game.Large);
+            var of = new Conflict.PluginInfo(0, "Mod.esm", false, ["Base.esm"], mod) { Path = file };
+            return ((PackedData.OpenField((of, rec), "REFL", rec.REFL) as PackedGroup)?.Part("Entries")?.Value as PackedList)?.OfType<PackedGroup>().Last().Part("OverrideMaterialPath")?.Value as string;
+        }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        WeakReference Opened()
+        {
+            using var masters = DataFolder.MastersFor(game.Data);
+            masters.Open("Base.esm");
+            using var first = masters.OpenPlugin(Mod);
+            Assert.Equal("changed.mat", LastOf(first));
+            File.Copy(Ok(Mod, "new", "LMSW", "P_Large", ["REFL.Entries[last].OverrideMaterialPath: \"changed.mat\" -> \"new.mat\""], "--set", "REFL.Entries[last].OverrideMaterialPath=new.mat"), file, true);
+            Assert.Equal("changed.mat", LastOf(first));
+            using var second = masters.OpenPlugin(Mod);
+            Assert.Equal("new.mat", LastOf(second));
+            var table = typeof(PackedData).GetField("LargeIn", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.GetValue(null)!;
+            object?[] its = [first, null];
+            Assert.True((bool)table.GetType().GetMethod("TryGetValue")!.Invoke(table, its)!);
+            return new(its[1]);
+        }
+        var blocks = Opened();
+        for (int i = 0; i < 5 && blocks.IsAlive; i++) { GC.Collect(); GC.WaitForPendingFinalizers(); }
+        Assert.False(blocks.IsAlive);
+    }
 }

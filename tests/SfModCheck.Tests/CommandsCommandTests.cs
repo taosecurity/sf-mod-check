@@ -127,7 +127,7 @@ public class CommandsCommandTests
         Assert.StartsWith("sf-mod-check finds problems in Starfield plugins before you play or release them.\n" +
             "It can also look up records, compare mods, and build fixed copies.\n" +
             "It never changes the plugin you give it. Fixes go into a new file.\n\n" +
-            "Start here:   sf-mod-check check MyMod.esm\n\nCommands:\n  check           Check one plugin for errors.\n", page);
+            "Start here:   sf-mod-check check MyMod.esm\n\nCommands:\n  check           Check one or more plugins for errors.\n", page);
         var listed = page.Split("Commands:\n")[1].Split("\n\n")[0].Split('\n');
         Assert.Equal(CommandTable.All.Select(c => (c.Name, c.Summary)), listed.Select(l => (l[2..16].TrimEnd(), l[18..])));
         Assert.EndsWith("Help for one command:  sf-mod-check <command> --help\n" +
@@ -146,7 +146,7 @@ public class CommandsCommandTests
     {
         var (code, page, stderr) = ExeTests.RunSplit("check", "--help");
         Assert.Equal((0, "", CheckCli.Usage), (code, stderr, page.ReplaceLineEndings("\n").TrimEnd('\n')));
-        Assert.StartsWith("usage: sf-mod-check check <plugin> ", page);
+        Assert.StartsWith("usage: sf-mod-check check <plugin>... ", page);
         static IEnumerable<string> Names(CommandSpec c) => c.Options.Select(o => o.Name).Order(StringComparer.Ordinal);
         Assert.Equal(Names(CheckCli.Spec), Regex.Matches(page, "(?m)^  (--[a-z-]+) ").Select(m => m.Groups[1].Value).Order(StringComparer.Ordinal));
         Assert.Equal(Names(CheckCli.Spec), OptionsIn(page.Split("\n  Checks")[0]));
@@ -155,8 +155,8 @@ public class CommandsCommandTests
         Assert.Equal(Names(RecipeCommand.Spec), OptionsIn(RecipeCommand.Usage).Intersect(Names(RecipeCommand.Spec)));
         Assert.Equal(Names(LocalizeCommand.Spec), OptionsIn(LocalizeCommand.Usage).Intersect(Names(LocalizeCommand.Spec)));
         // a run with no plugin, and one with a wrong option, print it too
-        Assert.StartsWith("usage: sf-mod-check check <plugin> ", ExeTests.RunSplit("check").Stderr);
-        Assert.Contains("usage: sf-mod-check check <plugin> ", ExeTests.RunSplit("--nope").Stderr);
+        Assert.StartsWith("usage: sf-mod-check check <plugin>... ", ExeTests.RunSplit("check").Stderr);
+        Assert.Contains("usage: sf-mod-check check <plugin>... ", ExeTests.RunSplit("--nope").Stderr);
     }
 
     /// <summary>Where edit's help says which options one goes with, it names each of them and no other.</summary>
@@ -166,7 +166,7 @@ public class CommandsCommandTests
         var edits = EditCommand.Spec.Options.Where(o => o.Excludes.Length > 0 || o.Name is HeaderEdit.SetAuthor or HeaderEdit.SetDescription).ToList();   // those two go with every other option
         var told = Regex.Split(EditCommand.Usage.Replace("\n                 ", " "), "\n(?=  --)").Select(text => (Option: text.Trim().Split(' ')[0], With: Regex.Match(text, "one run (it goes |each of the two goes )?only with ([^.]*)\\.").Groups[2].Value))
             .Where(t => t.With != "").ToList();
-        Assert.Equal(["--clear-esm", "--import-text", "--rebuild-onam", "--persistent", "--unlink-injected", "--preview"], told.Select(t => t.Option));
+        Assert.Equal(["--clear-esm", "--import-text", "--rebuild-onam", "--make-partial", "--persistent", "--unlink-injected", "--preview"], told.Select(t => t.Option));
         Assert.All(told, t =>
         {
             // the text of --preview speaks of --set, --add-to and --remove-from, which go with it

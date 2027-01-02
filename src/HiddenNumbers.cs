@@ -4,6 +4,8 @@
 //   REFR XSL1 - snap links: a count, then for each the linked object, a count of node pairs and the pairs. Mutagen takes the count, and some
 //               node numbers, for links into the first master.
 //   REFR XWCN - a count of water rows, which Mutagen takes for a link.
+//   ACHR GNAM, HNAM and JNAM - between two XWPK marks: the pack-in an actor belongs to (GNAM, JNAM) and a placed object of it (HNAM). Mutagen has
+//               members for them on a REFR only (0.44.0). The LNAM beside them is 0 in every plugin counted.
 //   LGDI CNAM, DNAM, FNAM, KNAM and JNAM - a legendary item's keywords and costs: 12 bytes an entry, the link last. In the first two Mutagen takes the
 //               number before it, an index, for a link; the other three it keeps as bytes.
 //   SFBK DAT2 - the block editor's list: three texts, a count, then a FormID and a byte for each. Both readers miss them.
@@ -23,6 +25,9 @@ namespace SfModCheck;
 
 static class HiddenNumbers
 {
+    /// <summary>The fields of an actor that link it to its pack-in.</summary>
+    public static readonly string[] PackIn = ["GNAM", "HNAM", "JNAM"];
+
     /// <summary>Where a field holds links, when it is one of the fields above: the only places in it that do. Null for any other
     /// field, and for one that isn't laid out as expected (Misfit).</summary>
     public static List<int>? Links(string record, string field, byte[] data) => (record, field) switch
@@ -30,10 +35,14 @@ static class HiddenNumbers
         ("REFR", "XNSE") => Spline(data),
         ("REFR", "XSL1") => Snaps(data),
         ("REFR", "XWCN") => [],
+        ("ACHR", _) when PackIn.Contains(field) => data.Length != 4 ? null : LinkPlaces.U32(data, 0) is 0 or uint.MaxValue ? [] : [0],
         ("LGDI", "CNAM" or "DNAM" or "FNAM" or "KNAM" or "JNAM") => data.Length % 12 == 0 ? Enumerable.Range(0, data.Length / 12).Select(i => i * 12 + 8).ToList() : null,
         ("SFBK", "DAT2") => EditorBlocks(data),
         _ => null,
     };
+
+    /// <summary>Links, for a placed record of any type: a field that only a placed object has is read as that one's.</summary>
+    public static List<int>? InPlaced(string record, string field, byte[] data) => Links(record, field, data) ?? Links("REFR", field, data);
 
     /// <summary>The numbers in a record's fields that Mutagen can take for links into the first full master, and that are none.</summary>
     public static HashSet<uint> Counts(string record, IEnumerable<(string Type, byte[] Data)> fields) =>

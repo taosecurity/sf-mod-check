@@ -28,6 +28,9 @@ public static class Log
     /// (0.31.1, next step 8).</summary>
     public static (string Path, string What)[] KeepInis(IEnumerable<string> inis) => inis.Select(i => (i, "the --ini file")).ToArray();
 
+    /// <summary>The --plugins-from file of check and skips, for the same list (0.44.0).</summary>
+    public static (string Path, string What)[] KeepList(string? file) => file == null ? [] : [(file, "the --plugins-from file")];
+
     /// <summary>Opens the log file (overwrites it). Returns an error text naming the file and the fix, or null.
     /// Refuses what <see cref="OutGuard.Problem"/> refuses (0.29.0; it refused only .esm .esp .esl .ba2 and a file that
     /// starts like a plugin before), so a mistyped --log can't overwrite a mod.</summary>

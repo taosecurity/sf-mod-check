@@ -13,6 +13,9 @@ public sealed record ArgProblem(string Message, string? Why = null, bool ShowUsa
         Console.Error.WriteLine(Message);
         if (ShowUsage) Console.Error.WriteLine(usage);
     }
+
+    /// <summary>The refusal of an option or a command that is on the command table before it works.</summary>
+    public static ArgProblem NotBuilt(string name) => new($"{name} isn't built yet. It is planned for the next version of sf-mod-check.", $"{name} isn't built yet");
 }
 
 public sealed class OptionReader(CommandSpec spec)
@@ -80,7 +83,7 @@ public sealed class OptionReader(CommandSpec spec)
     public ArgProblem? Read(string[] a, out bool help)
     {
         help = false;
-        foreach (var o in spec.Options)
+        foreach (var o in spec.Options.Where(o => !o.NotBuilt))
             if (!values.ContainsKey(o.Name) && !switches.ContainsKey(o.Name))
                 throw new InvalidOperationException($"{spec.Name}: {o.Name} is in the command table, but the command doesn't read it");
         if (argument == null) throw new InvalidOperationException($"{spec.Name}: the command doesn't say what it does with an argument");
@@ -89,6 +92,7 @@ public sealed class OptionReader(CommandSpec spec)
             if (a[i] is "-h" or "--help") { help = true; return null; }
             if (switches.TryGetValue(a[i], out var set)) { set(); continue; }
             ArgProblem? problem;
+            if (spec.Option(a[i])?.NotBuilt == true) return ArgProblem.NotBuilt(a[i]);
             if (values.TryGetValue(a[i], out var take))
                 problem = take.Before?.Invoke() ?? TakeAll(a, ref i, Declared(a[i]), take);
             else if (refusals.TryGetValue(a[i], out var refuse)) problem = refuse(a[i]);

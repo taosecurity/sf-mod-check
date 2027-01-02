@@ -28,6 +28,8 @@ public sealed record Param(string Name, string Help, params Accepts[] Accepts)
     /// <summary>The option names a file or folder the command writes.</summary>
     public bool Output { get; init; }
     public string? BelongsTo { get; init; }
+    /// <summary>The option is on the table and OptionReader refuses it: the work on it hasn't ended (0.44.0). No release has one.</summary>
+    public bool NotBuilt { get; init; }
     public string[] Needs { get; init; } = [];
     public string[] Excludes { get; init; } = [];
     public string[] RecordTypes { get; init; } = [];
@@ -62,6 +64,8 @@ public sealed record CommandExit(int Code, ExitResult Result, string Meaning);
 public sealed record CommandSpec(string Name, string Summary)
 {
     public string? Help { get; init; }
+    /// <summary>The whole command is refused, as Param.NotBuilt says of an option.</summary>
+    public bool NotBuilt { get; init; }
     public Param[] Arguments { get; init; } = [];
     public Param[] Options { get; init; } = [];
     public string[][] OneOf { get; init; } = [];
@@ -82,7 +86,7 @@ public static class CommandTable
         SummaryCommand.Spec, FlagsCommand.Spec, TextCommand.Spec, OverridesCommand.Spec, VoiceLinesCommand.Spec, VoiceFormatCommand.Spec,
         AssetUseCommand.Spec, SpecCheckCommand.Spec,
         ConflictCommand.Spec, PatchCommand.Spec, PatchCheck.Spec, GapCheck.Spec,
-        ReleaseCommand.Spec, ForbiddenTextCommand.Spec, TriageCommand.Spec, DiffCommand.Spec, CleanCommand.Spec, NewCommand.Spec, EditCommand.Spec, CopyCommand.Spec, LocalizeCommand.Spec, RecipeCommand.Spec,
+        ReleaseCommand.Spec, ForbiddenTextCommand.Spec, TriageCommand.Spec, DiffCommand.Spec, VersionPatchCommand.Spec, CleanCommand.Spec, NewCommand.Spec, EditCommand.Spec, CopyCommand.Spec, LocalizeCommand.Spec, RecipeCommand.Spec,
         Ba2Command.ListSpec, Ba2Command.ExtractSpec, Ba2Find.Spec, KeptFilesCommand.Spec, CommandsCommand.Spec];
 }
 
@@ -112,6 +116,9 @@ public static class CommonOptions
         { What = "a folder", Example = "\"C:\\MyBuild\\out\"", Repeatable = true };
     /// <summary>--masters-dir of the commands whose plugin is their first argument.</summary>
     public static readonly Param MastersDirOfPlugin = MastersDir with { What = "a folder that holds the plugin's masters" };
+    /// <summary>Of the commands that read one plugin and can read many in one run (0.44.0).</summary>
+    public static readonly Param PluginsFrom = new("--plugins-from", "A text file that names plugins to read in this run, one path on each line. Blank lines and # lines are left out.", Accepts.File)
+        { What = "a text file with one plugin on each line", Example = "plugins.txt" };
     public static readonly Param Log = new("--log", "Write a log to this file, for a bug report.", Accepts.File)
         { What = "a file name", Example = "sf-mod-check-log.txt", Output = true };
     public static readonly Param Ini = new("--ini", "Also read this INI's [Archive] lists for the archives the game loads.", Accepts.File)

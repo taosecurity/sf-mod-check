@@ -62,7 +62,7 @@ public static class UndoesOfficial
         var more = new List<(string Plugin, HashSet<(string, uint)> Held, Lazy<Lookup> Records)>();
         foreach (var m in others.Except(absent))
             if (Held(game, m, mine.ContainsKey) is { Count: > 0 } held)
-                more.Add((m, held, new Lazy<Lookup>(() => new(cellOf, game.Open(m).ToImmutableLinkCache()))));
+                more.Add((m, held, new Lazy<Lookup>(() => new(cellOf, SharedReads.LinkCache(game.Open(m))))));
 
         // the plugins whose string files weren't found, asked only when a value differs
         var noTexts = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);

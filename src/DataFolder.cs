@@ -199,8 +199,9 @@ public static class DataFolder
 
     /// <summary>The masters a check reads (BuildKit's GameData), for a Data folder that may be a copy: with the mirror
     /// off, GameData itself; for a copy, masters are located by GameData but opened here, so their text comes from the
-    /// Data folder (GameData would look next to the copy and every official name would read empty).</summary>
-    public static MasterSet MastersFor(string pluginDir, IEnumerable<string>? extraDirs = null) => new(pluginDir, extraDirs);
+    /// Data folder (GameData would look next to the copy and every official name would read empty). shared: in a list of
+    /// plugins, the game's own ones come from what the list shares and stay open (0.44.0).</summary>
+    public static MasterSet MastersFor(string pluginDir, IEnumerable<string>? extraDirs = null, bool shared = false) => new(pluginDir, extraDirs, shared);
 
     /// <summary>A set with its own masters only, whose open copies come from pool (a MastersFor set over the same
     /// folders, or a set over one: then that set's pool is used); the pool must stay open while the set is used.</summary>
@@ -221,10 +222,13 @@ public sealed class MasterSet : IDisposable
     readonly Dictionary<string, IStarfieldModGetter> opened = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> opening = new(StringComparer.OrdinalIgnoreCase);
     readonly List<IDisposable> toClose = new();   // what this set opened itself; GameData closes its own
+    readonly SharedReads? shared;   // the game's own plugins come from here, and stay open
+    int taken;   // how many of the plugins that GameData opened are in the load order
     ILinkCache? linkCache;
 
-    public MasterSet(string dataDir, IEnumerable<string>? extraDirs = null)
+    public MasterSet(string dataDir, IEnumerable<string>? extraDirs = null, bool shared = false)
     {
+        this.shared = shared ? SharedReads.Now : null;
         var extras = extraDirs?.ToList();
         game = new GameData(dataDir, extras);
         mine = DataFolder.RealOfFolder(dataDir) != null || (extras?.Any(d => DataFolder.RealOfFolder(d) != null) ?? false);
@@ -245,7 +249,7 @@ public sealed class MasterSet : IDisposable
     public IReadOnlyList<string> ExtraDirs => game.ExtraDirs;
     public string? Locate(string fileName) => game.Locate(fileName);
     public IReadOnlyList<IStarfieldModGetter> LoadOrder => order;
-    public ILinkCache LinkCache => linkCache ??= order.ToImmutableLinkCache();
+    public ILinkCache LinkCache => linkCache ??= SharedReads.LinkCache(order);
     public BinaryReadParameters ReadParams() => new() { MasterFlagsLookup = new LoadOrder<IModMasterStyledGetter>(order) };
 
     /// <summary>Opens another plugin against the open masters (not added to the load order; the caller disposes it).</summary>
@@ -263,6 +267,11 @@ public sealed class MasterSet : IDisposable
     public IStarfieldModGetter? TryOpen(string fileName)
     {
         if (opened.TryGetValue(fileName, out var m)) return m;
+        if (shared?.HasMaster(fileName, game.Locate) == true)
+        {
+            foreach (var master in SharedReads.MastersOf(game.Locate(fileName)!)) TryOpen(master);   // in the order of any other run
+            if (shared.Master(fileName) is { } one) { Add(fileName, one); return one; }
+        }
         if (!mine && pool == null) return FromGame(fileName);
         var path = game.Locate(fileName);
         if (path == null) return null;
@@ -300,10 +309,11 @@ public sealed class MasterSet : IDisposable
         try { if (game.TryOpen(fileName) == null) return null; }
         finally
         {
-            foreach (var m in game.LoadOrder.Skip(order.Count).ToList())
+            foreach (var m in game.LoadOrder.Skip(taken).ToList())
             {
+                taken++;
                 var name = m.ModKey.FileName.String;
-                Add(name, game.Locate(name) is { } path ? PastUnknown(path, m.ModKey) ?? m : m);
+                if (!opened.ContainsKey(name)) Add(name, game.Locate(name) is { } path ? PastUnknown(path, m.ModKey) ?? m : m);
             }
         }
         return opened[fileName];

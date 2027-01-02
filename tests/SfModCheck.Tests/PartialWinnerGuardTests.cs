@@ -112,7 +112,7 @@ public sealed class PartialGame : Sandbox
             var bm = g.Open("PgBase.esm");
             var p = Plugin.New("PgPartial.esm", PluginStyle.Light, "test", "made-up partial update");
             const int Partial = SfModCheck.Conflict.FieldCompare.PartialFormFlag;
-            // only the EditorID (Mutagen writes a misc item's DATA as zeros, which a partial form reads as "keep")
+            // only the EditorID: KeepOnly below takes out the zeros that Mutagen writes for what isn't given, which would be values the form sets (0.44.0)
             p.MiscItems.Add(new MiscItem(Misc, StarfieldRelease.Starfield) { EditorID = "PG_Misc", MajorRecordFlagsRaw = Partial });
             p.FormLists.Add(new FormList(List, StarfieldRelease.Starfield) { EditorID = "PG_List", MajorRecordFlagsRaw = Partial });
             p.MiscItems.Add(new MiscItem(Gem, StarfieldRelease.Starfield) { MajorRecordFlagsRaw = Partial });   // not even an EditorID
@@ -135,12 +135,12 @@ public sealed class PartialGame : Sandbox
             dr.Entries!.Clear();
             dr.MajorRecordFlagsRaw |= Partial;
             var gu = p.Npcs.GetOrAddAsOverride(bm.Npcs.First(x => x.EditorID == "PG_Guard"));
-            gu.UseTemplateActors = 0;
             gu.DefaultTemplate.Clear();
             gu.MajorRecordFlagsRaw |= Partial;
             PluginWriter.Write(p, Data, g, new WriteOptions { GapCheck = false, FixEffects = false, Masters = [ModKey.FromFileName("PgBase.esm")] });
         }
         PartialPath = Path.Combine(Data, "PgPartial.esm");
+        PartialDefaultFieldTests.KeepOnly(PartialPath, "EDID", "VMAD");
         PluginsTxt = Path.Combine(Dir, "Plugins.txt");
         File.WriteAllLines(PluginsTxt, ["*PgBase.esm", "*PgPartial.esm"]);
     }

@@ -144,6 +144,9 @@ public sealed class PartialQuest
         Console.Error.WriteLine($"WARNING: {failure}");
     }
 
+    /// <summary>The next input of a list starts (PluginList.cs): what Say said counts for one input.</summary>
+    public static void SaidNothing() { lock (said) said.Clear(); }
+
     /// <summary>The same for a copy met while the plugins are read one by one: the quest as it is after that copy, which is
     /// the last one here. Null for every record but a partial quest with script data that can be read.</summary>
     public static (PartialQuest Quest, int At)? UpTo(IEnumerable<PluginInfo> plugins, PluginInfo plugin, IMajorRecordGetter rec, Action<string> failed)

@@ -154,7 +154,8 @@ public static class Checker
         // 0.33.0: a plugin given in the Data folder is read from the mirror's copy, and masters come from the copy
         if (!o.DataIsOwnFolder) o.Plugin = DataFolder.PluginPath(o.Plugin, o.DataDir);
         var self = Path.GetFileName(o.Plugin);
-        using var game = DataFolder.MastersFor(PluginDir(o), MasterDirs(o));
+        SharedReads.Now?.Use(PluginDir(o), o.DataDir);
+        using var game = DataFolder.MastersFor(PluginDir(o), MasterDirs(o), shared: true);
 
         var h = RawHeader.Read(o.Plugin);
         if (h == null) { Log.Write("plugin header: none (the file doesn't start with TES4)"); Add("ERROR", "structure", "not a plugin: the file does not start with a TES4 header"); return Done(); }
@@ -631,33 +632,28 @@ public static class Checker
             var hh = headers.GetValueOrDefault(name) ?? RawHeader.Read(path)!;   // masters were read in the header stage
             styleOf[name] = hh.Style;
             var map = new IdMap(name, hh.Style, hh.Masters.Select(m => (m, styleOf.GetValueOrDefault(m, Style.Full))));
-            using var f = new RawFile(path);
-            RawWalker w = null!;
-            w = new RawWalker(f, deep: false, (_, _, _) => { })
+            var lower = hh.Masters.Append(name).Distinct(StringComparer.Ordinal).ToDictionary(x => x, x => x.ToLowerInvariant(), StringComparer.Ordinal);   // once, not for every record
+            RecordNumbers.Each(path, (sig, number, deleted, topic) =>
             {
-                OnRecord = rec =>
+                // 0.29.0: an index past the master list is the file itself, as Mutagen reads the links to it
+                var (file, local, _, _) = map.DecodeAsRead(number);
+                var key = (lower[file], IdMap.Mask(local, styleOf.GetValueOrDefault(file, Style.Full)));
+                if (topic is { } stored && linesWanted.Contains(key))
                 {
-                    // 0.29.0: an index past the master list is the file itself, as Mutagen reads the links to it
-                    var (file, local, _, _) = map.DecodeAsRead(rec.FormId);
-                    var key = (file.ToLowerInvariant(), IdMap.Mask(local, styleOf.GetValueOrDefault(file, Style.Full)));
-                    if (w.CurrentTopic is { } stored && linesWanted.Contains(key))
-                    {
-                        var (topicFile, topicLocal, _, _) = map.DecodeAsRead(stored);
-                        if (!topicsOfLine.TryGetValue(key, out var at)) topicsOfLine[key] = at = [];
-                        at.Add(new FormKey(ModKey.FromFileName(topicFile), IdMap.Mask(topicLocal, styleOf.GetValueOrDefault(topicFile, Style.Full))));
-                    }
-                    if (!targets.Contains(key)) return;
-                    if (path != o.Plugin && heldBy.TryGetValue(key, out var by) && !by.Contains(name)) by.Add(name);
-                    if (!found.TryGetValue(key, out var t)) found[key] = t = new Target { Sig = rec.Sig, DefinedIn = name };
-                    t.Deleted = (rec.Flags & Flags.Deleted) != 0;
-                },
-            };
-            w.Walk();
+                    var (topicFile, topicLocal, _, _) = map.DecodeAsRead(stored);
+                    if (!topicsOfLine.TryGetValue(key, out var at)) topicsOfLine[key] = at = [];
+                    at.Add(new FormKey(ModKey.FromFileName(topicFile), IdMap.Mask(topicLocal, styleOf.GetValueOrDefault(topicFile, Style.Full))));
+                }
+                if (!targets.Contains(key)) return;
+                if (path != o.Plugin && heldBy.TryGetValue(key, out var by) && !by.Contains(name)) by.Add(name);
+                if (!found.TryGetValue(key, out var t)) found[key] = t = new Target { Sig = sig, DefinedIn = name };
+                t.Deleted = deleted;
+            });
         }
         Stage($"link targets looked up: {targets.Count} wanted, {found.Count} found in {files.Count} files and the engine list");
 
         foreach (var (from, l) in hidden)
-            if (!found.ContainsKey(K(l.Key))) add("ERROR", "links", $"{Name(from)} links to {l.Key}, which doesn't exist ({l.Where})");
+            if (!found.ContainsKey(K(l.Key))) add("ERROR", "links", ToNothing(from, l));
 
         // 3. links
         var notTyped = new Dictionary<string, int>();
@@ -827,7 +823,7 @@ public static class Checker
 
         // 7b3. (0.43.0) overrides that put back what an official plugin changed (UndoesOfficial.cs)
         if (mod is IStarfieldModGetter undoing) Content("undoes-official", say => UndoesOfficial.Check(self, undoing, overrides, game.LoadOrder, heldBy, game.LinkCache,
-            () => DataFolder.MastersFor(PluginDir(o), MasterDirs(o)), Name, NotApplied, say));
+            () => DataFolder.MastersFor(PluginDir(o), MasterDirs(o), shared: true), Name, NotApplied, say));
         Stage("undoes-official");
 
         // 7c. (0.37.0) the values the records give their scripts' properties (ScriptProperties.cs)
@@ -1102,6 +1098,9 @@ public static class Checker
                 nw.WriteLine($"{n,9} {type} {what}");
         Console.WriteLine($"{counts.Count} lines -> {outPath} ({sw.Elapsed.TotalSeconds:F0} s)");
     }
+
+    /// <summary>The ERROR of a link that Mutagen doesn't list and that names no record.</summary>
+    internal static string ToNothing(IMajorRecordGetter from, HiddenMembers.Hidden link) => $"{Name(from)} links to {link.Key}, which doesn't exist ({link.Where})";
 
     internal static string Name(IMajorRecordGetter r) => $"{r.EditorID ?? "(no EditorID)"} [{SigOf(r) ?? r.GetType().Name}:{r.FormKey}]";
 

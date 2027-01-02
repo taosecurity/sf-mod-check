@@ -137,7 +137,10 @@ static class CopyRecords
     /// <param name="into">--into: the plugin the new one starts from; null for an empty one</param>
     /// <param name="alsoNeeded">masters the new plugin must have besides those its records need, each with why (edit --as-overrides)</param>
     /// <param name="overwrite">--overwrite: a named record that the --into plugin holds is replaced there</param>
-    public static CopyOutcome Run(string input, string? outPath, IReadOnlyList<string> records, bool withChildren, string? prefix, string? into, string dataDir, IReadOnlyList<string> mastersDirs, bool dataIsOwnFolder, IReadOnlyDictionary<string, string>? alsoNeeded = null, bool overwrite = false)
+    /// <param name="moreProofs">what else the written file must pass before it is kept (version-patch); asked with the file, once copy's own proofs pass</param>
+    /// <param name="alsoBeside">a folder to look for masters in after the input's own (version-patch: the old version's)</param>
+    public static CopyOutcome Run(string input, string? outPath, IReadOnlyList<string> records, bool withChildren, string? prefix, string? into, string dataDir, IReadOnlyList<string> mastersDirs, bool dataIsOwnFolder, IReadOnlyDictionary<string, string>? alsoNeeded = null, bool overwrite = false,
+        Func<CopyOutcome, string, IEnumerable<ProofResult>>? moreProofs = null, string? alsoBeside = null)
     {
         var inFull = EditProof.CheckInput(input, "copy");
         var outFull = EditProof.CheckOut(outPath, inFull, "copy");
@@ -153,7 +156,7 @@ static class CopyRecords
         var donorFolder = Path.GetDirectoryName(readFrom)!;
         var pluginDir = dataIsOwnFolder ? dataDir : DataFolder.Plugins(dataDir);
         // the masters' folders, and the donor's own, because the new plugin can have the donor as a master
-        var folders = EditProof.MasterDirs(readFrom, [.. mastersDirs, donorFolder, .. intoFrom == null ? Array.Empty<string>() : [Path.GetDirectoryName(intoFrom)!]], pluginDir);
+        var folders = EditProof.MasterDirs(readFrom, [.. mastersDirs, donorFolder, .. intoFrom == null ? Array.Empty<string>() : [Path.GetDirectoryName(intoFrom)!], .. alsoBeside == null ? Array.Empty<string>() : [alsoBeside]], pluginDir);
         var find = EditProof.MasterFinder(folders);
         var bytes = File.ReadAllBytes(readFrom);
         var (donorName, outName) = (Path.GetFileName(readFrom), Path.GetFileName(outFull));
@@ -265,6 +268,7 @@ static class CopyRecords
             output = EditProof.CorruptForTest?.Invoke(output) ?? output;
             tmp = PluginEdit.WriteTemp(outFull, outName, output);
             CopyProof.Prove(outcome, readFrom, tmp, donor, folders, dataDir, dataIsOwnFolder);
+            if (moreProofs != null && outcome.Failed == null) outcome.Proof.AddRange(moreProofs(outcome, tmp));
             if (target != null) outcome.Warnings.AddRange(CopyReplace.LostWarnings(outcome.Copied, SafeText.OneLine(donorName), SafeText.OneLine(target.Name)));
             foreach (var p in outcome.Proof) Log.Write($"copy: proof {p.Name}: {(p.Passed ? "passed" : "FAILED")}: {p.Reason}");
             if (outcome.Failed == null)
@@ -319,7 +323,7 @@ static class CopyRecords
         Subrecords.Parse(body, out _).Where(f => f.Type == RecordRemoval.LineList).Select(f => Enumerable.Range(0, f.Data.Length / 4).Select(i => key(LinkPlaces.U32(f.Data, i * 4))).ToHashSet()).FirstOrDefault();
 
     /// <summary>What the plugin the records come from and the one they go into both have to be.</summary>
-    static void RefusePlugin(string name, List<string> masters, Func<string, string?> find)
+    internal static void RefusePlugin(string name, IReadOnlyList<string> masters, Func<string, string?> find)
     {
         if (masters.FirstOrDefault(m => find(m) == null) is { } missing)
             throw new EditRefusedException($"{SafeText.OneLine(name)}'s master {SafeText.OneLine(missing)} isn't found.",
@@ -363,7 +367,8 @@ static class CopyRecords
         foreach (var (r, id) in made.Zip(ids)) r.NewId = id;
     }
 
-    static void Refuse(string donorName, List<string> masters, string outName, Func<string, string?> find, bool newPlugin)
+    /// <summary>The refusals of the new plugin's name, and of a master that isn't found. The preview of edit --as-overrides asks it too.</summary>
+    internal static void Refuse(string donorName, List<string> masters, string outName, Func<string, string?> find, bool newPlugin)
     {
         RefusePlugin(donorName, masters, find);
         if (outName.Equals(donorName, StringComparison.OrdinalIgnoreCase) || masters.Contains(outName, StringComparer.OrdinalIgnoreCase))

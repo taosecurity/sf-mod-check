@@ -360,13 +360,15 @@ public static class DiffFields
             var oldFile = Stored(d.Old, olds!, d.Changed.Select(c => (c.Key, c.Old)), oldMaster ?? newMaster);
             var newFile = Stored(d.New, news!, d.Changed.Select(c => (c.Key, c.New)), newMaster);
             // (edit --compact, --renumber and --change-id) a link to a renumbered record must have its new ID
-            var self = ModKey.FromFileName(Path.GetFileName(d.New.Path));
+            var self = ModKey.FromFileName(d.New.ReadAs ?? Path.GetFileName(d.New.Path));
             var moved = d.New.NewKeys;
             var pair = links ? new DeepCompare.LinkPair(l => l) : null;
             var by = moved != null ? DeepCompare.DiffWith(moved) : otherMasters ? DeepCompare.DiffWith(new Dictionary<FormKey, FormKey>(), pair, true) : null;
             var rules = otherMasters ? DeepCompare.DiffWith(new Dictionary<FormKey, FormKey>(), pair, false) : pair == null ? null : TriageDetail.NoPaddingWith(pair);
-            var (oldLinks, newLinks) = (new DiffLinks(d.Old.Ids, self.FileName, oldFile), new DiffLinks(d.New.Ids, self.FileName, newFile));
-            bool Names(uint number) => DiffLinks.HasMoved(number, d.Old.Ids, d.New.Ids);
+            // (version-patch) a patch that is read as its master has records of two names, and a link to the patch itself isn't one to that master
+            var (oldLinks, newLinks) = (new DiffLinks(d.Old.Ids, self.FileName, oldFile), new DiffLinks(d.New.Ids, d.New.ReadAs == null ? self.FileName : Path.GetFileName(d.New.Path), newFile));
+            // the plugin's own records are that master's in the patch. A number past the end of the masters names no record in either
+            bool Names(uint number) => DiffLinks.HasMoved(number, d.Old.Ids, d.New.Ids, d.New.ReadAs is { } its && d.Old.Ids.Decode(number).File == d.Old.Ids.Self ? r => (its, r.Local) : null);
             string? notAsked = null;
             int unsure = 0;
             if (otherMasters)
@@ -394,7 +396,7 @@ public static class DiffFields
                 if (pair != null) (pair.Old, pair.New) = (oldView, newView);
                 c.Fields.AddRange(Differ(a, b, by));
                 List<(string Sig, string From, string To)> stored = [];
-                try { stored = ItmFields.Between(a, oldFile, b, newFile, whole: shorten.By.All); }
+                try { stored = ItmFields.Between(a, oldFile, b, newFile, onePlugin: d.New.ReadAs == null, whole: shorten.By.All); }
                 catch (Exception e) when (Fatal.Recoverable(e))
                 {
                     var problem = $"its stored fields can't be read ({e.GetType().Name}: {SafeText.OneLine(e.Message)})";

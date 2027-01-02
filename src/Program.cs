@@ -10,6 +10,7 @@
 //   sf-mod-check triage <mod> [...]              (first-pass report on someone else's mod: TriageCommand.cs; exit 0 or 2)
 //   sf-mod-check patch [...]                     (builds a local conflict patch: PatchCommand.cs, 0.9.0; exit 0, 1, 2 or 3)
 //   sf-mod-check diff <old> <new> [...]          (two versions of a plugin or mod: DiffCommand.cs, 0.11.0; exit 0, 1 or 2)
+//   sf-mod-check version-patch <old> <new> --out <patch> [...]  (the changes of a new version as a patch of the old one: VersionPatchCommand.cs, 0.44.0; exit 0, 1 or 2)
 //   sf-mod-check find <record> [...]             (looks up one record in a load order: FindCommand.cs, 0.16.0; exit 0, 1 or 2)
 //   sf-mod-check overrides [...]                 (records two or more mods hold, by type: OverridesCommand.cs, 0.26.0; exit 0, 1 or 2)
 //   sf-mod-check summary <plugin | archive>    (what one plugin adds and changes: SummaryCommand.cs, 0.26.0; exit 0 or 2)
@@ -166,6 +167,7 @@ int Dispatch(string[] args)
     if (args.Length > 0 && args[0] == "triage") return TriageCommand.Run(args.Skip(1).ToArray(), Version, Byline);
     if (args.Length > 0 && args[0] == "patch") return PatchCommand.Run(args.Skip(1).ToArray(), Version, Byline);
     if (args.Length > 0 && args[0] == "diff") return DiffCommand.Run(args.Skip(1).ToArray(), Version, Byline);
+    if (args.Length > 0 && args[0] == VersionPatchCommand.Spec.Name) return VersionPatchCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.44.0
     if (args.Length > 0 && args[0] == "gap") return GapCheck.Command(args.Skip(1).ToArray(), Version, Byline);   // 0.15.0
     if (args.Length > 0 && args[0] == "find") return FindCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.16.0
     if (args.Length > 0 && args[0] == "overrides") return OverridesCommand.Run(args.Skip(1).ToArray(), Version, Byline);   // 0.26.0
@@ -202,7 +204,18 @@ int Check(string[] a)
 {
     try
     {
-        var code = CheckLogged(a, out var resultPrinted, out var cantWhy);
+        return CheckOne(a, null);
+    }
+    finally { Log.Close(); }
+}
+
+// One run of check, or with "only" the run of one plugin of a list (0.44.0), whose log and first line the list has written.
+// exceptions: the lines of the list's --editorid-exceptions file, which notes those that this plugin uses.
+int CheckOne(string[] a, string? only, SharedEntries<string>? exceptions = null)
+{
+    try
+    {
+        var code = CheckLogged(a, only, exceptions, out var resultPrinted, out var cantWhy);
         if (code == 2 && !resultPrinted) Console.WriteLine($"RESULT: CANNOT CHECK ({cantWhy})");
         return code;
     }
@@ -218,14 +231,13 @@ int Check(string[] a)
         });
         return 2;
     }
-    finally { Log.Close(); }
 }
 
-int CheckLogged(string[] a, out bool resultPrinted, out string cantWhy)
+int CheckLogged(string[] a, string? only, SharedEntries<string>? exceptions, out bool resultPrinted, out string cantWhy)
 {
     resultPrinted = false;
     cantWhy = "bad arguments; see the message above";
-    if (CheckCli.Parse(a, out var given) is { } problem) { problem.Print(CheckCli.Usage); return 2; }
+    if (CheckCli.Parse(a, out var given, only) is { } problem) { problem.Print(CheckCli.Usage); cantWhy = problem.Why ?? cantWhy; return 2; }
     // Help that was asked for: stdout, exit 0, no RESULT line (0.13.0; until then exit 2 with a RESULT line).
     if (given.Help) { Console.WriteLine(CheckCli.Usage); return 0; }
     var o = given.Options;
@@ -238,14 +250,21 @@ int CheckLogged(string[] a, out bool resultPrinted, out string cantWhy)
         if (a.Length == 0) Console.Error.WriteLine("To check a plugin, drag its .esm file onto sf-mod-check.exe, or run: sf-mod-check check MyMod.esm");
         return 2;
     }
-    if (!quiet) Console.Error.WriteLine(Byline);
+    if (!quiet && only == null) Console.Error.WriteLine(Byline);
     if (given.Verbose) Log.ToStderr();
     // 0.31.0 bug hunt: the log never goes over the --editorid-exceptions file the run reads; 0.31.1 (next step 8): nor
     // over an --ini file (a name ending .ini was refused already; this catches any other name and a link)
-    if (logFile != null && Log.ToFile(logFile, EditorIdPrefix.KeepFromLog(o.EditorIdExceptions).Concat(Log.KeepInis(o.Inis)).ToArray()) is { } logError) { Console.Error.WriteLine(logError); cantWhy = Log.FailWhy; return 2; }
+    if (logFile != null && only == null && Log.ToFile(logFile, [.. EditorIdPrefix.KeepFromLog(o.EditorIdExceptions), .. Log.KeepInis(o.Inis), .. Log.KeepList(given.PluginsFrom)]) is { } logError) { Console.Error.WriteLine(logError); cantWhy = Log.FailWhy; return 2; }
     Log.Write($"sf-mod-check {Version} on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}, .NET {Environment.Version}");
     Log.Write($"arguments: {string.Join(" ", a.Select(x => x.Contains(' ') ? $"\"{x}\"" : x))}");
     Log.Write($"working folder: {Environment.CurrentDirectory}");
+    if (only == null && given.IsList)
+    {
+        resultPrinted = true;
+        var lines = new SharedEntries<string>([.. o.EditorIdExceptions?.Lines ?? []]);
+        return PluginList.Run(given.Plugins, new("plugin", "OK", "without errors", "FAILED", "with errors", "CANNOT CHECK"), p => CheckOne(a, p, lines),
+            () => CheckCli.UnusedExceptions(lines, o, given.Plugins.Count));
+    }
 
     if (!File.Exists(plugin))
     {
@@ -333,6 +352,7 @@ int CheckLogged(string[] a, out bool resultPrinted, out string cantWhy)
         Console.Error.WriteLine($"note: {Path.GetFileName(plugin)} is very large; checking it can take 30 GB of memory or more. " +
                                 "sf-mod-check is meant for mods, not Bethesda's own masters.");
 
+    o.ReportUnusedEditorIdExceptions = exceptions == null;
     Result r;
     try { r = Checker.Run(o); }
     catch (Exception e)
@@ -349,6 +369,7 @@ int CheckLogged(string[] a, out bool resultPrinted, out string cantWhy)
         return 2;
     }
 
+    if (r.EditorIdPrefixSummary != null) exceptions?.Read(r.EditorIdExceptionsUsed);   // null: the names weren't checked, so what the plugin needs isn't known
     if (!quiet) Console.WriteLine($"sf-mod-check {Version} check: {SafeText.OneLine(Path.GetFileName(plugin))} ({r.Summary})");   // 0.29.0
     if (dataNote != "") Console.WriteLine(dataNote);
     var groups = r.Findings.GroupBy(f => (f.Severity, f.Check)).OrderBy(g => g.Key.Severity == "ERROR" ? 0 : 1).ToList();

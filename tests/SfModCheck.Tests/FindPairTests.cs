@@ -261,7 +261,7 @@ public class FindPairTests
         var (code, o, _) = g.Find("FP_One", "--compare", "FP_Two", "--every-field");
         Assert.Contains("a partial form; the fields it leaves out are from FpBase.esm", o);
         Assert.Contains("Name: \"Coin\" -> ", o);   // the earlier copy's name
-        Assert.DoesNotContain("Weight:", o);
+        Assert.Contains("Weight: 0 -> ", o);   // the form's own: it is stored in one field of the file with the value
         Assert.Equal(0, code);
     }
 

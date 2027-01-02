@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.44.0 (2027-01-02)
+
+### What's new
+
+The new command `version-patch` makes a patch from two versions of a mod, or from a plugin and the one that replaces it. **Nobody has tried a patch made by `version-patch` in the game yet.** Try it on a copy of a save first.
+
+`check`, `find`, `conflict`, `patch`, `edit`, and `clean` now know the links of a placed actor to its pack-in. `check` reports such a link when it points to nothing.
+
+`edit --make-partial` turns an override into a partial form, which sets only some fields. **Nobody has tried a record made this way in the game yet.** Try it on a copy of a save first.
+
+`patch`, `conflict`, `find`, and `summary` now take a 0 that a partial form holds as a value that it sets.
+
+`check` and `skips` take several plugins in one run. In one measured list of 8 plugins, `check` took 41 seconds, against 94 seconds for single runs.
+
+A preview of `edit` now tells more of what the run would say.
+
+### Example
+
+Two versions of our own Astroneer Reloaded, 1.3.1 and 1.3.2. Not every line is shown, and `--data` is left out.
+
+    > sf-mod-check version-patch 1.3.1\AstroneerReloaded.esm 1.3.2\AstroneerReloaded.esm --out AstroneerReloaded-patch.esm
+    changed: QUST ParentQuest [00080D:AstroneerReloaded.esm]
+    STAYS: FLST ShipPartsTrident [0008D8:AstroneerReloaded.esm]: the new version doesn't have it, and a patch can't take a record out
+    STAYS: RSPJ SupplyChainResearchTrident [0008DE:AstroneerReloaded.esm]: the new version doesn't have it, and a patch can't take a record out
+    RESULT: INCOMPLETE (1 record: 1 changed; the old version keeps 2 things named above; 4 proofs passed; AstroneerReloaded-patch.esm; 9.3 s)
+
+### Added
+
+- **The command `version-patch` writes a patch that holds what a new version of a plugin changes.** It loads after the old version, and both versions stay as they are.
+- **The patch is kept only when four proofs pass on it.** One of them reads the old version with the patch and compares it with the new version.
+- **The report names what a patch can't do.** An example is a record that only the old version has. The result is then `INCOMPLETE`.
+- **`check` and `skips` take several plugins in one run.** `--plugins-from` names them in a text file, one on each line. One more `RESULT` line for all ends the run.
+- **`find` shows a placed actor's links to its pack-in as `GNAM`, `HNAM`, and `JNAM`.** `find --refs` lists an actor that links to a record this way.
+- **`edit --make-partial` makes an override of an interior cell, location, quest, or worldspace a partial form.** It refuses a change that no official partial form of that type makes.
+- **`find` names the fields that each partial form of a record sets.** `conflict` does this for a record with a lost change. Both also name a field when the file can't tell whether the form sets it.
+
+### Changed
+
+- **`check` reports a placed actor's link to its pack-in that points to nothing.** It is a `links` ERROR, so a plugin that was OK in 0.43.0 can now FAIL.
+- **`conflict` and `patch` name a lost change of such a link.** They don't merge it, and `patch` then ends with exit code 2.
+- **A preview with `--as-overrides` and `--out` refuses a new plugin's name that the run would refuse.**
+- **A 0, a false, or an empty value that a partial form holds now counts as set.** This is our assumption about the game. An empty list counts too.
+- **`patch` leaves a record out when the file can't tell whether a partial form sets a field.** `conflict` gives such a copy the class `unclear` in conflicts.json.
+
+### Fixed
+
+- **`edit --drop-master` didn't give a placed actor's broken link to its pack-in the new number.** `clean` didn't either when it dropped a master.
+- **`clean` left a deleted placed actor with links to a pack-in deleted when its numbers had to change.** It brings the actor back now.
+- **`copy` of a placed actor with a broken link to its pack-in could end with `NOT KEPT`.**
+- **A preview of `edit` with `--as-overrides` and `--set-light` or `--set-medium` didn't name the new plugin's type.**
+- **A preview of `edit` didn't warn that a new file name loses the plugin's texts and archives.**
+- **0.43.0's `patch` could write a location's second list of properties over the first.** This could happen when a partial form changed only the second.
+- **Two fields of a partial NPC without its `ACBS` part couldn't be read.** Its flags and level are the earlier copy's.
+- **A `recipe` could choose records by old packed data.** This could happen when a recipe wrote a file of the same name more than once. After one line's `--where` had looked inside packed data of more than 65,535 bytes in that file, a later line's `--where` still saw the data as it was then. The later line could leave out a record that fits, or change one that doesn't, and the recipe still ended with `KEPT`. If you made a plugin with such a recipe in 0.42.0 or 0.43.0, run the recipe again.
+
 ## 0.43.0 (2027-01-01)
 
 ### What's new

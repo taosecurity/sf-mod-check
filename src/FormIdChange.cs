@@ -31,6 +31,11 @@ static class FormIdChange
     /// <param name="from">the type a full one comes from</param>
     internal static string TypeChange(Style to, Style from = Style.Medium) => $"type: {(to == Style.Full ? Named(from) : "full")} -> {Named(to)}";
 
+    /// <summary>The option that makes a full plugin a light or a medium one.</summary>
+    internal static string SetOption(Style to) => to == Style.Light ? "--set-light" : SetMedium;
+    /// <summary>What the report says of that option.</summary>
+    internal static EditChange ChangeFromFull(Style to) => new(SetOption(to)[2..], null, TypeChange(to));
+
     /// <summary>The value of --renumber, or null and what is wrong with it.</summary>
     public static uint? ParseFrom(string value, out string error)
     {

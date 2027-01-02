@@ -48,6 +48,7 @@ public static class Fatal
     /// building it still fails, a fixed text is used. Never throws.</summary>
     public static string ResultLine(Exception e, Func<string> make)
     {
+        try { SharedReads.Now?.Clear(); } catch (Exception) { /* best effort */ }   // of a list: what is kept may be half made
         if (IsFatal(e)) { try { GC.Collect(); GC.WaitForPendingFinalizers(); } catch (Exception) { /* best effort */ } }
         try { return make(); }
         catch (Exception)

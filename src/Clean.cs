@@ -971,7 +971,7 @@ public static class Clean
                 List<(string Type, byte[] Data)>? renumbered;
                 string? no;
                 int count = 0;
-                try { renumbered = CleanRenumber.Fields(Subrecords.Parse(body, out _), recodes[src.Master], links, NamesRecord, CleanRenumber.Rewritten, out count, out no); }
+                try { renumbered = CleanRenumber.Fields(rec.Sig, Subrecords.Parse(body, out _), recodes[src.Master], links, NamesRecord, CleanRenumber.Rewritten, out count, out no); }
                 catch (Exception e) when (Fatal.Recoverable(e)) { renumbered = null; no = $"a master's record IDs can't be read ({e.GetType().Name}: {SafeText.OneLine(e.Message)})"; }
                 if (renumbered == null) { Skip(rec.Sig, fk, $"its version in {src.Master} needs its FormIDs renumbered for this plugin's master list, and {no}"); continue; }
                 body = PluginEdit.PackFields(renumbered);

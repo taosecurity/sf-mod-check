@@ -136,4 +136,84 @@ public class KnownGaps6bTests
         // a new record of a non-official plugin has no official versions, so the cache isn't asked
         Assert.Empty(Rules.OfficialAliasUses(null!, q, _ => false));
     }
+
+    /// <summary>A run that stops (out of memory) while it finds out which types can hold a condition: the next plugin of a list (0.44.0) gets the right answer, and isn't told
+    /// that there are none.</summary>
+    [Fact]
+    public void A_walk_that_stopped_half_way_leaves_no_wrong_answer()
+    {
+        for (var stops = 0; ; )
+        {
+            var left = stops + 1;
+            var walker = new PartWalker(new Wanted(() => { if (--left == 0) throw new OutOfMemoryException(); }));
+            try { walker.Reach(typeof(IPerkEntryPointModifyValueGetter)); Assert.InRange(stops, 3, 100); return; }
+            catch (OutOfMemoryException) { stops++; }
+            Assert.True(walker.Reach(typeof(IPerkEntryPointModifyValueGetter)), $"wrong after a stop at question {stops}");
+        }
+    }
+
+    /// <summary>The type of a condition, as the walk asks whether a type is one.</summary>
+    sealed class Wanted(Action ask) : System.Reflection.TypeDelegator(typeof(IConditionGetter))
+    {
+        public override bool IsAssignableFrom(Type? c) { ask(); return typeof(IConditionGetter).IsAssignableFrom(c); }
+    }
+
+    /// <summary>The same with a loop of types: Outer has an Inner and then a condition, and Inner only has an Outer. While Outer is being looked at, the answer for Inner is a
+    /// guess ("no"), which is taken back at the end. The run stops at each question in turn: at the condition after Inner has its guess, and while that is taken back, too.</summary>
+    [Fact]
+    public void A_walk_that_stopped_half_way_leaves_no_guess_as_an_answer()
+    {
+        var wrong = new List<string>();
+        var stops = 0;
+        for (var stopped = true; stopped;)
+        {
+            stopped = false;
+            var left = stops + 1;
+            void Ask() { if (--left == 0) throw new OutOfMemoryException(); }
+            MadeUp outer = new(typeof(IOuterGetter), Ask), inner = new(typeof(IInnerGetter), Ask);
+            outer.Has = [new PartOf(inner), new PartOf(typeof(IConditionGetter))];
+            inner.Has = [new PartOf(outer)];
+            var walker = new PartWalker(new Wanted(Ask));
+            try { walker.Reach(outer); }
+            catch (OutOfMemoryException) { (stopped, stops) = (true, stops + 1); }
+            left = 0;   // no more stops
+            if (!walker.Reach(inner)) wrong.Add($"inner after stop {stops}");
+            if (!walker.Reach(outer)) wrong.Add($"outer after stop {stops}");
+        }
+        Assert.Empty(wrong);
+        Assert.InRange(stops, 10, 200);
+    }
+
+    interface IOuterGetter;
+    interface IInnerGetter;
+
+    /// <summary>A getter of Mutagen's that isn't there: the walk asks it for its parts, and every set of types asks it for its hash code.</summary>
+    sealed class MadeUp(Type like, Action ask) : System.Reflection.TypeDelegator(like)
+    {
+        public System.Reflection.PropertyInfo[] Has = [];
+        public override System.Reflection.Assembly Assembly => typeof(IConditionGetter).Assembly;
+        public override System.Reflection.PropertyInfo[] GetProperties(System.Reflection.BindingFlags flags) { ask(); return Has; }
+        public override int GetHashCode() { ask(); return base.GetHashCode(); }
+    }
+
+    /// <summary>A property of which only the type counts.</summary>
+    sealed class PartOf(Type type) : System.Reflection.PropertyInfo
+    {
+        public override Type PropertyType => type;
+        public override System.Reflection.ParameterInfo[] GetIndexParameters() => [];
+        public override string Name => type.Name;
+        public override Type? DeclaringType => null;
+        public override Type? ReflectedType => null;
+        public override System.Reflection.PropertyAttributes Attributes => default;
+        public override bool CanRead => true;
+        public override bool CanWrite => false;
+        public override System.Reflection.MethodInfo[] GetAccessors(bool nonPublic) => [];
+        public override System.Reflection.MethodInfo? GetGetMethod(bool nonPublic) => null;
+        public override System.Reflection.MethodInfo? GetSetMethod(bool nonPublic) => null;
+        public override object? GetValue(object? obj, System.Reflection.BindingFlags flags, System.Reflection.Binder? binder, object?[]? index, System.Globalization.CultureInfo? culture) => null;
+        public override void SetValue(object? obj, object? value, System.Reflection.BindingFlags flags, System.Reflection.Binder? binder, object?[]? index, System.Globalization.CultureInfo? culture) { }
+        public override object[] GetCustomAttributes(bool inherit) => [];
+        public override object[] GetCustomAttributes(Type attributeType, bool inherit) => [];
+        public override bool IsDefined(Type attributeType, bool inherit) => false;
+    }
 }

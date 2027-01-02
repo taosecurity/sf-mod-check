@@ -36,7 +36,8 @@ public sealed class SoundBankIndex
     /// <summary>The Wwise project files that sit beside the banks and are not one bank's manifest.</summary>
     static readonly HashSet<string> ProjectFiles = new(StringComparer.Ordinal) { "soundbanksinfo.json", "plugininfo.json" };
 
-    sealed record Source(string Where, long Size, Func<byte[]> Get, int Seq);
+    /// <param name="Archive">the path of the archive it is in, or null for a loose file</param>
+    sealed record Source(string Where, long Size, Func<byte[]> Get, int Seq, string? Archive);
 
     readonly Dictionary<string, Source> files = new(StringComparer.Ordinal);
     readonly Dictionary<UInt128, Event> guids = new();
@@ -81,10 +82,10 @@ public sealed class SoundBankIndex
 
     /// <summary>Offers one bank or manifest (rel already normalized). A later offer of the same name replaces an
     /// earlier one, as a later archive's or a loose file does in the game.</summary>
-    public void Offer(string rel, string where, long size, Func<byte[]> get)
+    public void Offer(string rel, string where, long size, Func<byte[]> get, string? archive = null)
     {
         if (!IsBankFile(rel)) return;
-        files[rel] = new Source(where, size, get, seq++);
+        files[rel] = new Source(where, size, get, seq++, archive);
     }
 
     /// <summary>Offers every bank and manifest in a general archive. An archive that can't be read is a note.</summary>
@@ -94,16 +95,15 @@ public sealed class SoundBankIndex
         Archives.Add(name);
         try
         {
-            var index = Ba2Command.Read(path);
-            if (index.Type != "GNRL") return;
-            int n = 0;
-            foreach (var it in index.Items)
+            var banks = SharedReads.Once<List<(string Name, long Size, Func<byte[]> Get)>?>(path, "sound banks", () =>
             {
-                if (!IsBankFile(it.Name)) continue;
-                var item = it;
-                Offer(it.Name, name, it.Size, () => { using var f = File.OpenRead(path); return Ba2Command.EntryBytes(f, index, item, MaxFileBytes); });
-                n++;
-            }
+                var index = Ba2Command.Read(path);
+                return index.Type != "GNRL" ? null : index.Items.Where(it => IsBankFile(it.Name))
+                    .Select(it => (it.Name, (long)it.Size, (Func<byte[]>)(() => { using var f = File.OpenRead(path); return Ba2Command.EntryBytes(f, index, it, MaxFileBytes); }))).ToList();
+            });
+            if (banks == null) return;
+            foreach (var (rel, size, get) in banks) Offer(rel, name, size, get, path);
+            int n = banks.Count;
             if (n > 0) Log.Write($"sound banks: {name}: {n} bank(s) and manifest(s)");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -168,12 +168,8 @@ public sealed class SoundBankIndex
             var isBank = rel.EndsWith(".bnk", StringComparison.Ordinal);
             var stem = Stem(rel);
             var label = $"{rel} (from {src.Where})";
-            byte[] bytes;
-            try
-            {
-                if (src.Size > MaxFileBytes) throw new InvalidDataException($"it is larger than {MaxFileBytes:N0} bytes");
-                bytes = src.Get();
-            }
+            byte[]? bytes;   // null: what it holds is known from an earlier plugin of a list
+            try { bytes = SharedReads.Has(src.Archive, rel) ? null : Read(src); }
             catch (Exception e) when (Fatal.Recoverable(e))
             {
                 Notes.Add($"couldn't read {label}: {SafeText.OneLine(e.Message)}");
@@ -185,7 +181,7 @@ public sealed class SoundBankIndex
                 Banks[rel] = src.Where;
                 try
                 {
-                    var (version, ids) = AssetFiles.BankEvents(bytes);
+                    var (version, ids) = SharedReads.Once(src.Archive, rel, () => AssetFiles.BankEvents(bytes!));
                     if (!AssetFiles.ProvenBankVersions.Contains(version))
                     {
                         Notes.Add($"{label} is a Wwise sound bank of version {version}, and only version {string.Join(", ", AssetFiles.ProvenBankVersions)} is read, so its events weren't indexed");
@@ -205,7 +201,7 @@ public sealed class SoundBankIndex
             Manifests[rel] = src.Where;
             try
             {
-                var (list, skipped) = AssetFiles.ManifestEvents(bytes);
+                var (list, skipped) = SharedReads.Once(src.Archive, rel, () => AssetFiles.ManifestEvents(bytes!));
                 foreach (var (g, id, name, bank) in list) guids[g] = new Event(id, name, bank, rel, src.Where);
                 if (skipped > 0) Notes.Add($"{label}: {skipped} event entr{(skipped == 1 ? "y has" : "ies have")} no readable GUID or ID and {(skipped == 1 ? "was" : "were")} skipped");
                 Log.Write($"sound banks: {label}: manifest, {list.Count} event(s)");
@@ -216,6 +212,8 @@ public sealed class SoundBankIndex
             }
         }
     }
+
+    static byte[] Read(Source src) => src.Size > MaxFileBytes ? throw new InvalidDataException($"it is larger than {MaxFileBytes:N0} bytes") : src.Get();
 
     /// <summary>What the index says about a sound GUID (AssetFiles.SoundGuid of the record's bytes). ev is the
     /// manifest's event when one lists it.</summary>

@@ -60,10 +60,13 @@ public sealed class RecordIndex
     /// go to a master's range and back (0.41.0). The keys here are then the old ones, so the two versions' records pair up.</summary>
     public IReadOnlyDictionary<FormKey, FormKey>? NewKeys { get; private init; }
     Dictionary<RecKey, RecKey>? oldKeys;
+    /// <summary>(version-patch, 0.44.0) The master whose records are read as this plugin's own: a patch of that plugin is compared with another version of it.</summary>
+    public string? ReadAs { get; private init; }
 
     /// <summary>The key the older version has for a record. A key that went to another record and has no new owner is no record's.</summary>
     internal RecKey OldKey(RecKey key)
     {
+        if (ReadAs != null && key.File.Equals(ReadAs, StringComparison.OrdinalIgnoreCase)) return key with { File = "" };
         if (NewKeys == null) return key;
         if (oldKeys == null)
         {
@@ -96,12 +99,12 @@ public sealed class RecordIndex
 
     /// <summary>Indexes one plugin. masterHeader finds a master's header by name (null = not found). Returns null and
     /// the reason when the file can't be read as a plugin.</summary>
-    public static RecordIndex? Build(string path, Func<string, RawHeader?> masterHeader, out string? error, IReadOnlyDictionary<FormKey, FormKey>? newKeys = null)
+    public static RecordIndex? Build(string path, Func<string, RawHeader?> masterHeader, out string? error, IReadOnlyDictionary<FormKey, FormKey>? newKeys = null, string? readAs = null)
     {
         error = null;
         var h = RawHeader.Read(path);
         if (h == null) { error = $"{path} is not a plugin: it doesn't start with a TES4 header. Check that it is a Starfield plugin; if it is, the download is damaged, so download that version again."; return null; }
-        var ix = new RecordIndex { Path = path, Header = h, NewKeys = newKeys is { Count: > 0 } ? newKeys : null };
+        var ix = new RecordIndex { Path = path, Header = h, NewKeys = newKeys is { Count: > 0 } ? newKeys : null, ReadAs = readAs };
         foreach (var m in h.Masters)
         {
             if (ix.MasterStyles.ContainsKey(m)) continue;

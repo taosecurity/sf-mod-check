@@ -97,7 +97,7 @@ static class ItmFields
             if (a.Count == 0 && IsPartial(mine)) continue;   // left to the earlier versions
             var from = Holder(sig);
             var b = Of(from.Records[fk], sig);
-            if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, self, p.Second, from, outside: true))) changed.Add(Values(sig, b, a, whole));
+            if (a.Count != b.Count || !a.Zip(b).All(p => SameField(mine.Sig, sig, p.First, self, p.Second, from, outside: true))) changed.Add(Values(sig, b, a, whole));
         }
         // a partial form without such a component leaves them to the earlier versions
         if (!IsPartial(mine) || mine.InUnknown[true].Any())
@@ -138,7 +138,7 @@ static class ItmFields
         foreach (var sig in unknown)
         {
             var (a, b) = (Of(was, sig), Of(has, sig));
-            if (a.Count != b.Count || !a.Zip(b).All(p => Same(p.First, oldFile, p.Second, newFile, onePlugin, moved, small: small))) changed.Add(Values(sig, a, b, whole));
+            if (a.Count != b.Count || !a.Zip(b).All(p => SameField(was.Sig, sig, p.First, oldFile, p.Second, newFile, onePlugin, moved, small: small))) changed.Add(Values(sig, a, b, whole));
         }
         changed.AddRange(Components(was, oldFile, has, newFile, whole, onePlugin, moved));
         foreach (var sig in ReadInPart.Except(unknown))
@@ -239,6 +239,24 @@ static class ItmFields
         }
     }
 
+    /// <summary>Same, and for an actor's link to its pack-in (HiddenNumbers.PackIn) whether it names the same record, existing or not. 0 and FFFFFFFF are no link (0.44.0).</summary>
+    internal static bool SameField(string record, string sig, byte[] a, LinkPlaces.Source from, byte[] b, LinkPlaces.Source other, bool onePlugin = false,
+        Func<(string File, uint Local), (string File, uint Local)>? moved = null, bool outside = false, bool small = false)
+    {
+        if (record != "ACHR" || HiddenNumbers.Links(record, sig, a) is not { } its || HiddenNumbers.Links(record, sig, b) is not { } others)
+            return Same(a, from, b, other, onePlugin, moved, outside: outside, small: small);
+        var (x, y) = (LinkPlaces.U32(a, 0), LinkPlaces.U32(b, 0));
+        return its.Count == 0 || others.Count == 0 ? x == y : OneRecord(x, from, y, other, onePlugin, moved);
+    }
+
+    /// <summary>Whether two stored numbers name one record.</summary>
+    static bool OneRecord(uint x, LinkPlaces.Source from, uint y, LinkPlaces.Source other, bool onePlugin, Func<(string File, uint Local), (string File, uint Local)>? moved)
+    {
+        var (p, q) = (from.Decode(x), other.Decode(y));
+        if (moved != null) p = moved(p);
+        return p.Local == q.Local && (onePlugin && (p.File == from.Name || q.File == other.Name) ? p.File == from.Name && q.File == other.Name : p.File.Equals(q.File, StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>Whether two fields hold the same value. A link has the number its own plugin's master list gives it, so
     /// two numbers can be one record, and one number two.</summary>
     /// <param name="low">a link to a record with an ID below 000800 counts too (LinkPlaces.Source.MayBeLink)</param>
@@ -254,10 +272,7 @@ static class ItmFields
             if (i + 4 <= a.Length)
             {
                 var (x, y) = (BitConverter.ToUInt32(a, i), BitConverter.ToUInt32(b, i));
-                var (p, q) = (from.Decode(x), other.Decode(y));
-                if (moved != null) p = moved(p);
-                bool one = p.Local == q.Local && (onePlugin && (p.File == from.Name || q.File == other.Name) ? p.File == from.Name && q.File == other.Name
-                    : p.File.Equals(q.File, StringComparison.OrdinalIgnoreCase));
+                bool one = OneRecord(x, from, y, other, onePlugin, moved);
                 if (x != y && one && Link(from, x, small)) { i += 3; continue; }
                 if (x == y && !one && (Link(from, x) || Link(other, y))) return false;
             }

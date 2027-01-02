@@ -121,7 +121,7 @@ public sealed class LoadOrderInput : IDisposable
     {
         foreach (var lo in built)
             foreach (var p in lo.Plugins)
-                try { (p.Mod as IDisposable)?.Dispose(); }
+                try { SharedReads.Close(p.Mod); }
                 catch (Exception e) when (Fatal.Recoverable(e)) { Log.Write($"closing {p.FileName} failed: {e.Message}"); }
         built.Clear();
         if (tempDir == null || !Directory.Exists(tempDir)) return;

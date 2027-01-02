@@ -74,14 +74,20 @@ public sealed record SkipAnswer(SkipList? List, string Quest, IReadOnlyList<(int
 public static class SkipsCommand
 {
     public const string Usage =
-        "usage: sf-mod-check skips <mod> [--like <quest>] [--answers <file>] [--strict] [--objectives] [--partway]\n" +
+        "usage: sf-mod-check skips <mod>... [--like <quest>] [--answers <file>] [--strict] [--objectives] [--partway]\n" +
         "                          [--data <Data folder>] [--masters-dir <folder>]... [--json] [--quiet] [--verbose] [--log <file>]\n" +
+        "                          [--plugins-from <file>]\n" +
         "  For a mod that sets or skips the quest stages of the game: what the stages do that the mod sets, and what the player\n" +
         "  misses of those it skips. It reads the mod's compiled scripts and the game's quests. It changes nothing.\n" +
-        "  The mod      a plugin, a folder that holds the mod, or a release zip (.zip, .7z or .rar)\n" +
+        "  The mod      a plugin, a folder that holds the mod, or a release zip (.zip, .7z or .rar). Several mods are read one after the other,\n" +
+        "               each by itself, with a heading for each and one more RESULT line for all\n" +
         "  --like       compare with a quest that does such a skip itself (an EditorID or a FormKey), such as MQ401\n" +
-        "  --answers    a file with your answer to each lasting effect (below)\n" +
+        "  --answers    a file with your answer to each lasting effect (below). With several mods, an answer counts for every mod\n" +
+        "               that it fits, and the end of the run names those that fit none\n" +
         "  --strict     end with exit code 1 when a lasting effect has no answer\n" +
+        "  --plugins-from  also read the mods that this text file names, one path on each line. Blank lines and # lines are left out.\n" +
+        "               A relative path counts from the folder you are in\n" +
+        "  --json       print the result as JSON: one object, or for several mods a list of the objects of their own runs\n" +
         "  --objectives also list, in left-undone, the objectives of a quest that is over that only a stage that never runs would end\n" +
         "  --partway    for a mod that can start in the middle of a quest: left-undone also looks at what stages that never run do\n" +
         "The lists. Each line names the quest, its stages and the call, and why it is there:\n" +
@@ -111,31 +117,33 @@ public static class SkipsCommand
         "mod's own sets is. A function of a script that the mod doesn't ship is named when it can set a stage; the others, except\n" +
         "those that only read, are counted as \"set no stage themselves\": a timer or a story event that one starts, or a script\n" +
         "that can't be read, may still set one.\n" +
-        "Exit 0 = listed, 1 = with --strict: an effect has no answer, 2 = could not run.";
+        "Exit 0 = listed, 1 = with --strict: an effect has no answer, 2 = could not run. Of several mods: the worst of theirs.";
 
     public static readonly CommandSpec Spec = new("skips", "List what the quest stages a mod sets or skips do.")
     {
-        Arguments = [new("mod", "The mod to read: a plugin, a folder or a release zip.", Accepts.Plugin, Accepts.Archive, Accepts.Folder) { Required = true }],
+        Arguments = [new("mod", "The mod to read: a plugin, a folder or a release zip. Repeat it for more.", Accepts.Plugin, Accepts.Archive, Accepts.Folder) { Repeatable = true }],
         Options =
         [
             new("--like", "A quest that does such a skip itself, to compare the mod with.", Accepts.Record) { What = "a quest (EditorID or FormKey)", Example = "MQ401", RecordTypes = ["QUST"] },
-            new("--answers", "A file with your answer to each lasting effect.", Accepts.File) { What = "a file of answers", Example = "stage-answers.txt" },
+            new("--answers", "A file with your answer to each lasting effect. With several mods, an answer counts for every mod that it fits.", Accepts.File) { What = "a file of answers", Example = "stage-answers.txt" },
             new("--strict", "End with exit code 1 when a lasting effect has no answer.", Accepts.Switch),
             new("--objectives", "Also list, in left-undone, the objectives of a quest that is over that only a stage that never runs would end.", Accepts.Switch),
             new("--partway", "For a mod that can start in the middle of a quest: left-undone also looks at what stages that never run do.", Accepts.Switch),
+            CommonOptions.PluginsFrom,
             CommonOptions.Data,
             CommonOptions.MastersDirOfPlugin,
-            new("--json", "Print one JSON object.", Accepts.Switch),
+            new("--json", "Print one JSON object, or for several mods a list of the objects of their own runs.", Accepts.Switch),
             CommonOptions.QuietHeading,
             CommonOptions.Verbose,
             CommonOptions.Log,
         ],
+        OneOf = [["mod", CommonOptions.PluginsFrom.Name]],
         Returns = [new(OutputKind.Text, "stdout"), new(OutputKind.Json, "stdout") { With = ["--json"] }],
         ExitCodes =
         [
             new(0, ExitResult.Ok, "The effects were listed."),
             new(1, ExitResult.Attention, "With --strict: a lasting effect has no answer."),
-            new(2, ExitResult.Failed, "It could not run."),
+            new(2, ExitResult.Failed, "It could not run, or one of several mods could not be read."),
         ],
     };
 
@@ -143,19 +151,55 @@ public static class SkipsCommand
 
     public static int Run(string[] a, string version, string byline)
     {
+        try { return RunOne(a, version, byline, null); }
+        finally { Log.Close(); }
+    }
+
+    /// <summary>What the runs of a list have in common: the answers, and with --json the objects to print, which wait for the end because only then is it
+    /// known which answers no mod used. Output: a JsonObject, or the text of a run that stopped.</summary>
+    sealed class OfList(List<SkipAnswer> answers)
+    {
+        public readonly SharedEntries<SkipAnswer> Answers = new(answers);
+        public readonly List<object> Output = [];
+
+        public IEnumerable<string> Json()
+        {
+            foreach (var x in Output)
+            {
+                if (x is JsonObject o && o.ContainsKey(WithoutMatch)) o[WithoutMatch] = Unmatched(Answers.Unused);
+                yield return x is JsonObject json ? json.ToJsonString(Indented) : (string)x;
+            }
+        }
+
+        public string AtEnd(string file, int mods)
+        {
+            if (Answers.MayBeNeeded(mods, (Path.GetFileName(file), "answer", "mod", "read")) is { } note) Console.WriteLine($"NOTE {note}");
+            else foreach (var u in Answers.Unused) Console.WriteLine(Unmatched(u));
+            return "";
+        }
+    }
+
+    /// <summary>One run, or with only the run of one mod of a list (0.44.0), whose log and first line the list has written.</summary>
+    static int RunOne(string[] a, string version, string byline, string? only, OfList? list = null)
+    {
         bool json = a.Contains("--json");
         string CannotRun(string why) => json
             ? new JsonObject { ["tool"] = "sf-mod-check skips", ["version"] = version, ["result"] = "cannot run", ["error"] = why }.ToJsonString(Indented)
             : $"RESULT: CANNOT LIST ({why})";
+        void Print(string text)
+        {
+            if (json && list != null) list.Output.Add(text);
+            else Console.WriteLine(text);
+        }
         try
         {
-            var code = RunLogged(a, version, byline, out var cantWhy);
-            if (cantWhy != null) Console.WriteLine(CannotRun(cantWhy));
+            var code = RunLogged(a, version, byline, only, list, out var cantWhy);
+            if (cantWhy != null) Print(CannotRun(cantWhy));
             return code;
         }
         catch (Exception e)
         {
-            Console.WriteLine(Fatal.ResultLine(e, () => CannotRun($"{e.GetType().Name}: {SafeText.OneLine(e.Message.Split('\n')[0])}")));
+            Print(Fatal.ResultLine(e, () => CannotRun($"{e.GetType().Name}: {SafeText.OneLine(e.Message.Split('\n')[0])}")));
             Fatal.AfterResult(() =>
             {
                 Console.Error.WriteLine(Log.On ? "The log has the full error." : "For the full error, run again with --log sf-mod-check-log.txt and look at that file.");
@@ -163,14 +207,14 @@ public static class SkipsCommand
             });
             return 2;
         }
-        finally { Log.Close(); }
     }
 
     /// <summary>cantWhy: why nothing was listed (the caller prints the RESULT line), or null.</summary>
-    static int RunLogged(string[] a, string version, string byline, out string? cantWhy)
+    static int RunLogged(string[] a, string version, string byline, string? only, OfList? list, out string? cantWhy)
     {
         cantWhy = "bad arguments; see the message above";
-        string? mod = null, like = null, answersFile = null, logFile = null;
+        string? mod = null, like = null, answersFile = null, logFile = null, from = null;
+        var mods = new List<string>();
         bool strict = false, objectives = false, partway = false, json = false, quiet = false, verbose = false;
         using var input = new LoadOrderInput(allowPlugin: true, ArchiveInput.Use.Everything, "skips", positionalPlugin: true) { WholeArchive = true };
         var reader = new OptionReader(Spec);
@@ -188,12 +232,23 @@ public static class SkipsCommand
         reader.Switch("--quiet", () => quiet = true);
         reader.Argument(v =>
         {
-            if (mod != null) return new($"skips reads one mod per run: got {SafeText.OneLine(mod)} and {SafeText.OneLine(v)}. Run it once for each.", "too many arguments");
-            mod = v;
+            mods.Add(v);
             return null;
         });
+        PluginList.Option(reader, () => from, v => from = v);
         if (reader.Read(a, out var help) is { } problem) { problem.Print(Usage); cantWhy = problem.Why ?? cantWhy; return 2; }
         if (help) { Console.WriteLine(Usage); cantWhy = null; return 0; }
+        if (from != null && only == null)
+        {
+            if (PluginList.Read(from, out var error) is not { } more) { Console.Error.WriteLine(error); cantWhy = PluginList.CantUse; return 2; }
+            mods.AddRange(more);
+        }
+        if (only == null && mods.Count > 1 && mods.Any(string.IsNullOrWhiteSpace))
+        {
+            Console.Error.WriteLine("a mod's name is empty: give the path of each mod, for example: sf-mod-check skips MyMod.zip Other.esm");
+            return 2;
+        }
+        mod = only ?? mods.FirstOrDefault();
         if (string.IsNullOrWhiteSpace(mod))
         {
             Console.Error.WriteLine("skips needs the mod to read: a plugin, a folder or a release zip, for example: sf-mod-check skips MyMod.zip");
@@ -201,14 +256,14 @@ public static class SkipsCommand
             cantWhy = "no mod given";
             return 2;
         }
-        if (!quiet && !json) Console.Error.WriteLine(byline);
+        if (!quiet && !json && only == null) Console.Error.WriteLine(byline);
         if (verbose) Log.ToStderr();
-        if (logFile != null && Log.ToFile(logFile, answersFile == null ? [] : [(answersFile, "the answers file")]) is { } logError) { Console.Error.WriteLine(logError); cantWhy = Log.FailWhy; return 2; }
+        if (logFile != null && only == null && Log.ToFile(logFile, [.. answersFile == null ? [] : new[] { (answersFile, "the answers file") }, .. Log.KeepList(from)]) is { } logError) { Console.Error.WriteLine(logError); cantWhy = Log.FailWhy; return 2; }
         Log.Write($"sf-mod-check {version} skips on {System.Runtime.InteropServices.RuntimeInformation.OSDescription}, .NET {Environment.Version}");
         Log.Write($"arguments: {string.Join(" ", a.Select(x => x.Contains(' ') ? $"\"{x}\"" : x))}");
 
-        List<SkipAnswer> answers = [];
-        if (answersFile != null)
+        List<SkipAnswer> answers = [.. list?.Answers.All ?? []];
+        if (answersFile != null && list == null)
         {
             if (SkipAnswer.ReadFile(answersFile, out var error) is not { } read)
             {
@@ -218,6 +273,13 @@ public static class SkipsCommand
                 return 2;
             }
             answers = read;
+        }
+        if (only == null && (from != null || mods.Count > 1))
+        {
+            cantWhy = null;
+            var all = new OfList(answers);
+            return PluginList.Run(mods, new("mod", "LISTED", "listed", "FAIL", "with an effect that has no answer", "CANNOT LIST"), m => RunOne(a, version, byline, m, all),
+                () => all.AtEnd(answersFile ?? "", mods.Count), json ? all.Json : null);
         }
 
         var name = SafeText.OneLine(Path.GetFileName(Path.TrimEndingDirectorySeparator(mod)));
@@ -256,6 +318,7 @@ public static class SkipsCommand
         try
         {
             // the game's own plugins load too: a DLC may change a quest that the mod's masters add
+            SharedReads.Now?.Use(input.PluginDir, input.DataDir);
             var order = input.Order();
             lo = input.Build(order with { Listed = order.Listed.Concat(plugins).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), Exact = false });
         }
@@ -291,13 +354,15 @@ public static class SkipsCommand
                 l.Unanswered = l.Stages.Where(n => !l.Answers.Any(x => Covers(x, n))).ToList();
             }
             var used = result.Lines.SelectMany(l => l.Answers).ToHashSet();
-            var unused = answers.Where(x => !used.Contains(x)).ToList();
+            list?.Answers.Read(used);
+            var unused = list != null ? [] : answers.Where(x => !used.Contains(x)).ToList();   // the list says it, of all its mods
             var open = result.Lines.Count(l => l.Wants && !l.Answered);
             var code = strict && open > 0 ? 1 : 0;
             var summary = $"{Count(result.Lines.Count(l => l.Wants), "lasting effect")}, {result.Lines.Count(l => l.Answered)} with an answer, {open} without; " +
                           $"{Count(result.Quests.Count, "quest")}, {Count(result.AllNotRead.Count(), "thing")} not read";
             cantWhy = null;
-            if (json) Console.WriteLine(Json(version, name, result, unused, open, strict).ToJsonString(Indented));
+            if (json && list != null) list.Output.Add(Json(version, name, result, unused, open, strict));
+            else if (json) Console.WriteLine(Json(version, name, result, unused, open, strict).ToJsonString(Indented));
             else
             {
                 foreach (var l in Lines(name, result, unused, partway)) Console.WriteLine(l);
@@ -308,7 +373,7 @@ public static class SkipsCommand
             Log.Write($"result: {summary}, exit code {code}, {sw.Elapsed.TotalSeconds:F1} s");
             return code;
         }
-        finally { foreach (var p in lo.Plugins) p.Mod.Dispose(); }
+        finally { foreach (var p in lo.Plugins) SharedReads.Close(p.Mod); }
     }
 
     static string Count(int n, string what) => RecipeCommand.Count(n, what);
@@ -462,9 +527,14 @@ public static class SkipsCommand
             if (all.Count > listed.Count)
                 yield return $"  counted, not listed: {string.Join(", ", all.Where(x => x.Counted != null).GroupBy(x => x.Counted).OrderByDescending(g => g.Count()).Select(g => $"{g.Key} ({g.Count()})"))}";
         }
-        foreach (var u in unused) yield return $"  WARNING answer matched nothing: {SafeText.OneLine(u.Text)} (from {u.Source}). Check the quest, the stages and the list's name, or remove the line.";
+        foreach (var u in unused) yield return "  " + Unmatched(u);
         yield return "not covered: what a quest's other scripts do when a stage is set (OnStageSet; those scripts are named as not read), and what scenes and lines of dialogue do, unless a stage that runs starts the scene";
     }
+
+    static string Unmatched(SkipAnswer u) => $"WARNING answer matched nothing: {SafeText.OneLine(u.Text)} (from {u.Source}). Check the quest, the stages and the list's name, or remove the line.";
+
+    const string WithoutMatch = "answersWithoutMatch";
+    static JsonArray Unmatched(List<SkipAnswer> all) => Array(all.Select(x => (JsonNode?)new JsonObject { ["answer"] = x.Text, ["source"] = x.Source }));
 
     static JsonArray Array(IEnumerable<JsonNode?> items) => StageEffects.Array(items);
 
@@ -491,6 +561,6 @@ public static class SkipsCommand
             ["effect"] = l.Effect, ["why"] = l.Why, ["counted"] = l.Counted, ["answers"] = Array(l.Answers.Select(x => (JsonNode?)new JsonObject { ["answer"] = x.Text, ["reason"] = x.Reason, ["source"] = x.Source })),
             ["unanswered"] = Array(l.Unanswered.Select(n => (JsonNode?)n)),
         })),
-        ["answersWithoutMatch"] = Array(unused.Select(x => (JsonNode?)new JsonObject { ["answer"] = x.Text, ["source"] = x.Source })),
+        [WithoutMatch] = Unmatched(unused),
     };
 }

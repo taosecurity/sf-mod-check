@@ -482,7 +482,7 @@ public class RecipeCommandTests
         var (game, recipe, output) = Made();
         using var _ = game;
         foreach (var spec in new[] { EditCommand.Spec, CopyCommand.Spec, CleanCommand.Spec, CheckCli.Spec })
-            foreach (var o in spec.Options.Where(o => !o.Output && o.Name is not ("--json" or "--verbose" or "--all" or "--no-hints") && !(o.Name == "--preview" && spec == CleanCommand.Spec)))
+            foreach (var o in spec.Options.Where(o => !o.NotBuilt && !o.Output && o.Name is not ("--json" or "--verbose" or "--all" or "--no-hints" or "--plugins-from") && !(o.Name == "--preview" && spec == CleanCommand.Spec)))
             {
                 bool Is(params Accepts[] kinds) => o.Accepts.Any(kinds.Contains);
                 var made = spec == CleanCommand.Spec ? "cleaned" : "New.esm";

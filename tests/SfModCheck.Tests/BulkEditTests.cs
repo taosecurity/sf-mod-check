@@ -37,7 +37,7 @@ public class BulkEditTests
     static readonly string[] Misc = ["--type", "MISC"];
 
     /// <summary>Four keywords (000800 to 000803), an own race and three misc items (one compressed), and an override of the base game's.</summary>
-    static Game Mod(PluginStyle style = PluginStyle.Full, Action<Builder>? also = null)
+    internal static Game Mod(PluginStyle style = PluginStyle.Full, Action<Builder>? also = null)
     {
         var game = new Game();
         game.Mod("Mod.esm", style, b =>

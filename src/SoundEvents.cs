@@ -96,8 +96,9 @@ public static class SoundRefs
             if (!inProgress.Add(t)) { cycleHit = true; return false; }   // a cycle counts as no for now
             var outer = cycleHit;
             cycleHit = false;
-            var result = Compute(t);
-            inProgress.Remove(t);
+            bool result;
+            try { result = Compute(t); }
+            finally { inProgress.Remove(t); }   // also when the run stops here: a list goes on with the next plugin
             // a "no" that leaned on a type still being worked out may be wrong, so it is only kept at the top
             if (result || !cycleHit || inProgress.Count == 0) reach[t] = result;
             cycleHit |= outer;

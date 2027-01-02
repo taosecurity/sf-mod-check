@@ -64,6 +64,8 @@ public sealed class EditPlan
     public List<RedirectNames> Redirects = new();
     /// <summary>`--unlink-injected <plugin>` (0.41.0; InjectedLinks.cs), or null.</summary>
     public string? UnlinkInjected;
+    /// <summary>`--make-partial` (0.44.0; MakePartial.cs): the overrides as named.</summary>
+    public List<string> MakePartial = new();
     /// <summary>`--fix-lists` (0.37.0; FormListFix.cs) and `--restore-names` (NameRestore.cs).</summary>
     public bool FixLists, RestoreNames;
     /// <summary>`--persistent on|off <reference>` (0.37.0; PersistentFlag.cs).</summary>
@@ -96,6 +98,8 @@ public sealed record EditChange(string Edit, string? Record, string What)
     public (string Type, string? EditorId, string Old, string New, string Master)? Named { get; init; }
     /// <summary>--persistent: the reference's type and name, its new flag, and the FormKeys of the cells it stands under before and after.</summary>
     public (string Type, string? EditorId, bool Persistent, string OldCell, string NewCell)? Placed { get; init; }
+    /// <summary>--make-partial: the record's type and name, the fields it changes, and how many subrecords it leaves to its master now.</summary>
+    public (string Type, string? EditorId, List<string> Sets, int LeftOut)? Partial { get; init; }
     /// <summary>--import-text: the record's type and name, the field, which of them (from 1), and its two texts.</summary>
     public (string Type, string? EditorId, string Field, int Number, string Old, string New)? Translated { get; init; }
     /// <summary>--set, --add-to and --remove-from: the record's type and name, the field, and its two values. An entry of a list is New when it is added and Old
@@ -143,6 +147,8 @@ public sealed record EditResult(byte[] Output, List<EditChange> Changes)
     internal NameRestore? Names { get; init; }
     /// <summary>--persistent: the references that change, or null.</summary>
     internal PersistentFlag? Persistent { get; init; }
+    /// <summary>--make-partial: the overrides that become partial forms, or null.</summary>
+    internal MakePartial? Partial { get; init; }
     /// <summary>--import-text: the texts that change, or null.</summary>
     internal TextImport? Import { get; init; }
     /// <summary>--set, --add-to and --remove-from: the records that change, or null.</summary>
@@ -192,7 +198,7 @@ public static class PluginEdit
         string? inputPath = null, Func<string, string?>? masterPath = null, IReadOnlyList<string>? folders = null, IReadOnlyList<BrokenLink>? broken = null)
     {
         if (plan.Bulk == null && !EditPairs.Any(plan))
-            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --add-master, --sort-masters, --compact, --renumber, --change-id, --set-light, --set-medium, --clear-light, --clear-medium, --set-esm, --clear-esm, --set-author, --set-description, --set-text, --import-text, --rename-editorids, --restore-names, --fix-lists, --rebuild-onam, --persistent, --redirect, --unlink-injected, --set, --add-to, --remove-from, --import-table, --new-record, --remove or --remove-chosen.");
+            throw new EditRefusedException("No edit was given.", "Name at least one of --drop-master, --add-master, --sort-masters, --compact, --renumber, --change-id, --set-light, --set-medium, --clear-light, --clear-medium, --set-esm, --clear-esm, --set-author, --set-description, --set-text, --import-text, --rename-editorids, --restore-names, --fix-lists, --rebuild-onam, --persistent, --make-partial, --redirect, --unlink-injected, --set, --add-to, --remove-from, --import-table, --new-record, --remove or --remove-chosen.");
         var h = ReadHeader(input);
         var ids = new IdMap(selfName, h.Style, h.Masters.Select(m => (m, masterStyle(m) ?? Style.Full)));
         var records = Index(input, h.Size);
@@ -229,6 +235,8 @@ public static class PluginEdit
         if (lists != null) changes.AddRange(lists.Changes);
         var persistent = plan.Persistent.Count == 0 ? null : PersistentFlag.Plan(input, records, ids, plan.Persistent, h.Masters, inputPath!, masterPath!, masterStyle, folders!);
         if (persistent != null) changes.AddRange(persistent.Changes);
+        var partial = plan.MakePartial.Count == 0 ? null : SfModCheck.MakePartial.Plan(input, records, ids, plan.MakePartial, h.Masters, inputPath!, masterPath!, folders!);
+        if (partial != null) changes.AddRange(partial.Changes);
         var bulk = plan.Bulk is not { RemoveChosen: false } ? null : BulkEdit.Plan(input, 24 + (int)h.Size, h.Masters, records, ids, plan.Bulk,
             () => RefuseLocalized(h, selfName, $"Use {BulkEdit.Overrides}, which puts the changed records in a new plugin with their English texts, or change the texts"), inputPath!, masterPath!, masterStyle, folders!);
         if (bulk != null) changes.AddRange(bulk.Changes);
@@ -241,7 +249,7 @@ public static class PluginEdit
 
         if (plan.NewStyle is { } to && to != Style.Full)
         {
-            var (option, type, last) = (to == Style.Light ? "--set-light" : FormIdChange.SetMedium, FormIdChange.Named(to), FormIdChange.Last(to));
+            var (option, type, last) = (FormIdChange.SetOption(to), FormIdChange.Named(to), FormIdChange.Last(to));
             if (h.Style != Style.Full)
                 throw new EditRefusedException($"{selfName} is already a {FormIdChange.Named(h.Style)} plugin.",
                     $"{option} only turns a full plugin into a {type} one{(h.Style == to ? "; leave it out." : $": run edit with {FormIdChange.ClearOption(h.Style)} first, then again on the new file with {option}.")}");
@@ -261,7 +269,7 @@ public static class PluginEdit
                         : newIds ? $"Keep it a full plugin, or use {FormIdChange.Compact} {type}, which puts every own record there." : $"Keep it a full plugin, or add {FormIdChange.Compact} {type}, which renumbers those records in the same run.");
             }
             flags |= to == Style.Light ? Flags.Light : Flags.Medium;
-            changes.Add(new(option[2..], null, FormIdChange.TypeChange(to)));
+            changes.Add(FormIdChange.ChangeFromFull(to));
             Log.Write($"edit: {option[2..]}, {own.Count} own records all inside {FormIdChange.Range(to)}");
         }
 
@@ -369,7 +377,7 @@ public static class PluginEdit
             ? (rec, _) =>
             {
                 RecordChange? edit = recordEdits.TryGetValue(rec.Offset, out var c) ? c : null;
-                if ((remastered?.Change(rec) ?? redirect?.Change(rec) ?? lists?.Change(rec) ?? persistent?.Change(rec) ?? bulk?.Change(rec)) is not { } moved) return edit;
+                if ((remastered?.Change(rec) ?? redirect?.Change(rec) ?? lists?.Change(rec) ?? persistent?.Change(rec) ?? partial?.Change(rec) ?? bulk?.Change(rec)) is not { } moved) return edit;
                 if (edit?.Body is not { } text) return moved;
                 return moved with { Body = b => text(moved.Body?.Invoke(b) ?? b) };   // the links' places are those of the old body
             }
@@ -405,7 +413,7 @@ public static class PluginEdit
         if (remastered != null) changes.InsertRange(0, plan.ClearLight ? [HeaderEdit.ChangeToFull(remastered)] : plan.ClearMedium ? [FormIdChange.ChangeToFull(remastered)] : newIds ? FormIdChange.Changes(remastered, idOption!, plan.Compact, plan.NewStyle != null) : MasterList.Changes(remastered, plan.SortMasters));
         var newNames = EditorIdRenamer.InMessages(renamed);
         if (newIds) newNames = FormIdChange.InMessages(remastered!) is var withIds && newNames is { } renames ? m => renames(withIds(m)) : withIds;
-        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], TypeWarning = plan.NewStyle is { } now && now != Style.Light ? FormIdChange.TypeWarning(SafeText.OneLine(selfName), h.Style, now) : null, Removal = removal, Masters = remastered, Redirect = redirect, Lists = lists, Names = names, Persistent = persistent, Import = import, Bulk = bulk, Onam = onam, Header = header, Chosen = chosen, StoredWarning = import?.Warning ?? AsUtf8(asUtf8 + (bulk?.AsUtf8 ?? 0), bulk?.PathsAsUtf8 ?? 0), HiddenLinks = drop?.Hidden ?? [] };
+        return new(output, changes) { Texts = texts, Remap = remap, Links = nameLinks, NewNames = newNames, IdWarnings = newIds ? FormIdChange.Warnings(remastered!) : [], TypeWarning = plan.NewStyle is { } now && now != Style.Light ? FormIdChange.TypeWarning(SafeText.OneLine(selfName), h.Style, now) : null, Removal = removal, Masters = remastered, Redirect = redirect, Lists = lists, Names = names, Persistent = persistent, Partial = partial, Import = import, Bulk = bulk, Onam = onam, Header = header, Chosen = chosen, StoredWarning = import?.Warning ?? AsUtf8(asUtf8 + (bulk?.AsUtf8 ?? 0), bulk?.PathsAsUtf8 ?? 0), HiddenLinks = drop?.Hidden ?? [] };
     }
 
     /// <summary>The warning about texts and file paths that the Creation Kit would have stored in another way; null when there are none.</summary>

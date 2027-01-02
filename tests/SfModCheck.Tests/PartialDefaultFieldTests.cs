@@ -69,11 +69,14 @@ public class PartialDefaultFieldTests
     }
 
     /// <summary>Takes every subrecord but these out of every record of a plugin.</summary>
-    internal static void KeepOnly(string path, params string[] keep)
+    internal static void KeepOnly(string path, params string[] keep) => Take(path, (_, sig) => keep.Contains(sig));
+
+    /// <summary>Takes every subrecord out of a plugin's records that `keep` says no to, asked with the record's flags and the subrecord's name.</summary>
+    internal static void Take(string path, Func<uint, string, bool> keep)
     {
         var bytes = File.ReadAllBytes(path);
         File.WriteAllBytes(path, PluginEdit.Rewrite(bytes, bytes[..(24 + (int)Bytes.U32(bytes, 4))], (rec, _) =>
-            new PluginEdit.RecordChange(rec.FormId, body => PluginEdit.PackFields(Subrecords.Parse(body, out var _).Where(f => keep.Contains(f.Item1)))) { Flags = rec.Flags }));
+            new PluginEdit.RecordChange(rec.FormId, body => PluginEdit.PackFields(Subrecords.Parse(body, out var _).Where(f => keep(rec.Flags, f.Item1)))) { Flags = rec.Flags }));
     }
 
     [Fact]
@@ -173,6 +176,12 @@ public class PartialDefaultFieldTests
         var wrong = new HashSet<string>();
         var unread = new HashSet<string>();
         var unsure = new HashSet<string>();
+        // the fields that are stored in a projectile's PROD, a sight marker's ANAM and an object mod's DATA
+        const string InProjectileData = "Flags Type Gravity Speed Range Light MuzzleFlash ExplosionAltTriggerProximity ExplosionAltTriggerTimer Explosion MuzzleFlashDuration FadeDuration ImpactForce DefaultWeaponSource "
+            + "ConeSpread CollisionRadius Lifetime RelaunchInterval DecalData CollisionLayer TracerFrequency UnknownPROD1 UnknownPRODString1 UnknownPROD2 UnknownPROD3 UnknownPROD4 UnknownPRODString2 UnknownPROD5 UnknownPROD6 UnknownPROD7 UnknownPROD8";
+        const string InSightData = "ActivateSightOnSightedMode OpticalSightAttachNode DelayBeforeSightActivation DelayBeforeSightDeactivation OpticalSightLight FocalPointDistance FocalPointDistanceDuringAiming DelayBetweenShots LaserArtObject "
+            + "LaserDotArtObject MaxLaserPointerDistance SightControlsFiringDirection ActivateSightOnNonSightedMode ActivateSightOnScopedMode";
+        const string InModData = "Properties Unknown Unknown2 AttachPoint AttachParentSlots Unknown3 Includes";
         void Try(string name, byte[] groups)
         {
             var path = Path.Combine(box.Dir, name + ".esm");
@@ -193,9 +202,11 @@ public class PartialDefaultFieldTests
                     if (p.Name is "DataName" or "MaxRank" or "LevelTierScaledOffset" && type.EndsWith("Modification", StringComparison.Ordinal) && type != "UnknownObjectModification") continue;
                     try
                     {
-                        if (FieldCompare.Provides(r, p, out _)) wrong.Add($"{type}.{p.Name}");
-                        // the zeros of the subrecord this test gives these are values they hold
-                        if (type is "Projectile" or "AimOpticalSightMarker" || type.EndsWith("Modification", StringComparison.Ordinal) && type != "UnknownObjectModification") continue;
+                        // the zeros of the subrecord this test gives these are values they hold, so the form sets each of them (0.44.0), and no other field
+                        string? zeros = type is "Projectile" ? InProjectileData : type is "AimOpticalSightMarker" ? InSightData
+                            : type.EndsWith("Modification", StringComparison.Ordinal) && type != "UnknownObjectModification" ? InModData : null;
+                        if (FieldCompare.Provides(r, p, out _) != (zeros?.Split(' ').Contains(p.Name) ?? false)) wrong.Add($"{type}.{p.Name}");
+                        if (zeros != null) continue;
                         if (p.Name is "MajorRecordFlagsRaw" or "IsDeleted")   // the record's header, which every form has
                         {
                             if (PartialForm.Holds(r, p) != true) wrong.Add($"{type}.{p.Name} (spec-check)");
@@ -244,8 +255,7 @@ public class PartialDefaultFieldTests
         Assert.Equal(["ContainerModification"], types.Except(read));
         // these throw when their subrecord is missing, so nothing can take them for a set value: patch doesn't build such a
         // record and conflict counts it as not compared
-        string[] throws = ["ColorRecord.Data", "ColorRecord.Flags", "Note.Data", "Npc.Flags", "Npc.Level",
-            .. new[] { "AttachPoint", "DataName", "LevelTierScaledOffset", "MaxRank", "Unknown", "Unknown2", "Unknown3" }.Select(f => "UnknownObjectModification." + f)];
+        string[] throws = ["ColorRecord.Data", "Note.Data"];
         Assert.True(unread.SetEquals(throws), string.Join(", ", unread.Order()));
         // two counts of unused bytes, and two numbers in a group's header: spec-check doesn't compare a 0 there
         Assert.Equal(["Cell.NumTraversalFluffBytes", "DialogTopic.Unknown", "PlacedObject.NumTraversalFluffBytes", "Quest.Unknown"], unsure.Order());

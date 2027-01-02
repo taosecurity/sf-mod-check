@@ -100,8 +100,8 @@ internal static class CleanRenumber
     /// overlaps a link window or its index is past the end of the master's list (Mutagen reads a real such FormID as a
     /// link, so it is a number); any other value is a number that only looks like a FormID and stays. Fields in skip
     /// (XESP and XTEL: fix 2 rewrites or removes them) aren't looked at. Returns the fields (the same list when nothing
-    /// moved) and the number of values renumbered, or null with why.</summary>
-    public static List<(string Type, byte[] Data)>? Fields(List<(string Type, byte[] Data)> fields, IdRecode recode, IReadOnlySet<(string, uint)> links,
+    /// moved) and the number of values renumbered, or null with why. record: the record's type.</summary>
+    public static List<(string Type, byte[] Data)>? Fields(string record, List<(string Type, byte[] Data)> fields, IdRecode recode, IReadOnlySet<(string, uint)> links,
         Func<string, uint, bool> namesRecord, IReadOnlySet<string> skip, out int renumbered, out string? why)
     {
         renumbered = 0;
@@ -112,8 +112,8 @@ internal static class CleanRenumber
             if (skip.Contains(fields[f].Type)) continue;
             var d = fields[f].Data;
             if (d.Length < 4) continue;
-            // of snap links, a spline's references and a water count, the links are known, whatever Mutagen says
-            var only = HiddenNumbers.Links("REFR", fields[f].Type, d);
+            // of snap links, a spline's references, a water count and an actor's pack-in, the links are known, whatever Mutagen says
+            var only = HiddenNumbers.InPlaced(record, fields[f].Type, d);
             bool IsLink(int j) => recode.Names(BinaryPrimitives.ReadUInt32LittleEndian(d.AsSpan(j))) is { } n
                 && (only != null ? only.Contains(j) && n.Local != 0 : links.Contains((n.File.ToLowerInvariant(), n.Local)));
             var isLink = new bool[d.Length - 3];

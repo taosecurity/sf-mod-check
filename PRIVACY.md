@@ -105,9 +105,22 @@ temp folder.
 
 Since 0.43.0 `skips` unpacks an archive you give it into a temp folder, and removes that folder when it ends.
 
-Some runs of `edit` write temporary files to a `%TEMP%\sf-mod-check-edit-...` folder and remove it when they end:
-`--drop-master`, `--as-overrides`, `--copy-field`, and since 0.43.0 `--new-record`, which writes a copy of the whole plugin
-there. Since 0.43.0 `find --needs` uses such a folder too.
+Some runs write temporary files to a folder of their own in `%TEMP%`, and remove it when they end. The folder's name
+starts with `sf-mod-check-` and one of the words below. Some of these folders hold copies of records or of whole plugins.
+
+- **`input`, `flags`, `forbidden`, and `triage`.** Most commands that you give an archive unpack it there. This includes
+  `skips`, since 0.43.0. `clean`, `diff`, and `release` unpack it into a folder with their own name.
+- **`edit`.** Some runs of `edit` use it, such as those that change the masters or the FormIDs, copy a field, or make or
+  remove a record. A run that makes a record writes a copy of the whole plugin there. `find --needs` uses it too, and
+  `clean` does when it takes a master away.
+- **`copy`.** `copy`, `version-patch`, and `edit --as-overrides` use it, also on a line of a recipe.
+- **`diff`.** `diff` unpacks archives there and looks up links. `version-patch` and `copy --overwrite` can use it to look
+  up links.
+- **`patch` and `spec-check`.** These commands can use it to look up links.
+- **`read` and `view`.** A command can write a copy there of a localized plugin that the program's library can't read as
+  it is, or that holds a record that it can't read.
+
+A run that is stopped before its end can leave its folder behind.
 
 ## Other programs it starts
 

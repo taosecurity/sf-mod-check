@@ -64,15 +64,17 @@ public static class QuestStages
                     files = null;
                     try
                     {
-                        if (Ba2Names.Type(a) == "GNRL")
+                        files = SharedReads.Once<Dictionary<string, IArchiveFile>?>(a, "scripts", () =>
                         {
-                            files = new Dictionary<string, IArchiveFile>(StringComparer.Ordinal);
+                            if (Ba2Names.Type(a) != "GNRL") return null;
+                            var scripts = new Dictionary<string, IArchiveFile>(StringComparer.Ordinal);
                             foreach (var f in Archive.CreateReader(GameRelease.Starfield, a).Files)
                             {
                                 var n = Ba2Names.Normalize(f.Path);
-                                if (n.EndsWith(".pex", StringComparison.Ordinal)) files.TryAdd(n, f);
+                                if (n.EndsWith(".pex", StringComparison.Ordinal)) scripts.TryAdd(n, f);
                             }
-                        }
+                            return scripts;
+                        });
                     }
                     catch (Exception e) when (Fatal.Recoverable(e))
                     {

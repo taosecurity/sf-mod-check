@@ -352,7 +352,7 @@ public class LoadOrderSetup
                 var param = new BinaryReadParameters { MasterFlagsLookup = new LoadOrder<IModMasterStyledGetter>(opened.Values.Select(p => (IModMasterStyledGetter)p.Mod)) };
                 // 0.29.0: a mod with a layout Mutagen can't read is read from a repaired copy (ReadRepair); Bethesda's
                 // own files are read as they are (they don't have those layouts, and Starfield.esm is too big to scan)
-                mod = IsOfficial(name) ? SfModCheck.DataFolder.Open(path, param)
+                mod = IsOfficial(name) ? SfModCheck.SharedReads.Plugin(path, masters.Select(m => (IStarfieldModGetter)opened[m].Mod), () => SfModCheck.DataFolder.Open(path, param))
                     : SfModCheck.ReadRepair.Open(path, param, out readWarnings, out skippedRecords);
             }
             catch (Exception e) when (Fatal.Recoverable(e))   // a damaged plugin is skipped, not the whole run (0.5.0)

@@ -13,7 +13,8 @@ public static class HtmlReport
         var official = a.Lost.Where(l => l.LoserOfficial).ToList();
         var modVsMod = a.Lost.Where(l => !l.LoserOfficial).ToList();
         var h = new StringBuilder();
-        var nav = Nav(lo, a, official, modVsMod);   // made first, so the page is never copied to place it (0.5.1)
+        var partials = a.PartialForms();
+        var nav = Nav(lo, a, official, modVsMod, partials.Count);   // made first, so the page is never copied to place it (0.5.1)
         // The page body; Write() wraps it into a full document. Nothing is loaded from the web (PRIVACY.md): the fonts fall
         // back to the system's own when Public Sans and JetBrains Mono aren't installed.
         h.Append($$"""
@@ -290,6 +291,15 @@ public static class HtmlReport
             h.Append("</table></div>");
         }
 
+        if (partials.Count > 0)
+        {
+            h.Append($"<h2 id=\"partial-forms\">{HtmlEncode(Report.PartialHeading)}</h2><p class=\"muted\">{HtmlEncode(Report.PartialText)}</p>");
+            h.Append("<div class=\"scroll\"><table><tr><th>Plugin</th><th>Record</th><th>Fields it sets</th></tr>");
+            foreach (var p in partials)
+                h.Append($"<tr class=\"f\"><td>{HtmlEncode(p.Plugin)}</td><td>{HtmlEncode(p.RecordType)} {HtmlEncode(p.EditorID ?? "")} <code>{HtmlEncode(p.FormKey.ToString())}</code></td><td>{HtmlEncode(p.Sets.Text)}</td></tr>");
+            h.Append("</table></div>");
+        }
+
         h.Append("<h2 id=\"load-order\">Load order used</h2><details class=\"pair\"><summary>Show all ").Append(lo.Plugins.Count).Append(" plugins</summary><div><table><tr><th>#</th><th>Plugin</th><th></th><th>Masters</th></tr>");
         foreach (var p in lo.Plugins)
             h.Append($"<tr><td class=\"num\">{p.Index}</td><td>{HtmlEncode(p.FileName)}</td><td>{(p.Official ? $"<span class=\"badge off\">official</span> <span class=\"muted\">{HtmlEncode(LoadOrderSetup.OfficialName(p.FileName) ?? "")}</span>" : "")}</td><td class=\"muted\">{HtmlEncode(string.Join(", ", p.Masters))}</td></tr>");
@@ -349,7 +359,7 @@ public static class HtmlReport
     }
 
     // The left menu: every section, plus each conflict pair under its section with a dot for its most urgent recommendation.
-    static string Nav(LoadOrderSetup lo, Analysis a, List<LostChange> official, List<LostChange> modVsMod)
+    static string Nav(LoadOrderSetup lo, Analysis a, List<LostChange> official, List<LostChange> modVsMod, int partials)
     {
         var n = new StringBuilder("<div class=\"brand\">Conflict report</div><ul>");
         void Item(string id, string label, int? count = null) =>
@@ -388,6 +398,7 @@ public static class HtmlReport
         if (a.PrioritiesOn) { Item("benign", "Benign differences", a.Benign.Sum(l => l.Fields.Count)); n.Append("</li>"); }
         Item("itm", "ITM records", a.Itms.Count); n.Append("</li>");
         if (a.Unused.Count > 0) { Item("unused", "Values not used", a.Unused.Count); n.Append("</li>"); }
+        if (partials > 0) { Item("partial-forms", "Partial forms", partials); n.Append("</li>"); }
         Item("load-order", "Load order used", lo.Plugins.Count); n.Append("</li>");
         Item("not-checked", "Not checked"); n.Append("</li>");
         if (a.UnreadableFields.Count > 0 || a.Errors.Count > 0) { Item("tool-limits", "Tool limits hit"); n.Append("</li>"); }

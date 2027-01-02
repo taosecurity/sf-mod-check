@@ -33,6 +33,7 @@ static class EditPairs
         (FormListFix.Option, p => p.FixLists),
         (NameRestore.Option, p => p.RestoreNames),
         (PersistentFlag.Option, p => p.Persistent.Count > 0),
+        (MakePartial.Option, p => p.MakePartial.Count > 0),
         (TextImport.Option, p => p.ImportText != null),
         (EditorIdRename.Option, p => p.Rename != null),
         .. BulkEdit.Options.Select(o => (o, (Func<EditPlan, bool>)(p => p.Bulk is { Type: not null } bulk && bulk.Changes.Any(c => c.Option == o)))),
@@ -56,6 +57,8 @@ static class EditPairs
     static readonly string[] Texts = [.. Placed, FormListFix.Option, NameRestore.Option, OnamList.Option, .. Esm, SetText];
     /// <summary>What goes in no run with the options that change fields of chosen records.</summary>
     static readonly string[] WholePlugin = [.. Texts, TextImport.Option, EditorIdRename.Option];
+    /// <summary>What goes before --make-partial: a partial form takes no new field (Carry), so it comes last.</summary>
+    static readonly string[] BeforePartial = [.. WholePlugin, InjectedLinks.Option, .. BulkEdit.Options, TableImport.Option, RemoveChosen.Option, NewRecord.Option, BulkEdit.Overrides];
 
     /// <summary>The first rule that a run breaks gives the message.</summary>
     static readonly Rule[] Rules =
@@ -82,8 +85,9 @@ static class EditPairs
         new([TableImport.Option], WholePlugin, MasterChanges),
         new([NewRecord.Option], [.. WholePlugin, BulkEdit.Overrides], MasterChanges),
         new([InjectedLinks.Option], [.. WholePlugin, .. BulkEdit.Options, TableImport.Option, NewRecord.Option], []),
+        new([MakePartial.Option], BeforePartial, BeforePartial),
         new([BulkEdit.Overrides], [.. WholePlugin, InjectedLinks.Option], []),
-        new([BulkEdit.Preview], [.. WholePlugin.Except(Removals), InjectedLinks.Option], [], $"{BulkEdit.Preview} shows what changes in the records that {BulkEdit.Type} and {BulkEdit.Where} choose, and nothing else. Leave one of the two out."),
+        new([BulkEdit.Preview], [.. WholePlugin.Except(Removals), InjectedLinks.Option, MakePartial.Option], [], $"{BulkEdit.Preview} shows what changes in the records that {BulkEdit.Type} and {BulkEdit.Where} choose, and nothing else. Leave one of the two out."),
     ];
 
     /// <summary>Whether a run has any of these options.</summary>

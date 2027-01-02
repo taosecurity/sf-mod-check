@@ -35,7 +35,7 @@ public static class EditCommand
         "                         [--add-master <master>]... [--sort-masters] [--compact light|medium] [--renumber <from>]\n" +
         "                         [--change-id <record>=<new ID>]... [--rebuild-onam]\n" +
         "                         [--set-text <INFO or MESG> --text \"<new text>\" [--response <n>]]... [--import-text <table>]\n" +
-        "                         [--rename-editorids <old>=<new>] [--restore-names] [--fix-lists] [--persistent on|off <reference>]...\n" +
+        "                         [--rename-editorids <old>=<new>] [--restore-names] [--fix-lists] [--persistent on|off <reference>]... [--make-partial <record>]...\n" +
         "                         [--redirect <old>=<new>]... [--unlink-injected <plugin>] [--remove <record>]... [--with-children]\n" +
         "                         [--type <type> [--where \"<filter>\"]... [--set \"<field>=<value>\"]...\n" +
         "                          [--set \"<field>*=<number>\" [--round nearest|down|up] [--min <number>] [--max <number>]]...\n" +
@@ -123,6 +123,13 @@ public static class EditCommand
         "                 dialogue branches of a full or medium master go in it too. Refused when the list is right already. In one run it\n" +
         "                 goes only with --set-light, --set-medium, --set-author, --set-description, --set-text and\n" +
         "                 --rename-editorids.\n" +
+        "  --make-partial  make this override a partial form, which sets only the fields that it changes; the game takes the others from\n" +
+        "                 the plugins before it. It takes interior cells, locations, quests and worldspaces, because the official plugins\n" +
+        "                 have partial forms of those and no others, and it may change only what theirs do: a location's own lists and\n" +
+        "                 its properties, a worldspace's outer bounds, and nothing in a cell or a quest. Any other change in the record refuses\n" +
+        "                 the run, and so does a field that the record lacks and its master has, except the lists that only a\n" +
+        "                 location's own plugin holds. Repeat it for more records. In one run it goes only with --set-light,\n" +
+        "                 --set-medium, --set-author and --set-description.\n" +
         "  --persistent   on or off, then a placed reference: set or clear its persistent flag and move it to the group that goes with\n" +
         "                 the flag. Outside, a persistent reference goes under the world's persistent cell, which is copied from the\n" +
         "                 master when the plugin doesn't have it, and a temporary one under the cell at its position, which the plugin\n" +
@@ -222,8 +229,8 @@ public static class EditCommand
 
     public static readonly CommandSpec Spec = new("edit", "Make a few safe changes to a finished plugin, in a new file.")
     {
-        Help = "Removes an unused master, adds or sorts masters, gives the plugin's own records new FormIDs, gives one record a new FormID, also in a master's range, sets or clears the light, the medium and the master flag, sets the header's author and description, makes simple records from nothing, replaces the text of dialogue lines and messages, puts in a translation, renames the plugin's own records, gives overrides their master's names again, takes broken entries out of " + ListFix.What + ", writes the header's ONAM list again, makes placed references persistent or temporary, redirects links from one record to another, takes out links to records that another plugin put into a master's range, changes a field or a list in many records at once, puts an edited table back in, or removes records. " +
-               "Give at least one of --drop-master, --add-master, --sort-masters, --compact, --renumber, --change-id, --set-light, --set-medium, --clear-light, --clear-medium, --set-esm, --clear-esm, --set-author, --set-description, --set-text, --import-text, --rename-editorids, --restore-names, --fix-lists, --rebuild-onam, --persistent, --redirect, --unlink-injected, --set, --set-raw, --clear, --add-row, --remove-row, --move-row, --copy-field, --add-to, --remove-from, --import-table, --new-record, --remove and --remove-chosen. The new file is kept only when three proofs pass on it, and the plugin itself is never changed.",
+        Help = "Removes an unused master, adds or sorts masters, gives the plugin's own records new FormIDs, gives one record a new FormID, also in a master's range, sets or clears the light, the medium and the master flag, sets the header's author and description, makes simple records from nothing, replaces the text of dialogue lines and messages, puts in a translation, renames the plugin's own records, gives overrides their master's names again, takes broken entries out of " + ListFix.What + ", writes the header's ONAM list again, makes placed references persistent or temporary, makes overrides partial forms, redirects links from one record to another, takes out links to records that another plugin put into a master's range, changes a field or a list in many records at once, puts an edited table back in, or removes records. " +
+               "Give at least one of --drop-master, --add-master, --sort-masters, --compact, --renumber, --change-id, --set-light, --set-medium, --clear-light, --clear-medium, --set-esm, --clear-esm, --set-author, --set-description, --set-text, --import-text, --rename-editorids, --restore-names, --fix-lists, --rebuild-onam, --persistent, --make-partial, --redirect, --unlink-injected, --set, --set-raw, --clear, --add-row, --remove-row, --move-row, --copy-field, --add-to, --remove-from, --import-table, --new-record, --remove and --remove-chosen. The new file is kept only when three proofs pass on it, and the plugin itself is never changed.",
         Arguments = [new("plugin", "The plugin to read. It is never changed.", Accepts.Plugin) { Required = true }],
         Options =
         [
@@ -302,6 +309,9 @@ public static class EditCommand
                     new("reference", "The placed reference (EditorID, FormKey or console FormID).", Accepts.Record) { RecordTypes = [.. Clean.RefSigs] },
                 ],
             },
+            new(MakePartial.Option, "Make this override a partial form, which sets only the fields that it changes and leaves the others to its master. It takes interior cells, locations, quests and worldspaces, as the official plugins do, " +
+                "and refuses a change that no official partial form of the type makes.", Accepts.Record)
+                { What = "a record the plugin overrides (EditorID or FormKey)", Example = "CityNewAtlantis", Repeatable = true, RecordTypes = [.. MakePartial.Types], Excludes = EditPairs.Excludes(MakePartial.Option) },
             new(LinkRedirect.Option, "Make what links to one record link to another of the same type. Each can be the plugin's own record or a master's. Both records stay, and so do the links in the old one and in what belongs to it. " +
                 "Only this plugin's records change; a WARNING names each place that keeps the old record. The old record can be the FormKey of one that doesn't exist, which repairs the broken links to it.", Accepts.Text)
                 { What = "<old>=<new>, each an EditorID, FormKey or console FormID", Example = "MyMod_OldSword=MyMod_NewSword", ValueName = "old=new", Repeatable = true, Excludes = EditPairs.Excludes(LinkRedirect.Option) },
@@ -479,6 +489,7 @@ public static class EditCommand
         reader.Switch(NameRestore.Option, () => o.Plan.RestoreNames = true);
         reader.Switch(FormListFix.Option, () => o.Plan.FixLists = true);
         reader.Switch(OnamList.Option, () => o.Plan.RebuildOnam = true);
+        reader.Value(MakePartial.Option, v => { o.Plan.MakePartial.Add(v.Trim()); });
         reader.Group(PersistentFlag.Option, v =>
         {
             if (v[0].Trim().ToLowerInvariant() is not ("on" or "off") and var state) return new($"{PersistentFlag.Option} takes on or off and then the reference, not \"{SafeText.OneLine(state)}\", for example: {PersistentFlag.Option} on MyMod_DoorRef.");
@@ -797,6 +808,7 @@ public static class EditCommand
         }
         if (o.Preview)
         {
+            foreach (var w in o.Warnings) sb.AppendLine($"WARNING: {SafeText.OneLine(w)}");
             WarnOfRemoval();
             if (o.Edit.StoredWarning is { } how) sb.AppendLine($"WARNING: {how}");
             if (o.Edit.Bulk?.RawWarning is { } bytes) sb.AppendLine($"WARNING: {bytes}");
@@ -829,6 +841,7 @@ public static class EditCommand
         var warned = (made == 0 ? "" : $"{made} record{(made == 1 ? "" : "s")} made; ") + Warned(o.Edit.Header?.Warnings.Count ?? 0, "the header") + (moved.Count == 0 ? "" : $"{moved.Count} record{(moved.Count == 1 ? "" : "s")} renumbered; ") + Warned(o.Edit.IdWarnings.Count, "the old IDs") + Warned(o.Edit.TypeWarning == null ? 0 : 1, "the new type") + (renamed.Count == 0 ? "" : $"{renamed.Count} record{(renamed.Count == 1 ? "" : "s")} renamed; ")
             + (o.Edit.Redirect?.Count is var (links, by) ? $"{links} link{(links == 1 ? "" : "s")} in {by} record{(by == 1 ? "" : "s")} redirected; " : "") + Warned(left.Count, "links that stay")
             + (named.Count == 0 ? "" : $"{named.Count} name{(named.Count == 1 ? "" : "s")} restored; ") + Warned(leftNames.Count, "names that stay")
+            + (o.Edit.Changes.Count(c => c.Partial != null) is > 0 and var forms ? $"{forms} override{(forms == 1 ? "" : "s")} made {(forms == 1 ? "a partial form" : "partial forms")}; " : "")
             + (translated.Count == 0 ? "" : $"{translated.Count} text{(translated.Count == 1 ? "" : "s")} imported; ") + Warned(o.Edit.StoredWarning == null ? 0 : 1, "how the texts are stored") + Warned(o.Edit.Bulk?.RawWarning == null ? 0 : 1, "new bytes")
             + (o.Edit.Lists?.Count is ( > 0 and var entries, var lists) ? $"{entries} entr{(entries == 1 ? "y" : "ies")} dropped from {lists} list{(lists == 1 ? "" : "s")}; " : "")
             + (o.Edit.Lists?.Emptied is ( > 0 and var places, var scripted) ? $"{places} script entr{(places == 1 ? "y" : "ies")} none now in {scripted} record{(scripted == 1 ? "" : "s")}; " : "")
@@ -878,6 +891,7 @@ public static class EditCommand
                 if (c.Dropped is { } d) (edit["type"], edit["editorId"], edit["entry"], edit["oldTarget"]) = (d.Type, d.EditorId, d.Entry, d.Target);
                 if (c.Dropped is { Property: { } place }) edit["property"] = place;
                 if (c.Placed is { } p) (edit["type"], edit["editorId"], edit["persistent"], edit["oldCell"], edit["newCell"]) = (p.Type, p.EditorId, p.Persistent, p.OldCell, p.NewCell);
+                if (c.Partial is { } f) (edit["type"], edit["editorId"], edit["sets"], edit["leftOut"]) = (f.Type, f.EditorId, new JsonArray(f.Sets.Select(x => (JsonNode)x).ToArray()), f.LeftOut);
                 if (c.Bulk is { } b) (edit["type"], edit["editorId"], edit["field"], edit["oldValue"], edit["newValue"]) = (b.Type, b.EditorId, b.Field, b.Old, b.New);
                 if (c.FromParent is { } its) edit["oldValueFromParent"] = its;
                 if (c.Moved is { } m) (edit["type"], edit["editorId"], edit["newRecord"]) = (m.Type, m.EditorId, m.NewRecord);
@@ -889,7 +903,7 @@ public static class EditCommand
             ["result"] = o.Preview ? "preview" : o.Kept ? "kept" : "not kept",
         };
         if (o.Edit.Bulk is { } bulk) root["alreadySo"] = bulk.Count.Same;
-        if (o.Edit.Bulk != null || o.Edit.New != null || o.Edit.Chosen != null) root["notes"] = new JsonArray(o.Notes.Select(n => (JsonNode?)JsonValue.Create(n)).ToArray());
+        if (o.Edit.Bulk != null || o.Edit.New != null || o.Edit.Chosen != null || o.MadePartial) root["notes"] = new JsonArray(o.Notes.Select(n => (JsonNode?)JsonValue.Create(n)).ToArray());
         if (o.Overrides is var (records, masters, texts)) root["overrides"] = new JsonObject { ["records"] = records, ["masters"] = new JsonArray(masters.Select(m => (JsonNode?)JsonValue.Create(m)).ToArray()), ["texts"] = texts is { } n ? OwnTexts.Json(n) : null };
         if (!o.Kept && !o.Preview) root["error"] = FailedText(o.Failed);
         return root.ToJsonString(Indented);

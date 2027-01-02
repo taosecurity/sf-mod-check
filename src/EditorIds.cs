@@ -16,11 +16,14 @@ public static class EditorIds
     static readonly Dictionary<string, HashSet<string>> loaded = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Every EditorID in one plugin file (lower case), from the cache when the file is unchanged.</summary>
-    public static HashSet<string> Of(string path)
+    public static HashSet<string> Of(string path) =>
+        SharedReads.Now == null ? Of(path, loaded) : SharedReads.Once(path, "EditorIDs", () => Of(path, []));   // a list keeps the game's alone
+
+    static HashSet<string> Of(string path, Dictionary<string, HashSet<string>> known)
     {
         var fi = new FileInfo(path);
         var key = $"{fi.Name}.{fi.Length}.{fi.LastWriteTimeUtc.Ticks}.u8";   // ".u8": built with UTF-8 (0.4.1); older Latin1 caches are rebuilt
-        if (loaded.TryGetValue(key, out var have)) return have;
+        if (known.TryGetValue(key, out var have)) return have;
         var cache = Path.Combine(CacheDir, key + ".txt");
         HashSet<string> set;
         if (File.Exists(cache))
@@ -46,7 +49,7 @@ public static class EditorIds
                 Log.Write($"edid-cache {fi.Name}: read the plugin ({set.Count} EditorIDs) but couldn't write {cache}: {e.Message}");
             }
         }
-        loaded[key] = set;
+        known[key] = set;
         return set;
     }
 

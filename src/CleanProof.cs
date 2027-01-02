@@ -36,6 +36,10 @@ public sealed class CleanClaims
     /// one lacks XTEL, and only XTEL, is fix 2's intended loss (an undeleted door has no teleport).</summary>
     public HashSet<uint> UndeletedStored { get; init; } = [];
 
+    /// <summary>What check says of each link to a pack-in that an undeleted actor got back from its master's version, if the link names no record. The master
+    /// has the same link, so clean didn't break it (0.44.0). Read only when the new file has an ERROR that the input hasn't.</summary>
+    public Func<IReadOnlySet<string>> MastersLinks { get; init; } = () => new HashSet<string>();
+
     static readonly System.Text.RegularExpressions.Regex LacksXtel = new(@"^[A-Z0-9_]{4} ([0-9A-F]{8}) \(.*\): fields the master has but this plugin lacks: XTEL$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>Whether a new gap warning is fix 2's intended loss (an undeleted ref that lacks only XTEL).</summary>
@@ -97,6 +101,10 @@ public static class CleanProof
         {
             Diff = allow, Remap = mast.Remap, ItmsMayRemain = itm.MoreRemain || itm.Unplaced.Count > 0, DeletedDrop = drop,
             LeftUnread = itm.Unreadable.Select(u => u.FormKey).ToHashSet(StringComparer.Ordinal),
+            MastersLinks = () => (udr?.Undeleted ?? []).Where(u => u.Sig == "ACHR").GroupBy(u => u.Source, StringComparer.OrdinalIgnoreCase)
+                .SelectMany(g => g.Select(u => u.FormKey).ToHashSet(StringComparer.OrdinalIgnoreCase) is var actors
+                    ? masters.Open(g.Key).EnumerateMajorRecords<IPlacedNpcGetter>().Where(a => actors.Contains(a.FormKey.ToString())) : [])
+                .SelectMany(a => HiddenMembers.PackIns(a).Select(l => Checker.ToNothing(a, l.Hidden))).ToHashSet(StringComparer.OrdinalIgnoreCase),
             UndeletedStored = (udr?.Undeleted ?? []).Select(u => mast.Remap?.Invoke(u.StoredId) ?? u.StoredId).ToHashSet(),
         };
     }
@@ -288,7 +296,7 @@ public static class CleanProof
                 var stored = outBytes.AsSpan((int)info.Offset + 24, (int)BitConverter.ToUInt32(outBytes, (int)info.Offset + 4));
                 var ob = (info.Flags & Flags.Compressed) == 0 ? stored.ToArray() : Subrecords.Decompress(stored, out _);
                 if (ob == null) return $"{shown} was undeleted, but its body doesn't unpack";
-                if (RawUndeleteProblem(ob, mb, (info.Flags & SfModCheck.Clean.PersistentFlag) != 0, recode) is { } why) return $"{shown} was undeleted, but {why} (against {group.Key})";
+                if (RawUndeleteProblem(info.Sig, ob, mb, (info.Flags & SfModCheck.Clean.PersistentFlag) != 0, recode) is { } why) return $"{shown} was undeleted, but {why} (against {group.Key})";
             }
         }
         Log.Write($"clean: proof diff: {versions.Count} undeleted ref(s) re-proved against their master version" +
@@ -388,7 +396,7 @@ public static class CleanProof
     /// (bytes 8 to 12) is -30000 for a temporary ref. 0.35.0 (fix 25): a field may also differ in 4-byte values that
     /// hold the master's FormID as this plugin writes it (recode; the Mutagen compare before this one proves they are
     /// links that still name the same records).</summary>
-    internal static string? RawUndeleteProblem(byte[] outBody, byte[] masterBody, bool persistent, IdRecode? recode = null)
+    internal static string? RawUndeleteProblem(string record, byte[] outBody, byte[] masterBody, bool persistent, IdRecode? recode = null)
     {
         var a = Subrecords.Parse(masterBody, out var pa);
         var b = Subrecords.Parse(outBody, out var pb);
@@ -413,10 +421,11 @@ public static class CleanProof
                 if (System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(rb[i].Data.AsSpan(8)) != SfModCheck.Clean.HiddenZ) return "its DATA's Z isn't -30000";
                 continue;
             }
-            if (ra[i].Type is "XSL1" or "XNSE" or "XWCN")
+            var places = HiddenNumbers.InPlaced(record, ra[i].Type, ra[i].Data);
+            if (places != null || ra[i].Type is "XSL1" or "XNSE")
             {
                 var want = ra[i].Data.ToArray();
-                foreach (var at in HiddenNumbers.Links("REFR", ra[i].Type, want) ?? [])
+                foreach (var at in places ?? [])
                     if (LinkPlaces.U32(want, at) != 0 && recode?.Recode(LinkPlaces.U32(want, at)) is { } number) BitConverter.GetBytes(number).CopyTo(want, at);
                 if (!want.AsSpan().SequenceEqual(rb[i].Data)) return $"its {ra[i].Type} field doesn't hold the master's links and counts";
                 continue;
@@ -540,8 +549,11 @@ public static class CleanProof
         static string Text(Finding f) => f.Severity + " " + f.Check + ": " + f.Text;
         var watched = before.Findings.Where(f => f.Severity == "ERROR" || f.Severity == "WARNING" && WatchedWarnings.Contains(f.Check)).Select(Text).ToList();
         var known = EditProof.KnownIn(watched, name, name, claims.Remap);
+        var mastersLinks = new Lazy<IReadOnlySet<string>>(claims.MastersLinks);
+        int fromMaster = 0;
         foreach (var f in after.Findings)
         {
+            if (f.Severity == "ERROR" && f.Check == "links" && !known(Text(f)) && mastersLinks.Value.Contains(f.Text)) { fromMaster++; continue; }
             if (f.Severity == "ERROR" && !known(Text(f))) return new("check", false, $"a new check ERROR: {SafeText.OneLine(f.Check + ": " + f.Text)}");
             if (f.Severity == "WARNING" && WatchedWarnings.Contains(f.Check) && !known(Text(f)))
                 return new("check", false, $"a new check WARNING ({f.Check}): {SafeText.OneLine(f.Text)}");
@@ -564,6 +576,6 @@ public static class CleanProof
         var left = after.ItmsNotChecked
             ? "check couldn't count the ITMs in the new file (Mutagen stopped reading a record it can't read; the ITM passes read around it)"
             : $"{after.Itms} ITM(s) left{(unread > 0 ? $" ({unread} among the records clean can't read)" : "")}, {(before.ItmsNotChecked ? "not counted" : before.Itms.ToString(System.Globalization.CultureInfo.InvariantCulture))} in the input";
-        return new("check", true, $"no new ERROR or ids/header WARNING ({after.Errors} error(s) in all, each in the input too); {left}");
+        return new("check", true, $"no new ERROR or ids/header WARNING ({after.Errors} error(s) in all, each in the input too{(fromMaster > 0 ? $" but {fromMaster} about a broken link that a deleted actor got back from its master" : "")}); {left}");
     }
 }

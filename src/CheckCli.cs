@@ -5,8 +5,13 @@ namespace SfModCheck;
 /// <summary>check's arguments: the options the checks read, and what the command itself does with the output.</summary>
 public sealed class CheckArgs
 {
-    /// <summary>The plugin as given, or null when none was.</summary>
-    public string? Plugin;
+    /// <summary>The plugins as given, then those of --plugins-from (0.44.0).</summary>
+    public readonly List<string> Plugins = [];
+    public string? PluginsFrom;
+    /// <summary>The first plugin, or null when none was given.</summary>
+    public string? Plugin => Plugins.Count > 0 ? Plugins[0] : null;
+    /// <summary>The run is one of a list, with a heading for each plugin and one RESULT line for all.</summary>
+    public bool IsList => PluginsFrom != null || Plugins.Count > 1;
     public readonly Options Options = new() { Plugin = "" };
     public bool DataGiven, Quiet, Verbose, Help, Hints = true;
     public string? LogFile;
@@ -18,11 +23,13 @@ public static class CheckCli
 
     /// <summary>The help text of check. The first page of the whole tool is CommandsCommand.FirstPage (0.42.0).</summary>
     public const string Usage =
-        "usage: sf-mod-check check <plugin> [--data <Data folder>] [--masters-dir <folder>]... [--max <lines per check>] [--quiet] [--no-hints]\n" +
+        "usage: sf-mod-check check <plugin>... [--data <Data folder>] [--masters-dir <folder>]... [--max <lines per check>] [--quiet] [--no-hints]\n" +
         "                          [--no-assets] [--ini <file>]... [--language <code>] [--verbose] [--log <file>]\n" +
         "                          [--editorid-prefix <prefix> [--editorid-exceptions <file>]] [--fix-plan <new file>]\n" +
+        "                          [--plugins-from <file>]\n" +
         "  Checks a plugin's structure, FormIDs, links, conditions, scenes, perks, leveled lists and assets. It prints each\n" +
-        "  finding, a hint for each kind of finding, and one RESULT line. It changes nothing.\n" +
+        "  finding, a hint for each kind of finding, and one RESULT line. It changes nothing. Several plugins are checked one\n" +
+        "  after the other, faster than in runs of their own: each has a heading, and one more RESULT line for all comes last.\n" +
         "  --data                 the game's Data folder (default: Steam's usual folder, or the plugin's own folder when that\n" +
         "                         holds Starfield.esm and Steam's doesn't)\n" +
         "  --masters-dir          look for masters here first (default: the plugin's own folder), then in the Data folder\n" +
@@ -36,16 +43,18 @@ public static class CheckCli
         "  --editorid-exceptions  a text file of EditorIDs that keep a name without the prefix\n" +
         "  --fix-plan             also write the fixes for what was found into this new file, as a recipe that the recipe\n" +
         "                         command runs. A fix that needs your decision has a blank to fill in\n" +
+        "  --plugins-from         also check the plugins that this text file names, one path on each line. Blank lines and # lines\n" +
+        "                         are left out. A relative path counts from the folder you are in\n" +
         "  --quiet                leave out the tool's name and version line and the summary line\n" +
         "  --verbose              also print the log to stderr\n" +
         "  --log                  write that log to a file, for a bug report\n" +
-        "Exit 0 = no errors (there can be warnings), 1 = errors, 2 = could not run.";
+        "Exit 0 = no errors (there can be warnings), 1 = errors, 2 = could not run. Of several plugins: the worst of theirs.";
 
-    public static readonly CommandSpec Spec = new("check", "Check one plugin for errors.")
+    public static readonly CommandSpec Spec = new("check", "Check one or more plugins for errors.")
     {
         Help = "Checks a plugin's structure, FormIDs, links, conditions, scenes, perks, leveled lists and assets, and prints each finding with a hint. It changes nothing. " +
                "With --fix-plan it also writes a recipe of the fixes, which the recipe command runs.",
-        Arguments = [new("plugin", "The plugin to check.", Accepts.Plugin) { Required = true }],
+        Arguments = [new("plugin", "The plugin to check. Repeat it for more.", Accepts.Plugin) { Repeatable = true }],
         Options =
         [
             CommonOptions.Data with { Help = "The game's Data folder. Without it, Steam's usual folder is used, or the plugin's own folder when that holds Starfield.esm and Steam's doesn't." },
@@ -61,23 +70,26 @@ public static class CheckCli
             new("--editorid-exceptions", "A text file of EditorIDs that keep a name without the prefix.", Accepts.File)
                 { What = "a text file of EditorIDs that keep their names", Needs = ["--editorid-prefix"] },
             new(FixPlanOption, "Also write the fixes for what was found into this new file, as a recipe that the recipe command runs. A fix that needs your decision has a blank to fill in.", Accepts.File)
-                { What = "a new text file", Example = "MyMod-fixes.txt", ValueName = "new file", Output = true },
+                { What = "a new text file", Example = "MyMod-fixes.txt", ValueName = "new file", Output = true, Excludes = [CommonOptions.PluginsFrom.Name] },
+            CommonOptions.PluginsFrom,
             CommonOptions.Quiet with { Help = "Leave out the tool's name and version line and the summary line." },
             CommonOptions.Verbose,
             CommonOptions.Log,
         ],
+        OneOf = [["plugin", CommonOptions.PluginsFrom.Name]],
         Returns = [new(OutputKind.Text, "stdout"), new(OutputKind.Text, FixPlanOption) { With = [FixPlanOption] }],
         ExitCodes =
         [
-            new(0, ExitResult.Ok, "The plugin has no errors. It can have warnings."),
-            new(1, ExitResult.Attention, "The plugin has errors."),
-            new(2, ExitResult.Failed, "It could not run."),
+            new(0, ExitResult.Ok, "No plugin has errors. There can be warnings."),
+            new(1, ExitResult.Attention, "A plugin has errors."),
+            new(2, ExitResult.Failed, "It could not run, or one of several plugins could not be checked."),
         ],
     };
 
     /// <summary>Reads check's arguments into c. Returns the first problem, or null when they can be used (or when help was
     /// asked for, c.Help). A missing plugin is left to the caller.</summary>
-    public static ArgProblem? Parse(string[] a, out CheckArgs c)
+    /// <param name="only">the one plugin of a list that this run is about, in place of every plugin named (0.44.0)</param>
+    public static ArgProblem? Parse(string[] a, out CheckArgs c, string? only = null)
     {
         var args = c = new CheckArgs();
         var o = args.Options;
@@ -127,16 +139,22 @@ public static class CheckCli
             if (v.Trim().Length == 0)
                 return new("the plugin name is empty: give the path of the .esm to check, for example: " +
                            "sf-mod-check check \"C:\\Program Files (x86)\\Steam\\steamapps\\common\\Starfield\\Data\\MyMod.esm\"");
-            if (args.Plugin != null)
-                return new($"only one plugin per run: got {args.Plugin} and {v}. Run sf-mod-check once for each plugin " +
-                           "(a path with spaces needs quotes around it).");
-            args.Plugin = v;
+            args.Plugins.Add(v);
             return null;
         });
+        PluginList.Option(reader, () => args.PluginsFrom, v => args.PluginsFrom = v);
         if (reader.Read(a, out args.Help) is { } problem) return problem;
         if (!args.Help && o.EditorIdExceptions != null && o.EditorIdPrefix == null)
             return new("--editorid-exceptions works only with --editorid-prefix (it lists the records that keep a name without the prefix); add --editorid-prefix <prefix> or leave it out");
-        if (args.Help || planFile == null || args.Plugin == null) return null;
+        if (args.Help) return null;
+        if (only != null) { args.Plugins.Clear(); args.Plugins.Add(only); args.PluginsFrom = null; }
+        if (args.PluginsFrom != null)
+        {
+            if (PluginList.Read(args.PluginsFrom, out var error) is not { } more) return new(error!, PluginList.CantUse);
+            args.Plugins.AddRange(more);
+        }
+        if (planFile == null || args.Plugin == null) return null;
+        if (args.IsList) return new($"{FixPlanOption} writes the plan of one plugin. Check that plugin in a run of its own.");
         const string example = "MyMod-fixes.txt";
         if ((OutGuard.Problem(planFile, FixPlanOption, "a fix plan", example) ?? (args.LogFile == null ? null : OutGuard.Same(planFile, FixPlanOption, args.LogFile, "the log", example))) is { } bad) return new(bad.Message);
         var full = Path.GetFullPath(planFile);
@@ -147,13 +165,30 @@ public static class CheckCli
     }
 
     /// <summary>What check's reader of arguments says against a line of a recipe, or null.</summary>
-    internal static string? LineProblem(string[] a, out CheckArgs given) => Parse(a, out given)?.Message ?? (given.Plugin == null ? "check needs a plugin." : null);
+    internal static string? LineProblem(string[] a, out CheckArgs given) => Parse(a, out given)?.Message ?? (given.Plugin == null ? "check needs a plugin."
+        : given.IsList ? "a line of a recipe checks one plugin. Give each plugin a check line of its own." : null);
 
     /// <summary>A finding as check prints it (0.42.0): it ends with a period. Finding.Text has none, because other code compares it and puts it inside sentences.</summary>
     internal static string Line(Finding f)
     {
         var text = SafeText.OneLine(f.Text);
         return $"{f.Severity} [{f.Check}] {text}{(text.EndsWith('.') || text.EndsWith('!') || text.EndsWith('?') ? "" : ".")}";
+    }
+
+    /// <summary>Says once for a list which lines of the --editorid-exceptions file none of its plugins used, and returns what the last RESULT line says of it.</summary>
+    internal static string UnusedExceptions(SharedEntries<string> lines, Options o, int plugins)
+    {
+        if (o.EditorIdExceptions is not { } file || lines.Unused is not { Count: > 0 } unused) return "";
+        void Print(string severity, string text) => Console.WriteLine(Line(new(severity, EditorIdPrefix.Check, text)));
+        if (lines.MayBeNeeded(plugins, (Path.GetFileName(file.Path), "line", "plugin", "checked")) is { } note)
+        {
+            Print("NOTE", note);
+            return "";
+        }
+        foreach (var line in unused.Take(o.MaxPerCheck)) Print("WARNING", EditorIdPrefix.Unused(file, line, plugins == 1 ? "the plugin adds" : "the plugins add"));
+        if (unused.Count > o.MaxPerCheck) Console.WriteLine($"WARNING [{EditorIdPrefix.Check}] ... and {unused.Count - o.MaxPerCheck} more");
+        Log.Write($"findings: {unused.Count} WARNING [{EditorIdPrefix.Check}] for the whole list");
+        return $"; {RecipeCommand.Count(unused.Count, "warning")} for the whole list";
     }
 
     /// <summary>The counts of check's RESULT line: "1 error, 2 warnings".</summary>

@@ -226,6 +226,19 @@ public static class Report
             md.AppendLine();
         }
 
+        var partials = a.PartialForms();
+        if (partials.Count > 0)
+        {
+            md.AppendLine($"## {PartialHeading}");
+            md.AppendLine();
+            md.AppendLine(PartialText);
+            md.AppendLine();
+            md.AppendLine("| Plugin | Record | Fields it sets |");
+            md.AppendLine("|---|---|---|");
+            foreach (var p in partials) md.AppendLine($"| {Md(p.Plugin)} | {Md(p.RecordType)} {Md(p.EditorID)} {Code(p.FormKey.ToString())} | {Md(p.Sets.Text)} |");
+            md.AppendLine();
+        }
+
         md.AppendLine("## Load order used");
         md.AppendLine();
         md.AppendLine("| # | Plugin | Official | Masters |");
@@ -303,13 +316,15 @@ public static class Report
         var options = new JsonSerializerOptions { WriteIndented = true };
         // --no-priorities writes 0.9.1's `lost` entries; with priorities on, each lost entry and field gets its priority
         // and a "benign" array (the same shape as "lost") holds the differences shown apart.
-        var root = a.PrioritiesOn || a.Unused.Count > 0 || a.Candidate != null || a.Accepted != null ? JsonSerializer.SerializeToNode(json, options)! : null;
+        var root = a.PrioritiesOn || a.Unused.Count > 0 || a.Candidate != null || a.Accepted != null || partials.Count > 0 ? JsonSerializer.SerializeToNode(json, options)! : null;
         if (a.Unused.Count > 0)   // 0.38.0: only when there is one
             root!["unusedScriptProperties"] = JsonSerializer.SerializeToNode(a.Unused.Select(u => new
             {
                 u.Plugin, formKey = u.FormKey.ToString(), u.EditorID, script = u.Value.Script, property = u.Value.Property,
                 value = u.Value.Held, gameUses = u.Value.Used, gameUsesFrom = u.Value.Used is null ? null : u.Value.From,
             }), options);
+        if (partials.Count > 0)   // 0.44.0: only when there is one
+            root!["partialForms"] = JsonSerializer.SerializeToNode(partials.Select(p => new { plugin = p.Plugin, formKey = p.FormKey.ToString(), recordType = p.RecordType, editorID = p.EditorID, sets = p.Sets.Names, unreadable = p.Sets.Unread, inDoubt = p.Sets.Unsure }), options);
         if (a.Candidate is { } c)   // 0.39.0: only with --candidate
             root!["candidate"] = JsonSerializer.SerializeToNode(new { name = c.Name, plugins = c.Plugins, notCompared = c.NotCompared.Select(n => new { plugin = n.Plugin, why = n.Why }) }, options);
         if (a.Accepted is { } acc)   // 0.41.0: only with --accept-file
@@ -342,6 +357,11 @@ public static class Report
     internal const string AcceptedIntro = "A line or a group in a file given with --accept-file accepts these lost changes. They are still lost in the game. " +
         "They are listed here for completeness, and are not in the counts above and get no recommendation.";
     internal const string AcceptLinesIntro = "Lines that accept these lost changes, for a text file given with --accept-file:";
+
+    internal const string PartialHeading = "Partial forms of these records";
+    /// <summary>0.44.0: what report.md and report.html say over the list.</summary>
+    internal const string PartialText = "A partial form (record flag 0x4000) sets only some fields, and the game keeps the earlier copy's value for the others. " +
+        "So a field that isn't named here is not 0 or empty in the game because of this copy.";
 
     internal const string UnusedHeading = "Script property values that count as not used by the game";
     /// <summary>0.38.0: what report.md and report.html say over the list.</summary>

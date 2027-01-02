@@ -716,6 +716,14 @@ public static class TextCommand
         }
     }
 
+    /// <summary>The translated strings in one field's value, in its order. Throws when a part that can hold one can't be read.</summary>
+    internal static List<ITranslatedStringGetter> TextsIn(object? value)
+    {
+        var found = new List<ITranslatedStringGetter>();
+        Walk("", value, 0, (_, text) => found.Add(text), (path, type, e) => { if (!HoldsNoText(type)) throw new InvalidDataException($"{path.TrimStart('.')} can't be read", e); });
+        return found;
+    }
+
     /// <summary>Whether a field of this type holds no translated string: a number, a link, or a list of those.</summary>
     static bool HoldsNoText(Type t) => t.IsValueType || t == typeof(string) || typeof(IFormLinkGetter).IsAssignableFrom(t) || typeof(IAssetLinkGetter).IsAssignableFrom(t)
                                   || t.IsGenericType && t.GetGenericArguments().All(HoldsNoText);

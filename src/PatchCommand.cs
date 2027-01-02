@@ -1544,6 +1544,9 @@ public static class PatchCommand
         foreach (var p in fields)
             if (FieldCompare.HeldInPart(copies, p, after, olderToo) is { } h)
                 throw new RefusedException($"{InPartWords} {h.Field}: the copy in {vs[h.At].Plugin.FileName} leaves out {h.Text}, which {vs[h.From].Plugin.FileName}'s copy has");
+        foreach (var p in fields)
+            foreach (var (_, why) in FieldCompare.InDoubt(vs, p, after, olderToo))
+                throw new RefusedException($"it isn't known whether a partial form sets {Misread.NameOf(p)}: {why}");
     }
 
     /// <summary>Code review round 6 of 0.36.0: a cell, worldspace, topic or quest that Mutagen can't read stays in the read

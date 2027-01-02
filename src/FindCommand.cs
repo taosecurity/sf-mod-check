@@ -1034,6 +1034,9 @@ public static class FindCommand
             var from = new HashSet<int>();
             (m.FieldCut, m.TreeCut) = (cut.Fresh(), cut.Fresh());
             (m.Fields, m.Entries) = FieldsOf(m.Winner.Rec, p => GameValue(m.Copies, p, from), Link, m.FieldCut);
+            // 0.44.0: Mutagen has no member for an actor's links to its pack-in, so they have the names of their fields in the file
+            List<(string Name, string Text)> packIns = [.. HiddenMembers.PackIns(m.Winner.Rec).Select(l => (l.Field, Link(l.Link)))];
+            m.Fields.AddRange(packIns);
             m.FieldsFrom = from.Where(i => i != m.Copies.Count - 1).Order().Select(i => m.Copies[i].Plugin.FileName).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (FieldCompare.IsPartial(m.Winner.Rec))
                 Log.Write($"fields: {m.Key}: the winning copy in {m.Winner.Plugin.FileName} is a partial form; fields it leaves out from " +
@@ -1063,6 +1066,7 @@ public static class FindCommand
             var sw = Stopwatch.StartNew();
             Analyzer.Where = $"building the --full tree of {m.Key} from {m.Winner.Plugin.FileName}";
             (m.Tree, m.TreeNotShown) = FindTree.Build(m.Winner.Rec, Link, p => PackedValue(m.Copies, p), m.TreeCut);
+            m.Tree.AddRange(packIns.Select(l => new TreeNode { Name = l.Name, Text = l.Text }));
             foreach (var h in m.InPart)
                 foreach (var path in h.LeftOut)
                     FindTree.MarkLeftOut(m.Tree, path, $"(left out by the partial form in {SafeText.OneLine(m.Copies[h.At].Plugin.FileName)}; {SafeText.OneLine(m.Copies[h.From].Plugin.FileName)}'s copy has it)");
@@ -2044,6 +2048,8 @@ public static class FindCommand
                                : m.Copies.Count < 2 ? ", and no earlier copy of them is loaded"
                                : m.Copies[^2].Rec.GetType() == rec.GetType() ? ", and no earlier copy holds a field it leaves out"
                                : $", and the copy before it, in {SafeText.OneLine(m.Copies[^2].Plugin.FileName)}, is another record type, so find shows only the winning copy's own values"));
+        foreach (var c in m.Copies.Where(c => FieldCompare.IsPartial(c.Rec)))   // 0.44.0
+            Console.WriteLine($"  the partial form in {LoadOrderSetup.Display(c.Plugin.FileName)} sets: {PartialForm.Sets(c.Rec).Text}");
         foreach (var h in m.InPart)
             Console.WriteLine($"  held in part: {h.Field}: the partial form in {SafeText.OneLine(m.Copies[h.At].Plugin.FileName)} leaves out {h.Text}, which " +
                               $"{SafeText.OneLine(m.Copies[h.From].Plugin.FileName)}'s copy has; find shows the partial form's part");
@@ -2133,6 +2139,12 @@ public static class FindCommand
             ["fields"] = fields,
             ["entries"] = entries,
         };
+        if (m.Copies.Any(c => FieldCompare.IsPartial(c.Rec)))   // 0.44.0
+            o["partialForms"] = new JsonArray(m.Copies.Where(c => FieldCompare.IsPartial(c.Rec)).Select(c => (Plugin: c.Plugin.FileName, Sets: PartialForm.Sets(c.Rec))).Select(c => (JsonNode)new JsonObject
+            {
+                ["plugin"] = c.Plugin, ["sets"] = new JsonArray(c.Sets.Names.Select(n => (JsonNode)n).ToArray()), ["unreadable"] = new JsonArray(c.Sets.Unread.Select(n => (JsonNode)n).ToArray()),
+                ["inDoubt"] = new JsonArray(c.Sets.Unsure.Select(n => (JsonNode)n).ToArray()),
+            }).ToArray());
         if (FieldCompare.IsPartial(m.Winner.Rec))
         {
             // 0.32.0 (partial-winner guard): only for a partial winner, so other JSON is unchanged

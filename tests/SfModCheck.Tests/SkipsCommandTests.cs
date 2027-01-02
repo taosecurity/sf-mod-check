@@ -1123,12 +1123,11 @@ public class SkipsCommandTests
         Assert.Equal((2, "RESULT: CANNOT LIST (one of the game's own plugins)"), (code, Last(stdout)));
         Has("skips reads a mod; find <quest> --stage-effects all shows what a quest's stages do.", stderr);
         Assert.Contains("no mod given", ExeTests.RunSplit("skips").Stdout);
-        Assert.Contains("skips reads one mod per run", ExeTests.RunSplit("skips", "A.esm", "B.esm").Stderr);
         Assert.Contains("doesn't take --plugin", ExeTests.RunSplit("skips", "A.esm", "--plugin", "B.esm").Stderr);
         Assert.Contains("no such file", g.Skips("--answers", Path.Combine(g.Dir, "gone.txt")).Stderr);
         var help = ExeTests.RunSplit("skips", "--help");
         Assert.Equal(0, help.Code);
-        Assert.Contains("usage: sf-mod-check skips <mod>", help.Stdout);
+        Assert.Contains("usage: sf-mod-check skips <mod>...", help.Stdout);
         Assert.Contains("A stage that a scene or a line of dialogue of the game sets isn't counted as run; one that the", help.Stdout);
     }
 }
